@@ -14,7 +14,7 @@ phase: >-
   T2.36 (telemetry on DuckLake): rec-7624, which column the writer stores a transcript row's inline text in; closes no
   criterion.
 closes_criteria: []
-cites: [dec:199]
+cites: [dec:79, dec:128, dec:199, dec:207, dec:210, dec:222, dec:235, dec:272, dec:304]
 scope:
   - file: docs/contracts/telemetry_transcripts.yaml
     action: Modify
@@ -233,20 +233,24 @@ verification_plan:
     graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 2 carries the durable regressions.
   - step: 6
     phase: post-deploy
-    action: One governed run deployed the production telemetry writer with the build, and its telemetry smoke passed.
+    action: >-
+      One governed run deployed every function deploy-ducklake-lambdas.yml ships with the build (the maintenance
+      function, the serving reader and writer, the telemetry twin and the production telemetry writer and reader;
+      Decision 79) and each smoke job passed.
     command: |
       git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-transcript-tool-text-writer.yaml) && test -n "$build" || exit 1
       since=$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$build"); ok=
       for id in $(for page in 1 2 3 4 5 6; do gh api "repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?per_page=100&page=$page" --jq ".workflow_runs[] | select(.created_at >= \"$since\" and (.conclusion == \"success\" or .conclusion == \"failure\")) | .id"; done); do
         jobs=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.conclusion=="success") | .name + " " + (.id|tostring)')
         job=$(echo "$jobs" | sed -n 's/^deploy-telemetry //p'); test -n "$job" || continue
-        echo "$jobs" | grep -q "^telemetry-smoke " || continue
+        missing=; for name in deploy-maintenance maintenance-smoke deploy-serving smoke deploy-telemetry-twin telemetry-twin-smoke telemetry-smoke; do echo "$jobs" | grep -q "^$name " || missing="$missing $name"; done
+        test -z "$missing" || { echo "run $id lacks$missing"; continue; }
         deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
         echo "run $id deployed $deployed"
         git merge-base --is-ancestor "$build" "$deployed" && echo contains && ok=1 && break
       done
       test -n "$ok"
-    expected: '"run <id> deployed <sha>" then contains, exit 0. Non-zero before the deploy exists is a wait, not a failure. The job names are deploy-ducklake-lambdas.yml''s on main at build time; if they differ, use the jobs that deploy and smoke the telemetry writer and say so in the proof row.'
+    expected: '"run <id> deployed <sha>" then contains, exit 0. Non-zero before the deploy exists is a wait, not a failure. The job names are deploy-ducklake-lambdas.yml''s on main at build time; if they differ, use the jobs that deploy and smoke each function and say so in the proof row.'
     fix_if: the deploy or its smoke failed on this build's change; read deploy-paths.yaml's code-deploy recovery and RCA (Decision 55), never a manual deploy
     hermetic: false
     graduation: not-applicable
@@ -327,6 +331,26 @@ verification_plan:
     after_merge: true
     after_merge_reason: Compares a whole day written by the deployed writer with the baseline recorded before rec-7623's build.
     after_merge_due_days: 12
+  - step: 9
+    phase: post-deploy
+    action: >-
+      The content reader's zip bundles src/row_rules/rules.py and the projection, so it owes its own deploy
+      (Decision 79; Decision 272's residual, until rec-5333 decides otherwise). deploy-telemetry-content.yml ships it
+      once Benjamin approves its Environment, on his own words in the build thread naming it. Save the successful
+      run's jobs JSON to $CONTENT_JOBS_JSON (gh api, read only). Step 8's reads then run against that reader.
+    command: >-
+      test -s "$CONTENT_JOBS_JSON" && bin/venv-python -c "import json,os;j={x['name']:x['conclusion'] for x in
+      json.load(open(os.environ['CONTENT_JOBS_JSON']))['jobs']};assert j.get('deploy')=='success' and
+      j.get('record')=='success',j;print('CONTENT_READER_DEPLOYED')"
+    expected: CONTENT_READER_DEPLOYED; the run's head is at or after this build's merge
+    fix_if: >-
+      the channel offers no deploy because the zip did not change -- record that with the gate job's output as the
+      evidence; a failed deploy is an RCA (Decision 55), never a manual deploy
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the build merged, a green main run and the operator's Environment approval.
+    after_merge_due_days: 7
 test_obligations:
   - source: src/telemetry/append.py
     behavior: The kernel places a tool row's inline text in content_tool and refuses a row that arrives with it.
@@ -379,14 +403,15 @@ constraints:
   - No stored row is rewritten, moved or deleted, and no agent runs maintenance or DDL on a real catalog.
   - >-
     No reader changes -- src/common/ducklake_content_read_verbs.py, ducklake_event_read_sql.py and the content
-    reader's own files are out of scope. The content reader's zip bundles rules.py and the projection, so its
-    channel may offer a redeploy; this plan does not need it and it waits on Benjamin's approval as always.
+    reader's own files are out of scope. The content reader's zip bundles rules.py and the projection, so it is
+    redeployed in step 9, only on Benjamin's own words naming it; its statements do not change.
   - This repository is public; no transcript text in tests, logs, evidence or comments -- all test text is synthetic.
   - No SLOC or structural budget raise (Decision 128); decompose as the scope rows say.
   - No rescue agents or workaround loops (Decision 55); never skip, disable or quarantine a test (Decision 235).
 context:
   - 'Sign-off: Benjamin picked ''New column, two-stage search'' on the card and wrote ''perfect, good design. write the plan'' (2026-12-29 15:37Z, thread cmsg_013uUnYHc1Muc8Nd9vFP7qXyJVs9u1hAEE32davhvzmfpf). Split of rec-7499: rec-7623 (PLAN-transcript-tool-text-column, plan merged as 4c8d6d69) declared the column and made every read serve both; this plan is the writer half; rec-7625 is the two-stage default search.'
   - 'The Decision that governs this placement is the one PLAN-transcript-tool-text-column introduces (docs/plans/approved/transcript-tool-text-column.yaml, block decision-entry, amending Decision 199 cl.5). It has no number until that build places it; the build cites its number in the commit body. This plan drafts no Decision and changes none of its words.'
+  - 'Decision-scout round 1 (2026-12-29, head cc30cdea): Verdict: FLAGS_FOUND. Decisions triaged: 271 of 271. Roadmap items intersected: 8; CONFLICT: 0; RELATED: 8. Serves: NS.6 4/5. CITE: 199, 207, 210, 222, 235, 272, 304, 128. Flag folded: 79 WARN (step 6 now requires every deploy and smoke job of the governed run, and step 9 is the content reader''s own deploy on the operator''s approval; 79 cited).'
   - 'Evidence: project folder transcript-tool-results-column (MEASUREMENTS.md, advisor-brief/ADVICE.md, scripts/). Local, made-up day; nothing there is a live measurement.'
   - 'Why the kernel: both append routes prepare through _derive_row (the staged ingest masks, checks identity and spills on the caller''s content first, then calls prepare_batch), so one placement covers both and the request grammar, blob route and producers are unchanged.'
   - 'Why a re-send is safe: content and content_tool are both representation-only, so the stored-row comparison and the in-batch collapse never read them (EventTableSpec.compare_excluded).'
@@ -397,7 +422,8 @@ context:
   - 'docs/contracts/ducklake_telemetry_writer.yaml is not edited: it is 448 bytes under its byte cap, and the placement is a row rule the transcripts contract declares.'
   - 'red_overlap 2026-12-29: blocked by rec-7630 (overlap through selected tests only; no scope file is shared). Deferral: rec-7630 is a known failure in the apply-sandbox job that rec-7548 ends, and this plan neither repairs nor touches it; the build re-runs red_overlap before it starts.'
   - 'Ownership: telemetry contracts are shared with Feedback Loop; the coordinator carries the cross-workspace notice.'
-gate_rounds: []
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:b400dd144c8212b4bd28e094b4dcf202c77d6ec00f0d7713c5f47433b724118c'}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -421,7 +447,7 @@ execution_steps:
     prepared or stored content is updated to read the text from content_tool (cite acceptance_criteria[0]). Any
     other candidate -- fix the code, never the assertion.
   - Execute the Verification Plan -- run each step; loop until pass; on an unrecoverable V3 failure stop and RCA (Decision 55).
-  - After merge -- steps 6 to 8 as proof rows. Then tell the coordinator rec-7625 may build.
+  - After merge -- steps 6 to 9 as proof rows (step 9 before step 8; it waits on Benjamin's approval). Then tell the coordinator rec-7625 may build.
   - 'Report: what was implemented, verification results.'
 rollback: >-
   Revert the build's squash commit and let the governed channel deploy it -- the writer then stores tool text in
