@@ -169,7 +169,6 @@ def steps(job: str) -> list[dict[str, Any]]:
 
 def test_workflow_shape() -> None:
     wf = workflow()
-    text = WORKFLOW.read_text(encoding="utf-8")
     on = wf[True]
     assert wf["name"] == "persona-image-publish" and wf["permissions"] == {"contents": "read"}
     assert on["workflow_run"] == {"workflows": ["CI"], "types": ["completed"], "branches": ["main"]}
@@ -178,7 +177,12 @@ def test_workflow_shape() -> None:
     jobs = wf["jobs"]
     assert "github.actor != 'otl-workflow-dispatcher[bot]'" in jobs["gate"]["if"]
     assert jobs["gate"]["permissions"] == {"contents": "read", "actions": "read", "packages": "read"}
-    assert "pip install pyyaml==" in text and "pydantic==" in text
+    installs = [step["run"] for job in ("gate", "publish") for step in jobs[job]["steps"] if "pip" in step.get("run", "")]
+    assert installs == [
+        "pip install pyyaml pydantic -c requirements.txt -e packages/ontheloop-py",
+        "pip install pyyaml -c requirements.txt",
+        'pip install -r requirements-dev.txt -e "packages/ontheloop-py[aws,github]"',
+    ]
     assert "deploy_gate resolve --channel persona_image" in jobs["gate"]["steps"][-1]["run"]
     assert jobs["publish"]["needs"] == "gate" and "needs.gate.outputs.deploy == 'true'" in jobs["publish"]["if"]
     assert jobs["publish"]["permissions"] == {"contents": "read", "packages": "write"}
