@@ -23,7 +23,8 @@ scope:
       id. blob, new here, fetches one content by id under the caller's size cap and deadline and returns None for a failed read, a content over the cap or one whose id does not match. match_tree makes an unpacked copy equal to a commit's listing:
       every listed file is present with that id and mode, a missing or different file is fetched by id, a file the listing does not name is
       removed, and a listing entry that is not a regular file (a link or a submodule), a truncated listing, a failed fetch or a passed
-      deadline refuses the copy; it returns the number of files it fetched or removed. changed_paths gives
+      deadline refuses the copy, as does a listing path that is absolute, empty or has a '..' part (snapshot's own path rule), before
+      anything is written or removed; the mode it compares is the executable bit; it returns the number of files it fetched or removed. changed_paths gives
       the paths whose mode or id differ between two listings. entry_problem says why a content has no entry (not UTF-8 text, or a line over
       LINE_LIMIT bytes) or None. patch makes a unified diff from two contents, led by an old mode and new mode line when the modes differ. Standard library only.
   - file: scripts/personas/move_listing.py
@@ -51,8 +52,8 @@ scope:
       entry_problem does not stop the fetch: review-context.json is written and that file's section is one line giving the problem, and
       review_input.build then fails the review (its row). A list difference is input_incomplete as every fetch fault is today, with
       the path in the step's log line. An old line over LINE_LIMIT is shown cut with its byte
-      count. merge_base_texts keeps its selection rule (_base_paths) and its handling of an absent or non-UTF-8 base text, and is filled from
-      the same fetched contents.
+      count. merge_base_texts keeps its selection rule (_base_paths) and its handling of a non-UTF-8 base text, and is filled from
+      the same fetched contents, so a removed file's merge-base text is always present.
     new_imports: [scripts.personas.git_contents, scripts.personas.snapshot]
   - file: scripts/personas/review_input.py
     action: Modify
@@ -73,7 +74,8 @@ scope:
     purpose: >-
       The fake API answers listing and blob reads from one table of base and head contents, and every test that runs main or fetch sets
       PERSONA_SNAPSHOT to a copy holding the head contents. test_fetch_writes_the_review_context expects a diff section for
-      scripts/new_name.py in place of the patch-omitted line (weakening_dispositions). test_fetch_error_is_input_incomplete fails a
+      scripts/new_name.py in place of the patch-omitted line, and it and test_base_text_is_read_for_a_package_file expect the removed
+      src/gone.py among merge_base_texts (weakening_dispositions). test_fetch_error_is_input_incomplete fails a
       listing or content read in place of the contents read it fails today. New tests: test_every_changed_file_has_its_contents, the
       list check, the one-line section of a head content without an entry, the mode line, the cut old line and test_an_old_content_that_is_not_text_is_named.
       test_fetch_non_utf8_base_text_is_skipped keeps its assertions.
@@ -123,12 +125,13 @@ verification_plan:
       bin/venv-python -m pytest -q
       tests/personas/test_git_contents.py::test_a_copy_is_made_equal_to_the_listing
       tests/personas/test_git_contents.py::test_a_copy_that_cannot_be_made_equal_is_refused
+      tests/personas/test_git_contents.py::test_a_listing_path_outside_the_copy_is_refused
       tests/personas/test_git_contents.py::test_a_content_is_checked_by_its_id
       tests/personas/test_git_contents.py::test_entry_problem_and_the_line_limit
       tests/personas/test_git_contents.py::test_patch_shows_the_whole_change_and_the_modes
       tests/personas/test_snapshot.py::test_the_copy_matches_the_commit_listing
       tests/personas/test_snapshot.py::test_a_copy_that_cannot_match_is_refused
-    expected: exit 0; the seven tests are new
+    expected: exit 0; the eight tests are new
     fix_if: a copy passes without matching, then fix match_tree; never the case
     hermetic: true
     expected_literals: []
@@ -171,7 +174,7 @@ verification_plan:
           print(number, git_contents.match_tree(root, tree, repo, token))
           os.environ["PERSONA_SNAPSHOT"] = str(root)
           doc = review_context.fetch(repo, {"number": number, "base_ref": pull["base"]["ref"], "head_sha": head}, token)
-          names = [f["filename"] for f in doc["files"] if f["status"] != "moved_unchanged"]
+          names = [f["filename"] for f in doc["files"] if f["status"] not in ("moved_unchanged", "unchanged")]
           assert names and all(f"diff --git a/" in doc["diff"] and f" b/{n}\n" in doc["diff"] for n in names), number
           assert "patch omitted" not in doc["diff"], number
       print("live_reads_hold")
@@ -220,12 +223,15 @@ weakening_dispositions:
   - candidate: "[assertion-changed] tests/personas/test_review_context.py::test_fetch_writes_the_review_context"
     disposition: planned-change
     cite: "acceptance_criteria[1]"
+  - candidate: "[assertion-changed] tests/personas/test_review_context.py::test_base_text_is_read_for_a_package_file"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
   - candidate: "[assertion-changed] tests/personas/test_review_input.py::test_unreadable_paths_do_not_fail_the_input"
     disposition: planned-change
     cite: "acceptance_criteria[3]"
 constraints:
   - One home for the listing read, the id-checked content read and the entry rule (git_contents.py); move_listing.py keeps its own capped content read; the one GitHub client stays resolve_pr.request.
-  - No existing assertion in the touched test files is removed or loosened beyond the two weakening_dispositions rows; a test that fed diff text through the fake compare answer feeds the two contents instead and keeps its expectation.
+  - No existing assertion in the touched test files is removed or loosened beyond the three weakening_dispositions rows; a test that fed diff text through the fake compare answer feeds the two contents instead and keeps its expectation.
   - Public text for this work (commits, pull request, tests, sample files) states only what holds afterwards and uses neutral names.
   - No file over its size budget; git_contents.py stays under 300 lines.
   - No rescue agents or workaround loops (Decision 55)
@@ -238,13 +244,13 @@ context:
   - "Budgets the callers pass: snapshot.py at most 200 files fetched to repair a copy, 120 s for the repair and 32 MiB per content, inside the prepare job's 10 minutes; review_context.py 240 s for the merge-base content reads and 32 MiB per content; move_listing.py its present 1 MiB and 120 s. Over a budget is a refusal (snapshot) or input_incomplete (context), never a partial answer."
   - "MEASURED 2026-12-29: the heads of 3878, 3827 and 3774 change no file that is not UTF-8 or has a line over 60,000 bytes, and list regular files only. GH_TOKEN is set in a project session (checked); a session without it stops step 4 at once, which is not a failure of the change."
   - "test_entry_problem_and_the_line_limit holds the LINE_LIMIT relation to READ_CAP_BYTES; step 2 runs it."
-  - "A head with a file that has no entry fails on every re-run. It clears by a new head that changes the file, or by an operator merge."
-  - "The build records the weakening candidates validate --pre lists from its own diff; the two rows here are the planned ones."
-  - "Failure kinds: a fault a re-run can repair (API error, budget, list mismatch) is input_incomplete; a content with no entry is input_unusable, raised by review_input.build so that materialise's own failure file carries it. The merge gate reads both as a failed review, as today."
+  - "A head with a file that has no entry fails on every re-run. It clears by a new head that changes the file, or by an operator merge; accepted for rec-7616, and a later rec may widen the entry rule. An entry with status unchanged gets no diff section."
+  - "The build records the weakening candidates validate --pre lists from its own diff; the three rows here are the planned ones."
+  - "Failure kinds: a refused copy stays input_unusable, as a refused archive is today; the context's faults (API error, budget, list mismatch) are input_incomplete; a content with no entry is input_unusable, raised by review_input.build so that materialise's own failure file carries it. The merge gate reads both as a failed review, as today."
   - "The plan critic and decision scout read the same copy through plan_input.py and scout_input.py, which do not change."
   - "rec-6817 (Release Prep) moves scripts/checks modules that review_input.py and review_context.py import; whichever builds second brings main in and follows the import paths."
   - "Not included: the size cap on the whole input (materialise.py) and the 300-file limit (route.py) stay as they are."
-  - "Kept shards: after-merge-review-rules-units, code-reviewer-add-units, persona-route-declared-move-pairs, review-input-moved-entry-summary, reviewer-comments-from-recorded-authors, reviewer-input-reads-declared-source-roots, reviewer-input-source-roots-from-main; their tests keep their names and assertions."
+  - "Kept shards: after-merge-review-rules-units, code-reviewer-add-units, persona-route-declared-move-pairs, review-input-moved-entry-summary, reviewer-comments-from-recorded-authors, reviewer-input-reads-declared-source-roots, reviewer-input-source-roots-from-main; their tests keep their names, and their assertions but for the three weakening_dispositions rows."
   - "selection_budget 2026-12-29: breadth_waived (predicted test half 83-315 s of a 315 s allowance)."
   - "red_overlap 2026-12-29: clear, no reds."
   - "PLAN-persona-chain-onto-resolver (unbuilt) also edits review_input.py; whichever builds second brings main in."
@@ -306,6 +312,20 @@ gate_rounds:
       - {id: '12c:verification_plan[2].command#line-limit-test', severity: nit, origin: judgement, anchor: 'verification_plan[2].command', subject: The LINE_LIMIT-vs-READ_CAP_BYTES test is in no named verification step, disposition: fixed}
       - {id: '5d:verification_plan[4].expected#match-tree-report', severity: nit, origin: judgement, anchor: 'verification_plan[4].expected', subject: Step 4's expected line assumes a match_tree report the scope row never defines, disposition: fixed}
       - {id: '12c-1:test_obligations[0].test_selector', severity: nit, origin: judgement, anchor: 'test_obligations[0].test_selector', subject: One selector covers a row naming three behaviours, disposition: fixed}
+  - gate: plan-critique
+    round: 4
+    verdict: REVISE
+    blocking: 2
+    nits: 4
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162658272795"
+    findings:
+      - {id: '5d:scope[tests/personas/test_review_context.py]#merge-base-texts', severity: blocking, origin: judgement, anchor: 'scope[tests/personas/test_review_context.py]', subject: Two kept assertions in test_review_context.py cannot survive filling merge_base_texts from the fetched merge-base contents, disposition: fixed}
+      - {id: '5c:scope[scripts/personas/git_contents.py]', severity: blocking, origin: judgement, anchor: 'scope[scripts/personas/git_contents.py]', subject: match_tree writes and removes at listing-named paths with no stated refusal for a path that is absolute or contains '..', disposition: fixed}
+      - {id: '5d:execution_steps', severity: nit, origin: judgement, anchor: execution_steps, subject: execution_steps omit the graduation walk for the two graduate steps, disposition: fixed}
+      - {id: '5d:context#failure-kinds', severity: nit, origin: judgement, anchor: context, subject: The failure-kind sentence contradicts the snapshot refusal kind it relies on, disposition: fixed}
+      - {id: '5d:verification_plan[4].expected', severity: nit, origin: judgement, anchor: 'verification_plan[4].expected', subject: Step 4's expected result leans on live data and on an 'unchanged' entry it does not define, disposition: fixed}
+      - {id: '10:acceptance_criteria[3]', severity: nit, origin: judgement, anchor: 'acceptance_criteria[3]', subject: 'A PR touching a non-UTF-8 file or a line over 60,000 bytes has no green code-review path', disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -319,6 +339,7 @@ execution_steps:
   - scripts/personas/review_input.py build raises for a changed file without an entry.
   - Tests as the scope rows say, with neutral names and sample files.
   - Break step (Decision 181 cl.2), try to get a copy or a context past the Covers line; a form that passes is fixed or added to Not covered through the planner.
+  - Graduation walk writes ontheloop/verification_registry/entries/reviewer-input-holds-every-changed-file.yaml and reviewer-copy-matches-commit-listing.yaml (sanctioned rows, no scope row).
   - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
   - Merge per git-ops.yaml with the Resolves trailer for rec-7616; read it back as closed.
   - 'Report: what was implemented, verification results'
