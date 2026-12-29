@@ -11,6 +11,7 @@ from typing import Any
 import yaml
 
 from scripts.checks import _common
+from scripts.checks._source_roots import tree_env
 from scripts.verification_graduation import git_worktree
 
 
@@ -65,6 +66,7 @@ def _run_test(root: Path, test_node: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [str(root / "bin" / "venv-python"), "-m", "pytest", test_node, "-q"],
         cwd=root,
+        env=tree_env(root),
         capture_output=True,
         text=True,
         encoding="utf-8",

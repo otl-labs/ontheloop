@@ -8615,6 +8615,12 @@ new exemptions ratchet. Detail: data-modeling-standard.yaml.]
 > write-time rule source", and both paragraphs' Detail pointer is data-modeling-standard.yaml rule write-time-enforcement.
 > The append-only census acknowledges the merge (config/agent/decision_census.yaml). No clause changes.
 
+> **Update (2026-12-29, rec-7512):** clause 3's exemption and its reason stay beside the rule. Its owning rec, with any
+> review date, stands there too, or in the deployment's exemption owners file, never in both: a contract that ships may
+> name no rec. One reader joins the two for every check of an owner or a date, so an exemption with an owner in neither
+> place still fails. A repository_state exemption's producer stays in the contract. Coverage: validate_ops_rule_source.
+> Detail: data-modeling-standard.yaml rule write-time-enforcement.
+
 ---
 
 ## Decision 209: Open-core paywall on organisational scale, never capability -- a multi-tenant, metadata-only control plane over a customer-owned data plane, and three monorepos placed by platform-vs-product and visibility (amends Decision 184 clause 1, Decision 178 and Decision 101 point (f)) (Decided)

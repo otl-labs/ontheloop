@@ -59,11 +59,8 @@ def _run(root: Path) -> list[str]:
 def test_real_contract_passes_and_declares_examined(tmp_path: Path) -> None:
     failed: list[str] = []
     validate_actions_capacity(failed)
-    assert (
-        failed == []
-        and registry._CURRENT_DECLARATION.kind == "examined"
-        and registry._CURRENT_DECLARATION.count == _real_row_count()
-    )
+    declaration = registry.pop_declaration()
+    assert failed == [] and declaration.kind == "examined" and declaration.count == _real_row_count()
     assert _run(_tree(tmp_path)) == []
 
 
@@ -134,7 +131,7 @@ def test_unloadable_contract_fails_and_declares_skipped(tmp_path: Path) -> None:
     root = _tree(tmp_path)
     (root / "docs/contracts/actions-capacity.yaml").write_text("cap: {surprise: 1}\n", encoding="utf-8")
     assert _run(root) == [LABEL]
-    assert registry._CURRENT_DECLARATION.kind == "skipped"
+    assert registry.pop_declaration().kind == "skipped"
 
 
 def test_added_ledger_row_passes_and_is_counted(tmp_path: Path) -> None:
@@ -153,4 +150,5 @@ def test_added_ledger_row_passes_and_is_counted(tmp_path: Path) -> None:
     }
     root = _tree(tmp_path, lambda r: r["ledger"]["rows"].append(row))
     assert _run(root) == []
-    assert registry._CURRENT_DECLARATION.kind == "examined" and registry._CURRENT_DECLARATION.count == base + 1
+    declaration = registry.pop_declaration()
+    assert declaration.kind == "examined" and declaration.count == base + 1
