@@ -1,0 +1,187 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: reviewer-installs-check-hashes
+intent: >-
+  Every package that persona-verdict.yml installs comes from a requirements file that records a hash for each package, and the
+  install checks it. Most jobs in that workflow already do this; the first and the last install join them (rec-7710).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-reviewer-installs-check-hashes.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7710 (High, ws-agents-in-github). T4.32, the verdict chain, is context only; no
+  tier_item is claimed.
+closes_criteria: []
+cites: [dec:128, dec:235]
+amends: []
+introduces: []
+scope:
+  - file: .github/workflows/persona-verdict.yml
+    action: Modify
+    purpose: >-
+      The install step of the prepare job and of the wake job each become one line, written as a block scalar: pip install
+      --require-hashes --no-deps --only-binary :all: -r "$GITHUB_WORKSPACE/main/docker/persona/requirements-persona.txt". No other
+      step, job, permission or condition changes.
+  - file: scripts/checks/ci_guards/validate_persona_verdict_chain.py
+    action: Modify
+    purpose: >-
+      One constant HASHED_INSTALL holds that line and replaces PIP_SETS; _job_problems requires the pip line of prepare and of
+      wake to equal it. The rules for the keyed jobs, the post job and the override workflow keep their code.
+  - file: tests/checks/ci_guards/test_persona_verdict_installs.py
+    action: Create
+    purpose: >-
+      test_every_install_checks_hashes reads every pip install and pip download line of the live persona-verdict.yml and holds
+      each to --require-hashes and to a -r file whose every requirement line records a hash; it also holds that the seven
+      installing jobs are all read. test_an_install_without_hashes_is_named gives the reader three lines it must name.
+  - file: tests/checks/ci_guards/test_validate_persona_verdict_chain.py
+    action: Modify
+    purpose: The pip-other-set fixture mutates HASHED_INSTALL (drops --require-hashes) in place of the line it replaced.
+  - file: tests/personas/test_run.py
+    action: Modify
+    purpose: >-
+      test_trusted_plan_reviewer_imports_with_the_prepare_job_installs (rec-7704) takes the prepare job's packages from the
+      requirements file its install step names; its assertion does not change.
+bundled_recommendations: [rec-7710]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: The change is how two jobs of one workflow install their packages; nothing is taken from a queue or stored.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    Every pip install and pip download line in .github/workflows/persona-verdict.yml carries --require-hashes and names, by -r,
+    a requirements file of this repository in which every requirement line records a sha256 hash.
+  - The prepare job and the wake job install with the one line HASHED_INSTALL holds, and validate_persona_verdict_chain refuses any other pip line in either job.
+  - >-
+    "Covers: pip and pip3, install and download, in the run text of any step of any job of persona-verdict.yml, with the file
+    named by -r or --requirement under $GITHUB_WORKSPACE/main/ or relative to the repository. Not covered: python -m pip (the
+    line is still read, since the pattern matches the word pip), an installer other than pip, a requirements file that
+    includes another with -r, and the other workflows (rec-7597 owns those)."
+  - The packages the prepare job's steps import (yaml, pydantic, and jsonschema for the trusted plan reviewer) are in docker/persona/requirements-persona.txt, which this plan does not edit.
+  - No file under docs/contracts/personas/ or in config/persona_image.yaml build.files or build.copy changes, so the persona image needs no re-pin.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-7710's acceptance and the reader's own refusals.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/ci_guards/test_persona_verdict_installs.py::test_every_install_checks_hashes
+      tests/checks/ci_guards/test_persona_verdict_installs.py::test_an_install_without_hashes_is_named
+    expected: exit 0; the tests are new
+    fix_if: a line is named, then change the workflow line; never narrow the lines the test reads
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: reviewer-installs-check-hashes
+  - step: 2
+    phase: pre-deploy
+    action: The workflow check's own tests, the recorded-versions check and the prepare job's import test still pass.
+    command: >-
+      bin/venv-python -m pytest -q tests/checks/ci_guards/test_validate_persona_verdict_chain.py
+      tests/checks/ci_guards/test__persona_verdict_keyed.py tests/checks/ci_guards/test__persona_verdict_post.py
+      tests/ci/test_recorded_versions.py tests/ci/test_persona_verdict_isolation.py tests/personas/test_run.py
+    expected: exit 0
+    fix_if: a test outside the weakening_dispositions list fails, then fix the change, not the test
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: These suites already run in the registry; the step only re-runs them on the build's tree.
+  - step: 3
+    phase: pre-deploy
+    action: The line installs on a clean Python 3.12 and the prepare job's imports load from it.
+    command: >-
+      D=$(mktemp -d) && python3.12 -m venv "$D/v" && "$D/v/bin/pip" install -q --require-hashes --no-deps --only-binary :all:
+      -r docker/persona/requirements-persona.txt && "$D/v/bin/python" -I -c "import yaml, pydantic, jsonschema"
+    expected: exit 0
+    fix_if: pip refuses a package, then report to this plan's owner; the requirements file is not edited here
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+  - step: 5
+    phase: post-deploy
+    action: >-
+      One ordinary run from main. RUN is the first persona-verdict run whose head_sha is the merge or later and whose title starts
+      persona-verdict pull_request.
+    command: >-
+      : "${RUN:?set RUN}" && J=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RUN/jobs?per_page=100") && for N in prepare wake;
+      do printf '%s' "$J" | jq -e --arg n "$N" '.jobs[] | select(.name == $n) | .conclusion == "success"' >/dev/null && I=$(printf
+      '%s' "$J" | jq -r --arg n "$N" '.jobs[] | select(.name == $n) | .id') && gh api
+      "repos/otl-labs/ontheloop/actions/jobs/$I/logs" | grep -F -- 'pip install --require-hashes' || exit 1; done
+    expected: Exit 0. Both jobs succeeded and each log shows the hash-checked install line. Record the run URL.
+    fix_if: either job failed at its install step; follow rollback and report to this plan's owner
+    hermetic: false
+    after_merge: true
+    after_merge_reason: persona-verdict.yml is a workflow_run workflow, so only main's copy ever runs
+    after_merge_due_days: 2
+test_obligations:
+  - source: .github/workflows/persona-verdict.yml
+    behavior: every install of the workflow checks hashes against a file that records one for each package
+    verification_step: 1
+    test_selector: tests/checks/ci_guards/test_persona_verdict_installs.py::test_every_install_checks_hashes
+    red_green_expectation: red before (the test is new), green after
+  - source: scripts/checks/ci_guards/validate_persona_verdict_chain.py
+    behavior: the check refuses a prepare or wake pip line other than the hash-checked one
+    verification_step: 2
+    test_selector: tests/checks/ci_guards/test_validate_persona_verdict_chain.py::test_each_mutation_is_refused
+    red_green_expectation: red before (the fixture names a constant the build adds), green after
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/checks/ci_guards/test_validate_persona_verdict_chain.py::test_each_mutation_is_refused"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
+  - candidate: "[assertion-changed] tests/personas/test_run.py::test_trusted_plan_reviewer_imports_with_the_prepare_job_installs"
+    disposition: planned-change
+    cite: "acceptance_criteria[3]"
+constraints:
+  - docker/persona/requirements-persona.txt and its .in file are not edited; no second requirements file is added.
+  - The check keeps refusing every pip line it refuses now in the keyed jobs, the post job and the override workflow (Decision 235).
+  - validate_persona_verdict_chain.py and its test file stay under their SLOC limits; the new test lives in its own file (Decision 128).
+  - No extra job is added to any workflow.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator: Benjamin approved the wording 2026-12-29; the approach (one requirements file for the whole workflow) is with him on a decision card."
+  - "Order: build after rec-7596 (on main, 52097912) and after rec-7704's build (PLAN-prepare-job-loads-plan-reviewer, unbuilt), which edits the same prepare line, PIP_SETS and adds the test_run.py test this plan adjusts; take main in first."
+  - "PLAN-posting-step-loads-listed-files (rec-7618, unbuilt) edits the post job of the same workflow and its check; PLAN-persona-chain-onto-resolver and PLAN-persona-entry-egress-onto-resolver (unbuilt) also edit tests/personas/test_run.py; whichever builds second brings main in."
+  - "NEAR_CAP: persona-verdict.yml has 492 of 500 effective lines on 92a55cae and this change adds 2; tests/checks/ci_guards/test_validate_persona_verdict_chain.py has 496 of 500 SLOC and this change adds none. The first execution step measures both again and holds the relief."
+  - "Kept shards: persona-placement-rerun-integrity-read, persona-transcript-stage, persona-verdict-chain-shape, persona-verdict-fixture-run-units, persona-verdict-wake-shape; their tests keep their names."
+  - "red_overlap 2026-12-29 on 92a55cae: blocked by rec-7630 (slo_breached, no shared file). Deferred: rec-7630 is a known deliberate failure the operator deferred 2026-12-29; rec-7548 fixes it."
+  - "rec-7631 gives persona-verdict.yml an owner line; the build pull request then waits for the operator's review. The operator approves the build pull request's last commit before it merges, whether or not rec-7631 has landed."
+  - "YAML: ':all: -r' holds a colon and a space, so the run value must be a block scalar (run: |), as the other jobs write it; a plain scalar does not parse."
+  - "prepare runs before keyprep, so it installs from the index with hash checking and not from the wheelhouse; wake uses the same line so one constant covers both."
+  - "Prototype: on 92a55cae the change passes tests/checks, tests/ci/test_recorded_versions.py and tests/personas/test_run.py (2575 tests); a hash-checked install of the file took 13 s. These are expectations the build measures again."
+  - "scripts/ci/recorded_versions.py already reads --require-hashes, --no-deps, --only-binary and -r; it needs no change."
+  - "selection_budget: breadth_waived (predicted test half 222-845 s); the workflow file and its check are read widely."
+  - "Not here: the other workflows' installs (rec-7597, Release Prep)."
+  - "Not a persona image input: config/persona_image.yaml lists the requirements file, which is unchanged."
+  - "Decision-scout verdict + CITE list (verbatim decision ids): pending round 1."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - >-
+    Measure first: bin/venv-python -m scripts.roadmap.plan_obligations --plan docs/plans/PLAN-reviewer-installs-check-hashes.yaml
+    prints the headroom of persona-verdict.yml and of test_validate_persona_verdict_chain.py on the build's tree. If the two
+    added workflow lines would not fit, report it as a plan-defect note for a scope amendment before continuing; never raise a
+    budget (Decision 128).
+  - >-
+    Take main in and confirm rec-7704's build is on it (tests/personas/test_run.py holds
+    test_trusted_plan_reviewer_imports_with_the_prepare_job_installs). If it is not, stop and tell the coordinator.
+  - tests/checks/ci_guards/test_persona_verdict_installs.py first; see it fail on the two jobs.
+  - .github/workflows/persona-verdict.yml and scripts/checks/ci_guards/validate_persona_verdict_chain.py, as the scope rows say.
+  - tests/checks/ci_guards/test_validate_persona_verdict_chain.py and tests/personas/test_run.py; record each changed assertion as a weakening disposition in the build pull request.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Stop at green and ask the coordinator for the operator's approval of the pull request's last commit; merge only after it, with scripts.session.merge_pr.
+  - After the merge run step 5 and open the proof pull request with the Resolves trailer for rec-7710; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; the two jobs then install as before and every other job is unchanged.
