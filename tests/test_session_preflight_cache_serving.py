@@ -391,7 +391,6 @@ class TestPhaseBAbsenceOfReaderCalls:
                 patch.object(aws_infra, "check_terraform_pending", return_value=False),
                 patch.object(aws_infra, "check_credentials", return_value="ok"),
                 patch.object(env_git, "_get_recent_main_commits", return_value=[]),
-                patch.object(env_git, "run_log_sync", return_value={"status": "skipped", "files": []}),
                 patch.object(ci_rca_signals, "_check_ci_rca_liveness", return_value=None),
                 patch.object(platform_roadmap, "compute_state_dict", new=live_state_dict),
                 patch("builtins.print"),
