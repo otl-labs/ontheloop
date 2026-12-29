@@ -270,3 +270,21 @@ def test_unreadable_manifest_drops_only_the_registry_edge(tmp_path: Path) -> Non
     _write(tmp_path, "scripts/checks/dom/validate_a.py", "x = 1\n")
     (tmp_path / "scripts/checks/dom/_manifest.py").write_bytes(b"\xff")
     assert ag._registry_dispatching(tmp_path / "scripts/checks/dom/validate_a.py", tmp_path) is None
+
+
+class TestResidueKeepSet:
+    """Which transitive-residue tests survive the cap: whole nearest layers, plus the no-regression floor."""
+
+    DISTANCE = {"tests/test_zzz.py": 2, "tests/test_yyy.py": 2, "tests/test_aaa.py": 4}
+
+    def test_an_empty_pool_keeps_nothing(self) -> None:
+        assert ag._residue_keep_set(set(), {}, 0, 5) == (set(), None)
+
+    def test_the_nearest_layer_is_kept_whole_and_the_floor_adds_the_first_names(self) -> None:
+        near = {"tests/test_zzz.py", "tests/test_yyy.py"}
+        assert ag._residue_keep_set(set(self.DISTANCE), self.DISTANCE, 1, 1) == (near, 2)
+        assert ag._residue_keep_set(set(self.DISTANCE), self.DISTANCE, 0, 1) == (near | {"tests/test_aaa.py"}, 2)
+
+    def test_a_pool_within_the_cap_is_kept_whole_and_an_unmeasured_member_ranks_last(self) -> None:
+        pool = set(self.DISTANCE) | {"tests/test_unranked.py"}
+        assert ag._residue_keep_set(pool, self.DISTANCE, 9, 9) == (pool, ag._UNRANKED_DISTANCE)
