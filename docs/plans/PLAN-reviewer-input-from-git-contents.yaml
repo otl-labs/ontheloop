@@ -1,0 +1,229 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: reviewer-input-from-git-contents
+intent: >-
+  The code reviewer's input holds every changed file in full: it is built from the file contents that git records for the last commit the
+  pull request shares with main and its head commit, and a file without an entry fails the review by name (rec-7616).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-reviewer-input-from-git-contents.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7616 (High, ws-agents-in-github). No tier_item is claimed.
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/git_contents.py
+    action: Create
+    purpose: >-
+      One home for reading what git records. read_tree (moved here from move_listing, unchanged) lists a commit's files with mode and blob
+      id. blob fetches one content by id and checks the id of what arrived. match_tree makes an unpacked copy equal to a commit's listing:
+      every listed file is present with that id and mode, a missing or different file is fetched by id, a file the listing does not name is
+      removed, and a listing entry that is not a regular file, a truncated listing or a failed fetch refuses the copy. changed_paths gives
+      the paths whose mode or id differ between two listings. entry_problem says why a content has no entry (not UTF-8 text, or a line over
+      LINE_LIMIT bytes) or None. patch makes a unified diff from two contents. Standard library only.
+  - file: scripts/personas/move_listing.py
+    action: Modify
+    purpose: Imports read_tree and the blob read from git_contents in place of its own copies; its answers do not change.
+    new_imports: [scripts.personas.git_contents]
+  - file: scripts/personas/snapshot.py
+    action: Modify
+    purpose: >-
+      After unpacking, main reads the head commit's listing and calls git_contents.match_tree on the copy. A refusal is recorded in
+      snapshot.json as today's refusals are, so no reviewer runs on that copy.
+    new_imports: [scripts.personas.git_contents]
+  - file: scripts/personas/review_context.py
+    action: Modify
+    purpose: >-
+      fetch reads the merge-base and head listings. The changed-file list must name exactly the paths git_contents.changed_paths gives
+      (a folder moved without edits keeps its one line and covers its paired paths); a difference is input_incomplete and names a path.
+      Each other entry's diff is made by git_contents.patch from the merge-base content, fetched by id, and the head content, read from
+      the matched copy, so no diff text is taken from the compare answer and none is left out for length. A head content with an
+      entry_problem writes failure-<route>.json input_unusable naming the file. An old line over LINE_LIMIT is shown cut with its byte
+      count. merge_base_texts is filled from the same fetched contents.
+    new_imports: [scripts.personas.git_contents, scripts.personas.snapshot]
+  - file: scripts/personas/review_input.py
+    action: Modify
+    purpose: >-
+      build raises input_unusable, naming the file, when a changed file that is not removed has no readable head text in the copy or
+      git_contents.entry_problem names a problem, and when the diff holds no section for a listed file.
+    new_imports: [scripts.personas.git_contents]
+  - file: tests/personas/test_git_contents.py
+    action: Create
+    purpose: Tests of match_tree, blob, changed_paths, entry_problem and patch, and that LINE_LIMIT is under read_input.READ_CAP_BYTES.
+  - file: tests/personas/test_snapshot.py
+    action: Modify
+    purpose: The fake API answers the listing and blob reads; new tests cover a copy that already matches, one that is repaired and one that is refused.
+  - file: tests/personas/test_review_context.py
+    action: Modify
+    purpose: The fake API answers listing and blob reads; test_every_changed_file_has_its_contents and tests of the list check and the failure file.
+  - file: tests/personas/test_review_input.py
+    action: Modify
+    purpose: test_a_file_without_an_entry_fails_the_review.
+  - file: tests/personas/test_route_move_pairs.py
+    action: Modify
+    purpose: Changes only if a patched name moved, when patches of the tree and blob reads follow them to git_contents; no assertion changes.
+bundled_recommendations: [rec-7616]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Read-only preparation inside one review run; nothing is taken from a queue or stored.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - After the fetch step the copy every reviewer reads holds exactly the regular files the head commit lists, each with the listed content id and mode, or snapshot.json records a refusal.
+  - prepared/review-context.json names every path whose content or mode differs between the merge base and the head, and its diff holds one section per entry, made from those two contents; a folder moved without edits stays one line.
+  - A file of 5,000 changed lines is shown in full in the diff.
+  - A changed file whose head content is not UTF-8 text, or has a line over LINE_LIMIT bytes, gives input_unusable with the file's name and no review; a removed, empty, renamed or mode-only file does not.
+  - "Covers: a listed file that is absent from the copy, differs in content or mode, or is not in the listing; a changed path the list does not name; a head content that is not UTF-8 or has a line over LINE_LIMIT. Not covered: a listing GitHub marks truncated, a listing entry that is a link or a submodule, and 300 or more changed files outside a declared folder move, each of which stops the review as it does today."
+  - No file named in config/persona_image.yaml changes, so the persona image needs no re-pin.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-7616's acceptance, and the list check and failure file beside it.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/personas/test_review_context.py::test_every_changed_file_has_its_contents
+      tests/personas/test_review_input.py::test_a_file_without_an_entry_fails_the_review
+      tests/personas/test_review_context.py::test_a_changed_path_missing_from_the_list_is_input_incomplete
+      tests/personas/test_review_context.py::test_a_head_content_without_an_entry_is_input_unusable
+    expected: exit 0; the four tests are new
+    fix_if: an entry is missing or a file fails wrongly, then fix git_contents or its caller; never the case
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: reviewer-input-holds-every-changed-file
+  - step: 2
+    phase: pre-deploy
+    action: The copy matches the commit's listing, and the shared reads behave.
+    command: >-
+      bin/venv-python -m pytest -q tests/personas/test_git_contents.py
+      tests/personas/test_snapshot.py::test_the_copy_matches_the_commit_listing
+      tests/personas/test_snapshot.py::test_a_copy_that_cannot_match_is_refused
+    expected: exit 0; the file and the two tests are new
+    fix_if: a copy passes without matching, then fix match_tree; never the case
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: reviewer-copy-matches-commit-listing
+  - step: 3
+    phase: pre-deploy
+    action: The existing tests of the touched modules still pass with no assertion loosened.
+    command: >-
+      bin/venv-python -m pytest -q tests/personas/test_snapshot.py tests/personas/test_review_context.py
+      tests/personas/test_review_input.py tests/personas/test_route_move_pairs.py
+    expected: exit 0
+    fix_if: an existing test fails, then the change altered an answer it should not; restore it
+    hermetic: true
+    expected_literals: []
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      Live and read-only, with the session's GitHub access, on three merged pull requests (3878, 3827, 3317): the unpacked copy of each
+      head matches its listing, the context names exactly the changed paths, and every entry has a diff section. Nothing is posted.
+      Under two minutes.
+    command: |-
+      bin/venv-python - <<'PY'
+      import json, os, sys, tempfile
+      from pathlib import Path
+      sys.path.insert(0, ".")
+      from scripts import repo_identity
+      from scripts.personas import git_contents, resolve_pr, review_context, snapshot
+      repo, token = repo_identity.full_name(), os.environ["GH_TOKEN"]
+      for number in (3878, 3827, 3317):
+          pull = resolve_pr.get_json(f"/repos/{repo}/pulls/{number}", token)
+          head = pull["head"]["sha"]
+          root = Path(tempfile.mkdtemp())
+          status, raw = resolve_pr.request("GET", f"/repos/{repo}/tarball/{head}", token)
+          assert status == 200, status
+          snapshot.extract(raw, root)
+          tree = git_contents.read_tree(repo, head, token)
+          print(number, git_contents.match_tree(root, tree, repo, token))
+          os.environ["PERSONA_SNAPSHOT"] = str(root)
+          doc = review_context.fetch(repo, {"number": number, "base_ref": pull["base"]["ref"], "head_sha": head}, token)
+          names = [f["filename"] for f in doc["files"]]
+          assert names and all(f"diff --git a/" in doc["diff"] and f" b/{n}\n" in doc["diff"] for n in names), number
+          assert "patch omitted" not in doc["diff"], number
+      print("live_reads_hold")
+      PY
+    expected: exit 0; the last line prints; each match_tree line reports no repair
+    fix_if: a live listing or blob answer differs in shape from the fake, then follow the live shape; if the resolution keys differ, use the ones resolve_pr writes
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/personas/git_contents.py
+    behavior: a copy equals the commit's listing or is refused; contents are checked by id; entry_problem and patch answer as specified
+    verification_step: 2
+    command: bin/venv-python -m pytest -q tests/personas/test_git_contents.py
+    red_green_expectation: red before (absent on main), green after
+  - source: scripts/personas/snapshot.py
+    behavior: the fetch step matches the copy to the head listing and records a refusal
+    verification_step: 2
+    test_selector: tests/personas/test_snapshot.py::test_the_copy_matches_the_commit_listing
+    red_green_expectation: red before (absent on main), green after
+  - source: scripts/personas/review_context.py
+    behavior: every changed path is named and has a diff section made from the two contents
+    verification_step: 1
+    test_selector: tests/personas/test_review_context.py::test_every_changed_file_has_its_contents
+    red_green_expectation: red before (absent on main), green after
+  - source: scripts/personas/review_input.py
+    behavior: a changed file without an entry raises input_unusable naming it
+    verification_step: 1
+    test_selector: tests/personas/test_review_input.py::test_a_file_without_an_entry_fails_the_review
+    red_green_expectation: red before (absent on main), green after
+  - source: scripts/personas/move_listing.py
+    behavior: the listing fallback answers as before
+    verification_step: 3
+    test_selector: tests/personas/test_route_move_pairs.py
+    waiver_reason: A pure move of two helpers to git_contents; the existing tests hold the behaviour and no new one is added.
+constraints:
+  - One home for the listing read, the content read and the entry rule (git_contents.py); the one GitHub client stays resolve_pr.request.
+  - No existing assertion in the touched test files is removed or loosened (Decision 235); a test that fed diff text through the fake compare answer feeds the two contents instead and keeps its expectation.
+  - Public text for this work (commits, pull request, tests, sample files) states only what holds afterwards and uses neutral names.
+  - No file over its size budget; git_contents.py stays under 300 lines.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator: Benjamin approved this rec's wording 2026-12-29 15:23Z; the plan's owner is the planning thread of rec-7616."
+  - "The three verbs run in persona-verdict.yml's prepare job from main's checkout with the job's read token, so the change is live at merge. None of the scope files is in config/persona_image.yaml build.copy."
+  - "MEASURED 2026-12-29 on main: the recursive listing of the head is 8,034 files, 2.2 MB, not truncated, and equals git ls-tree -r (path, mode, id). Modes are 100644 and 100755 only. Hashing the whole copy is under a second."
+  - "MEASURED 2026-12-29: of 1,540 merges to main since 2026-11-20, one changed a file with a line over 65,000 bytes (92114772, a test sample of 66,905 bytes) and none changed a file that is not UTF-8. difflib on every modified file of the last 400 merges took at most 0.13 s per merge."
+  - "LINE_LIMIT is 60,000 bytes: under src/persona_backends/read_input.py READ_CAP_BYTES (65,536) with room for the line number and the diff sign. A test holds the relation."
+  - "Budgets for the build to set as constants in git_contents.py: at most 200 files fetched to repair a copy, 240 s for the merge-base content reads, 32 MiB per content. Over a budget is a refusal (snapshot) or input_incomplete (context), never a partial answer."
+  - "Failure kinds: a fault a re-run can repair (API error, budget, list mismatch) is input_incomplete; a content with no entry is input_unusable. The merge gate reads both as a failed review, as today."
+  - "The plan critic and decision scout read the same copy through plan_input.py and scout_input.py, which do not change."
+  - "rec-6817 (Release Prep) moves scripts/checks modules that review_input.py and review_context.py import; whichever builds second brings main in and follows the import paths."
+  - "Not included: the size cap on the whole input (materialise.py) and the 300-file limit (route.py) stay as they are."
+  - "Kept shards: after-merge-review-rules-units, code-reviewer-add-units, persona-route-declared-move-pairs, review-input-moved-entry-summary, reviewer-comments-from-recorded-authors, reviewer-input-reads-declared-source-roots, reviewer-input-source-roots-from-main; their tests keep their names and assertions."
+  - "selection_budget 2026-12-29: breadth_waived (predicted test half 83-315 s of a 315 s allowance)."
+  - "red_overlap 2026-12-29: clear, no reds."
+  - "PLAN-persona-chain-onto-resolver (unbuilt) also edits review_input.py; whichever builds second brings main in."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - scripts/personas/git_contents.py as its scope row says; move_listing.py imports read_tree and the blob read from it.
+  - scripts/personas/snapshot.py main calls match_tree after extract; a refusal writes ok false with its reason.
+  - scripts/personas/review_context.py fetch checks the list against changed_paths, builds each diff section with patch, and writes the failure file for a head content with an entry_problem.
+  - scripts/personas/review_input.py build raises for a changed file without an entry.
+  - Tests as the scope rows say, with neutral names and sample files.
+  - Break step (Decision 181 cl.2), try to get a copy or a context past the Covers line; a form that passes is fixed or added to Not covered through the planner.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7616; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; the prepare job then builds the input as before.
