@@ -15,6 +15,7 @@ from scripts.ops_portal.rec_write_guidance import load_source_registry, registry
 from scripts.ops_portal.source_registry import part_paths
 from scripts.paths import contract_rel, role_rel
 from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
+from tests.fixtures.project_root import with_own_roles
 from tests.fixtures.source_registry import write_registry
 
 
@@ -57,6 +58,7 @@ class TestScannedPaths:
             "scripts/checks/decisions/append_only_census_recs.py",
             "scripts/telemetry_verify/alarms.py",
             "scripts/ci/actions_capacity_alarm.py",
+            "scripts/ci/batch_alarm.py",
             "scripts/convergence_health/dispatch_integrity.py",
             "scripts/preflight/reversal_reviews.py",
             "scripts/feedback_loop/proposals.py",
@@ -100,7 +102,7 @@ class TestCheckSourceRegistry:
         """A no---assert probe, a two-segment probe, a non-str and an empty probe, and a null or non-list value each
         fail the check and are named."""
 
-        root = fixture_project
+        root = with_own_roles(fixture_project)
         entry = _mk_entry("doc-freshness") | {
             "acceptance_probes": ["bin/venv-python -m a --check", "x --assert-a && y --assert-b", 7, ""]
         }
@@ -136,7 +138,7 @@ class TestCheckSourceRegistry:
     def test_repeated_assert_token_on_one_source_fails(self, fixture_project: Path, capsys) -> None:
         """Two probes on one entry sharing an --assert token fail; two distinct tokens pass."""
 
-        root = fixture_project
+        root = with_own_roles(fixture_project)
         (root / "scripts").mkdir(parents=True, exist_ok=True)
         (root / "scripts" / "ops_data_portal.py").write_text("", encoding="utf-8")
         for probes, ok in (
@@ -170,7 +172,7 @@ class TestCheckSourceRegistry:
     ) -> None:
         """Every monitor_closes item names one probe of its own entry, once; anything else fails and is named."""
 
-        root = fixture_project
+        root = with_own_roles(fixture_project)
         (root / "scripts").mkdir(parents=True, exist_ok=True)
         (root / "scripts" / "ops_data_portal.py").write_text("", encoding="utf-8")
         entry = _mk_entry("doc-freshness") | {
@@ -187,7 +189,7 @@ class TestCheckSourceRegistry:
     def test_schedule_yaml_is_not_read(self, fixture_project: Path) -> None:
         """A schedule.yaml naming an unregistered agent is ignored: the schedule leg is retired (Decision 302)."""
 
-        root = fixture_project
+        root = with_own_roles(fixture_project)
         write_registry(root, [_mk_entry("doc-freshness")])
         (root / ".github" / "agents").mkdir(parents=True)
         (root / ".github" / "agents" / "schedule.yaml").write_text(
@@ -337,6 +339,7 @@ class TestRegistryParts:
     }
 
     def _run(self, root: Path, capsys, shipped: tuple, instance: list, *, classes: bool = True) -> str:
+        with_own_roles(root)
         write_registry(root, instance, shipped=shipped)
         files = {
             "scripts/ops_portal/writer.py": "NAMES = 'code-review'\n",
@@ -454,6 +457,7 @@ class TestAgentIdReferences:
 
     @staticmethod
     def _run(root: Path, capsys, entries: object, files: dict[str, object] | None = None) -> str:
+        with_own_roles(root)
         write_registry(root, entries)
         for rel, content in (files or {}).items():
             path = root / rel

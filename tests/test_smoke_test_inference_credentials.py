@@ -11,12 +11,15 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+import yaml
 from botocore.exceptions import ClientError
 
 from scripts import smoke_test_inference_credentials as smoke
 from scripts.llm import tier_selection
 from scripts.llm.litellm_cold_start import ColdStartResult
 from scripts.llm.litellm_wire import CallRecord
+from scripts.paths import use_project
+from scripts.paths.roots import files
 from scripts.settings import load
 from scripts.settings.current_homes import current_home
 
@@ -180,3 +183,17 @@ class TestMain:
             smoke.main(["--role", "warm_fetched_escape_hatch", "--region", "r-1"])
         assert exc.value.code == 3
         fake.assert_called_once_with("warm_fetched_escape_hatch", region="r-1")
+
+
+def test_the_parameter_name_comes_from_the_project_in_use(tmp_path: Path) -> None:
+    settings = tmp_path / files().project_file
+    settings.parent.mkdir(parents=True)
+    settings.write_text("schema_version: 1\n", encoding="utf-8")
+    homes = settings.parent / "settings/current_homes.yaml"
+    homes.parent.mkdir()
+    own = {f"ports.run_persona.litellm.api_key.{role}": {"current_home": f"/other/{role}"} for role in ROLES}
+    homes.write_text(yaml.safe_dump({"current_homes": own}), encoding="utf-8")
+    client = _client()
+    with use_project(tmp_path), patch.dict(os.environ):
+        assert _run("primary", client, region="xx-test-1") == 0
+    client.get_parameter.assert_called_once_with(Name="/other/primary", WithDecryption=True)

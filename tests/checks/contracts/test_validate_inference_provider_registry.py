@@ -179,6 +179,7 @@ class TestPassLineOutput:
 
 _REAL_CONTRACTS = Path(__file__).resolve().parents[3] / "docs" / "contracts"
 _PROJECT_CONFIG_NAME = "project-configuration.yaml"
+_FILES = "scripts/paths/files.yaml"
 
 
 def _copy_real_contracts(target: Path) -> Path:
@@ -189,6 +190,8 @@ def _copy_real_contracts(target: Path) -> Path:
     for registry_rel in part_rels():
         (target / registry_rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(_REAL_CONTRACTS.parents[1] / registry_rel, target / registry_rel)
+    (target / _FILES).parent.mkdir(parents=True)
+    shutil.copy(_REAL_CONTRACTS.parents[1] / _FILES, target / _FILES)
     return contracts
 
 
@@ -344,7 +347,7 @@ class TestCapabilityClass:
 
     @staticmethod
     def _project_file(tmp_path: Path, contracts: Path) -> Path:
-        target = tmp_path / _load(contracts / _PROJECT_CONFIG_NAME)["files"]["project_file"]
+        target = tmp_path / _load(tmp_path / _FILES)["files"]["project_file"]
         target.parent.mkdir(parents=True, exist_ok=True)
         return target
 
@@ -356,7 +359,7 @@ class TestCapabilityClass:
 
     def test_project_file_path_read_from_files_key(self, tmp_path: Path) -> None:
         contracts = _copy_real_contracts(tmp_path)
-        self._edit(contracts, _PROJECT_CONFIG_NAME, lambda c: c["files"].update(project_file="cfg/settings.yaml"))
+        self._edit(tmp_path, _FILES, lambda c: c["files"].update(project_file="cfg/settings.yaml"))
         (tmp_path / "cfg").mkdir()
         (tmp_path / "cfg" / "settings.yaml").write_text("project: {capability_class: {}}\n", encoding="utf-8")
         assert any("cfg/settings.yaml" in f and "current_home is null" in f for f in _run(contracts))
@@ -371,8 +374,8 @@ class TestCapabilityClass:
             else:
                 c["files"] = files
 
-        self._edit(contracts, _PROJECT_CONFIG_NAME, put)
-        assert any("has no files.project_file" in f for f in _run(contracts))
+        self._edit(tmp_path, _FILES, put)
+        assert any("files.project_file" in f and "missing or not a relative path" in f for f in _run(contracts))
 
     def test_unparseable_and_non_mapping_project_file_fail(self, tmp_path: Path) -> None:
         contracts = _copy_real_contracts(tmp_path)

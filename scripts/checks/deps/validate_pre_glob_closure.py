@@ -51,6 +51,7 @@ from typing import TYPE_CHECKING, Iterable, Mapping
 from scripts.checks import _common, _marker_guard, registry
 from scripts.checks._schema import Entry
 from scripts.checks._source_roots import SourceRoot, require_source_roots, resolve_module
+from scripts.decisions.ids import DEC_ID_TEXT
 
 if TYPE_CHECKING:  # networkx is imported only by the deferred scripts.dependency_graph import
     import networkx as nx
@@ -107,7 +108,7 @@ _UNRESOLVABLE_TEMPLATE = "<module not in the import graph: {module}>"
 # The marker token this module's own _PRUNED_EDGES row-addition gate binds to (rec-3558) --
 # field semantics live in docs/contracts/marker-grammar.yaml, not restated here.
 _PRUNED_EDGE_TOKEN = "pruned-edge-approved"
-_PRUNED_EDGE_MARKER_RE = re.compile(rf"#\s*{re.escape(_PRUNED_EDGE_TOKEN)}:\s*dec-(\d+)\s*(.*)$")
+_PRUNED_EDGE_MARKER_RE = re.compile(rf"#\s*{re.escape(_PRUNED_EDGE_TOKEN)}:\s*({DEC_ID_TEXT})\s*(.*)$")
 _SELF_REL_PATH = "scripts/checks/deps/validate_pre_glob_closure.py"
 _WILDCARD_WEIGHT = 1000
 
@@ -239,10 +240,10 @@ def _uncovered_and_suppressed(entry: Entry, view: nx.DiGraph, root: Path) -> tup
     """
     if entry.module not in view:
         return [_UNRESOLVABLE_TEMPLATE.format(module=entry.module)], []
-    globs = entry.pre_globs or ()
+    globs = registry.entry_globs(entry)
     sources = require_source_roots(root)
     paths = sorted(filter(None, (_module_to_repo_path(m, root, sources) for m in _closure_modules(view, entry.module))))
-    uncovered = [path for path in paths if not any(_glob_match(path, glob) for glob in globs)]
+    uncovered = [path for path in paths if globs is not None and not any(_glob_match(path, glob) for glob in globs)]
     reported = [path for path in uncovered if not _module_body_is_trivial(path, root)]
     suppressed = [path for path in uncovered if _module_body_is_trivial(path, root)]
     return reported, suppressed
@@ -275,7 +276,7 @@ def uncovered_after_edges(edges: Iterable[tuple[str, str]], new_paths: Mapping[s
         if entry.module not in view:
             continue
         known = set(_unmatched_paths(entry, base, root))
-        globs = entry.pre_globs or ()
+        globs = registry.entry_globs(entry)
         paths = sorted(
             {
                 p
@@ -286,7 +287,10 @@ def uncovered_after_edges(edges: Iterable[tuple[str, str]], new_paths: Mapping[s
         new = [
             p
             for p in paths
-            if p not in known and not any(_glob_match(p, g) for g in globs) and not _module_body_is_trivial(p, root)
+            if globs is not None
+            and p not in known
+            and not any(_glob_match(p, g) for g in globs)
+            and not _module_body_is_trivial(p, root)
         ]
         if new:
             found[entry.name] = new
@@ -319,7 +323,7 @@ def _pruned_edge_marker_on_span(lines: list[str], start: int, end: int) -> tuple
         reason = match.group(2).strip()
         if not reason:
             continue
-        return f"dec-{match.group(1)}", reason
+        return match.group(1), reason
     return None, None
 
 

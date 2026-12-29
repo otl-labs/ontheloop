@@ -461,7 +461,7 @@ class TestExaminedDeclaration:
             "config/structural_size_budgets.yaml",
             "docs/DECISIONS.md",
             "docs/DECISIONS_ARCHIVE.md",
-            "docs/contracts/path-roles.yaml",
+            "scripts/paths/roles.yaml",
         }
 
     def test_live_registry_examines_every_entry(self) -> None:

@@ -30,7 +30,7 @@ class FakeCon:
         self._raise_on = raise_on or {}
         self.closed = False
 
-    def execute(self, sql):
+    def execute(self, sql, params=None):
         for sub, exc in self._raise_on.items():
             if sub in sql:
                 raise exc
