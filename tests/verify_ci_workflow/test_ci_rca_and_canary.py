@@ -230,16 +230,15 @@ class TestCheckCanaryFailPath:
 # ---------------------------------------------------------------------------
 
 _PASSING_FETCH_STEP_BODY = (
-    'RUN_ID="${{ steps.meta.outputs.run_id }}"\n'
     'bin/venv-python -m scripts.ci_rca.fetch_logs --run-id "$RUN_ID" '
-    '--repo "${{ github.repository }}" --out /tmp/ci-rca-log-evidence.json\n'
+    '--repo "$GITHUB_REPOSITORY" --out /tmp/ci-rca-log-evidence.json\n'
     "bin/venv-python -m scripts.ci_rca.log_evidence --validate /tmp/ci-rca-log-evidence.json "
     "--extract-body /tmp/ci-rca-failed.log\n"
     "test -s /tmp/ci-rca-log-evidence.json\n"
     "test -s /tmp/ci-rca-failed.log\n"
 )
 
-_EXPECTED_FETCH_ENV = {"GH_TOKEN": "${{ github.token }}"}
+_EXPECTED_FETCH_ENV = {"GH_TOKEN": "${{ github.token }}", "RUN_ID": "${{ steps.meta.outputs.run_id }}"}
 _AUTHORITY_COMMENT = (
     "      # Decision 72 is provenance for workflow_run-triggered CI-RCA failed-run log retrieval. "
     "`test -s` below is a local\n"

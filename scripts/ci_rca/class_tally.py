@@ -24,13 +24,13 @@ from typing import Any, Callable, Iterator, Optional
 
 import yaml
 
+from scripts.ops_portal.recs_by_tag import recs_by_tag
 from scripts.paths import contract
 from src.common.ducklake_reader_client import fetch_recs_by_ids
 from src.common.ducklake_scd2_schema import STATUS_TRANSITIONS
 
 CLASS_TAG = "ci-rca-recurring-class"
 LATE_DAYS = 7
-_PAGE = 100
 _IDS_PER_READ = 50
 _ACTIVE = STATUS_TRANSITIONS["ops_recommendations"]["active"]
 _RESOLVED = STATUS_TRANSITIONS["ops_recommendations"]["resolved"]
@@ -77,13 +77,8 @@ def read_reds(reader: Any) -> list[dict]:
 
 
 def read_class_recs(reader: Any, tag: str) -> list[dict]:
-    """Every class rec carrying *tag*, read by id because recs_by_tag returns no context."""
-    hits = reader.named(
-        "recs_by_tag", tag=tag, status="all", since_ts="", priority="", source="", before="", max_rows=str(_PAGE)
-    )
-    if len(hits) >= _PAGE:
-        raise RuntimeError(f"recs_by_tag {tag}: a full page of {_PAGE} rows; the answer may be short")
-    ids = [h["id"] for h in hits]
+    """Every class rec carrying *tag*, read by id because recs_by_tag returns no context; a short read raises."""
+    ids = [h["id"] for h in recs_by_tag(reader, tag, "all")]
     rows: list[dict] = []
     for start in range(0, len(ids), _IDS_PER_READ):
         found, missing = fetch_recs_by_ids(reader, ids[start : start + _IDS_PER_READ])

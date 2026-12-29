@@ -57,5 +57,6 @@ def test_agent_prompt_ends_with_range_note() -> None:
 
 def test_manifest_and_dedup_anchors_unchanged() -> None:
     manifest = next(s for s in STEPS if "selection-manifest" in s.get("name", ""))
-    assert "anchor_sha" in manifest["run"] or "anchor_sha" in str(manifest.get("env", ""))
-    assert "steps.meta.outputs.anchor_sha" in step("dedup")["run"]
+    for s in (manifest, step("dedup")):
+        assert s["env"]["ANCHOR_SHA"] == "${{ steps.meta.outputs.anchor_sha }}"
+        assert "${ANCHOR_SHA}" in s["run"] and "ANCHOR_SHA=" not in s["run"]
