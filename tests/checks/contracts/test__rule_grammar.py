@@ -173,7 +173,7 @@ def test_class_is_bound_to_the_exempted_kind() -> None:
     path = "scripts/checks/contracts/_rule_grammar.py"
     for kind, cls in grammar.PRODUCER_CLASS.items():
         owner = "rec-1" if cls == "cross_row" else path
-        permanent = {"class": cls, "reason": "r", "owner": owner}
+        permanent = _WHY if cls == "temporary" else {"class": cls, "reason": "r", "owner": owner}
         assert _errors({kind: {}, "write_time_exemptions": {kind: permanent}}) == [], kind
         assert _errors({kind: {}, "write_time_exemptions": {kind: _WHY}}) == [], kind  # the mark before removal
         other = next(c for c in ("cross_row", "repository_state") if c != cls)

@@ -146,7 +146,7 @@ def test_projects_every_declared_rule_once() -> None:
 
 def test_exemptions_and_unknown_kinds() -> None:
     columns = _columns("ops_recommendations")
-    assert set(columns["acceptance"]["write_time_exemptions"]) == {"acceptance_lint"}
+    assert set(columns["acceptance"]["write_time_exemptions"]) == {"acceptance_lint", "acceptance_closable"}
     assert "write_time_exemptions" not in columns["dependencies"]
     assert columns["dependencies"]["array_element_format"] == "^rec-[0-9]+$"
     base = {"id": {"role": "input", "sql_type": "VARCHAR", "nullable": False}}

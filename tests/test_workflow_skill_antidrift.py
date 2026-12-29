@@ -324,7 +324,7 @@ def test_implement_step7_files_the_deferred_half_and_writes_followon_recs() -> N
         "--source manual",
         "--tags follow-on",
         "Deferred half of PLAN-{slug}",
-        "lint_acceptance_command(require_discrimination=True)",
+        "one pytest `::node_id` command",
         write_back,
     ):
         assert needle in flat, needle

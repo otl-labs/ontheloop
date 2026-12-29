@@ -109,8 +109,8 @@ is a no-op -- proceed to the Commit Flow. Otherwise, before the implement skill'
 (the one that sets `implementation_declared` true): run `bin/venv-python -m
 scripts.ops_data_portal --guidance` first (Decision 66), then `--file-rec` naming `--title` (the
 /plan prompt for the half), `--file`, `--context` (opening "Deferred half of PLAN-{slug}: <what
-must land first>"), `--acceptance` (a discriminating shell oracle for the deferred half --
-`lint_acceptance_command(require_discrimination=True)` rejects a thin probe at write time),
+must land first>"), `--acceptance` (one pytest `::node_id` command naming the test the deferred half will add --
+the portal's `acceptance_closable` rule refuses anything else at write time),
 `--effort`, `--priority`, `--risk`, `--source manual` and `--tags follow-on`; then append the
 returned id to this plan's `followon_recs` (a permitted bookkeeping edit per
 `docs/contracts/implement-scope-boundary.yaml`) and continue with closure items 3-4. If the portal

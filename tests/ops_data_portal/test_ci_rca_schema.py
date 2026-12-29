@@ -81,7 +81,7 @@ class TestCiRcaSourceFileGate:
             "Runner IAM denied s3:GetObject on agent-logs/tmp/* during the upload-artifacts CI step. "
             "Error: AccessDeniedException was thrown. Fix: add s3:GetObject to the runner policy resource block."
         ),
-        "acceptance": "grep -q 'GetObject' terraform/ec2_runner.tf && grep -q 's3' terraform/ec2_runner.tf",
+        "acceptance": "bin/venv-python -m pytest tests/ops_data_portal/test_ci_rca_schema.py::TestCiRcaSourceFileGate -q",
         "effort": "S",
         "priority": "Critical",
         "source": "ci_rca",
@@ -352,7 +352,7 @@ class TestCiRcaSchemaEnforcement:
                         "CI step 'validate' failed; resource: scripts/roadmap/platform_roadmap.py."
                     ),
                     "--acceptance",
-                    "grep -q validate_sloc_limits scripts/validate.py && grep -q main scripts/validate.py",
+                    "bin/venv-python -m pytest tests/ops_data_portal/test_ci_rca_schema.py::TestCiRcaSchemaEnforcement -q",
                     "--context-v2-json",
                     _json.dumps(_VALID_CONTEXT_V2),
                 ]
@@ -387,7 +387,7 @@ class TestCiRcaSchemaEnforcement:
                 "--context",
                 "validate_sloc_limits() raised: file is over limit. CI step failed; resource: scripts/foo.py.",
                 "--acceptance",
-                "grep -q validate scripts/validate.py && grep -q main scripts/validate.py",
+                "bin/venv-python -m pytest tests/ops_data_portal/test_ci_rca_schema.py::TestCiRcaSchemaEnforcement -q",
                 "--context-v2-json",
                 "{not: valid json",
             ]
@@ -428,7 +428,7 @@ class TestCiRcaSchemaEnforcement:
                     "--context",
                     "validate_sloc_limits() raised: file is over 500 SLOC. CI step failed; resource: scripts/foo.py.",
                     "--acceptance",
-                    "grep -q validate scripts/validate.py && grep -q main scripts/validate.py",
+                    "bin/venv-python -m pytest tests/ops_data_portal/test_ci_rca_schema.py::TestCiRcaSchemaEnforcement -q",
                 ]
             )
         assert rc == 0
