@@ -174,7 +174,7 @@ class TestOpsPortalPatchTargetsWrapperEmission:
         from scripts.checks import registry
 
         assert self._run(tmp_path, "def test_x():\n    pass\n") == []
-        declaration = registry._CURRENT_DECLARATION
+        declaration = registry.pop_declaration()
         assert declaration is not None and declaration.count == 1 and declaration.unit == "test_files"
 
     def test_corrected_submodule_patch_under_root_appends_nothing(self, tmp_path: Path, capsys) -> None:

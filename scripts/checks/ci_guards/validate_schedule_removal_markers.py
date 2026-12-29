@@ -46,7 +46,8 @@ from typing import Callable
 
 import yaml
 
-from scripts.checks import _common, _marker_guard, registry
+from ontheloop.checks import examined, register, skipped
+from scripts.checks import _common, _marker_guard
 
 TOKEN = "schedule-removal-approved"
 
@@ -190,7 +191,7 @@ def _batched_base_reader(root: Path, rel_paths: list[str]) -> Callable[[str], st
     return lambda rel_path: contents.get(rel_path, "")
 
 
-@registry.register("validate_schedule_removal_markers", owner="platform")
+@register("validate_schedule_removal_markers")
 def validate_schedule_removal_markers(failed: list[str], root: Path | None = None) -> None:
     """Fail on an unauthorized schedule removal/disable, or the deletion of a still-scheduled
     workflow file. See module docstring."""
@@ -199,14 +200,14 @@ def validate_schedule_removal_markers(failed: list[str], root: Path | None = Non
 
     if not _common.origin_main_reachable(target_root):
         print("  SKIP: origin/main unreachable (advisory locally, authoritative in CI).")
-        registry.skipped("origin/main unreachable")
+        skipped("origin/main unreachable")
         return
 
     all_paths = sorted(set(_head_workflow_paths(target_root)) | set(_base_workflow_paths(target_root)))
     base_reader = _batched_base_reader(target_root, all_paths)
     if base_reader is None:
         print("  SKIP: `git cat-file --batch` failed -- no base blob was read (advisory locally, authoritative in CI).")
-        registry.skipped("git cat-file --batch failed")
+        skipped("git cat-file --batch failed")
         return
 
     violations: list[str] = []
@@ -238,4 +239,4 @@ def validate_schedule_removal_markers(failed: list[str], root: Path | None = Non
     else:
         print(f"  PASS: {examined_count} workflow(s) clean.")
 
-    registry.examined(examined_count, unit="workflows")
+    examined(examined_count, unit="workflows")
