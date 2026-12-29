@@ -20,7 +20,6 @@ from scripts.paths import (
     resolve,
 )
 from scripts.paths import contracts as module
-from scripts.paths.roots import CONTRACTS_REL
 from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 from tests.fixtures.project_root import make_fixture_project
 
@@ -36,14 +35,13 @@ def test_contract_resolves_under_fixture_project_root(fixture_project: Path, tmp
 
 def test_contract_schema_reads_release_root(tmp_path: Path) -> None:
     release = tmp_path / "release"
-    (release / CONTRACTS_REL).mkdir(parents=True)
-    (release / CONTRACTS_REL / "project-configuration.yaml").write_text(
-        "files: {project_file: proj/s.yaml, local_root: .state/}\n", encoding="utf-8"
-    )
+    tables = tmp_path / "tables"
+    tables.mkdir()
+    (tables / "files.yaml").write_text("files: {project_file: proj/s.yaml, local_root: .state/}\n", encoding="utf-8")
     project = tmp_path / "p"
     (project / "proj").mkdir(parents=True)
     (project / "proj/s.yaml").write_text("a: 1\n", encoding="utf-8")
-    paths = resolve(project, env={}, release_root=release)
+    paths = resolve(project, env={}, release_root=release, tables=tables)
     assert contract_schema("ports.yaml", paths) == release / "docs/contracts/ports.yaml"
     assert contract("ports.yaml", paths) == project.resolve() / "docs/contracts/ports.yaml"
 

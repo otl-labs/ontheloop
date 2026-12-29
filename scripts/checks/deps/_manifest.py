@@ -44,6 +44,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre_globs=(
             *CHECKS_TREE_GLOBS,
             "docs/contracts/check-manifest.yaml",
+            "ontheloop/paths/roles.yaml",
             "scripts/dependency_graph.py",
             "scripts/extract_imports.py",
             "scripts/lambda_manifest.py",
@@ -65,7 +66,7 @@ ENTRIES: tuple[Entry, ...] = (
         # tracked .py files -- registry.py's fixed-point raise (Decision 187 point 6 form) refuses
         # to assemble pre_sequence() otherwise. Never narrow this below ("**/*.py",
         # "scripts/checks/**") -- see registry._assert_pre_glob_closure_gate_intact.
-        pre_globs=("**/*.py", *CHECKS_TREE_GLOBS),
+        pre_globs=("**/*.py", *CHECKS_TREE_GLOBS, "ontheloop/paths/roles.yaml"),
         full_segment="full_after_lint",
     ),
     Entry(
@@ -110,9 +111,11 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/rec_episode.py",
             "scripts/s3_log_store.py",
             "scripts/sync/ops.py",
-            "scripts/verifiers/**",
+            "role:verifiers/**",
             "src/common/**",
             "docs/contracts/presubmit-tool-pin-escalation.yaml",
+            "scripts/decisions/ids.py",
+            "src/decision_id.py",
         ),
         full_segment="full_after_lint",
     ),
@@ -121,11 +124,11 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.deps.validate_hermetic_fast_tier_collectability",
         pre=True,
         pre_globs=(
-            "docs/plans/**",
+            "role:plans/**",
             "tests/**/conftest.py",
-            "requirements.in",
-            "requirements-fast.txt",
-            "requirements-dev.txt",
+            "role:requirements_in",
+            "role:requirements_fast",
+            "role:requirements_dev",
             "scripts/checks/deps/validate_hermetic_fast_tier_collectability.py",
             "scripts/checks/_pytest_diff.py",
             *COMMON_GLOBS,

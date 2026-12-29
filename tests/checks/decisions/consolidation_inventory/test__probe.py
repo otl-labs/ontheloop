@@ -10,7 +10,7 @@ import pytest
 from scripts.checks import _process_group
 from scripts.checks.decisions.consolidation_inventory import _probe, inventory, probe
 from scripts.checks.decisions.consolidation_inventory.__main__ import main
-from scripts.paths import role_rel
+from scripts.paths import ProjectRootNotFound, role_rel
 from tests.checks.decisions.consolidation_inventory import build_repo
 
 OUTPUT_RECORD = (
@@ -195,6 +195,28 @@ def test_record_children_that_time_out_or_print_garbage(tmp_path: Path, monkeypa
     monkeypatch.setattr(_probe, "_run_group", lambda *a, **k: (True, "", "", None))
     with pytest.raises(_probe.ProbeError, match="timed out"):
         _probe._run_record(tmp_path, "any", "")
+
+
+def test_a_record_child_runs_from_the_project_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def nowhere() -> Path:
+        raise ProjectRootNotFound("no project root")
+
+    ran_in: list[Path] = []
+
+    def child(cmd: list[str], cwd: Path, env: dict[str, str], timeout: float) -> tuple[bool, str, str, int]:
+        ran_in.append(cwd)
+        return False, "garbage", "", 0
+
+    rerun = "scripts.checks.verification.validate_graduated_rerun"
+    monkeypatch.setattr(_probe, "_run_group", child)
+    monkeypatch.setattr(f"{rerun}.head_root", lambda: tmp_path / "project")
+    with pytest.raises(_probe.ProbeError, match="no parseable verdict"):
+        _probe._run_record(tmp_path / "tree", "any", "")
+    assert ran_in == [tmp_path / "project"]
+    monkeypatch.setattr(f"{rerun}.head_root", nowhere)
+    with pytest.raises(_probe.ProbeError, match="no project to run from"):
+        _probe._run_record(tmp_path / "tree", "any", "")
+    assert len(ran_in) == 1
 
 
 RUNTIME_PIN_TESTS = """import os

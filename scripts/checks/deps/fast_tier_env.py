@@ -28,7 +28,7 @@ from scripts.checks.deps.fast_tier_harness_support import (
     package_args,
     requirement_rels,
 )
-from scripts.paths import ENV_VAR, PathRoleError, ProjectRootNotFound, current, release_root
+from scripts.paths import ENV_VAR, PathRoleError, ProjectRootNotFound, current
 
 FULL_ENV_BANNER = "CI-parity: OFF (--full-env) -- this --pre result is not CI-predictive"
 READY_NAME = ".ready"
@@ -228,7 +228,7 @@ def reexec_pre_if_needed(argv: Sequence[str], environ: Mapping[str, str]) -> Non
     flush_and_exec(
         [str(python), "-m", "scripts.validate", *argv[1:]],
         child_env(environ, python, fingerprint, project_root=project_root),
-        release_root(),
+        project_root,
     )
 
 

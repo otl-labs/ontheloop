@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, Optional, cast
 
 import yaml
 
+from scripts.decisions.ids import DEC_ID_TEXT
 from scripts.ops_portal._common import decisions_jsonl
 from scripts.ops_portal.cache import _refresh_cache_after_write, _sanitize_record, _sync_table
 from scripts.ops_portal.reader_transient import is_reader_unavailable
@@ -259,7 +260,7 @@ def _fetch_decision_from_reader(decision_id: str, profile: Optional[str] = None)
     ops table, its sole backend. Decision 69: raises on reader failure; never returns cache.
     Returns the coerced record dict or None if not found.
     """
-    if not re.fullmatch(r"dec-\d+", decision_id):
+    if not re.fullmatch(DEC_ID_TEXT, decision_id):
         raise ValueError(f"_fetch_decision_from_reader: invalid decision_id: {decision_id!r}")
 
     from scripts.sync.ops import _coerce_ops_decisions_row  # noqa: PLC0415

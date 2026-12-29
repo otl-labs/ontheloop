@@ -1,7 +1,7 @@
 """Role-served paths of scripts/schema_to_field_semantics.py and the manifest copies held equal to the roles (rec-6215).
 
 Separate module because tests/test_schema_to_field_semantics.py sits at its SLOC cap (Decision 128). The holding test
-reads docs/contracts/path-roles.yaml (Decision 301 cl.4): a repointed role row selects it, and it fails closed when a
+reads scripts/paths/roles.yaml (Decision 301 cl.4): a repointed role row selects it, and it fails closed when a
 manifest pre_globs copy of a schema file is left behind.
 """
 
@@ -15,6 +15,7 @@ import pytest
 
 import scripts.checks.contracts._manifest as contracts_manifest
 import scripts.checks.ops_governance._manifest as ops_governance_manifest
+from scripts.checks import registry
 from scripts.checks._schema import Entry
 from scripts.checks.ops_governance import validate_field_semantics_drift as drift
 from scripts.paths import PathRoleError, ProjectRootNotFound, role_rel
@@ -92,7 +93,7 @@ def _role_mismatches(entries: tuple[Entry, ...], roles: dict[str, str]) -> list[
     problems: list[str] = []
     named: set[str] = set()
     for entry in entries:
-        for glob in entry.pre_globs or ():
+        for glob in registry.entry_globs(entry) or ():
             role_name = _ROLE_BY_BASENAME.get(glob.rsplit("/", 1)[-1])
             if role_name is None:
                 continue

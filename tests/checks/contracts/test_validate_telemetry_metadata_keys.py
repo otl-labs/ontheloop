@@ -132,7 +132,7 @@ def test_check_runs_in_the_fast_and_full_tiers() -> None:
     full = {s.name for s in registry.full_sequence() if s.kind == "check"}
     assert "validate_telemetry_metadata_keys" in pre and "validate_telemetry_metadata_keys" in full
     entry = next(e for e in ENTRIES if e.name == "validate_telemetry_metadata_keys")
-    globs = set(entry.pre_globs or ())
+    globs = set(registry.entry_globs(entry) or ())
     for needed in (
         "docs/contracts/telemetry-metadata-keys.yaml",
         role_rel("parser_versions"),

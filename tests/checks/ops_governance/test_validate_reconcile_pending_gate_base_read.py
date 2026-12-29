@@ -31,6 +31,7 @@ def _repo(tmp_path: Path, base_roles: str | None, base_sidecar_rel: str, head_si
     _git(repo, "config", "user.email", "t@t.com")
     _git(repo, "config", "user.name", "t")
     if base_roles is not None:
+        (repo / ROLES_REL).parent.mkdir(parents=True)
         (repo / ROLES_REL).write_text(base_roles, encoding="utf-8")
     (repo / "docs" / "contracts" / "ops_decisions.yaml").write_text("fields:\n  id: {}\n", encoding="utf-8")
     base_file = repo / base_sidecar_rel
