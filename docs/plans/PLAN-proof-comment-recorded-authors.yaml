@@ -23,8 +23,12 @@ scope:
       _read asks a recorded(login, user_id) callable, which refusals takes as an optional argument; its default calls
       resolve_pr.is_recorded_author with the repository, the dedicated token and a root that holds origin/main's copy of the
       configuration contract (git show origin/main:<contract path>, written under a temporary directory), never the tree under
-      validation. A comment with no user login is refused without a read. A role read that raises, or an origin/main copy that
-      cannot be read, is an unreadable refusal, as any other failed read is.
+      validation. Refused: a comment with no user login (without a read), an account that is no collaborator, an account whose
+      role is not admin or maintain and which is not the agent account, and a user.id that is missing or no positive integer. A bot
+      is refused because it is no recorded author; the code applies no rule on the account kind. Unreadable refusal, as any
+      other failed read is: a role read that raises, an origin/main copy that cannot be read, a user that is no mapping, a login
+      that is no string; refusals' except clause widens to RuntimeError and OSError (or default_recorded converts them) so that
+      these print the unreadable line and never a traceback.
     new_imports: [scripts.personas.resolve_pr]
   - file: scripts/checks/verification/_manifest.py
     action: Modify
@@ -39,12 +43,18 @@ scope:
     action: Modify
     purpose: >-
       evidence_readback.pr_comment says the author is a recorded author (resolve_pr.is_recorded_author) in place of the
-      author_association list, and the token line names the collaborator permission read; a new amendment_log entry, with one older full row compacted by scripts.checks.contracts.amendment_compact (Decision 282).
+      author_association list, and the token line names the collaborator permission read; a new terse anchored amendment_log row
+      (the four keys, a summary of at most 160 characters naming this plan and rec-7472, Decision 282 cl.4). No older row is
+      edited: every row on main is terse, so scripts.checks.contracts.amendment_compact selects none. If main's log has moved and
+      the tool selects a row, compact only that row with the tool.
   - file: docs/contracts/structural-assumptions.yaml
     action: Modify
     purpose: >-
       SA-25 names the issue comment's user.login and user.id in place of author_association, and the collaborator permission
-      body's role_name; a new amendment_log entry, with one older full row compacted the same way (Decision 282).
+      body's role_name, and its closing sentence says the rules take the recorded-author answer in place of association; the
+      row's compact JSON stays under row_limit.max_bytes (800; measure it at build). A new terse anchored amendment_log row as on
+      the proof contract; no older row is edited (every row on main is terse), and if the tool selects a row at build, compact only
+      that row with the tool.
   - file: tests/checks/verification/test_proof_evidence.py
     action: Modify
     purpose: >-
@@ -60,7 +70,7 @@ item_outcomes:
 infrastructure_dependencies: []
 acceptance_criteria:
   - A linked comment whose author resolve_pr.is_recorded_author accepts is accepted when its other conditions hold, whatever its author_association.
-  - A linked comment by any other account, by a bot, or with no user login is refused, whatever its author_association, and the refusal names the login.
+  - A linked comment by any account that is no recorded author (a bot included, as no bot is one), or with no user login, is refused, whatever its author_association, and the refusal names the login.
   - The default callable reads gates.agent_user.id from origin/main's copy of the configuration contract; a change to that row in the tree under validation changes no answer, and an unreadable origin/main copy refuses the row.
   - An author role that cannot be read refuses the row as unreadable in enforce mode and fails nothing in advisory mode.
   - "Covers: an issue comment body with user.login and user.id, read for a pr_comment evidence link. Not covered: review comments and reviews, which no evidence shape links; a comment whose author's role changed after it was written, which is read as the role is now."
@@ -100,10 +110,11 @@ verification_plan:
     phase: pre-deploy
     action: >-
       Live and read-only, with the session's GitHub access: the default recorded callable, proof_evidence.default_recorded(root),
-      answers yes for the agent account and no for an account that is no collaborator. Under 30 seconds.
+      answers yes for the agent account, its id read from origin/main's copy of the contract, and no for an account that is no
+      collaborator. Under 30 seconds. It runs under the session's token; the check runs under pr-validate's.
     command: |-
       bin/venv-python - <<'PY'
-      import os, sys
+      import os, subprocess, sys, tempfile
       sys.path.insert(0, ".")
       from pathlib import Path
       from scripts import repo_identity
@@ -111,7 +122,12 @@ verification_plan:
       from scripts.personas import resolve_pr
       os.environ[proof_evidence.TOKEN_ENV] = os.environ["GH_TOKEN"]
       recorded = proof_evidence.default_recorded(Path(".").resolve())
-      agent = resolve_pr.agent_user_id(Path(".").resolve())
+      rel = "docs/contracts/project-configuration.yaml"
+      with tempfile.TemporaryDirectory() as tmp:
+          copy = Path(tmp) / rel
+          copy.parent.mkdir(parents=True)
+          copy.write_bytes(subprocess.run(["git", "show", f"origin/main:{rel}"], check=True, capture_output=True).stdout)
+          agent = resolve_pr.agent_user_id(Path(tmp))
       assert isinstance(agent, int), agent
       assert recorded("otl-labs-agent", agent) is True
       assert recorded("octocat", 583231) is False
@@ -151,6 +167,11 @@ test_obligations:
     verification_step: 1
     test_selector: tests/checks/verification/test_proof_evidence.py::test_comment_author_follows_the_recorded_author_rule
     red_green_expectation: red before (the test is new), green after
+  - source: scripts/checks/verification/proof_evidence.py
+    behavior: the default callable reads the agent row from origin/main, and an unreadable copy refuses the row
+    verification_step: 2
+    test_selector: tests/checks/verification/test_proof_evidence.py::test_agent_row_is_read_from_origin_main
+    red_green_expectation: red before (the test is new), green after
 weakening_dispositions:
   # rec-7472: both tests change only which field decides the author, to the recorded-author rule.
   - candidate: "[assertion-changed] tests/checks/verification/test_proof_evidence.py::test_comment_refusals"
@@ -168,7 +189,7 @@ context:
   - "Operator: Benjamin approved this approach 2026-12-29; rec-7471 (closed, PR 3878) gave the reviewer input the rule this plan reuses."
   - "The check runs in pr-validate from the pull request's checkout, where $GITHUB_WORKSPACE/main does not exist, so resolve_pr.agent_user_id(None) would read no row there. pr-validate checks out with fetch-depth 0, so origin/main is present; project-configuration.yaml's header says this row's readers read it from origin/main, and Decision 309 names the agent account as the only one."
   - "Decision-scout round 1 FLAGS_FOUND: SPIRIT note on Decision 309 (the agent row was read from the validated tree). Pivot taken: the row is read from origin/main, fail closed. CITE: 235, 282. Round 2 NO_FLAGS. CITE: 235, 282. Decisions triaged: 271 of 271. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.54, T4.23). Serves: NS.6 3/5 -- proof evidence counts only from an author the repository records, read from a row the change under validation cannot edit."
-  - "UNPROVEN: pr-validate's token (contents, actions, checks, pull-requests read) can make the collaborator permission read. The persona prepare job makes the same read with the same four permissions (persona-verdict.yml), so it is expected to; if it cannot, comment evidence is refused as unreadable, fail closed, and the build's first proof PR with a comment link shows it. rec-7472 owns the proof."
+  - "pr-validate's token and the collaborator permission read: PLAN-dispatch-gate-agent-identity.yaml context records a 2026-12-21 probe (the endpoint accepts metadata read, which every workflow token holds), and the persona prepare job makes the same read (persona-verdict.yml). Step 3 runs under the session's token, so the check's own token is first exercised by a proof PR with a comment link; a failed read refuses the row as unreadable, fail closed."
   - "The workflow bot is not a recorded author here: no proof evidence is a bot's comment. The reviewer input's bot exception (review_context.py) stays there."
   - "is_recorded_author makes its own request with a 60 second timeout, outside the reader's shared deadline; one read per comment link."
   - "Today's rows: comment evidence so far is posted by the agent account, a recorded author, so no existing PASS row changes; unchanged base rows are not read again."
@@ -179,6 +200,22 @@ context:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:d8a0f190f0cabec6000980907e091f9e54717bf3ac95828cb8f5b53cc11ed92a"}
   - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:3d3a0df515fcf98c2b549e688cb5ae37bf255e3e105a846ef571394c255a05b8"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 6
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162676783433"
+    findings:
+      - {id: "5d:scope[docs/contracts/post-merge-proof.yaml].purpose", severity: blocking, origin: mechanical, anchor: "scope[docs/contracts/post-merge-proof.yaml].purpose", subject: "a new terse anchored row; no older row is edited, since amendment_compact selects none", disposition: fixed}
+      - {id: "5d:scope[docs/contracts/structural-assumptions.yaml].purpose", severity: blocking, origin: mechanical, anchor: "scope[docs/contracts/structural-assumptions.yaml].purpose", subject: "a new terse anchored row; no older row is edited, since amendment_compact selects none", disposition: fixed}
+      - {id: "5d:scope[scripts/checks/verification/proof_evidence.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/verification/proof_evidence.py].purpose", subject: "refusals catches RuntimeError and OSError from the role read as the unreadable line", disposition: fixed}
+      - {id: "5d:verification_plan[2].command", severity: nit, origin: judgement, anchor: "verification_plan[2].command", subject: "step 3 reads the expected agent id from origin/main's copy", disposition: fixed}
+      - {id: "5c:scope[scripts/checks/verification/proof_evidence.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/verification/proof_evidence.py].purpose", subject: "the scope row lists each input form's outcome; context cites the recorded permission probe", disposition: fixed}
+      - {id: "5d:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "a bot is refused as no recorded author; no rule on the account kind is claimed", disposition: fixed}
+      - {id: "5d:scope[docs/contracts/structural-assumptions.yaml].purpose:intent", severity: nit, origin: judgement, anchor: "scope[docs/contracts/structural-assumptions.yaml].purpose", subject: "SA-25's closing sentence changes too, and the row stays under 800 bytes", disposition: fixed}
+      - {id: "12c-1:test_obligations[source=scripts/checks/verification/proof_evidence.py]", severity: nit, origin: judgement, anchor: "test_obligations[source=scripts/checks/verification/proof_evidence.py]", subject: "a second obligation row cites test_agent_row_is_read_from_origin_main", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -188,7 +225,7 @@ pre_implementation_checklist:
 execution_steps:
   - scripts/checks/verification/proof_evidence.py, as the scope row says.
   - scripts/checks/verification/_manifest.py, the five pre_globs literals, and its test.
-  - docs/contracts/post-merge-proof.yaml and docs/contracts/structural-assumptions.yaml, one line and one new amendment_log entry each.
+  - docs/contracts/post-merge-proof.yaml and docs/contracts/structural-assumptions.yaml, as their scope rows say; run amendment_compact --check on each first.
   - tests/checks/verification/test_proof_evidence.py; record each changed assertion as a weakening disposition in the build pull request.
   - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
   - Merge per git-ops.yaml with the Resolves trailer for rec-7472; read it back as closed.
