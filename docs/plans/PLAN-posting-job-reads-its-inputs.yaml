@@ -22,20 +22,21 @@ scope:
     purpose: >-
       The posting job's inputs. work_out(root, repo, token) makes prepared/ (it must not exist yet), resolves this run's event
       with resolve_pr.resolve (closed=True when a result file came back or the run is an override), writes resolution.json, and
-      calls route.work_out with ran(), the names of the result files that came back. For a trusted plan run it also builds the reviewer's input again with materialise.materialise and an empty
-      snapshot folder, and tries up to 3 times when the hand-over or that input cannot be read. refused() says whether it still
-      cannot be. with_binding and BINDING_PREFIX move here from post_verdict.py; image_digest reads main's pin
-      (image_pin.load_pin).
+      calls route.work_out with ran(), the names of the result files that came back. It raises when any of those reads is in
+      resolve_pr.FAILED_READS. For a trusted plan run it also builds the reviewer's input again with materialise.materialise and
+      an empty snapshot folder, tries up to 3 times when the hand-over or that input cannot be read, and raises when the plan run
+      has a newer attempt than the event's. refused() says whether the hand-over still cannot be read. with_binding and
+      BINDING_PREFIX move here from post_verdict.py; image_digest reads main's pin (image_pin.load_pin).
     new_imports: [scripts.personas.execute, scripts.personas.materialise, scripts.personas.rescout, scripts.personas.resolve_pr, scripts.personas.route, src.persona_hosts.image_pin]
   - file: scripts/personas/route.py
     action: Modify
     purpose: >-
-      The body of main becomes work_out(resolution, repo, token, ran=frozenset()), which writes routes.json, gate.json and
-      plan_inputs.json as today; main reads resolution.json and calls it, so the prepare job is unchanged. A persona named in
-      ran stays routed: _gate_routes keeps it when the head already has its verdict, and _judged_by_result keeps it, and drops
-      its carried entry, after rescout.decide and after plan_critic_carry.decide. After critique_coupling.decide,
-      _unblock_posted drops the critic's block when it ran and the head already has its verdict from the verdict App, so a re-run
-      posts that result again. A first posting applies the block as today.
+      The body of main becomes work_out(resolution, repo, token, ran=None), which writes routes.json, gate.json and
+      plan_inputs.json as today; main reads resolution.json and calls it, so the prepare job is unchanged. With ran set,
+      _gate_routes keeps a persona in ran whose verdict the head already has, and reads all the head's checks (filter=all) for the
+      others. _judged_by_result keeps a persona in ran, and drops its carried entry, after rescout.decide and after
+      plan_critic_carry.decide. After critique_coupling.decide, _unblock_ran drops a no_scout block on a critic in ran when the
+      head's own check holds the scout's verdict and it is not BLOCK.
   - file: scripts/personas/post_verdict.py
     action: Modify
     purpose: >-
@@ -46,7 +47,8 @@ scope:
     action: Modify
     purpose: >-
       request tries a GET up to READ_TRIES = 3 times when GitHub answers 5xx or the connection fails, with 1 s and 2 s between
-      tries. Any other method is sent once, and any other answer is final. Every caller gains it. resolve and resolve_override
+      tries. Any other method is sent once, and any other answer is final. Every caller gains it. A GET that ends in neither 200
+      nor 404 is also kept in FAILED_READS. resolve and resolve_override
       gain closed=False: with True, a pull request that closed or merged on the same head still resolves (resolve prefers an open
       one). The prepare job keeps the default.
   - file: .github/workflows/persona-verdict.yml
@@ -98,16 +100,17 @@ acceptance_criteria:
     For the same pull request and results, a run's first posting equals the one made from the prepare job's files: names, heads,
     conclusions, titles and text.
   - >-
-    A persona that ran has its own result posted. One that applies and has no result gets "no result", also when the prepare job
-    failed. A result for one that does not apply is not read.
+    A persona that ran has its own result posted. One that applies and has no result gets "no result", unless the head already
+    has its verdict, which stands. A result for one that does not apply is not read.
   - >-
     A pull request that closed or merged on the same head gets the checks of a run that has a result, and its approved override.
     Closed or merged without a result, moved to a newer commit, or with an override that is not proven, it gets nothing and the
-    job passes. A read that still fails after its tries posts nothing and the
-    job fails.
+    job passes. When a read that decides what applies still fails after its tries, or the prepare or keyprep job failed, the job
+    posts nothing and fails.
   - >-
     A trusted plan verdict names the hand-over, the input the post job built and main's pinned image. When either cannot be read
-    after 3 tries, a passing review posts "no result".
+    after 3 tries, a passing review posts "no result". When the plan run was run again since, this run posts nothing and fails; the
+    new attempt gets its own review.
   - >-
     A re-run of post alone posts again the check of each persona that ran, and the gate. A carried verdict that the head already
     has stays as it is and is not posted twice, and the gate concludes as it did the first time.
@@ -128,11 +131,14 @@ verification_plan:
       tests/personas/test_verdict_inputs.py::test_an_override_is_proved_when_the_job_reads_its_inputs
       tests/personas/test_verdict_inputs.py::test_a_hand_over_that_cannot_be_read_again_is_retried_then_no_result
       tests/personas/test_verdict_inputs.py::test_a_persona_that_applies_without_a_result_gets_the_no_result_check
-      tests/personas/test_verdict_inputs.py::test_a_re_run_posts_the_critic_again_and_leaves_a_carried_scout_alone -q
-    expected: exit 0, 22 passed
+      tests/personas/test_verdict_inputs.py::test_a_re_run_posts_the_critic_and_leaves_a_carried_scout_alone
+      tests/personas/test_verdict_inputs.py::test_a_verdict_with_a_later_check_over_it_still_counts_when_posting
+      tests/personas/test_verdict_inputs.py::test_a_failed_read_of_the_heads_checks_posts_nothing_and_fails_the_job
+      tests/personas/test_verdict_inputs.py::test_a_plan_run_that_was_run_again_gets_nothing_from_this_run -q
+    expected: exit 0, 27 passed
     fix_if: a node fails; fix the source, never the fake's answers
     hermetic: true
-    expected_literals: ["22 passed"]
+    expected_literals: ["27 passed"]
     graduation: graduate
     graduation_check_id: posting-job-reads-its-inputs-units
   - step: 2
@@ -191,7 +197,7 @@ verification_plan:
     action: >-
       A re-run of post alone, while RUN's pull request is still on the same head (POST
       repos/otl-labs/ontheloop/actions/jobs/<post job id>/rerun, the one write in steps 5 to 7; it needs actions write, which the
-      session's GitHub login has). RUN is one whose post log says carried=0. Wait for attempt 2, then run the command.
+      session's GitHub login has). RUN is under a day old, since its artifacts last a day, and its post log says carried=0. Wait for attempt 2, then run the command.
     command: >-
       : "${RUN:?set RUN}" && for A in 1 2; do P=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RUN/attempts/$A/jobs" --jq
       '.jobs[] | select(.name == "post") | .id'); L=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$P/logs"); printf '%s\n' "$L"
@@ -267,8 +273,8 @@ constraints:
     and no Terraform reviewer trial file changes.
   - One new permission, pull-requests read on the post job. No new job, secret, Environment, egress host or IAM grant.
   - >-
-    The post job's needs and condition stay. When prepare fails it now posts "no result" for each persona that applies, as it does
-    today when keyprep or run fails; today it posts nothing then. A re-run of the failed jobs replaces those checks.
+    The post job's needs and condition stay. When prepare or keyprep fails it stops at the wheelhouse download and posts nothing,
+    as today.
   - post_verdict.py stays under 500 SLOC (485 with the change); new code goes in verdict_inputs.py.
   - No rescue agents or workaround loops (Decision 55)
 context:
@@ -279,10 +285,11 @@ context:
     ran: route drops a persona whose verdict the head already has, and carries one it need not repeat. After a run its own
     result is posted, so those two rules skip a persona that ran.
   - >-
-    Behaviour that changes: a pull request that moves to a newer commit during a run gets no late check on the old one. The wake
-    job may then say the run ended without posting every check, which is true. The newer commit has its own run. A pull request
-    that merged while its run failed without a result file gets no "no result" check. One merged by a merge commit has an empty
-    diff to main, so only its gate is posted; agents squash-merge, so only a merge made by hand on GitHub can do this.
+    Behaviour that changes: a pull request that moves to a newer commit during a run gets no late check on the old one (the wake
+    job may then say the run ended without posting every check, which is true). The base, the author's role and the open pull
+    requests count as they are when the post job runs. A read that fails is retried and then stops the job, where the prepare job
+    may route a persona it need not; a re-run of the failed jobs settles it. A merge commit leaves an empty diff to main, so a
+    plan merged that way gets no check; agents squash-merge.
   - >-
     An override needs no live step: none ran in the last 300 persona-verdict runs. Step 1's override node covers it, and
     plan_override checks the approval again as today.
@@ -303,13 +310,13 @@ context:
     Unbuilt plans on the same files: PLAN-declared-folder-move-listing (route.py) and PLAN-persona-chain-onto-resolver
     (route.py, post_verdict.py); whichever builds second takes main in.
   - "red_overlap: clear."
-  - "Step 1's 22 cases, in its order: 1, 1, 2, 2, 2, 3, 2, 4 (override), 2, 1 and 2. Correct the count if the build collects another."
+  - "Step 1's 27 cases, in its order: 1, 1, 2, 2, 2, 3, 3, 4 (override), 2, 1, 3, 1, 1 and 1. Correct the count if the build collects another."
   - >-
     Decision-scout round 1: FLAGS_FOUND. WARN dec:317, NOTE dec:312 (a review ending after its pull request closed): folded as
     resolve's closed argument. Round 2, on newer main: FLAGS_FOUND. NOTE dec:298 (two endings change): folded in
     not_pipeline_reason. Both: CITE dec:205, dec:273, dec:313, dec:317; Decisions triaged: 271 of 271; Roadmap items
     intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.9 3/5.
-  - "Prototype: 12 files, on main c13eacf5; the planner's hand-off names its folder. 3,391 tests of these suites passed on it."
+  - "Prototype: 12 files, on main c13eacf5; the planner's hand-off names its folder. 1,818 verdict chain tests passed on it."
   - "selection_budget: breadth_waived (94 modules, 174 to 609 s)."
 gate_rounds:
   - gate: decision-scout
@@ -341,8 +348,8 @@ gate_rounds:
     nits: 4
     gate_run_id: https://github.com/otl-labs/ontheloop/runs/162652245545
     findings:
-      - {id: "5d:constraints[3]", severity: blocking, origin: judgement, anchor: "constraints[3]", subject: "the constraint said nothing is posted when prepare or keyprep fails; it now says each persona that applies gets no result, with a criterion and a node", disposition: fixed}
-      - {id: "5d:acceptance_criteria[6]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[6]", subject: "with the scout read from Actions, a re-run blocked a critic whose verdict was posted; _unblock_posted and a node cover it", disposition: fixed}
+      - {id: "5d:constraints[3]", severity: blocking, origin: judgement, anchor: "constraints[3]", subject: "post stops at the wheelhouse download (keyprep makes the wheels), so a failed prepare or keyprep posts nothing, as today; constraint and criterion 5 now say so", disposition: fixed}
+      - {id: "5d:acceptance_criteria[6]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[6]", subject: "_unblock_ran and a node cover a critic that ran under a scout read from Actions; a consult then walked every re-run state, and its other cases are handled too", disposition: fixed}
       - {id: "12n:scope[.github/workflows/persona-verdict.yml]", severity: nit, origin: mechanical, anchor: "scope[.github/workflows/persona-verdict.yml]", subject: "the line counts are labelled at main and with the change", disposition: fixed}
       - {id: "5c:verification_plan[step=6]", severity: nit, origin: judgement, anchor: "verification_plan[step=6]", subject: "step 6 names its one write and the permission", disposition: fixed}
       - {id: "5d:verification_plan[step=1].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=1].expected", subject: "context tells the build to correct the count if it collects another", disposition: fixed}
@@ -373,8 +380,7 @@ item_outcomes:
     The post job still posts one check for each reviewer that applies, from the result of its own run. Where it reads that list
     from changes; which reviewers run and how they start do not. Two endings change harmlessly: a result for a head that has
     since moved is not posted (the newer commit has its own run), and a pull request that closed or merged without a result gets
-    no failing "no result" check (there is nothing left to merge). A third becomes visible: when the prepare job fails, each
-    reviewer that applies gets a failing "no result" check, where today it gets none.
+    no failing "no result" check (there is nothing left to merge).
 rollback: >-
   Revert the merge. The prepare job still uploads persona-verdict-prepared for the wake job, so the earlier post job works again
   at once.
