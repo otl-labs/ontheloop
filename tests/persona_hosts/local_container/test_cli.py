@@ -140,3 +140,19 @@ def test_the_bare_module_refuses_and_names_the_delivering_wrapper(tmp_path: Path
     )  # fmt: skip
     assert proc.returncode == 2 and "scripts.personas.local_run" in proc.stderr
     assert not (tmp_path / "out").exists()
+
+
+def test_a_role_reaches_the_container(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ran: list[list[str]] = []
+
+    def fake(argv: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        ran.append(argv)
+        return subprocess.CompletedProcess(argv, 0, '{"outcome": "success"}', "")
+
+    monkeypatch.setattr(subprocess, "run", fake)
+    _input(tmp_path)
+    assert cli.main([*_argv(tmp_path), "--role", "warm_fetched_escape_hatch"]) == 0
+    assert ran[0][-2:] == ["--role", "warm_fetched_escape_hatch"]
+    assert cli.main(_argv(tmp_path, out=tmp_path / "out2")) == 0
+    assert "--role" not in ran[1]
+    assert cli.main([*_argv(tmp_path, out=tmp_path / "out3"), "--role", "no such role"]) == 2 and len(ran) == 2
