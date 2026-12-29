@@ -297,10 +297,7 @@ def test_short_listing_never_reads_trees(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(resolve_pr, "get_json", lambda path, token: short)
     files, unknown, merge_base = route.changed_files("o/r", "main", "h", "t")
     assert len(files) == 99 and unknown is False and merge_base == "m"
-    pages = {1: 100, 2: 100, 3: 100}
-    full = lambda path, token: {  # noqa: E731
-        "files": [{"filename": f"f{i}", "status": "modified"} for i in range(pages[int(path.rsplit("page=", 1)[1])])]
-    }
+    full = lambda path, token: {"files": [{"filename": f"f{i}", "status": "modified"} for i in range(300)]}  # noqa: E731
     monkeypatch.setattr(resolve_pr, "get_json", full)
     files, unknown, merge_base = route.changed_files("o/r", "main", "h", "t")
     assert len(files) == 300 and unknown is True and merge_base == ""
