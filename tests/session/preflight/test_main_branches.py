@@ -2,8 +2,7 @@
 exercised through the officially-mapped tests/session/preflight/ package (only through the
 separate tests/test_session_preflight_decomposition.py equivalence suite, which
 scripts.test_coverage_checker's map_source_to_test does not include in preflight.py's coverage
-run): the wrong-venv CRITICAL branch, the log-sync-committed uncommitted-flag clear, the
-terraform_pending tuple-unpack branch, the warm_sync
+run): the wrong-venv CRITICAL branch, the terraform_pending tuple-unpack branch, the warm_sync
 exception path, and the PYTEST_CURRENT_TEST-absent S3_LOG_BUCKET default. New in
 PLAN-convergence-health-prod-drift-red -- touching scripts/session/preflight.py for the
 convergence-sensor-liveness wiring pushed the file's coverage measurement into failing territory,
@@ -100,38 +99,6 @@ class TestWrongVenvCriticalBranch:
         assert exit_code == 1
         mock_hint.assert_called_once()
         assert any("CRITICAL: Wrong virtual environment" in line for line in printed)
-
-
-class TestLogSyncCommittedClearsUncommitted:
-    def test_committed_log_sync_clears_uncommitted_flag(self, tmp_path: Path) -> None:
-        preflight_report = _preflight.report_path()
-        with (
-            patch("scripts.preflight.env_git.check_venv", return_value=True),
-            patch(
-                "scripts.preflight.env_git.run_log_sync",
-                return_value={"status": "committed", "files": ["logs/.session-log.md"]},
-            ),
-            # get_git_status reports dirty (True); the committed log-sync result must override it.
-            patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", True, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
-            patch("scripts.preflight.aws_infra.check_credentials", return_value="unavailable"),
-            patch(
-                "scripts.preflight.session_history.read_session_history",
-                return_value={"status": "empty", "window_days": 2, "recent_sessions": [], "last_session": ""},
-            ),
-            patch("scripts.preflight.recs_cache._count_recommendations_reader", return_value=(0, 0, 0, [])),
-            patch("scripts.preflight.context_docs.read_context_files", return_value={}),
-            patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
-            patch("scripts.preflight.ci_rca_signals._check_convergence_sensor_liveness", return_value=None),
-            # The stub overrides the package autouse fixture's live_state_dict memo, so this
-            # test skips even the one-per-process live compute for behaviour it does not
-            # exercise.
-            patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
-            patch("builtins.print"),
-        ):
-            _preflight.main()
-        report = json.loads(preflight_report.read_text(encoding="utf-8"))
-        assert report["uncommitted_changes"] is False
 
 
 class TestTerraformPendingTupleUnpack:

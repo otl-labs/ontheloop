@@ -189,7 +189,6 @@ class TestCredentialsOrderingInMain:
 
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
-            patch("scripts.preflight.env_git.run_log_sync", return_value={}),
             patch("scripts.preflight.env_git.get_git_status", return_value=("agent/test", False, [])),
             patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
