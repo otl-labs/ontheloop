@@ -28,7 +28,9 @@ from scripts.checks.ci_guards.validate_workflow_dependency_install import (
     check_workflow_dependency_installs,
     validate_workflow_dependency_install,
 )
-from tests.fixtures.project_root import fixture_project  # noqa: F401
+from scripts.paths import use_project
+from tests.fixtures.declared_testpaths import declare_source_roots
+from tests.fixtures.project_root import fixture_project, make_fixture_project  # noqa: F401
 
 _MODULE = "scripts.checks.ci_guards.validate_workflow_dependency_install"
 _NEEDS_INSTALL = "scripts.checks.misc.validate_ghas_probe"
@@ -246,6 +248,21 @@ class TestNeedResolutionHelpers:
 
     def test_module_needs_third_party_is_false_for_a_module_outside_the_graph(self) -> None:
         assert _module_needs_third_party("scripts.this_module_does_not_exist_xyz") is False
+
+    def test_modules_are_read_from_the_project_root(self, tmp_path: Path) -> None:
+        project = make_fixture_project(tmp_path)
+        declare_source_roots(project)
+        source = project / Path(*_NO_INSTALL_NEEDED.split(".")).with_suffix(".py")
+        source.parent.mkdir(parents=True)
+        source.write_text("import yaml\n", encoding="utf-8")
+        _module_needs_third_party.cache_clear()
+        try:
+            assert _module_needs_third_party(_NO_INSTALL_NEEDED) is False
+            _module_needs_third_party.cache_clear()
+            with use_project(project):
+                assert _module_needs_third_party(_NO_INSTALL_NEEDED) is True
+        finally:
+            _module_needs_third_party.cache_clear()
 
 
 class TestAccountingDeclaration:

@@ -22,7 +22,7 @@ Result schema:
     "auth_ms":       float | None,
     "attach_ms":     float | None,
     "ok":            bool,
-    "error":         str | None,
+    "error":         str | None,  -- "<PHASE>: <exception class>"
   }
 """
 
@@ -84,7 +84,7 @@ def probe_connection(
     except Exception as exc:  # noqa: BLE001 -- includes concurrent.futures.TimeoutError on a blackhole resolver
         result["dns_ms"] = round((time.perf_counter() - t0) * 1000, 2)
         result["failed_phase"] = "dns"
-        result["error"] = f"DNS: {exc}"
+        result["error"] = f"DNS: {type(exc).__name__}"
         return result
 
     # -- Phase 2: TCP ----------------------------------------------------------
@@ -97,7 +97,7 @@ def probe_connection(
     except Exception as exc:  # noqa: BLE001
         result["tcp_ms"] = round((time.perf_counter() - t0) * 1000, 2)
         result["failed_phase"] = "tcp"
-        result["error"] = f"TCP: {exc}"
+        result["error"] = f"TCP: {type(exc).__name__}"
         return result
 
     # -- Phase 3: AUTH (psycopg2 only, no DuckDB) ------------------------------
@@ -119,11 +119,11 @@ def probe_connection(
     except Exception as exc:  # noqa: BLE001
         result["auth_ms"] = round((time.perf_counter() - t0) * 1000, 2)
         result["failed_phase"] = "auth"
-        result["error"] = f"AUTH: {exc}"
+        result["error"] = f"AUTH: {type(exc).__name__}"
         return result
 
     # -- Phase 4: ATTACH (DuckDB + DuckLake) -----------------------------------
-    # open_connection builds the libpq conninfo via libpq_conninfo, which reads the
+    # open_connection builds the ATTACH options via _libpq_options, which reads the
     # DUCKLAKE_CONNECT_TIMEOUT_S env var for the postgres connect_timeout. Forward timeout_s
     # through that env var so the ATTACH phase is bounded by the caller's timeout_s (not a stale
     # default), then restore the prior value.
@@ -149,7 +149,7 @@ def probe_connection(
     except Exception as exc:  # noqa: BLE001
         result["attach_ms"] = round((time.perf_counter() - t0) * 1000, 2)
         result["failed_phase"] = "attach"
-        result["error"] = f"ATTACH: {exc}"
+        result["error"] = f"ATTACH: {type(exc).__name__}"
     finally:
         if _prev_timeout is None:
             os.environ.pop("DUCKLAKE_CONNECT_TIMEOUT_S", None)

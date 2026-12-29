@@ -16,6 +16,7 @@ from typing import Any
 import yaml
 
 from scripts.paths.roles import ROLES_REL
+from scripts.paths.roots import FILES_REL
 from tests.fixtures.project_root import project_file_rel
 
 CONFIG_REL = "docs/contracts/project-configuration.yaml"
@@ -250,7 +251,7 @@ def install_project(project: Path) -> None:
         dest = project / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REAL_ROOT / rel, dest)
-    for rel in (CONFIG_REL, ROLES_REL):
+    for rel in (CONFIG_REL, FILES_REL, ROLES_REL):
         dest = project / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REAL_ROOT / rel, dest)

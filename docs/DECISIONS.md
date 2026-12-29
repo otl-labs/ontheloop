@@ -2,6 +2,90 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 322: The path resolver's tables ship as package data beside its code -- the settings file's paths keep their operator gate at the new place, and a project's own path roles sit in its own table (amends Decision 295 clause 4 and Decision 301 clause 5) (Decided)
+
+```yaml
+number: 322
+status: Decided
+decided_date: "2026-12-28"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 1 moves an operator-gated key (Decision 276 cl.1 allows that only by a direction entry) and clause 2
+    decides which roles every adopter gets; undone, the resolver finds no project outside this repository.
+amends: [295, 301]
+plan: resolver-tables-ship
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: it retargets a delegation and changes Decision 301 cl.5, which names the one file a role row sits in; dated
+    notes (amendment_forms, considered) cannot move a delegated key, and path-roles.yaml (considered) carries the
+    field meanings, never the rule.
+delegates:
+  - key: scripts/paths/files.yaml#files
+    change_rule: operator_approval
+    bounds: {text: "project_file is one tracked YAML file in the tracked project folder and marks the project root; local_root is one ignored folder inside it holding every per-clone file; after a release ships, a changed path is also read at its old place with a warning until the next major release."}
+```
+
+**Status:** Decided
+**Date:** 2026-12-28
+**Warehouse ID:** dec-322 (per Decision 84 backfill)
+
+**Problem:** The path resolver reads where a project keeps its settings file from project-configuration.yaml and its
+role list from path-roles.yaml. Neither contract ships, so an installed package could not find a project at all, and
+Decision 292 cl.5 wants the resolver changed in an earlier merge than its move. The role list also mixes roles that
+shipping code asks for with roles that only this repository's own code uses.
+
+**Intent:** The resolver works the same from an installed package as from this checkout, each value still has one
+home, and nothing the operator gates today becomes editable without them.
+
+**Decision:**
+1. **Files table (amends Decision 295 cl.4).** The settings file's path, the per-clone folder and the retired paths
+   sit under `files` in `scripts/paths/files.yaml`, package data of the resolver (Decision 292 cl.7). The values do
+   not change. This entry's delegation replaces Decision 295's, with the same change rule and bounds, and
+   approval-routing.yaml gates the key at its new place. The old key in project-configuration.yaml stays as a copy
+   that no code reads as the source and validate_project_configuration holds equal to the table, until rec-6742
+   deletes it without a further approval. The copy is an exception to Decision 301 cl.4 for that time only.
+2. **Role tables (amends Decision 301 cl.5).** The row that clause asks for sits in one of two tables.
+   `scripts/paths/roles.yaml`, package data too, holds each role a shipping module asks for and each role of a
+   shipped file. A project's own table, `paths/roles.yaml` in its On The Loop folder (here
+   `ontheloop/paths/roles.yaml`, Decision 301 cl.1), holds the roles only its own code asks for; without the file a
+   project has the shipped roles. The resolver reads both as one list and refuses a project table that redefines a
+   shipped role, names a target a shipped role names, or points at a shipped file: changing a shipped role's path is
+   a setting (rec-5581). path-roles.yaml keeps the field meanings and names both files.
+3. **Later moves.** The change that moves the resolver into the package (rec-6818) carries both tables with it and
+   retargets the delegated key and its gate, with the operator's approval.
+4. **Coverage (Decision 181 cl.2).** Clause 1: validate_project_configuration (the values and the copy),
+   validate_approval_routing (the gate), validate_delegated_key_changes (the delegation) and
+   tests/test_paths_package_data.py (the read without a checkout). Clause 2: validate_file_location_roots (which
+   table a row belongs in), scripts.paths (the refusals) and validate_project_configuration (the rest). A shipping
+   module that asks for a project role through a variable is not caught. Clause 3 is rec-6818's.
+
+**Options considered:** keep the contract as the home, with a checked copy beside the resolver for good (rejected:
+Decision 301 cl.4, since the reader can read one home); ship the whole role list (rejected: a quarter of its rows
+name files only this repository's own code reads); leave the role list mixed until every split contract is finished
+(rejected: the resolver's move would wait on unrelated settings work); let a project table override a shipped role
+(rejected: that is the settings row Decision 224 already plans).
+
+```yaml reversal-conditions
+decision: 322
+review_by: 2027-06-23
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: override-needed-early
+    kind: manual
+    description: "An adopter has to change a shipped role's path before rec-5581's settings row exists: re-decide clause 2's refusal."
+  - id: tables-diverge
+    kind: manual
+    description: "Rows move between the two tables more than five times in a quarter because shipping code changes what it asks for: re-decide clause 2's split."
+```
+
+**Related:** Decisions 181, 211, 224, 276, 279, 292, 295 (amended), 301 (amended); rec-6813, rec-6818, rec-6742,
+rec-5581, rec-5593.
+
+---
+
+
 ## Decision 321: Agents may search masked transcripts across sessions for up to seven days in one call -- rows are pruned before they are masked, and the answer equals masking every row first (amends Decision 239 clauses 1, 2 and 4) (Decided)
 
 ```yaml
@@ -1645,6 +1729,8 @@ conditions:
 **Related:** Decisions 117, 177, 185, 197, 211, 212, 224, 290, 292, 295, 296, 297; T4.40, T4.24;
 audits/release-boundary-79f93f087.yaml K22.
 
+> **Amended by Decision 322 (2026-12-28):** A path-roles.yaml row (clauses 5 and 6) is a row of `scripts/paths/roles.yaml` when shipping code asks for the role or the file ships, else of `ontheloop/paths/roles.yaml` (Decision 322 cl.2).
+
 ---
 
 ## Decision 300: Session capture is a port -- each agent runtime's session evidence becomes telemetry rows through a registered adapter, held to one conformance suite whose scenarios, not any adapter, are the oracle (amends Decision 184 clause 4, Decision 212 clauses 2, 6 and 8 and Decision 224 clause 4) (Decided)
@@ -2154,6 +2240,8 @@ conditions:
 
 **Related:** Decisions 211, 212 and 224 (amended), 177, 240, 276, 279, 292; NS.3; rec-4673, rec-5793, rec-5564,
 rec-5579.
+
+> **Amended by Decision 322 (2026-12-28):** Clause 4's values move, unchanged, to `scripts/paths/files.yaml` `files`, the resolver's package data; Decision 322 carries the delegation with the same change rule and bounds, and `docs/contracts/project-configuration.yaml` `files` is an equal copy until rec-6742 deletes it.
 
 ---
 
@@ -5327,6 +5415,8 @@ conditions:
 **Related:** Decisions 55, 77, 100, 142, 181, 186, 187, 217, 235, 246, 248, 252; rec-4874, rec-5019, rec-5033.
 
 > **Update (2026-11-21):** Cl.9's cl.4 row is split. rec-5106 (build plans 2a and 2b: PLAN-last-green-range-consumers, PLAN-trailer-range-closure) built cl.2's resolver, ci-rca's range diff and cross-workflow dedup, and the trailer census and junit binding over a range. Three cl.4 legs stay dormant until rec-5107 and are rec-5107's: push_context_base anchoring on prev in main-validate; ci-rca's anchor, pull-request lookup and selection manifest on the recorded range and culprit; and a workflow_dispatch re-diagnosis diffing prev..<run head>. The trailer binding's missed-rec residual (docs/contracts/full-tier-range.yaml trailer_census.missed) is also rec-5107's until it serialises main-validate.
+
+> **Update (2026-12-08):** Cl.9's cl.1 and cl.3 row is split (rec-5107). rec-5501 (PLAN-batched-main-validate-vehicle) builds cl.1's group, prev step, recorded range and alarms and cl.4's push_context_base leg, after rec-5987 makes the diff-aware full-tier checks range-correct; its serialised main-validate narrows the trailer binding's missed-rec residual to a re-run attempt, run in its own group, that aborts after a covering run's census read it as started. Main Canary's head skip is rec-5969, after the canary red rec-5936. rec-5502 builds cl.3's culprit job, ci-rca's anchor, pull-request lookup and selection manifest on the recorded range, ci.yml's workflow_dispatch trigger and the dispatch re-diagnosis; rec-5503 builds cl.3's revert-PR opener. Until rec-5502 lands, a multi-commit red's file is ci-rca's pick among the range's commits, and its failing nodes' files still feed cl.6's overlap test.
 
 ---
 

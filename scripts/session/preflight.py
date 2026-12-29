@@ -132,7 +132,6 @@ from scripts.preflight.env_git import (  # noqa: F401
     check_venv,
     get_git_status,
     is_worktree,
-    run_log_sync,
 )
 from scripts.preflight.priority_queue import (  # noqa: F401
     _read_priority_queue_cache,
@@ -181,14 +180,7 @@ def main(roadmap_detail: str = "slim") -> int:
         print(f"Expected the venv at '{paths.current().project_root / '.venv'}'.")
         env_git._print_activate_hint()
 
-    # Run log sync before git_status so a successful sync clears the dirty tree
-    log_sync_result = env_git.run_log_sync()
-
     branch, uncommitted, stash_entries = env_git.get_git_status()
-
-    # If log sync committed and pushed, the working tree is now clean
-    if log_sync_result.get("status") == "committed":
-        uncommitted = False
 
     # Phase A: run credential check, git freshness, and terraform check concurrently.
     # creds_status and main_freshness must be resolved before Phase B starts.
@@ -397,7 +389,6 @@ def main(roadmap_detail: str = "slim") -> int:
         "telemetry_health": telemetry_gauge,
         "recent_main_commits": recent_main_commits,
         "friction_patterns": [],
-        "log_sync_result": log_sync_result,
         "recommendation_sync": recommendation_sync,
         "data_quality": context_docs.check_data_quality_coverage(),
         "context": context,

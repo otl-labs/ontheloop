@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -86,7 +87,7 @@ def test_scanners_list_the_package_module(tree: Path) -> None:
 
 
 def test_a_package_import_name_resolves_to_its_file(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(validate_workflow_dependency_install, "release_root", lambda: tree)
+    monkeypatch.setattr(validate_workflow_dependency_install, "current", lambda: SimpleNamespace(project_root=tree))
     assert validate_persona_github_agnosticism._module_file(tree, MODULE) == tree / PROBE
     assert validate_workflow_dependency_install._module_to_path(MODULE, tree) == tree / PROBE
     assert validate_table_registration._module_dotted_to_path(tree, MODULE) == tree / PROBE

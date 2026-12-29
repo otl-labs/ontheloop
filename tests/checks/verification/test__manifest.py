@@ -53,7 +53,7 @@ class TestGatedEntryInputClosures:
 
     @staticmethod
     def _globs(name: str) -> set[str]:
-        return set(next(e for e in _manifest.ENTRIES if e.name == name).pre_globs or ())
+        return set(registry.entry_globs(next(e for e in _manifest.ENTRIES if e.name == name)) or ())
 
     @pytest.mark.parametrize(
         "name",

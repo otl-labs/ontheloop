@@ -1,6 +1,7 @@
 """Project-configuration registry check (Decision 224): schema and cross-reference rules for
-docs/contracts/project-configuration.yaml, and (rec-5908) the role-table rules for docs/contracts/path-roles.yaml
-through scripts/checks/contracts/_path_roles.py.
+docs/contracts/project-configuration.yaml, and (rec-5908) the path role table rules through
+scripts/checks/contracts/_path_roles.py. The files rules read the path resolver's own table, and the contract's files key
+is a copy held equal to it until rec-6742 deletes the key (rec-6813).
 
 The contract is the sole registry of user-set configuration: one row per setting with its kind,
 home per substrate, readers, setter, override and exported variables, and local and cloud defaults. Rules enforced here:
@@ -55,6 +56,7 @@ from scripts.checks.contracts._path_roles import check_path_roles
 from scripts.checks.contracts.validate_ports_contract import _dec_numbers, _resolves, _roadmap_criteria
 from scripts.decisions.ids import GRAMMAR_CONTRACT, BadDecisionId, IdGrammarError, load_id_grammar, parse_decision_id
 from scripts.paths import contract_rel, current
+from scripts.paths.roots import FILES_REL
 from scripts.settings.schema import parse_text, schema_from_contract, validate_document, value_matches
 
 _CONTRACT_BASENAME = "project-configuration.yaml"
@@ -477,6 +479,13 @@ def _check_settings_file(body: ProjectConfigurationBody, root: Path) -> list[str
     return out
 
 
+def _files_table(base: Path) -> Any:
+    table = yaml.safe_load((base / FILES_REL).read_text(encoding="utf-8"))
+    if not isinstance(table, dict) or set(table) != {"files"}:
+        raise ValueError(f"{FILES_REL} must hold exactly the key files")
+    return table["files"]
+
+
 def _rule_findings(body: ProjectConfigurationBody, root: Path, contracts: Path) -> list[str]:
     items, decs, grammar = _roadmap_criteria(root), _dec_numbers(root), load_id_grammar()
     homes, home_findings = read_homes(root, {row.id for row in body.settings})
@@ -508,9 +517,14 @@ def validate_project_configuration(failed: list[str], root: Path | None = None) 
     base = root if root is not None else current().project_root
     path = base / contract_rel(_CONTRACT_BASENAME)
     try:
-        body = ProjectConfigurationBody.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        files = _files_table(base)
+        copy = raw.get("files")
+        body = ProjectConfigurationBody.model_validate({**raw, "files": files})
         findings = _rule_findings(body, base, path.parent)
-    except (OSError, yaml.YAMLError, ValidationError, KeyError, TypeError, ValueError) as exc:
+        if copy != files:
+            findings.append(f"{_CONTRACT_BASENAME} files must equal {FILES_REL} files, the table the path resolver reads")
+    except (OSError, yaml.YAMLError, ValidationError, KeyError, TypeError, ValueError, AttributeError) as exc:
         failed.append(_CHECK_LABEL)
         print(f"  FAIL: {path}: {exc}")
         registry.skipped(f"{_CONTRACT_BASENAME} not loadable")

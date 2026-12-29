@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from scripts.checks import _common, _range_legs, registry
@@ -28,13 +30,18 @@ def _run_in_process(repo: Path, parent: str, commit: str) -> list[str]:
     return failed
 
 
+def _one_leg_at_a_time(fake_leg: Callable[..., Any]) -> Any:
+    """These fake legs share one checkout and this process's environment; a real leg has its own clone and process."""
+    return mock.patch.multiple(_range_legs, _run_leg=fake_leg, _RUN=None, LEG_WORKERS=1)
+
+
 def _legs(repo: Path, pairs: list[tuple[str, str]]) -> list[str]:
     def fake_leg(root: Path, parent: str, commit: str, names: list[str], timeout: float):
         failed = _run_in_process(repo, parent, commit)
         return {_CHECK: {"failed": failed, "declaration": None, "failure_detail": None}}
 
     out: list[str] = []
-    with mock.patch.object(_range_legs, "_run_leg", fake_leg), mock.patch.object(_range_legs, "_RUN", None):
+    with _one_leg_at_a_time(fake_leg):
         run = _range_legs._ensure_run(repo, pairs, [_CHECK])
         _range_legs._compose(_CHECK, run, out)
     return out
@@ -108,7 +115,7 @@ def test_vp_replay_budget_is_per_leg(tmp_path: Path) -> None:
         assert names == ["validate_vp_replay"] and timeout <= _range_legs.LEG_TIMEOUT_S
         return {"validate_vp_replay": {"failed": [], "declaration": None, "failure_detail": None}}
 
-    with mock.patch.object(_range_legs, "_run_leg", fake_leg), mock.patch.object(_range_legs, "_RUN", None):
+    with _one_leg_at_a_time(fake_leg):
         _range_legs._ensure_run(repo, pairs, ["validate_vp_replay"])
     assert dispatched == [commit for _parent, commit in pairs]
     assert registry.resolve("validate_vp_replay").__name__ == "validate_vp_replay"

@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ from scripts.checks.verification import _graduation_git
 
 LEG_TIMEOUT_S = 900
 RUN_DEADLINE_S = 40 * 60
+LEG_WORKERS = 3
 _RUNNER = Path(__file__).with_name("_range_leg_runner.py")
 _CONTRACT_REL = "docs/contracts/full-tier-range.yaml"
 _UNREACHABLE_ORIGIN = "/nonexistent/range-leg-origin"
@@ -39,7 +41,7 @@ class LegSetupError(RuntimeError):
 class _Run:
     pairs: list[tuple[str, str]]
     names: list[str]
-    results: dict[str, dict[str, Any] | str] = field(default_factory=dict)
+    results: dict[str, dict[str, dict[str, Any] | str] | str] = field(default_factory=dict)
 
 
 _RUN: _Run | None = None
@@ -186,19 +188,22 @@ def _ensure_run(root: Path, pairs: list[tuple[str, str]], names: list[str]) -> _
     global _RUN
     if _RUN is not None:
         return _RUN
-    run = _Run(pairs, names)
     deadline = time.monotonic() + RUN_DEADLINE_S
-    for parent, commit in pairs:
+
+    def leg(pair: tuple[str, str]) -> dict[str, dict[str, Any] | str] | str:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            run.results[commit] = "leg run deadline of 40 min exceeded"
-            continue
+            return "leg run deadline of 40 min exceeded"
         try:
-            run.results[commit] = _run_leg(root, parent, commit, names, min(LEG_TIMEOUT_S, remaining))  # type: ignore[assignment]
+            return _run_leg(root, *pair, names, min(LEG_TIMEOUT_S, remaining))
         except LegSetupError as exc:
-            run.results[commit] = str(exc)
-    _RUN = run
-    return run
+            return str(exc)
+
+    # A batch reaches about 20 merges, so legs in turn would leave it minutes inside main-validate's 90 (rec-5501).
+    with ThreadPoolExecutor(LEG_WORKERS) as pool:
+        results = dict(zip([commit for _parent, commit in pairs], pool.map(leg, pairs)))
+    _RUN = _Run(pairs, names, results)
+    return _RUN
 
 
 def reset() -> None:
