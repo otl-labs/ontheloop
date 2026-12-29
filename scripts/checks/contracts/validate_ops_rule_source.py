@@ -21,9 +21,9 @@ import yaml
 
 from scripts import contract_rules
 from scripts.checks import _common, registry
-from scripts.checks.contracts import _ops_rule_bindings, _rule_grammar, _rule_ratchet
+from scripts.checks.contracts import _exemption_owners, _ops_rule_bindings, _rule_grammar, _rule_ratchet
 from scripts.checks.verification import _graduation_git
-from scripts.paths import CONTRACTS_REL, current
+from scripts.paths import CONTRACTS_REL, current, role_rel
 
 CHECK_REL = "scripts/checks/contracts/validate_ops_rule_source.py"
 
@@ -53,12 +53,14 @@ def _write_base(root: Path, base: str, rels: Iterable[str], dest: Path) -> dict[
 
 
 def _base_snapshot(root: Path, base: str, dest: Path) -> None:
-    """Materialise the merge-base's field_semantics, source registry, every in-scope contract and its $ref targets.
+    """Materialise the merge-base's field_semantics, source registry, exemption owners, every in-scope contract and its $ref
+    targets.
 
     Three git processes whatever the table count: the scope file and source-lineage, the registry files and contracts
     those name, the targets the contracts name."""
     semantics = _rule_ratchet.field_semantics_rel()
-    first = _write_base(root, base, (_rule_ratchet.LINEAGE_REL, semantics), dest)
+    owners = role_rel(_exemption_owners.ROLE)
+    first = _write_base(root, base, (_rule_ratchet.LINEAGE_REL, owners, semantics), dest)
     lineage, text = first.get(_rule_ratchet.LINEAGE_REL), first.get(semantics)
     registry_files = contract_rules.registry_rels(contract_rules.parse_yaml(lineage) or {}) if lineage else []
     doc = contract_rules.parse_yaml(text) if text else None
@@ -91,11 +93,12 @@ def _declaration_errors(root: Path) -> tuple[list[str], int, int, dict[str, Any]
     examined = 0
     recs: dict[str, Any] = {}
     tables = _rule_ratchet.in_scope_tables(root)
+    errors.extend(_exemption_owners.stray_tables(root, tables))
     for table in tables:
         try:
             fields, intents, table_class = _rule_grammar.read_table(table, root / CONTRACTS_REL, root)
         except (ValueError, OSError) as exc:
-            errors.append(f"{table}: contract unreadable: {exc}")
+            errors.append(f"{table}: {_exemption_owners.finding(exc)}")
             continue
         errors.extend(_rule_grammar.grammar_errors(table, table_class, fields, intents, root))
         examined += sum(len(i) for i in intents.values())

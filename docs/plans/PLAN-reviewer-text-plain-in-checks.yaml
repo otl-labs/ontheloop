@@ -1,0 +1,240 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: reviewer-text-plain-in-checks
+intent: >-
+  Every string a reviewer returns is shown as plain text in a check: one function escapes it and cuts it to a set length before it is
+  posted (rec-7621).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-reviewer-text-plain-in-checks.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7621 (Medium, ws-agents-in-github). No tier_item is claimed.
+closes_criteria: []
+cites: [dec:128, dec:235]
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/shown_text.py
+    action: Create
+    purpose: >-
+      The one home for showing a reviewer's string. span(value, limit=500) joins all whitespace, replaces backticks, cuts with a visible
+      mark and returns one Markdown code span, or the empty string. block(text, limit) keeps the leading lines that start with the
+      machine-line prefix and puts every later line, backticks replaced, inside one code block, within limit characters. machine_json
+      is json.dumps with < and > written as unicode escapes.
+  - file: scripts/personas/post_verdict.py
+    action: Modify
+    purpose: >-
+      judge shows a verdict reason and a failure's detail through span, after a fixed sentence that names the failure id, and reads
+      both failure ids through _failure_id. _override_form shows the covered ids through span. _body passes every check text through
+      block. The binding line and the override marker are written with machine_json.
+    new_imports: [scripts.personas.shown_text]
+  - file: scripts/personas/override.py
+    action: Modify
+    purpose: render_record writes its JSON with machine_json; parse_record reads it unchanged.
+    new_imports: [scripts.personas.shown_text]
+  - file: scripts/personas/rescout.py
+    action: Modify
+    purpose: render_input writes its JSON with machine_json; parse_input reads it unchanged.
+    new_imports: [scripts.personas.shown_text]
+  - file: tests/personas/test_shown_text.py
+    action: Create
+    purpose: >-
+      test_span_is_one_code_span_cut_to_length, test_block_keeps_leading_machine_lines_and_fences_the_rest,
+      test_machine_lines_stay_one_comment_and_parse_back for the record, input, binding and override lines, and
+      test_readers_read_a_shaped_text_and_a_pre_change_text.
+  - file: tests/personas/test_post_verdict.py
+    action: Modify
+    purpose: >-
+      test_failure_detail_is_escaped is new. The two tests that read a line of a check text by its position expect that line inside
+      the block.
+  - file: tests/personas/test_post_verdict_plain_text.py
+    action: Create
+    purpose: >-
+      test_every_reviewer_string_is_plain_text fills every string of each route's output, of a failure output and of a carried entry's
+      titles and blocking ids with sample markup and reads the planned checks.
+  - file: tests/personas/test_post_verdict_findings.py
+    action: Modify
+    purpose: The two tests that read a line of a check text by its position expect that line inside the block.
+  - file: tests/personas/test_route_terraform_plan_review.py
+    action: Modify
+    purpose: The test that reads the Terraform reviewer's reason from the summary expects it as a code span.
+bundled_recommendations: [rec-7621]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: The change shapes the text of checks one run already posts; nothing is taken from a queue or stored.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    For each keyed route (execute.keyed_personas over docs/contracts/executor-personas.yaml), a schema-valid output whose every
+    free-text string, each string its schema does not hold to an enum or a pattern, holds a Markdown link, an image, an HTML
+    tag, an at-name, backticks, a comment end and a line separator gives planned checks in which each of those strings
+    appears only inside a code span of the summary, inside the code block of the text, or as JSON in a machine line that still
+    parses; no title holds one.
+  - The summary of a reviewer's own failure (outcome failure with a detail) is a fixed sentence naming the failure id, then the detail as one code span of at most 500 characters and a cut mark; a verdict's reason is one such code span after the verdict.
+  - "Covers: a text whose machine lines, each starting with the persona-verdict comment prefix, all lead it; any string for span, of any length, with any Unicode whitespace or backticks. Not covered: a machine line placed after the first other line (it would be shown inside the block), the title, and text a check body gets outside post_verdict._body (the gate check's own summary, which no reviewer writes)."
+  - override.parse_record, override.finding_titles, rescout.parse_input and findings_record.parse return for a shaped text what they return for the same text unshaped, and for a text posted before this change; finding_titles returns a title that held a backtick with the backtick replaced.
+  - A finding id that holds a comment end leaves the record line one HTML comment whose JSON parse_record reads back to the same id.
+  - No file under docs/contracts/personas/ or in config/persona_image.yaml build.files or build.copy changes, so the persona image needs no re-pin.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-7621's acceptance and the every-string test over all routes.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/personas/test_post_verdict.py::test_failure_detail_is_escaped
+      tests/personas/test_post_verdict_plain_text.py::test_every_reviewer_string_is_plain_text
+    expected: exit 0; the tests are new
+    fix_if: a string is shown outside a code span or the block, then route it through shown_text; never narrow the test's strings
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: reviewer-strings-plain-in-checks
+  - step: 2
+    phase: pre-deploy
+    action: The helper's units, and the readers of a check text on a shaped text and on one posted before.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/personas/test_shown_text.py::test_span_is_one_code_span_cut_to_length
+      tests/personas/test_shown_text.py::test_block_keeps_leading_machine_lines_and_fences_the_rest
+      tests/personas/test_shown_text.py::test_machine_lines_stay_one_comment_and_parse_back
+      tests/personas/test_shown_text.py::test_readers_read_a_shaped_text_and_a_pre_change_text
+    expected: exit 0; the file is new
+    fix_if: a reader returns something else for a shaped text, then fix block; the readers do not change
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: check-text-block-keeps-readers
+  - step: 3
+    phase: pre-deploy
+    action: Every existing test of the posting job, the override, the re-scout and the merge gate's persona leg still passes.
+    command: >-
+      bin/venv-python -m pytest -q tests/personas/test_post_verdict.py tests/personas/test_post_verdict_findings.py
+      tests/personas/test_post_verdict_app_token.py tests/personas/test_post_verdict_rescout_blocked.py
+      tests/personas/test_route_terraform_plan_review.py tests/personas/test_override.py tests/personas/test_rescout.py tests/personas/test_gate_check.py
+      tests/hooks/test_merge_gate_persona_leg.py
+    expected: exit 0
+    fix_if: a test outside the weakening_dispositions list fails, then the change reached a reader; fix the change, not the test
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: These suites already run in the registry; the step only re-runs them on the build's tree.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/personas/shown_text.py
+    behavior: span and block show any string as code, cut to length, and leave leading machine lines as they are
+    verification_step: 2
+    test_selector: tests/personas/test_shown_text.py::test_block_keeps_leading_machine_lines_and_fences_the_rest
+    red_green_expectation: red before (the file is new), green after
+  - source: scripts/personas/post_verdict.py
+    behavior: every string of a route's output is plain text in the planned checks
+    verification_step: 1
+    test_selector: tests/personas/test_post_verdict_plain_text.py::test_every_reviewer_string_is_plain_text
+    red_green_expectation: red before (the test is new), green after
+  - source: scripts/personas/override.py
+    behavior: a record line stays one comment whatever its ids hold, and parses back
+    verification_step: 2
+    test_selector: tests/personas/test_shown_text.py::test_machine_lines_stay_one_comment_and_parse_back
+    red_green_expectation: red before (the test is new), green after
+  - source: scripts/personas/rescout.py
+    behavior: an input line stays one comment whatever its values hold, and parses back
+    verification_step: 2
+    test_selector: tests/personas/test_shown_text.py::test_machine_lines_stay_one_comment_and_parse_back
+    red_green_expectation: red before (the test is new), green after
+weakening_dispositions:
+  # rec-7621: each test changes only where in the text, or in what wrapping, it expects the same words.
+  - candidate: "[assertion-changed] tests/personas/test_post_verdict.py::test_check_text_carries_the_reads_section"
+    disposition: planned-change
+    cite: "acceptance_criteria[0]"
+  - candidate: "[assertion-changed] tests/personas/test_post_verdict.py::test_carried_check_rerenders_the_v1_record_for_the_new_head"
+    disposition: planned-change
+    cite: "acceptance_criteria[0]"
+  - candidate: "[assertion-changed] tests/personas/test_post_verdict_findings.py::test_fresh_routes_get_the_findings_line_and_carried_ones_do_not"
+    disposition: planned-change
+    cite: "acceptance_criteria[0]"
+  - candidate: "[assertion-changed] tests/personas/test_post_verdict_findings.py::test_placement_after_record_and_input_lines_with_the_blocking_block_extended"
+    disposition: planned-change
+    cite: "acceptance_criteria[0]"
+  - candidate: "[assertion-changed] tests/personas/test_route_terraform_plan_review.py::test_the_check_names_the_plan_code_and_purpose_it_judged"
+    disposition: planned-change
+    cite: "acceptance_criteria[0]"
+constraints:
+  - shown_text.py is the one home of span, block and machine_json; post_verdict.py's existing _escape keeps joining whitespace inside the lines of the text, and no other escape function is added.
+  - The readers of a check text (override.py parse_record and finding_titles, rescout.py parse_input, findings_record.py) keep their code.
+  - No assertion that a record, an input line or a findings line parses is removed or loosened (Decision 235).
+  - post_verdict.py stays under its SLOC limit; the helper lives in its own module.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator: Benjamin approved this approach and the wording 2026-12-29 and chose to show a failure's detail; the approved approach cuts summary text, a verdict's reason included, at 500 characters."
+  - "The posting job runs from main's checkout, so the change is live at merge; none of the scope files is a persona image input (config/persona_image.yaml)."
+  - "Code spans and fenced code blocks are literal in GitHub Flavored Markdown; block replaces the backticks in every line it holds (the '- ' title lines and the Reads section), so none closes it."
+  - "Left as it is: the titles (GitHub shows them as plain text), the gate check's summary (gate_check.py writes and parses it), the approval page (override.render already shows findings in a code block), and the Terraform reviewer's run page (scripts/ci/review_verdict.py; the operator chose formatted text there 2026-12-22, rec-6529 replaces it)."
+  - "_escape in post_verdict.py stays for the lines of the text; block adds the fence and the backtick replacement at one point, _body."
+  - "Order: build before the plan that reshapes the posting job; it also edits post_verdict.py. rec-6817 moves check registry files; take main in first."
+  - "Prototype: /mnt/project-files/reviewer-text-escaping/prototype.patch and shown_text.py on 58dbb369; of tests/personas, tests/persona_contracts, tests/hooks and tests/session only the five tests under weakening_dispositions changed their result."
+  - "post_verdict.py is NEAR_CAP (492 of 500 SLOC on 58dbb369; the prototype adds 5); the first execution step measures it again and holds the relief."
+  - "Kept shards: persona-findings-actions-lane-units, persona-verdict-fallback-run-units, persona-verdict-fixture-run-units, persona-verdict-scout-carry-units, terraform-review-route; their tests keep their names."
+  - "PLAN-persona-chain-onto-resolver (unbuilt) also edits override.py and post_verdict.py; whichever builds second brings main in."
+  - "selection_budget: breadth_waived (predicted test half 107-409 s); post_verdict.py and override.py are imported widely."
+  - "Decision-scout round 1 NO_FLAGS. CITE: 128, 235. Decisions triaged: 271 of 271. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T4.32, T4.23). Serves: NS.9 3/5 -- a reviewer's string shows as plain text in the check a human reads at a gate; no human approval moves."
+  - "red_overlap 2026-12-29 on 58dbb369: clear, no reds."
+  - "After merge the build reads the first real check's page once and says in its report that the block and the code span show as code."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:ed4146ef55de494b17bfe7515cec443daf609424bebf1df15dd940826d6828ff"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 6
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162627386454"
+    findings:
+      - {id: "5d:acceptance_criteria[0]", severity: blocking, origin: mechanical, anchor: "acceptance_criteria[0]", subject: "the routes come from execute.keyed_personas over docs/contracts/executor-personas.yaml", disposition: fixed}
+      - {id: "5d:weakening_dispositions[4].cite", severity: nit, origin: judgement, anchor: "weakening_dispositions[4].cite", subject: "the Terraform route test cites acceptance_criteria[0]", disposition: fixed}
+      - {id: "11:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "the criterion covers free-text strings; enum and pattern strings keep valid values", disposition: fixed}
+      - {id: "11:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "the criterion names the reviewer's own failure and the verdict reason", disposition: fixed}
+      - {id: "12n:context[7]", severity: nit, origin: judgement, anchor: "context[7]", subject: "the SLOC measurement and relief are the first execution step", disposition: fixed}
+      - {id: "12c-1:scope[4].purpose", severity: nit, origin: judgement, anchor: "scope[4].purpose", subject: "the scope row names test_machine_lines_stay_one_comment_and_parse_back", disposition: fixed}
+      - {id: "5d:context[6]", severity: nit, origin: judgement, anchor: "context[6]", subject: "prototype figures are expectations the first execution step measures again", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162636779433"
+    findings:
+      - {id: "5d:scope[6].purpose", severity: nit, origin: judgement, anchor: "scope[6].purpose", subject: "the every-string test fills a carried entry's titles and blocking ids, the values a reviewer returns", disposition: applied-wording}
+      - {id: "5d:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "finding_titles returns a backticked title with the backtick replaced", disposition: applied-wording}
+      - {id: "5d:context[2]", severity: nit, origin: judgement, anchor: "context[2]", subject: "no line closes the block because backticks are replaced", disposition: applied-wording}
+      - {id: "5d:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "the approved approach cuts a verdict's reason at 500 characters too", disposition: applied-wording}
+      - {id: "5d:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "block(None) returns None, so a check with no text posts none; machine_json forwards json.dumps' arguments with its default separators; test_shown_text.py reads a pre-change text too", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - >-
+    Measure first: bin/venv-python -m scripts.roadmap.plan_obligations --plan docs/plans/PLAN-reviewer-text-plain-in-checks.yaml prints
+    post_verdict.py's SLOC headroom on the build's tree. The prototype's figures (5 lines added, five tests changed) are expectations
+    from 58dbb369, not facts. If the change would not fit, move reads_section, _path_line and the READS_ constants into a new
+    scripts/personas/reads_text.py, with post_verdict.py re-exporting each name its tests use, and report it as a plan-defect note
+    for a scope amendment before continuing; never raise the budget (Decision 128).
+  - scripts/personas/shown_text.py with span, block and machine_json, and tests/personas/test_shown_text.py.
+  - scripts/personas/post_verdict.py, override.py and rescout.py, as the scope rows say.
+  - tests/personas/test_post_verdict.py and test_post_verdict_findings.py; record each changed assertion as a weakening disposition in the build pull request.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7621; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; checks then show reviewer text as before, and every reader still parses both shapes.
