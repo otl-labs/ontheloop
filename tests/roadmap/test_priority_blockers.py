@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from scripts.roadmap import priority_blockers
+from tests.fixtures.recs_by_tag_page import recs_by_tag_page
 
 TODAY = date(2026, 12, 22)
 
@@ -24,16 +25,7 @@ class FakeReader:
         if verb == "recs_by_ids":
             return [self.rows[i] for i in params["ids"].split(",") if i in self.rows]
         assert verb == "recs_by_tag"
-        hits = sorted(
-            (r for r in self.rows.values() if params["tag"] in (r["tags"] or []) and r["status"] == "open"),
-            key=lambda r: (r["last_updated_timestamp"], r["id"]),
-            reverse=True,
-        )
-        if params["before"]:
-            ts, last = params["before"].split("|")
-            hits = [r for r in hits if (r["last_updated_timestamp"], r["id"]) < (ts, last)]
-        cap = min(int(params["max_rows"]), self.page)
-        return [{k: v for k, v in r.items() if k != "context"} | {"total": len(hits)} for r in hits[:cap]]
+        return recs_by_tag_page(self.rows.values(), params, cap=self.page)
 
 
 def _rec(
@@ -135,6 +127,29 @@ def test_a_due_pause_is_listed_until_raised_then_counted(capsys) -> None:
     assert "due now" in out and "later" in out and "MALFORMED" in out
     assert "rec-3 [" not in out and "1 due pause(s) already raised" in out
     assert [verb for verb, _ in reader.calls].count("recs_by_tag") == 2
+
+
+def test_paused_reads_through_the_shared_helper(capsys) -> None:
+    class Moving(FakeReader):
+        """One paused rec is updated between the first page and the second, and so moves ahead of the cursor."""
+
+        def named(self, verb: str, **params: Any) -> list[dict]:
+            page = super().named(verb, **params)
+            if len(self.calls) == 1:
+                self.rows["rec-100"]["last_updated_timestamp"] = "2026-12-21T10:00:00+00:00"
+            return page
+
+    class Short(FakeReader):
+        def named(self, verb: str, **params: Any) -> list[dict]:
+            page = super().named(verb, **params)
+            return [{**r, "total": r["total"] + 1} for r in page] if verb == "recs_by_tag" else page
+
+    rows = [_paused(f"rec-{n}", "2027-01-29") for n in range(100, 250)]
+    assert _run(Moving(*rows), "--paused", "--json") == 0
+    assert [e["id"] for e in json.loads(capsys.readouterr().out)["paused"]] == [r["id"] for r in rows]
+    assert _run(Short(*rows), "--paused") == 1
+    out = capsys.readouterr().out
+    assert "UNAVAILABLE" in out and "151 recs announced, only 150 returned" in out and "rec-100" not in out
 
 
 def test_an_unreadable_reader_is_unavailable_never_empty(capsys) -> None:
