@@ -34,8 +34,9 @@ scope:
   - file: scripts/ducklake_smoke/lambda_telemetry_reader_gates.py
     action: Modify
     purpose: >-
-      _check_persona_runs also fails when a listed row's tenant_id or project_id is not a non-empty string, so the deploy's
-      own gate proves both ids live; its exact-columns check already follows VERB_FIELDS.
+      _check_persona_runs also fails when a listed row's tenant_id or project_id is missing, not a string, or blank after
+      strip; the gate proves the ids only on a day with at least one persona run. Its exact-columns check already follows
+      VERB_FIELDS.
   - file: docs/contracts/ducklake_telemetry_reader.yaml
     action: Modify
     purpose: >-
@@ -65,13 +66,14 @@ item_outcomes:
   not_pipeline_reason: A read verb gains two columns; nothing takes items from a source and acts on each.
 infrastructure_dependencies:
   - >-
-    Lambda gating disposition (Decision 79): ducklake_event_read_verbs.py is bundled by ducklake_telemetry_reader,
-    ducklake_telemetry_content_reader and data-pipeline (all active). The telemetry reader serves the verb and is shipped
+    Lambda gating disposition (Decision 79): ducklake_event_read_verbs.py is bundled by ducklake_telemetry_reader and
+    ducklake_telemetry_content_reader; data-pipeline (its manifest excludes that module) is affected only through
+    src/common/event_usage_fields.py by its src/ wildcard (all three active). The telemetry reader serves the verb and is shipped
     by deploy-ducklake-lambdas.yml at the last-green main ref (Decision 254 cl.5) behind its telemetry-smoke job, with no
     approval (VP 3). The content reader serves no event verb and its protective set excludes the module, so the merge
     does not wake its operator-gated channel (Decision 272 cl.1); the change ships inert with its next approved deploy
-    (VP 4), which this build never dispatches. data-pipeline bundles the module for the reader only and no handler reads
-    the verb. No Terraform, IAM or route change.
+    (VP 4), which this build never dispatches. No data-pipeline handler reads VERB_FIELDS or event_usage_fields, and
+    PROD_SOURCE_PATHSPECS (scripts/convergence_health/code_drift.py) watches neither file, so no data-pipeline deploy follows. No Terraform, IAM or route change.
 acceptance_criteria:
   - persona_runs_window answers tenant_id and project_id for every run, equal to the run's telemetry_agents ids, on both producers.
   - VERB_FIELDS declares both, and the reader contract names both.
@@ -180,16 +182,31 @@ context:
     Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.5 4/5 -- the listing verb now answers a run's full
     identity, so the persona comparison needs no session-tree loads or client-side derivation.
   - "Operator 2026-12-29 17:24Z: chose to add both ids to the listing over a dated deferral of Decision 200 cl.2 (critique round 1 of PLAN-faster-persona-comparison, PR 3954)."
-  - "The additive columns reach readers by name: scripts/telemetry_reads/persona_listing.py, scripts/telemetry_content.py and the smoke gate read rows by key, and only the gate compares the whole column set (to VERB_FIELDS, at the deployed commit)."
+  - "The additive columns reach readers by name: scripts/telemetry_reads/persona_listing.py (which scripts/telemetry_content.py delegates to) and the smoke gate read rows by key, and only the gate compares the whole column set (to VERB_FIELDS, at the deployed commit)."
   - "Between merge and deploy a client on main sees rows without the two ids; nothing reads them until rec-6636's build, which waits for step 3."
   - "red_overlap 2026-12-29 on c2d57c66: blocked on rec-7630 by overlap (shared test selection only). Deferred: rec-7630 is a known deliberate failure this plan neither causes nor repairs; rec-7548 repairs it."
   - "Graduated shards whose test file changes, all kept as they are: telemetry-reader-deploy-gate, telemetry-reader-smoke-covers-verification-verbs, telemetry-reads-gated-on-the-telemetry-reader, friction-signature-registration-and-cli, persona-listing-returns-counts, persona-runs-window-binding-and-cli, persona-tool-filter-from-metadata."
+  - "tests/common/test_ducklake_event_read_verbs.py kept: its per-verb column parity node already reaches the two new columns in the full tier."
   - "session_state already answers project_id (ducklake_reader_client._STATE_FIELDS), so no new identity class leaves the reader."
 gate_rounds:
   - gate: decision-scout
     round: 1
     verdict: NO_FLAGS
     scout_input_fingerprint: "v1:b25042c74082b0868f48438e78955a582c94e9793a27974852f08ce6be422e92"  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162737969884"
+    findings:
+      - {id: "12b:infrastructure_dependencies", severity: nit, origin: mechanical, anchor: "infrastructure_dependencies", subject: "The infrastructure line names event_usage_fields.py as data-pipeline's affected file and why no deploy follows.", disposition: applied-wording}
+      - {id: "10:context[4]", severity: nit, origin: judgement, anchor: "context[4]", subject: "Before starting, re-run red_overlap on the plan: wait for rec-7630 to close or the operator's word; any other red or a shared scope file stops the build.", disposition: build-note}
+      - {id: "5d:verification_plan[step=2].fix_if", severity: nit, origin: judgement, anchor: "verification_plan[step=2].fix_if", subject: "Step 2: a full-tier failure only in rec-7630's nodes is the deferred red, never repaired here; any other failure is this build's.", disposition: build-note}
+      - {id: "5c:scope[scripts/ducklake_smoke/lambda_telemetry_reader_gates.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/ducklake_smoke/lambda_telemetry_reader_gates.py].purpose", subject: "The gate row says missing, not a string, or blank after strip, and that it proves the ids only on a day with a persona run.", disposition: applied-wording}
+      - {id: "12c-1:test_obligations[0].test_selector", severity: nit, origin: judgement, anchor: "test_obligations[0].test_selector", subject: "The SQL's behaviour node is tests/telemetry/test_transcripts_by_persona.py::test_runs_carry_their_tenant_and_project_ids, run by the full tier in step 2.", disposition: build-note}
+      - {id: "5d:context[2]", severity: nit, origin: judgement, anchor: "context[2]", subject: "Context says telemetry_content.py delegates the persona reads to persona_listing.py.", disposition: applied-wording}
+      - {id: "5b:plan_obligations", severity: nit, origin: mechanical, anchor: "plan_obligations", subject: "Re-run plan_obligations on the build base and record it: expect no unmet obligations and ducklake_event_read_verbs.py still NEAR_CAP.", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
