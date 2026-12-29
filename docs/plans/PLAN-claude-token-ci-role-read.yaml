@@ -1,0 +1,291 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: "claude-token-ci-role-read"
+intent: >-
+  The CI branch role, which only a workflow on main can assume, reads the Claude Code token from one SSM SecureString
+  parameter under /secret/, and the reviewer smoke test is the first workflow to get the token that way (rec-7648, first
+  edge of rec-5507). A credential held in the secret store with literal-ARN readers and a read log is part of the
+  bounded authority the harness gives its CI agents.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-claude-token-ci-role-read.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category; no tier_item claimed, so the Tier Item Freshness Gate is skipped): rec-7648,
+  split of rec-5507. Closes no roadmap criterion.
+cites: [dec:237]
+amends: []
+introduces: []
+closes_criteria: []
+scope:
+  - file: terraform/personal/oidc_ci_roles.tf
+    action: Modify
+    purpose: >-
+      data.aws_iam_policy_document.github_ci_branch gains one statement, Sid ClaudeTokenParameterRead: Allow
+      ssm:GetParameter on the literal ARN of parameter/secret/agent-platform-claude-code-oauth-token (Decision 237 cl.2),
+      with a one-line comment naming scripts/ci/claude_token.sh as its reader. No other statement, role or trust changes.
+  - file: scripts/ci/claude_token.sh
+    action: Create
+    purpose: >-
+      "claude_token.sh run -- CMD [ARGS...]": fetches the parameter with decryption, prints one add-mask line, exports
+      CLAUDE_CODE_OAUTH_TOKEN for CMD only and execs CMD. A failed fetch, an empty value or the text None exits 1 with a
+      one-line reason on stderr and never runs CMD. Any other argument form prints the usage line and exits 1. The token
+      is never written to disk, GITHUB_ENV or GITHUB_OUTPUT. Same shape as scripts/ci/neon_api_key.sh, which is not
+      edited.
+  - file: .github/workflows/subagent-review-smoke.yml
+    action: Modify
+    purpose: >-
+      The smoke job gains permissions id-token write and contents read, the aws-region action and an OIDC sign-in step as
+      agent-platform-github-ci-branch (the same pinned action and MASK_AWS_ROLE_ID_ACCOUNT_PART env as ci-rca.yml's
+      step), both after the persona dispatch gate and skipped when it refuses. The "Run reviewer smoke" step runs
+      scripts/ci/claude_token.sh run -- bash scripts/ci/subagent_review_smoke.sh and no longer has an env block naming
+      an Actions secret. Trigger, job condition and dispatch gate stay as they are.
+  - file: scripts/checks/ci_guards/_persona_llm_signatures.py
+    action: Modify
+    purpose: >-
+      A new pattern TOKEN_WRAPPER matches the word claude_token.sh, and _direct_llm also returns true when a step's run
+      text (shell comments stripped) matches it, so every guard that reads this module keeps treating the step as a
+      model-calling step. No existing pattern changes.
+    new_imports: []
+  - file: docs/contracts/protected-actions.yaml
+    action: Modify
+    purpose: >-
+      The secret-read class lists scripts/ci/claude_token.sh in entry_points and maps it to
+      /secret/agent-platform-claude-code-oauth-token in entry_point_reads, with a new amendment_log entry naming this
+      plan.
+  - file: scripts/session/protected_action_match.py
+    action: Modify
+    purpose: COARSE gains the word claude_token, so the session gate examines a command that runs the new entry point.
+  - file: .claude/hooks/protected_action_gate.sh
+    action: Modify
+    purpose: The shim's COARSE string gains claude_token at the same position, keeping it equal to the engine's list.
+  - file: tests/test_ci_claude_token.py
+    action: Create
+    purpose: >-
+      Hermetic tests of the script against a stub aws on PATH, modelled on tests/test_ci_neon_api_key.py: the child
+      receives the token and the script's own output carries it only on the add-mask line; exactly one aws call, an ssm
+      get-parameter naming the parameter with decryption; fail, empty and None each exit 1 without running the child or
+      printing the stub value; a wrong argument form prints the usage line; the child's exit code is the script's.
+  - file: tests/checks/iam_tf/test_claude_token_parameter.py
+    action: Create
+    purpose: >-
+      test_ci_branch_role_is_the_one_personal_reader (rec-7648's acceptance): over every .tf file of terraform/personal
+      and terraform/bootstrap, the statements whose resources name the parameter by literal ARN are exactly
+      ClaudeTokenParameterRead in the github_ci_branch document, with ssm:GetParameter as its only action, and the
+      pattern readers are exactly PlatformAdmin's SecretParameterAdmin. Also: the script and the grant name the same
+      parameter; the reviewer smoke workflow signs in as the CI branch role before the run step, runs the script and
+      names no Actions secret for the token. Each rule has a red case on edited text.
+  - file: tests/test_session_protected_action_match.py
+    action: Modify
+    purpose: >-
+      Adds the node test_claude_token_script_is_a_secret_read, which shows that a command running
+      scripts/ci/claude_token.sh is read as a secret-read whose one target is the parameter. No existing test changes; the file has 53 lines of headroom and the node needs about ten.
+  - file: tests/checks/ci_guards/test__persona_llm_signatures.py
+    action: Modify
+    purpose: >-
+      Adds test_token_wrapper_step_is_a_model_step: a step whose run names claude_token.sh is a model-calling step, the
+      name inside a shell comment is not, and the real reviewer smoke job is still found. No existing test changes, and
+      the graduated entry persona-trigger-policy, which runs this file, is kept as it is.
+bundled_recommendations: [rec-7648]
+followon_recs: []
+infrastructure_dependencies:
+  - >-
+    terraform/personal through the PR -> CI pipeline (Decision 283; environment-taxonomy.yaml is the sole source for the
+    checks and the apply route). Expected trusted plan on the build PR: 0 to import, 0 to add, 1 to change
+    (aws_iam_role_policy.github_ci_branch, update), 0 to destroy. The apply follows the route in force at the merge; a
+    run waiting for approval goes to the operator. Never applied by hand.
+  - >-
+    The parameter itself is not a Terraform resource: the operator creates it out of band as a SecureString under the
+    aws/ssm key (Decision 237, secret-material-handling.yaml secret_parameter_out_of_band). The grant names its ARN
+    whether or not it exists yet.
+  - No terraform/bootstrap edit (the role's boundary already allows the read). No Lambda-packaged file, so no code deploy.
+acceptance_criteria:
+  - The acceptance node of rec-7648 passes (step 1); the CI branch role is the parameter's one literal-ARN reader in both Terraform roots.
+  - The script hands the token to one child process and prints it nowhere but the add-mask line; a missing or empty parameter fails the step and the child never runs (step 2).
+  - The reviewer smoke workflow signs in as the CI branch role, gets the token through the script and names no Actions secret for it (step 3).
+  - >-
+    "Covers: a workflow step, or a step one hop into a local composite action or reusable workflow, whose run text names
+    claude_token.sh outside a shell comment (model-step detection); a session command that runs
+    scripts/ci/claude_token.sh by that path (secret-read gate). Not covered: a script file that calls claude_token.sh
+    from inside itself and is then run by a step under another name; a script name built at run time."
+  - After the merge and its apply, the role's live policy holds the one statement (step 8) and a reviewer smoke run dispatched on main succeeds with the token from the parameter (step 9).
+  - Nothing is loosened; ci-rca.yml, ci-rca-smoke.yml, terraform-apply-sandbox.yml and reconcile.yml are not edited.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run rec-7648's acceptance node (the node does not exist on origin/main; green on HEAD).
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/iam_tf/test_claude_token_parameter.py::test_ci_branch_role_is_the_one_personal_reader -q
+    expected: The node passes.
+    fix_if: Red on HEAD - read the named statement; fix the grant or the test's reading of it, never widen the expected reader set.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: claude-token-parameter-one-personal-reader
+  - step: 2
+    phase: pre-deploy
+    action: Run the script's hermetic tests by their lead node.
+    command: bin/venv-python -m pytest tests/test_ci_claude_token.py::test_run_hands_the_token_to_one_child -q
+    expected: The node passes.
+    fix_if: Red - fix scripts/ci/claude_token.sh; never drop a case.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The full tier runs this test file on every push to main, so the node is guarded from its merge; step 1 carries the graduated entry for this plan.
+  - step: 3
+    phase: pre-deploy
+    action: Run the workflow-shape node.
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/iam_tf/test_claude_token_parameter.py::test_reviewer_smoke_gets_the_token_through_the_script -q
+    expected: The node passes.
+    fix_if: Red - fix the workflow, never the rule.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: Same test file as step 1's graduated node; the full tier runs the whole file on every push to main.
+  - step: 4
+    phase: pre-deploy
+    action: Run the model-step detection node.
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/ci_guards/test__persona_llm_signatures.py::test_token_wrapper_step_is_a_model_step -q
+    expected: The node passes.
+    fix_if: Red - fix TOKEN_WRAPPER or its use in _direct_llm.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The capture-coverage check, registered in both tiers, already fails when the reviewer smoke job stops being detected, so the behaviour has a standing guard.
+  - step: 5
+    phase: pre-deploy
+    action: Run the session-gate node.
+    command: bin/venv-python -m pytest tests/test_session_protected_action_match.py::test_claude_token_script_is_a_secret_read -q
+    expected: The node passes.
+    fix_if: Red - fix the COARSE word or the contract rows.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The full tier runs this test file on every push to main, and step 6's standing node holds the contract, the engine and the shim together.
+  - step: 6
+    phase: pre-deploy
+    action: Run the standing node that holds the contract's entry points, the engine's word list and the shim's word list together.
+    command: bin/venv-python -m pytest tests/hooks/test_protected_action_gate.py::test_contract_shape_and_coarse_keywords -q
+    expected: The node passes.
+    fix_if: Red - the three lists disagree; make the shim equal the engine and give the new entry point its word.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: An existing test that the full tier already runs on every push to main; it is green on origin/main and stays green, so it is no red-before guard of its own.
+  - step: 7
+    phase: pre-deploy
+    action: Format-check the edited Terraform file (provider-free; validate and plan are CI's, Decision 119), then run the fast tier (advisory locally; PR CI is authoritative, Decision 73) and the full tier before hand-off, as a tracked background task from the top-level session with a 2 h limit.
+    command: terraform fmt -check terraform/personal/oidc_ci_roles.tf && bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: fmt prints nothing; the fast tier exits 0; the verify-head read reports a completed full run for HEAD with exit 0.
+    fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235). A full-tier timeout is blocked, never a warning.
+    hermetic: false
+    graduation: not-applicable
+  - step: 8
+    phase: post-deploy
+    action: Read the role's live inline policy; it holds the one statement (the account part of the ARN is cut, so the output carries no account id).
+    command: >-
+      aws iam get-role-policy --profile agent_platform --role-name agent-platform-github-ci-branch --policy-name
+      agent-platform-github-ci-branch --query PolicyDocument --output json | jq -e '[.Statement[] | select(.Sid ==
+      "ClaudeTokenParameterRead") | [.Effect, .Action, (.Resource | sub("^arn:aws:ssm:[^:]+:[0-9]+:"; ""))]] ==
+      [["Allow", "ssm:GetParameter", "parameter/secret/agent-platform-claude-code-oauth-token"]]'
+    expected: Prints true and exits 0 (it printed false on 2026-12-29, before the change).
+    fix_if: false - the apply has not run or the statement differs; read the merge's apply run and report to the plan owner. A run waiting for approval goes to the operator. Never edit the live policy.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The live policy changes only when the merge's Terraform apply has run.
+    after_merge_due_days: 14
+  - step: 9
+    phase: post-deploy
+    action: After step 8 and after the operator has saved the value in the parameter, read a subagent-review-smoke run dispatched on main (by the operator or the agent account, as the persona dispatch gate admits); it succeeded and its smoke step got a reviewer verdict.
+    command: >-
+      R=<id of a subagent-review-smoke workflow_dispatch run on main created after step 8 passed>; gh api
+      "repos/otl-labs/ontheloop/actions/runs/$R" --jq '[.event, .head_branch, .conclusion] | @tsv' | grep -qx
+      "$(printf 'workflow_dispatch\tmain\tsuccess')" && J=$(gh api "repos/otl-labs/ontheloop/actions/runs/$R/jobs"
+      --jq '.jobs[] | select(.name == "smoke") | .id') && gh api "repos/otl-labs/ontheloop/actions/jobs/$J/logs" |
+      grep -E "SMOKE outcome=(proceed|revise)" | grep -c . | grep -qx 1 && echo "TOKEN_FROM_PARAMETER run=$R"
+    expected: TOKEN_FROM_PARAMETER with the run id.
+    fix_if: >-
+      A failed run whose log has a "claude-token:" line - the value is not saved or the grant is not live; report to the
+      plan owner, who asks the operator. Any other failure is the reviewer smoke's own and goes to the plan owner. Never
+      put the Actions secret back in the workflow.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The workflow reads the parameter only on main, after the grant is applied and the operator has saved the value.
+    after_merge_due_days: 21
+test_obligations:
+  - source: terraform/personal/oidc_ci_roles.tf
+    behavior: the CI branch role is the one literal-ARN reader of the token parameter, by ssm:GetParameter alone
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_claude_token_parameter.py::test_ci_branch_role_is_the_one_personal_reader
+    red_green_expectation: red before (no such statement and no such node), green after
+  - source: scripts/ci/claude_token.sh
+    behavior: the token reaches one child process and no output but the add-mask line; a failed or empty fetch never runs the child
+    verification_step: 2
+    test_selector: tests/test_ci_claude_token.py::test_run_hands_the_token_to_one_child
+    red_green_expectation: red before (no script), green after
+  - source: .github/workflows/subagent-review-smoke.yml
+    behavior: the smoke job signs in as the CI branch role and gets the token through the script, naming no Actions secret for it
+    verification_step: 3
+    test_selector: tests/checks/iam_tf/test_claude_token_parameter.py::test_reviewer_smoke_gets_the_token_through_the_script
+    red_green_expectation: red before, green after
+  - source: scripts/checks/ci_guards/_persona_llm_signatures.py
+    behavior: a step that runs claude_token.sh is a model-calling step
+    verification_step: 4
+    test_selector: tests/checks/ci_guards/test__persona_llm_signatures.py::test_token_wrapper_step_is_a_model_step
+    red_green_expectation: red before, green after
+  - source: scripts/session/protected_action_match.py
+    behavior: a session command running the script is a secret-read naming the parameter
+    verification_step: 5
+    test_selector: tests/test_session_protected_action_match.py::test_claude_token_script_is_a_secret_read
+    red_green_expectation: red before, green after
+  - source: .claude/hooks/protected_action_gate.sh
+    behavior: the shim's word list equals the engine's and covers every entry point
+    verification_step: 6
+    test_selector: tests/hooks/test_protected_action_gate.py::test_contract_shape_and_coarse_keywords
+    red_green_expectation: red with the contract row and without the word in both lists (seen on the prototype), green after
+  - source: docs/contracts/protected-actions.yaml
+    behavior: every entry point has a word the gate looks for and a list of the secrets it reads
+    verification_step: 6
+    test_selector: tests/hooks/test_protected_action_gate.py::test_contract_shape_and_coarse_keywords
+    red_green_expectation: red with the row and without the word (seen on the prototype), green after
+constraints:
+  - Nothing is loosened - every existing rule, pattern and test stays (Decision 235).
+  - No trust policy, permissions boundary, terraform/bootstrap file or other role changes; the grant is one literal ARN, never a pattern (Decision 237 cl.2).
+  - The token value never appears in chat, a commit, a log or a PR; the operator saves it himself.
+  - The build PR merges only when the coordinator says changes under terraform/personal are allowed again.
+  - The repository is public - commits, PR text and comments say what will be true after the change and nothing more.
+  - Agents never run terraform apply (Decision 283).
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator approval: Benjamin, 2026-12-29 15:28Z, approved planning rec-5507; 17:25Z he chose, on a decision card, the secret parameter store with both CI roles as readers. That choice split rec-5507 into rec-7648 (this plan), rec-7649 (apply role, terraform/bootstrap) and rec-7650 (the remaining workflows and the repository secret)."
+  - "Operator step (ask once, in the build thread, never with the value in chat): in CloudShell, read -rs T && aws ssm put-parameter --name /secret/agent-platform-claude-code-oauth-token --type SecureString --value \"$T\" >/dev/null; unset T. The check that proves it: aws ssm get-parameter --name /secret/agent-platform-claude-code-oauth-token --query 'Parameter.[Type,Version]' --output text prints SecureString and a version. He may do it any time before step 9."
+  - "The reviewer smoke starts only on a maintainer's dispatch, so no run can start between the merge and the apply unless someone dispatches one; such a run fails loudly at the fetch and is harmless."
+  - "Prototype on main 61f74a6e (private hand-off): with the seven non-test edits the fast tier exits 0. Without TOKEN_WRAPPER the capture-coverage check fails (the plan_review row's smoke job is no longer detected); without the COARSE word test_contract_shape_and_coarse_keywords fails. Both are why those files are in scope."
+  - "Breadth: selection_budget on this scope predicts breadth_waived, 257 test modules selected, CI test half 220-837 s, no escalation to all files. Declared here so the waiver is expected."
+  - "Step 8's live read printed false on 2026-12-29. Live assumption UNPROVEN until step 9: the aws/ssm key lets the role decrypt with no kms statement, as the other literal-ARN SecureString readers in this root do (oidc_persona_verdict_role.tf InferenceKeyParameterRead has none)."
+  - "red_overlap 2026-12-29: blocked by rec-7630 (overlap through shared workflow tests). Deferred with the operator's word of 2026-12-29 17:21Z: rec-7630 is a known, deliberate failure whose fix is rec-7548; this plan edits none of its files and repairs, re-runs or closes nothing there."
+  - "Not here: ci-rca.yml and ci-rca-smoke.yml move in rec-7650; the apply workflows in rec-7649. account-credential-inventory.yaml ANT-04 and the other contract rows change in rec-7650, when the parameter is the token's one home."
+  - "Unbuilt plans on the same files (whichever builds second brings main in): PLAN-pr-role-no-writer-invoke and PLAN-telemetry-alarms-ci-rca edit terraform/personal/oidc_ci_roles.tf; PLAN-pipe-stderr-separator edits scripts/session/protected_action_match.py and its test file. This plan adds one statement and one list word, away from their lines."
+  - "This planning thread owns the plan and its amendments."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Bring main in; re-run plan_obligations for headroom and for unbuilt plans on the same files."
+  - "tests first: create tests/test_ci_claude_token.py and tests/checks/iam_tf/test_claude_token_parameter.py, add one node each to tests/checks/ci_guards/test__persona_llm_signatures.py and tests/test_session_protected_action_match.py; see them fail."
+  - "scripts/ci/claude_token.sh (executable), then terraform/personal/oidc_ci_roles.tf (one statement), then .github/workflows/subagent-review-smoke.yml."
+  - "scripts/checks/ci_guards/_persona_llm_signatures.py (TOKEN_WRAPPER); docs/contracts/protected-actions.yaml, scripts/session/protected_action_match.py and .claude/hooks/protected_action_gate.sh together."
+  - "Break step (the Covers criterion): try a comment-only mention, a quoted name and a composite-action hop against the detector, and a path variant against the gate; report what got past."
+  - "Execute Verification Plan steps 1-7 -- loop until pass; on unrecoverable failure stop and RCA (Decision 55)."
+  - "Open the PR; wait for the coordinator's word on terraform/personal before merging; the squash commit carries Resolves: rec-7648."
+  - "After the merge: ask the operator for the CloudShell step in context, run steps 8 and 9 when due, and record them in a proof PR."
+  - "Report: what was implemented, verification results"
+rollback: >-
+  Revert the squash commit through a PR; its apply removes the statement, and the reviewer smoke gets the token as it
+  did before. The parameter is the operator's to delete.
