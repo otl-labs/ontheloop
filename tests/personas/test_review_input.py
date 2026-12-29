@@ -11,7 +11,7 @@ import jsonschema
 import pytest
 import yaml
 
-from scripts.personas import execute, materialise, review_input
+from scripts.personas import execute, git_contents, materialise, review_input
 from scripts.personas.materialise import Unusable
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -301,18 +301,43 @@ def test_plan_falls_back_to_head_ref(tmp_path: Path, monkeypatch: pytest.MonkeyP
         assert body["plan"] == "" and json.loads(body["review_scope"])["plan"] is None
 
 
+@pytest.mark.parametrize(
+    "content", [b"\xff\xfe", b"x" * (git_contents.LINE_LIMIT + 1), None], ids=["not-text", "long-line", "absent"]
+)
+def test_a_file_without_an_entry_fails_the_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: bytes | None
+) -> None:
+    snap = _snapshot(tmp_path)
+    if content is not None:
+        (snap / "odd.dat").write_bytes(content)
+    work = tmp_path / "work"
+    (work / "prepared").mkdir(parents=True)
+    monkeypatch.chdir(work)
+    files = [{"filename": "src/sample/mod.py", "status": "modified"}, {"filename": "odd.dat", "status": "modified"}]
+    (work / "prepared" / "review-context.json").write_text(json.dumps(_context(files=files)), encoding="utf-8")
+    resolution = {"change_id": "o/r#4", "head_sha": SHA, "body": ""}
+    materialise.materialise(snap, work / "prepared", resolution, [PERSONA], [], True, base_root=_base(tmp_path))
+    failure = json.loads((work / "prepared" / f"failure-{PERSONA}.json").read_text())
+    assert failure["failure"] == "input_unusable" and "odd.dat" in failure["detail"]
+    assert not (work / "prepared" / f"input-{PERSONA}.json").exists()
+
+
 def test_unreadable_paths_do_not_fail_the_input(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     names = ["src/sample", "../escape.py", "/abs.py", "pyproject.toml/x", "gone.py", "binary.py", "broken.py", "deep.py"]
-    files = [{"filename": n, "status": "removed" if n == "gone.py" else "modified"} for n in names]
+    unclean = ["../escape.py", "/abs.py"]
+    files = [{"filename": "gone.py", "status": "removed"}, *({"filename": n, "status": "modified"} for n in unclean)]
+    files += [{"filename": n, "status": "modified"} for n in ("broken.py", "deep.py")]
+    planned = [{"file": n, "action": "Modify"} for n in names if n not in unclean]
     extra = {
         "binary.py": "",
         "broken.py": "def (:\n",
         "deep.py": "x = 1  # see src/sample and ../up.md and /etc/passwd and docs/notes.md and e.g\n",
         "docs/notes.md": "n\n",
+        PLAN_REL: yaml.safe_dump({"scope": planned}),
     }
     snap = _snapshot(tmp_path, extra)
     (snap / "binary.py").write_bytes(b"\xff\xfe\x00")
-    body = _build(tmp_path, monkeypatch, _context(files=files), snap=snap)
+    body = _build(tmp_path, monkeypatch, _context(files=files), snap=snap, plan_paths=[PLAN_REL])
     text = body["review_scope_files"]
     assert "=== gone.py ===\n[absent at head]" in text
     assert "=== binary.py ===\n[not UTF-8]" in text
