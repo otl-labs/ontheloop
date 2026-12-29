@@ -33,7 +33,7 @@ import tempfile
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import yaml
 
@@ -69,6 +69,7 @@ class Side:
     imports: dict[str, list[str]]
     edges: frozenset[Edge]
     packages: frozenset[str]
+    files: frozenset[str]
     roots: tuple[SourceRoot, ...]
 
 
@@ -137,7 +138,8 @@ def read_side(tree: Path, files: Iterable[str] | None = None) -> Side:
         table = release_table.load(tree / release_table.CONTRACT_REL)
         roots = _root_packages(tree)
         graph = _graph(tree, roots)
-        nodes = {_node(f, roots): f for f in (_python_files(tree) if files is None else files)}
+        held = _python_files(tree) if files is None else list(files)
+        nodes = {_node(f, roots): f for f in held}
         names = {_modname(f): n for n, f in nodes.items()} | {m: m for m in graph}
         rows = {n: table.resolve(f) for n, f in nodes.items()}
         rows |= {m: table.resolve(_module_file(tree, m, roots)) for m in graph}
@@ -151,7 +153,7 @@ def read_side(tree: Path, files: Iterable[str] | None = None) -> Side:
     closed = {m for m, row in rows.items() if row is not None and row.kind == "bucket" and row.bucket == REPOSITORY_ONLY}
     edges = frozenset((m, t) for m, targets in graph.items() if _ships(rows[m]) for t in targets if t in closed)
     packages = frozenset(m for m in graph if (tree / module_stem(m, roots) / "__init__.py").is_file())
-    return Side(graph, edges, packages, roots)
+    return Side(graph, edges, packages, frozenset(held), roots)
 
 
 def _base_side(root: Path, base: str) -> Side:
@@ -174,6 +176,14 @@ def _base_side(root: Path, base: str) -> Side:
         raise BoundaryError(f"the tree cannot be unpacked: {type(exc).__name__}: {exc}") from exc
 
 
+def _replaced(node: str, head: Side, base: Side) -> set[str]:
+    """The base modules whose file gave way to a package that holds this node, wherever the file lies."""
+    stem = node if "/" in node else module_stem(node, head.roots)
+    above = [stem, *(p.as_posix() for p in PurePosixPath(stem).parents)]
+    old = [d for d in above if f"{d}.py" in base.files - head.files and f"{d}/__init__.py" in head.files - base.files]
+    return {_node(f"{d}.py", base.roots) for d in old}
+
+
 def unfunded(head: Side, base: Side, moves: Iterable[tuple[str, str]]) -> list[Edge]:
     """Head edges that neither the base holds nor a removed base edge pays for."""
     sources: dict[str, set[str]] = {}
@@ -184,7 +194,7 @@ def unfunded(head: Side, base: Side, moves: Iterable[tuple[str, str]]) -> list[E
         parts = node.split(".")
         above = {".".join(parts[:i]) for i in range(1, len(parts) + 1)}
         became = {p for p in above if p in base.imports and p not in base.packages and p in head.packages}
-        return [node, *sorted((sources.get(node, set()) | became) - {node})]
+        return [node, *sorted((sources.get(node, set()) | became | _replaced(node, head, base)) - {node})]
 
     gone, out = set(base.edges - head.edges), []
     for importer, target in sorted(head.edges - base.edges):

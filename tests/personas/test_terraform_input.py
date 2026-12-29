@@ -15,6 +15,7 @@ from scripts.ci.terraform_hcl_lexer import LexRefusal, lex
 from scripts.personas import execute, materialise
 from scripts.personas.materialise import Unusable
 from scripts.personas.terraform_review import builder
+from src.persona_backends.read_input import READ_CAP_BYTES, serve
 
 ROOT = Path(__file__).resolve().parents[2]
 PERSONA = "terraform_plan_reviewer"
@@ -143,6 +144,26 @@ def test_a_comment_it_cannot_remove_refuses_the_file(text: str) -> None:
 def test_a_change_it_cannot_show_in_full_is_refused_never_cut(files: list[dict[str, Any]], said: str) -> None:
     with pytest.raises(Unusable, match=said) as caught:
         builder.code_change(files)
+    assert caught.value.failure == "input_unusable"
+
+
+@pytest.mark.parametrize("held_by", ["terraform_digest", "terraform_change", "plan_purpose"])
+def test_a_line_over_the_read_cap_is_refused(held_by: str) -> None:
+    def fields(size: int) -> dict[str, Any]:
+        line = "a" * size
+        files = [{"path": TF, "before": None, "after": f'x = "{line}"\n' if held_by == "terraform_change" else BEFORE}]
+        return builder.fields(
+            line if held_by == "terraform_digest" else "d", files, line if held_by == "plan_purpose" else "p"
+        )
+
+    longest = READ_CAP_BYTES - len('4: +x = ""\n' if held_by == "terraform_change" else "1: \n")
+    shown = fields(longest)
+    got = shown[held_by].split("\n")
+    number = next(n for n, line in enumerate(got, 1) if "a" * 99 in line)
+    read = serve(json.dumps({"blob": held_by, "mode": "lines", "start": number, "end": number}), shown)
+    assert "a" * longest in read and "truncated" not in read
+    with pytest.raises(Unusable, match=f"line {number} of {held_by} is longer than one read can show") as caught:
+        fields(longest + 1)
     assert caught.value.failure == "input_unusable"
 
 

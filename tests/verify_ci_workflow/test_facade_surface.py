@@ -7,7 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import scripts.verify_ci_workflow as facade
-from scripts.verify_ci_workflow import _apply, _ci_rca, _ci_yaml, _cli, _shared
+from scripts.verify_ci_workflow import _apply, _blocking, _ci_rca, _ci_yaml, _cli, _shared
 
 _NAME_TO_DEFINING_SUBMODULE = {
     "_load": _shared,
@@ -21,6 +21,7 @@ _NAME_TO_DEFINING_SUBMODULE = {
     "_check_full_tier_runtime_lock": _ci_yaml,
     "_MODULE_INVOCATION_RE": _ci_yaml,
     "_CHECK_LIKE_RE": _ci_yaml,
+    "_check_validate_blocks": _blocking,
     "_check_validate_single_source": _ci_yaml,
     "_admits_pull_request": _ci_yaml,
     "_check_signal_green_needs": _ci_yaml,
@@ -50,8 +51,8 @@ _NAME_TO_DEFINING_SUBMODULE = {
 
 
 class TestFacadeSurface:
-    def test_name_to_defining_submodule_map_covers_all_36_names(self) -> None:
-        assert len(_NAME_TO_DEFINING_SUBMODULE) == 36
+    def test_name_to_defining_submodule_map_covers_all_37_names(self) -> None:
+        assert len(_NAME_TO_DEFINING_SUBMODULE) == 37
         assert set(_NAME_TO_DEFINING_SUBMODULE) == set(facade.__all__)
 
     def test_every_all_entry_resolves_through_the_facade(self) -> None:
