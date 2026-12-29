@@ -78,7 +78,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre=True,
         pre_globs=(
             *CHECKS_TREE_GLOBS,
-            "config/check_accounting_baseline.yaml",
+            "role:check_accounting_baseline",
             "docs/contracts/path-roles.yaml",
             "ontheloop/paths/roles.yaml",
             "scripts/decisions_md.py",

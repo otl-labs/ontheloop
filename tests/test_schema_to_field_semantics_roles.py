@@ -15,6 +15,7 @@ import pytest
 
 import scripts.checks.contracts._manifest as contracts_manifest
 import scripts.checks.ops_governance._manifest as ops_governance_manifest
+from scripts.checks import registry
 from scripts.checks._schema import Entry
 from scripts.checks.ops_governance import validate_field_semantics_drift as drift
 from scripts.paths import PathRoleError, ProjectRootNotFound, role_rel
@@ -92,7 +93,7 @@ def _role_mismatches(entries: tuple[Entry, ...], roles: dict[str, str]) -> list[
     problems: list[str] = []
     named: set[str] = set()
     for entry in entries:
-        for glob in entry.pre_globs or ():
+        for glob in registry.entry_globs(entry) or ():
             role_name = _ROLE_BY_BASENAME.get(glob.rsplit("/", 1)[-1])
             if role_name is None:
                 continue

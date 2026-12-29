@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import MappingProxyType
 
-from scripts.paths.roles import FORMER_TABLE, PathRoleError, RoleTable, table_from
+from scripts.paths.roles import FORMER_TABLE, PathRoleError, RoleTable, UnknownRole, table_from
 
 FORMER: Mapping[str, str] = MappingProxyType(
     {
@@ -58,4 +58,34 @@ def candidates_at(name: str, read: Callable[[str], str | None], instance_rel: st
     return [former, head_rel] if former is not None else [head_rel]
 
 
-__all__ = ["FORMER", "FORMER_TABLE", "candidates_at", "rel_in_table", "table_from", "tree_reader"]
+def rel_or(rel_of: Callable[[str], str], name: str, default: str) -> str:
+    """rel_of(name), or default for a role it cannot turn into a path."""
+    try:
+        return rel_of(name)
+    except PathRoleError:
+        return default
+
+
+def tree_rel(read: Callable[[str], str | None], instance_rel: str, label: str) -> Callable[[str], str]:
+    """role_rel over the role tables that read() finds in one tree; the function it returns raises, this one does not."""
+    table: RoleTable | None = None
+    problem = f"{label}: no role table"
+    try:
+        table = table_from(read, instance_rel, label)
+    except PathRoleError as exc:
+        problem = str(exc)
+
+    def rel_of(name: str) -> str:
+        if table is None:
+            raise PathRoleError(problem)
+        if name not in table.roles:
+            raise UnknownRole(f"{label}: unknown role {name!r}")
+        rel = rel_in_table(table, name, instance_rel)
+        if rel is None:
+            raise PathRoleError(f"{label}: role {name!r} has no path in the project")
+        return rel
+
+    return rel_of
+
+
+__all__ = ["FORMER", "FORMER_TABLE", "candidates_at", "rel_in_table", "rel_or", "table_from", "tree_reader", "tree_rel"]
