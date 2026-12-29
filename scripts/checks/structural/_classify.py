@@ -51,7 +51,8 @@ def compose(classes: Any, rosters: Any) -> dict:
     if not (isinstance(classes, dict) and isinstance(rosters, dict)):
         raise ValueError("structural-size registry: the class table and the rosters must each be a mapping")
     rows = classes.get("classes") or []
-    deferrals = rosters.get("defer_to_incumbent") or {}
+    deferrals = rosters.get("defer_to_incumbent")
+    deferrals = {} if deferrals is None else deferrals
     if not isinstance(deferrals, dict):
         raise ValueError("structural-size registry: defer_to_incumbent must map a class slug to its files")
     misplaced = (classes.keys() & _ROSTER_KEYS) | (rosters.keys() - _ROSTER_KEYS - {"schema_version"})
@@ -72,7 +73,8 @@ def class_table_path() -> Path:
 
 
 def _read_yaml(path: Path) -> Any:
-    return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return {} if data is None else data
 
 
 def load_registry() -> dict:

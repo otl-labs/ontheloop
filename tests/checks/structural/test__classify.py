@@ -257,8 +257,20 @@ class TestCompose:
             ({"classes": [{"slug": "a"}]}, {"defer_to_incumbent": ["a"]}, "must map"),
             ([], {}, "must each be a mapping"),
             ({}, "budgets", "must each be a mapping"),
+            ({}, {"defer_to_incumbent": []}, "must map"),
+            ({}, {"defer_to_incumbent": False}, "must map"),
         ],
     )
     def test_a_registry_that_does_not_compose_raises(self, classes: object, rosters: object, named: str) -> None:
         with pytest.raises(ValueError, match=named):
             _classify.compose(classes, rosters)
+
+    @pytest.mark.parametrize("text", ["[]", "false", "0", "''"])
+    def test_a_falsy_rosters_file_that_is_no_mapping_raises(self, tmp_path: Path, text: str) -> None:
+        root = with_own_roles(make_fixture_project(tmp_path))
+        rosters = root / role_rel("structural_size_budgets")
+        rosters.parent.mkdir(parents=True, exist_ok=True)
+        rosters.write_text(text, encoding="utf-8")
+        _clear_cache()
+        with use_project(root), pytest.raises(ValueError, match="must each be a mapping"):
+            _classify.load_registry()
