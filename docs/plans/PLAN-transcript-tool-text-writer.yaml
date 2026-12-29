@@ -38,19 +38,21 @@ scope:
   - file: src/row_rules/rules.py
     action: Modify
     purpose: >-
-      ContentRule gains inline_alt_when (refused when set without inline_alt, or when inline_alt has none).
-      place_inline(row, rule) moves a row's inline text to the alternate column when the row matches the condition
-      and leaves every other row alone. The payload checks (integrity, threshold, cap) read the row's inline text
-      from whichever of the two columns holds it. One new leg, inline_placement, refuses text in the alternate column
-      on a row that does not match the condition and text in the inline column on a row that does. If the file would
-      pass 500 SLOC, move the content rule and its checks to src/row_rules/content.py behind unchanged imports
-      (Decision 128), never a raise.
+      ContentRule gains inline_alt_when (refused when set without inline_alt, or when inline_alt has none). The
+      payload checks (integrity, threshold, cap) read the row's inline text from whichever of the two columns holds
+      it. One new leg, inline_placement, refuses text in the alternate column on a row that does not match the
+      condition and text in the inline column on a row that does. About 20 lines; the placement itself lives in
+      append.py. If the file would pass 500 SLOC at build time (432 on main, before rec-7623 and
+      PLAN-writer-refuses-unclosable-acceptance), stop and tell the planning thread -- a decomposition is a plan
+      amendment, never a build-time move and never a raise (Decision 128).
   - file: src/telemetry/append.py
     action: Modify
     purpose: >-
-      _derive_row calls place_inline on the typed row before check_row, so the direct append and the staged ingest
-      (which both prepare through it) place the same way. caller_known_columns leaves the alternate column out, so a
-      row that reaches the kernel with content_tool set is refused as an unknown column whatever route it took.
+      _derive_row moves a typed row's inline text to the content rule's alternate column when the row matches
+      inline_alt_when, before check_row, so the direct append and the staged ingest (whose rows are placed when
+      append_request prepares them) place the same way. caller_known_columns is unchanged (it stays equal to
+      validate_telemetry_lexicon_tables' column oracle); a caller-sent content_tool is refused at the request
+      grammar, which both routes pass through (request.py, rec-7623).
   - file: scripts/checks/contracts/validate_write_time_enforcement_conformance.py
     action: Modify
     purpose: >-
@@ -75,13 +77,14 @@ scope:
       test_spilled_and_omitted_tool_rows_are_left_alone (a tool row with content_uri or content_omitted_reason sets
       neither inline column); test_the_payload_rules_follow_the_text (a tool row whose digest or size does not match
       its text, or whose text is above the threshold, is refused with the same rule names as before);
-      test_a_row_that_arrives_with_the_tool_column_is_refused; test_a_placed_row_and_its_unplaced_twin_collapse (two
-      identical tool rows in one batch collapse to one).
+      test_text_in_the_wrong_inline_column_reaches_no_batch (a non-tool row carrying content_tool is refused by the
+      inline_placement leg); test_identical_tool_rows_collapse (two identical tool rows in one batch collapse to
+      one).
   - file: tests/row_rules/test_content_rule_inline_alt.py
     action: Modify
     purpose: >-
-      test_place_inline_moves_only_matching_rows; test_text_in_the_wrong_inline_column_is_refused (the
-      inline_placement leg, both directions); test_a_condition_without_an_alternate_is_refused.
+      test_text_in_the_wrong_inline_column_is_refused (the inline_placement leg, both directions);
+      test_the_payload_checks_read_either_inline_column; test_a_condition_without_an_alternate_is_refused.
   - file: tests/test_field_semantics_inline_alt.py
     action: Modify
     purpose: >-
@@ -112,8 +115,15 @@ scope:
     action: Modify
     purpose: >-
       test_staged_tool_rows_are_placed_in_the_tool_column (prepare_staged on a staged object with tool rows below
-      and above the threshold -- the inline ones are placed, the spilled ones carry content_uri and neither inline
-      column, and the mask and identity checks ran on the text before placement).
+      and above the threshold, then prepare_batch on each of the plan's chunks, the writer's own path -- the inline
+      tool rows come back placed; attach_blob_uris' output for the spilled ones carries content_uri and neither
+      inline column; a hit of the mask profile in a tool row's text still refuses the object, so the mask and
+      identity checks ran before placement). test_a_staged_row_that_sends_the_tool_column_refuses_the_object.
+  - file: tests/test_field_semantics_event_projection.py
+    action: Modify
+    purpose: >-
+      test_row_rules_projected_from_contracts pins the projected table_rules by equality; its payload gains
+      inline_alt_when, edited in place (the file is at 486 of 500 SLOC; no line is added).
   - file: tests/common/test_content_tool_text_column.py
     action: Modify
     purpose: >-
@@ -134,7 +144,7 @@ acceptance_criteria:
     the two tool purposes are named; the kernel, the projection and the conformance check read it."
   - >-
     The digest, size, threshold and cap rules judge a tool row's text exactly as before, wherever it is stored, and
-    a row that arrives with content_tool set is refused on both routes.
+    a row sent with content_tool set is refused at the request grammar on both routes.
   - >-
     A tool row stored before the change and sent again is a no-op (no insert, no content conflict), and a tool row
     whose compared columns differ still conflicts.
@@ -171,9 +181,9 @@ verification_plan:
       tests/telemetry/test_append_tool_text_routing.py::test_tool_result_text_is_stored_in_its_own_column
       tests/telemetry/test_append_tool_text_routing.py::test_spilled_and_omitted_tool_rows_are_left_alone
       tests/telemetry/test_append_tool_text_routing.py::test_the_payload_rules_follow_the_text
-      tests/telemetry/test_append_tool_text_routing.py::test_a_row_that_arrives_with_the_tool_column_is_refused
-      tests/telemetry/test_append_tool_text_routing.py::test_a_placed_row_and_its_unplaced_twin_collapse
-      tests/row_rules/test_content_rule_inline_alt.py::test_place_inline_moves_only_matching_rows
+      tests/telemetry/test_append_tool_text_routing.py::test_text_in_the_wrong_inline_column_reaches_no_batch
+      tests/telemetry/test_append_tool_text_routing.py::test_identical_tool_rows_collapse
+      tests/row_rules/test_content_rule_inline_alt.py::test_the_payload_checks_read_either_inline_column
       tests/row_rules/test_content_rule_inline_alt.py::test_text_in_the_wrong_inline_column_is_refused
       tests/row_rules/test_content_rule_inline_alt.py::test_a_condition_without_an_alternate_is_refused
       tests/test_field_semantics_inline_alt.py::test_the_placement_condition_is_projected
@@ -184,7 +194,10 @@ verification_plan:
       tests/checks/contracts/test_validate_telemetry_field_realization.py::test_an_inline_alternate_with_a_condition_is_writer_derived
       tests/checks/contracts/test_validate_telemetry_field_realization.py::test_live_repository_passes
       tests/checks/contracts/test_validate_write_time_enforcement_conformance.py::test_the_registered_check_passes_on_the_real_tree
-      tests/common/test_ducklake_telemetry_ingest.py::test_staged_tool_rows_are_placed_in_the_tool_column -q
+      tests/common/test_ducklake_telemetry_ingest.py::test_staged_tool_rows_are_placed_in_the_tool_column
+      tests/common/test_ducklake_telemetry_ingest.py::test_a_staged_row_that_sends_the_tool_column_refuses_the_object
+      tests/test_field_semantics_event_projection.py::test_row_rules_projected_from_contracts
+      tests/checks/contracts/test_validate_telemetry_lexicon_tables.py::test_table_and_column_copies_equal_contracts -q
     expected: exit 0 with every test passing; red before (the new nodes are absent)
     fix_if: >-
       a tool row keeps its text in content, another row loses it, a payload rule stops judging placed text, a sent
@@ -282,14 +295,16 @@ verification_plan:
       first closed UTC day after step 6's deploy whose tool_use_rollup call count is within a quarter of the
       baseline's day_tool_calls, time six slices of the last 6 steps with purposes response and tool_input, on the
       six persona sessions at the odd twelfths of that day's persona_runs_window list ordered by session_id, and
-      compare their median with the median of the baseline's slice_seconds. $BASELINE is the file
-      PLAN-transcript-tool-text-column's step 8 saved in the project folder. The same run reads one of those
-      sessions whole and one slice with tool purposes, and requires text on its tool rows. Run after 07:00 UTC, in
-      the background; every read is agent-platform-session over the signed route.
+      compare their median with the median of the baseline's slice_seconds. Each timing is the wall time of one
+      bin/venv-python -m scripts.telemetry_content slice command, the way PLAN-transcript-tool-text-column's step 8
+      took the baseline ($BASELINE, in the project folder); say in the proof row that both medians were taken that
+      way. The same run reads tool_result rows of the last 30 steps of those sessions and requires that some come
+      back and that each carries text or an omission reason. Run after step 9, after 07:00 UTC, in the background;
+      every read is agent-platform-session over the signed route.
     command: |
       test -s "$BASELINE" && test -n "$DEPLOYED" || { echo "export BASELINE=<step 8 file of PLAN-transcript-tool-text-column> and DEPLOYED=<UTC date of step 6's deploy> first"; exit 1; }
       OTL_OPS_VERBS_TRANSPORT=execute_api bin/venv-python - <<'PY'
-      import datetime as D, json, os, statistics, sys, time
+      import datetime as D, json, os, statistics, subprocess, sys, time
       from scripts.preflight._common import _make_event_reader
       from scripts.telemetry_capture.read_route import content_reader
       base = json.load(open(os.environ["BASELINE"]))
@@ -311,21 +326,26 @@ verification_plan:
       took = []
       for session in runs:
           start = time.monotonic()
-          text.named("transcript_slice_masked", session_id=session, last_steps=6, purposes=["response", "tool_input"])
+          subprocess.run([sys.executable, "-m", "scripts.telemetry_content", "slice", session, "--last", "6", "--purposes", "response,tool_input", "--profile", "agent_platform"], check=True, stdout=subprocess.DEVNULL)
           took.append(time.monotonic() - start)
-      tool = text.named("transcript_slice_masked", session_id=runs[0], last_steps=6, purposes=["tool_result"])
-      assert tool and all(r.get("content") or r.get("content_omitted_reason") or r.get("content_uri") for r in tool), "a tool row came back without text"
+      tool = [r for s in runs for r in text.named("transcript_slice_masked", session_id=s, last_steps=30, purposes=["tool_result"])]
+      bare = [r["event_id"] for r in tool if not (r.get("text") or r.get("omitted_reason"))]
       before, after = statistics.median(base["slice_seconds"]), statistics.median(took)
-      print(f"day {day} calls {calls} baseline_calls {want} before_s {before:.2f} after_s {after:.2f} ratio {after / before:.2f} tool_rows {len(tool)}")
+      print(f"day {day} calls {calls} baseline_calls {want} before_s {before:.2f} after_s {after:.2f} ratio {after / before:.2f} tool_rows {len(tool)} without_text {len(bare)}")
+      if not tool:
+          sys.exit("NO TOOL ROWS in the last 30 steps of six runs: pick the next matching day, not a writer fault")
+      if bare:
+          sys.exit("TOOL ROW WITHOUT TEXT")
       print("SLICES_FASTER") if after <= 0.8 * before else sys.exit(1)
       PY
-    expected: 'one line with a ratio of 0.80 or less and a tool row count above 0, then SLICES_FASTER, exit 0. The verb parameters are the content reader''s on main at build time (scripts.telemetry_content slice ID --last 6 --purposes response,tool_input is the same read); if a name differs, use the reader''s and say so in the proof row.'
+    expected: 'one line with a ratio of 0.80 or less, a tool row count above 0 and without_text 0, then SLICES_FASTER, exit 0. The row keys (text, omitted_reason) and parameters are the content reader''s on main today; if the baseline file holds no slice_seconds taken by the CLI, re-take nothing and tell the planning thread.'
     fix_if: >-
-      WAIT is a wait. A 5xx is the one-call-at-a-time reader being busy: run it again later. A tool row without
-      text: stop at once, tell the planning thread and RCA (Decision 55); the writer can be rolled back through its
-      channel. A ratio over 0.80 with steps 6 and 7 green: run it once more on the next matching day, then record
-      FAIL with a new rec that owns it and tell the planning thread, since the Decision's reversal condition then
-      applies; never move the threshold
+      WAIT and NO TOOL ROWS are waits. A 5xx is the one-call-at-a-time reader being busy: run it again later. TOOL
+      ROW WITHOUT TEXT: read that row through scripts.telemetry_content first to confirm the stored row has an inline
+      payload (content_bytes at or under the threshold, no omission reason); only then stop, tell the planning
+      thread and RCA (Decision 55) -- the writer can be rolled back through its channel. A ratio over 0.80 with
+      steps 6 and 7 green: run it once more on the next matching day, then record FAIL with a new rec that owns it
+      and tell the planning thread, since the Decision's reversal condition then applies; never move the threshold
     hermetic: false
     graduation: not-applicable
     after_merge: true
@@ -334,7 +354,8 @@ verification_plan:
   - step: 9
     phase: post-deploy
     action: >-
-      The content reader's zip bundles src/row_rules/rules.py and the projection, so it owes its own deploy
+      The content reader's zip bundles src/row_rules/rules.py and the generated config/ops_verbs/field_semantics.yaml
+      asset, so it owes its own deploy
       (Decision 79; Decision 272's residual, until rec-5333 decides otherwise). The channel's own wake skips, because
       no file of the reader's protective set changes, so the deploy is a workflow_dispatch of
       deploy-telemetry-content.yml on main with its force input (Decision 249 cl.4), started only on Benjamin's own
@@ -355,12 +376,12 @@ verification_plan:
     after_merge_due_days: 7
 test_obligations:
   - source: src/telemetry/append.py
-    behavior: The kernel places a tool row's inline text in content_tool and refuses a row that arrives with it.
+    behavior: The kernel places a tool row's inline text in content_tool and leaves every other row alone.
     verification_step: 2
     test_selector: tests/telemetry/test_append_tool_text_routing.py::test_tool_result_text_is_stored_in_its_own_column
     red_green_expectation: red before (node absent), green after
   - source: src/row_rules/rules.py
-    behavior: place_inline moves only matching rows, the payload checks follow the text, and text in the wrong inline column is refused.
+    behavior: The payload checks follow the text, and text in the wrong inline column is refused.
     verification_step: 2
     test_selector: tests/row_rules/test_content_rule_inline_alt.py::test_text_in_the_wrong_inline_column_is_refused
     red_green_expectation: red before (node absent), green after
@@ -405,7 +426,8 @@ constraints:
   - No stored row is rewritten, moved or deleted, and no agent runs maintenance or DDL on a real catalog.
   - >-
     No reader changes -- src/common/ducklake_content_read_verbs.py, ducklake_event_read_sql.py and the content
-    reader's own files are out of scope. The content reader's zip bundles rules.py and the projection, so it is
+    reader's own files are out of scope. The content reader's zip bundles rules.py and the generated projection
+    file, so it is
     redeployed in step 9 by a forced dispatch, only on Benjamin's own words naming it; its statements do not change.
   - This repository is public; no transcript text in tests, logs, evidence or comments -- all test text is synthetic.
   - No SLOC or structural budget raise (Decision 128); decompose as the scope rows say.
@@ -419,14 +441,28 @@ context:
   - 'Why the kernel: both append routes prepare through _derive_row (the staged ingest masks, checks identity and spills on the caller''s content first, then calls prepare_batch), so one placement covers both. A re-send is safe because content and content_tool are representation-only (EventTableSpec.compare_excluded).'
   - 'Live-infrastructure assumptions: the deploy-ducklake-lambdas.yml job names in step 6 and the DuckLakeMaintenance metrics in step 7 as PLAN-transcript-file-compression uses them; that the scheduled merge tolerates a day with files from before and after the placement is measured locally only (scripts/mixed.py) -- UNPROVEN live, step 7 is its check. No named verb shows which column holds a stored row''s text (no caller SQL), so the live proof is the effect (step 8) and the stored placement is proven on real DuckDB (step 3).'
   - 'Unbuilt plans on the same files, all build first: PLAN-transcript-tool-text-column (rec-7623; this plan edits what it creates, and its scope rows name the files and nodes), PLAN-transcript-file-compression (rec-7439), PLAN-transcript-search-memory (rec-7497).'
-  - 'Coverage homes: tests/telemetry/test_append.py kept, tests/row_rules/test_rules.py kept, tests/test_field_semantics_event_projection.py kept, tests/checks/contracts/test_validate_write_time_enforcement_conformance.py kept (existing tests reach the changed lines; the new behavior is asserted in the files the scope names). Graduated shards kept (records unchanged, re-run green by the full tier): telemetry-field-realization, telemetry-model-usage-contract.'
+  - 'Coverage homes: tests/telemetry/test_append.py kept, tests/row_rules/test_rules.py kept, tests/checks/contracts/test_validate_write_time_enforcement_conformance.py kept (existing tests reach the changed lines; the new behavior is asserted in the files the scope names). Graduated shards kept (records unchanged, re-run green by the full tier): telemetry-field-realization, telemetry-model-usage-contract, field-semantics-event-projection, telemetry-lifecycle-friction-amendment, telemetry-name-rule-contract, telemetry-rule-projection.'
   - 'Unbuilt plans that also edit a scope file and are not part of this chain: PLAN-writer-refuses-unclosable-acceptance (src/row_rules/rules.py, config/ops_verbs/field_semantics.yaml) and PLAN-config-role-reads-remaining (the conformance check); whichever builds second rebases, and rules.py has 68 SLOC of headroom on main before any of them.'
   - 'docs/contracts/ducklake_telemetry_writer.yaml is not edited: it is 448 bytes under its byte cap, and the placement is a row rule the transcripts contract declares.'
   - 'red_overlap 2026-12-29: blocked by rec-7630 (overlap through selected tests only; no scope file is shared). Deferral: rec-7630 is a known failure in the apply-sandbox job that rec-7548 ends, and this plan neither repairs nor touches it; the build re-runs red_overlap before it starts.'
-  - 'Tried on a scratch copy of main with the column and this placement applied (2026-12-29; telemetry, row-rule, common, writer, verify, capture, smoke and contract-check tests): beyond the nodes rec-7623''s plan already names, no existing test or check tripped, so no existing test pins a tool row''s prepared content. Ownership: telemetry contracts are shared with Feedback Loop; the coordinator carries the notice.'
+  - 'Tried on a scratch copy of main with the column and this placement applied (2026-12-29; telemetry, row-rule, common, writer, verify, capture, smoke and contract-check tests): beyond the nodes rec-7623''s plan already names, no existing test or check tripped, and no existing test pins a tool row''s prepared content. The scratch copy projected the condition without re-pinning test_row_rules_projected_from_contracts (already red from rec-7623''s half), which is why that node is in scope here. Ownership: telemetry contracts are shared with Feedback Loop; the coordinator carries the notice.'
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:b400dd144c8212b4bd28e094b4dcf202c77d6ec00f0d7713c5f47433b724118c'}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:6d7fe3a1bb149f434b87f1c1608358e6ec9900737dbd31fc21007626e386ebec'}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/162777956562
+    blocking: 4
+    nits: 3
+    findings:
+      - {id: '5d:verification_plan[step=8].command', severity: blocking, origin: judgement, anchor: 'verification_plan[step=8].command', subject: 'step 8 asserted on row keys the reader never returns', disposition: fixed}
+      - {id: '5d:scope[src/telemetry/append.py]', severity: blocking, origin: judgement, anchor: 'scope[src/telemetry/append.py]', subject: 'leaving the alternate out of caller_known_columns breaks the lexicon column oracle', disposition: fixed}
+      - {id: '5d:scope[scripts/field_semantics_event_projection.py]', severity: blocking, origin: judgement, anchor: 'scope[scripts/field_semantics_event_projection.py]', subject: 'the pinned table_rules test was out of scope', disposition: fixed}
+      - {id: '12n:scope[src/row_rules/rules.py]', severity: blocking, origin: judgement, anchor: 'scope[src/row_rules/rules.py]', subject: 'the fallback module was not in scope', disposition: fixed}
+      - {id: '5d:scope[tests/common/test_ducklake_telemetry_ingest.py]', severity: nit, origin: judgement, anchor: 'scope[tests/common/test_ducklake_telemetry_ingest.py]', subject: 'the staged test asserts on prepare_batch of the chunks', disposition: fixed}
+      - {id: '5d:verification_plan[step=8]', severity: nit, origin: judgement, anchor: 'verification_plan[step=8]', subject: 'the timing is taken the way the baseline was', disposition: fixed}
+      - {id: '5d:verification_plan[step=9]', severity: nit, origin: judgement, anchor: 'verification_plan[step=9]', subject: 'the zip bundles the generated yaml, not the generator', disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
