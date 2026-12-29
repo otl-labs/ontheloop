@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -105,3 +106,48 @@ def test_fetch_refuses_to_run_without_the_snapshot_variable(tmp_path: Path, monk
     monkeypatch.delenv("PERSONA_SNAPSHOT", raising=False)
     with pytest.raises(RuntimeError):
         snapshot.main([])
+
+
+def _id(data: bytes) -> str:
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()  # noqa: S324 - a git object id
+
+
+def _fetch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, archive: dict[str, bytes], listed: dict[str, tuple[str, bytes]]
+) -> dict[str, object]:
+    """Run the verb against an archive and a head listing that may differ."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "prepared").mkdir()
+    (tmp_path / "prepared" / "resolution.json").write_text(json.dumps({"head_sha": "a" * 40}))
+    monkeypatch.setenv("PERSONA_SNAPSHOT", str(tmp_path / "snap"))
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    data = _tar([(f"r/{path}", "file", value) for path, value in archive.items()])
+    rows = [
+        {"path": path, "mode": mode, "type": "commit" if mode == "160000" else "blob", "sha": _id(value)}
+        for path, (mode, value) in listed.items()
+    ]
+    contents = {_id(value): value for _, value in listed.values()}
+
+    def request(method: str, url: str, token: str | None, *a: object, **k: object) -> tuple[int, bytes]:
+        if "/git/trees/" in url:
+            return 200, json.dumps({"tree": rows, "truncated": False}).encode()
+        return 200, contents[url.rsplit("/", 1)[1]] if "/git/blobs/" in url else data
+
+    monkeypatch.setattr(resolve_pr, "request", request)
+    assert snapshot.main([]) == 0
+    return json.loads((tmp_path / "prepared" / "snapshot.json").read_text())
+
+
+def test_the_copy_matches_the_commit_listing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    listed = {"a.txt": ("100644", b"listed\n"), "d/b.txt": ("100644", b"b\n"), "run.sh": ("100755", b"echo\n")}
+    archive = {"a.txt": b"other\n", "extra.txt": b"x\n", "run.sh": b"echo\n"}
+    assert _fetch(tmp_path, monkeypatch, archive, listed)["ok"] is True
+    root = tmp_path / "snap"
+    held = {p.relative_to(root).as_posix(): p for p in root.rglob("*") if p.is_file()}
+    assert {n: ("100755" if os.access(p, os.X_OK) else "100644", p.read_bytes()) for n, p in held.items()} == listed
+
+
+def test_a_copy_that_cannot_match_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    listed = {"a.txt": ("100644", b"a\n"), "sub": ("160000", b"s")}
+    state = _fetch(tmp_path, monkeypatch, {"a.txt": b"a\n"}, listed)
+    assert state["ok"] is False and "does not match the commit listing" in str(state["reason"])

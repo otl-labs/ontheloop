@@ -9,7 +9,6 @@ files stay under the limit. Every other case returns (compare_files, True), toda
 from __future__ import annotations
 
 import difflib
-import json
 import re
 import time
 import urllib.parse
@@ -22,37 +21,17 @@ import yaml
 from scripts.checks.verification import directory_moves
 from scripts.paths import contract_rel, role_rel
 from scripts.personas import resolve_pr
+from scripts.personas.git_contents import Tree, read_tree
 
 MOVED_UNCHANGED = "moved_unchanged"
 MAX_PATCHES = 100
 BLOB_SECONDS = 120.0
 BLOB_CAP = 1024 * 1024
 SHA = re.compile(r"[0-9a-f]{40}")
-TYPES = ("blob", "tree", "commit")
-Tree = dict[str, tuple[str, str, str]]
 
 
 class _Refuse(Exception):
     pass
-
-
-def _read_tree(repo: str, sha: str, token: str | None) -> Tree:
-    status, raw = resolve_pr.request("GET", f"/repos/{repo}/git/trees/{sha}?recursive=1", token)
-    doc = json.loads(raw) if status == 200 else None
-    if not isinstance(doc, dict) or not isinstance(doc.get("tree"), list) or doc.get("truncated") is not False:
-        raise _Refuse("tree read")
-    out: Tree = {}
-    for item in doc["tree"]:
-        kind = item.get("type") if isinstance(item, dict) else None
-        if kind not in TYPES:
-            raise _Refuse("entry type")
-        if kind == "tree":
-            continue
-        path, mode, blob = item.get("path"), item.get("mode"), item.get("sha")
-        if not all(isinstance(v, str) and v for v in (path, mode, blob)):
-            raise _Refuse("entry fields")
-        out[path] = (mode, blob, kind)
-    return out
 
 
 def _moves(
@@ -151,7 +130,7 @@ def _listing(
     plan_path: re.Pattern[str],
     patches: bool,
 ) -> list[dict[str, Any]]:
-    base, head = _read_tree(repo, merge_base, token), _read_tree(repo, head_sha, token)
+    base, head = read_tree(repo, merge_base, token), read_tree(repo, head_sha, token)
     changed = {p for p in base.keys() | head.keys() if base.get(p, ("",))[:2] != head.get(p, ("",))[:2]}
     moves = _moves(repo, head_sha, token, changed, head, fetch_text, parse_plan, plan_path)
     rule = _rule(root)
