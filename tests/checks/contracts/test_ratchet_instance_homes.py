@@ -8,6 +8,7 @@ import pytest
 import yaml
 
 from scripts.checks._marker_guard_state_options import base_role_rel
+from scripts.checks.deps.affected_tests import derive_affected_tests
 from scripts.checks.structural import _classify
 from scripts.paths import contract_rel, role, role_rel, role_table
 
@@ -65,3 +66,22 @@ def test_base_read_follows_an_instance_row(name: str) -> None:
     table = f"roots: {{project: project_root, instance: instance_root}}\nroles:\n{row}"
     reader = {"scripts/paths/roles.yaml": table}.get
     assert base_role_rel(name, reader) == "ontheloop/old/x.yaml"
+
+
+def test_a_change_to_a_size_list_runs_the_tests_that_read_it() -> None:
+    headroom = {
+        "tests/checks/contracts/test_release_classification_headroom.py",
+        "tests/checks/contracts/test_telemetry_observations_headroom.py",
+        "tests/checks/contracts/test_verification_registry_headroom.py",
+    }
+    classes = role("structural_size_classes").relative_to(ROOT).as_posix()
+
+    def picked(rel: str) -> set[str]:
+        return set(derive_affected_tests([("M", rel)], repo_root=ROOT)["selected"])
+
+    readers = {
+        "tests/checks/contracts/test__structural_assumptions.py",
+        "tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py",
+    }
+    assert headroom | readers <= picked(HOMES["structural_size_budgets"])
+    assert headroom | {"tests/checks/contracts/test_ratchet_rule_once.py"} <= picked(classes)

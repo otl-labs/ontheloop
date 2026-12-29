@@ -87,7 +87,7 @@ def _restating(lines: list[str]) -> list[str]:
 
 def test_ratchet_rows_resolve() -> None:
     from scripts.checks import registry  # noqa: PLC0415
-    from scripts.paths import role as _real_role  # noqa: PLC0415
+    from scripts.paths import role as _role  # noqa: PLC0415
     from scripts.paths import role_table  # noqa: PLC0415
 
     table = _ratchets()
@@ -97,7 +97,7 @@ def test_ratchet_rows_resolve() -> None:
     tokens = _grammar()["tokens"]
     checks = registry.all_checks()
     roles = role_table()
-    structural = yaml.safe_load(_real_role("structural_size_classes").read_text(encoding="utf-8"))
+    structural = yaml.safe_load(_role("structural_size_classes").read_text(encoding="utf-8"))
     for row in table["rows"]:
         default = row["default"]
         if "specs" in row:
