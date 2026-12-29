@@ -1,0 +1,217 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: hooks-start-from-project-folder
+intent: >-
+  Every repository hook starts from the project folder: each hook command names its script and its interpreter by their full path
+  under it, and a test holds that form for new hooks (rec-5957).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-hooks-start-from-project-folder.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-5957 (Medium). No tier_item is claimed.
+closes_criteria: []
+cites: [dec:138, dec:235]
+amends: []
+introduces: []
+scope:
+  - file: .claude/settings.json
+    action: Modify
+    purpose: >-
+      The hook commands take the one form most of them have: bash "$CLAUDE_PROJECT_DIR/.claude/hooks/<name>.sh" or
+      "$CLAUDE_PROJECT_DIR/bin/venv-python" "$CLAUDE_PROJECT_DIR/.claude/hooks/<name>.py". Eleven command strings change (eight under
+      SessionStart, three under PreToolUse); no event, matcher, order, timeout or status message changes.
+  - file: .claude/hooks/plugin_hooks.py
+    action: Modify
+    purpose: CHECK, the command it adds to the plugin's list, takes the same form. No other line changes.
+  - file: .claude/hooks/hooks.json
+    action: Modify
+    purpose: Regenerated with bin/venv-python .claude/hooks/plugin_hooks.py render, never edited by hand.
+  - file: tests/hooks/test_hook_registrations_anchored.py
+    action: Create
+    purpose: >-
+      test_every_hook_command_is_project_dir_anchored (the rec's acceptance) reads both files and fails on any command that is
+      not exactly one of the two forms above, with an existing script and at most plain words after it. In hooks.json each command must first carry
+      plugin_hooks.py's GATE, which the test takes off; only that module's two notices, which name the plugin's own folder, are left
+      out, and the count is settings.json's plus one.
+      test_a_command_written_another_way_is_reported runs nine spellings the reader must report.
+  - file: tests/hooks/test_session_start_deepen_history.py
+    action: Modify
+    purpose: The three expected command strings take the new form; nothing else changes.
+  - file: tests/hooks/test_capture_hook_registration.py
+    action: Modify
+    purpose: The one expected session_start_aws.sh command string takes the new form.
+  - file: tests/hooks/test_session_start_terraform_assets.py
+    action: Modify
+    purpose: COMMAND and the one expected session_start_aws.sh string take the new form.
+  - file: tests/test_session_start_github_readiness_hook.py
+    action: Modify
+    purpose: The one expected session_start_github_readiness.sh string takes the new form.
+bundled_recommendations: [rec-5957]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Command strings in two registration lists change and a test reads them; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - Each hook command in .claude/settings.json names its script and its interpreter by their full path under the project folder.
+  - .claude/hooks/hooks.json equals what plugin_hooks.py renders from settings.json, and its own check command has the same form.
+  - The new test reads both files and fails on a command written another way in either of them.
+  - Parsed, the two lists differ from main's only in command strings, and with the $CLAUDE_PROJECT_DIR/ prefix and quotes taken off those are the same too.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The two new tests; the first is the rec's acceptance.
+    command: >-
+      bin/venv-python -m pytest tests/hooks/test_hook_registrations_anchored.py::test_every_hook_command_is_project_dir_anchored
+      tests/hooks/test_hook_registrations_anchored.py::test_a_command_written_another_way_is_reported -q
+    expected: ten pass; red before (the file does not exist).
+    fix_if: a command is listed; write it in the form above, never widen the reader
+    hermetic: true
+    expected_literals: ["10 passed"]
+    graduation: waive
+    graduation_waiver_reason: The selected tests already run in every full tier, so a registry entry would repeat it.
+  - step: 2
+    phase: pre-deploy
+    action: The test reports one command written another way, in each file in turn, and accepts the real files.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import tempfile
+      from pathlib import Path
+
+      import tests.hooks.test_hook_registrations_anchored as t
+
+      REAL = {"SETTINGS": t.SETTINGS, "HOOKS_FILE": t.HOOKS_FILE}
+      ANCHORED = r"\"$CLAUDE_PROJECT_DIR/.claude/hooks/never_on_main.py\""
+
+
+      def fails():
+          try:
+              t.test_every_hook_command_is_project_dir_anchored()
+          except AssertionError:
+              return True
+          return False
+
+
+      assert not fails()
+      with tempfile.TemporaryDirectory() as tmp:
+          for name, path in REAL.items():
+              text = path.read_text(encoding="utf-8")
+              assert text.count(ANCHORED) == 1, name
+              copy = Path(tmp) / path.name
+              copy.write_text(text.replace(ANCHORED, ".claude/hooks/never_on_main.py"), encoding="utf-8")
+              setattr(t, name, copy)
+              assert fails(), name
+              setattr(t, name, path)
+      print("reported in both files")
+      EOF
+    expected: exit 0 and the literal printed; red before (the test file does not exist).
+    fix_if: a changed copy passes; fix the reader in the test
+    hermetic: true
+    expected_literals: ["reported in both files"]
+    graduation: waive
+    graduation_waiver_reason: It measures the new test once against edited copies; the file's own second test holds the reader.
+  - step: 3
+    phase: pre-deploy
+    action: Nothing but the command strings' form changed in either list, compared with main.
+    command: |-
+      git fetch origin main --quiet
+      bin/venv-python - <<'EOF'
+      import json
+      import subprocess
+      from pathlib import Path
+
+
+      def plain(text):
+          data = json.loads(text)
+          for groups in data["hooks"].values():
+              for group in groups:
+                  for hook in group["hooks"]:
+                      hook["command"] = hook["command"].replace("$CLAUDE_PROJECT_DIR/", "").replace('"', "")
+          return data
+
+
+      for name in (".claude/settings.json", ".claude/hooks/hooks.json"):
+          base = subprocess.run(
+              ["git", "show", f"origin/main:{name}"], capture_output=True, text=True, encoding="utf-8", check=True
+          ).stdout
+          now = Path(name).read_text(encoding="utf-8")
+          assert now != base, name
+          assert plain(now) == plain(base), name
+      print("only the form of the commands changed")
+      EOF
+    expected: exit 0 and the literal printed; red before (the files equal main's).
+    fix_if: an event, matcher, order, timeout or message differs; restore it. If main gained a hook meanwhile, take main in first
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The comparison with main exists only in the build's own pull request.
+  - step: 4
+    phase: pre-deploy
+    action: The suites that read the two lists or start a hook from them.
+    command: >-
+      bin/venv-python -m pytest tests/hooks tests/session/test_hook_canary.py tests/test_session_start_github_readiness_hook.py
+      tests/checks/contracts/test_validate_prompt_compliance.py -q -n 4
+    expected: every test passes
+    fix_if: a test still expects an earlier command string; update that string only, never the assertion around it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: These suites run in every full tier.
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: .claude/settings.json
+    behavior: every hook command in either list names its script and interpreter by their full path under the project folder
+    verification_step: 1
+    test_selector: tests/hooks/test_hook_registrations_anchored.py::test_every_hook_command_is_project_dir_anchored
+    red_green_expectation: red before (the test file does not exist), green after
+  - source: .claude/hooks/plugin_hooks.py
+    behavior: the command it adds to the plugin's list has the same form
+    verification_step: 1
+    test_selector: tests/hooks/test_hook_registrations_anchored.py::test_every_hook_command_is_project_dir_anchored
+    red_green_expectation: red before (the test file does not exist), green after
+  - source: .claude/hooks/hooks.json
+    behavior: the rendered list has the same form, behind the plugin's gate
+    verification_step: 1
+    test_selector: tests/hooks/test_hook_registrations_anchored.py::test_every_hook_command_is_project_dir_anchored
+    red_green_expectation: red before (the test file does not exist), green after
+constraints:
+  - No hook script changes, and no hook is added, removed, reordered or given another matcher (Decision 138 keeps both commit-safety layers; Decision 235).
+  - In the four present test files only expected command strings change; no assertion is removed or loosened.
+  - .claude/hooks/hooks.json changes only through plugin_hooks.py render; tests/hooks/test_plugin_hooks.py holds the two in step.
+  - The operator reads the final diff of the hook files and says yes in chat before the build merges.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "The plugin's GATE exports CLAUDE_PROJECT_DIR before it runs a command, so one form serves both lists (structural-assumptions.yaml SA-12, SA-32)."
+  - "statusLine in settings.json is not a hook and stays as it is."
+  - "bin/setup-cloud-env.sh runs some of the same scripts itself, from the checkout it has just entered; it and tests/test_setup_cloud_env.py do not change."
+  - "Overlap: the unbuilt PLAN-telemetry-content-edit-hook adds a hook to both lists; whichever lands second takes main in, renders again, and the new test holds its command to this form. rec-4830 and rec-7601 edit the lists after this one."
+  - "Prototype on main 0dca5149: /mnt/project-files/hooks-anchoring/rec-5957/prototype.patch (outside the repo). The suites of step 4 pass on it, as do tests/checks/hygiene and tests/session. The full tier was not run on it."
+  - "Decision-scout round 1 NO_FLAGS. CITE 138, 235. Decisions triaged: 271 of 271. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1 (T4.23). Serves: NS.8 2/5 -- NS.8's irreducible floor names the hooks; the change moves no rung and adds no evidence."
+  - "Decision 246 cl.4's final-diff word on hook code is the constraint above. rec-5594 (Decision 296 cl.3, hooks from a pinned build) will change the new test with the commands."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets; and 2026-12-29 14:00Z, this plan's wording."
+  - "Verification registry entries kept as they are, since the tests they name keep their names: capture-hooks-status-message-parser-parity, capture-hooks-status-message, cc-web-deepen-hook-unit-suite, github-session-readiness-capabilities, session-start-terraform-assets-hook, startup-hooks-end-before-first-turn-units, turn-capture-hook-labels."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:587cec711aaf4f64ce2efb5159e7ea204501b43384aedd615f14542c3290d136"}
+  - {gate: plan-critique, round: 1, verdict: PROCEED, blocking: 0, nits: 5, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162563629972", findings: [{id: "11:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "Read criterion 1 with scope row 1's two forms: the script by its full path, and bin/venv-python by its full path for the Python hooks; bash is named plainly.", disposition: build-note}, {id: "5d:verification_plan[step=1].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=1].expected", subject: "Write the nine spellings as pytest.mark.parametrize cases, as the prototype does, so step 1 counts ten.", disposition: build-note}, {id: "5d:scope[tests/hooks/test_hook_registrations_anchored.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/hooks/test_hook_registrations_anchored.py].purpose", subject: "Keep SETTINGS and HOOKS_FILE as module-level Path constants read at call time, and report a bad command by assertion; step 2 relies on both.", disposition: build-note}, {id: "10:context[0]", severity: nit, origin: judgement, anchor: "context[0]", subject: "Nothing to build: the form relies on CLAUDE_PROJECT_DIR as SA-32 records, like the hooks that already have it.", disposition: build-note}, {id: "10:verification_plan[step=5]", severity: nit, origin: judgement, anchor: "verification_plan[step=5]", subject: "Nothing to build: plugin_hooks.py check warns of a difference from the installed plugin until the merge updates it.", disposition: build-note}]}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - .claude/settings.json, the hook commands not yet in the form of scope row 1.
+  - .claude/hooks/plugin_hooks.py, CHECK; then render .claude/hooks/hooks.json.
+  - tests/hooks/test_hook_registrations_anchored.py, new; then the expected strings in the four present test files.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Hand the final hook diff to the coordinator for the operator's word; merge per git-ops.yaml after it, with the Resolves trailer for rec-5957; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.

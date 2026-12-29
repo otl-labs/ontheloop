@@ -7,9 +7,9 @@
 # statement, the drift workflow on main. The PR-time plan runs under oidc_trusted_plan_role.tf and the
 # DuckLake artifact build under github_ci_pr.
 #
-# Trust: sub=refs/heads/main AND sts:RoleSessionName StringEquals the RESERVED session-name
-# (local.convergence_writer_session_name), which only terraform-drift.yml sets. No pull request, branch or
-# Environment subject. The permission half (below) repeats the reserved name as an aws:userid condition on
+# Trust: sub=refs/heads/main AND job_workflow_ref terraform-drift.yml at refs/heads/main AND sts:RoleSessionName
+# StringEquals the RESERVED session-name (local.convergence_writer_session_name). No other workflow, pull request, branch
+# or Environment subject. The permission half (below) repeats the reserved name as an aws:userid condition on
 # ConvergenceRecordWrite and DriftSessionSecretParameterRead, so both stay fail-closed if a trust statement
 # is ever added (Decision 92 pt2).
 #
@@ -44,8 +44,9 @@ resource "aws_iam_role" "github_ci_planner" {
         Action = "sts:AssumeRoleWithWebIdentity"
         Condition = {
           StringEquals = {
-            "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-            "sts:RoleSessionName"                     = local.convergence_writer_session_name
+            "token.actions.githubusercontent.com:aud"              = "sts.amazonaws.com"
+            "sts:RoleSessionName"                                  = local.convergence_writer_session_name
+            "token.actions.githubusercontent.com:job_workflow_ref" = "otl-labs/ontheloop/.github/workflows/terraform-drift.yml@refs/heads/main"
           }
           StringLike = {
             # Dual-slug transition (Decision 171): both slugs trusted for the reserved-session
@@ -188,9 +189,9 @@ resource "aws_iam_role_policy" "github_ci_planner" {
 #     prefixes, ListBucket (head-bucket).
 #   - No terraform:*, no iam:* of any kind.
 #
-# Trust mirrors github_ci_branch: StringEquals aud + StringLike sub refs/heads/main ONLY (no
-# agent/*, no pull/*, no environment sub -- this role is never assumed from a PR or a gated
-# Environment).
+# Trust: sub=refs/heads/main AND a job_workflow_ref naming one of the three deploy workflows at refs/heads/main (no
+# agent/*, no pull/*, no environment sub -- this role is never assumed from a PR or a gated Environment). A new deploy
+# workflow joins the list here before it can sign in.
 # ---------------------------------------------------------------------------
 
 resource "aws_iam_role" "github_ci_deploy" {
@@ -210,6 +211,11 @@ resource "aws_iam_role" "github_ci_deploy" {
         Condition = {
           StringEquals = {
             "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+            "token.actions.githubusercontent.com:job_workflow_ref" = [
+              "otl-labs/ontheloop/.github/workflows/deploy-ducklake-lambdas.yml@refs/heads/main",
+              "otl-labs/ontheloop/.github/workflows/deploy-prod-lambdas.yml@refs/heads/main",
+              "otl-labs/ontheloop/.github/workflows/deploy-telemetry-content.yml@refs/heads/main",
+            ]
           }
           StringLike = {
             # Dual-slug transition (Decision 171): both slugs trusted for the deploy role's

@@ -7,9 +7,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from scripts.checks.contracts import _population, _ratchet
 from scripts.checks.verification import _role_at_ref
+from scripts.paths import use_project
 from scripts.paths.roles import ROLES_REL
+from tests.fixtures.project_root import make_fixture_project
 
 from .conftest import validate_contract_drift
 
@@ -271,3 +275,31 @@ def test_an_unreadable_rows_file_is_a_finding(tmp_path, install_fake_git, write_
 
     monkeypatch.setattr(Path, "read_bytes", refuse)
     assert any(f.startswith(f"Contract drift (amendment): {_ROWS_REL}: ") and "Permission denied" in f for f in gate())
+
+
+@pytest.mark.parametrize(
+    "finding",
+    [
+        "(ratchet): grandfathered_max: unauthorized increase 3 -> 5",
+        "(ratchet): status_active_max: unauthorized increase 2 -> 4",
+        "(ratchet): ratchet.grandfathered_max=5 does not equal",
+        "(ratchet): ratchet.status_active_max=4 does not equal",
+        f"(amendment): {_ROWS_REL}: content changed but no new amendment_log row",
+    ],
+)
+def test_the_gate_compares_the_rows_file_it_finds_itself(
+    tmp_path, install_fake_git, write_contract, FakeGit, finding: str
+) -> None:
+    """With no rows_path, the current project's rows file gets every comparison that a passed one gets (rec-7226)."""
+    root = make_fixture_project(tmp_path)
+    contracts, rows = root / "docs" / "contracts", root / _ROWS_REL
+    contracts.mkdir(parents=True)
+    rows.parent.mkdir(parents=True)
+    write_contract(contracts, "contract-population.yaml", "evaluator_coverage: {}\n")
+    rows.write_text(_rows_yaml(5, status_active_max=4), encoding="utf-8")
+    base = {"docs/contracts/contract-population.yaml": "", _ROWS_REL: _rows_yaml(3, status_active_max=2)}
+    install_fake_git(FakeGit(merge_base_rc=0, show_map=base))
+    failed: list[str] = []
+    with use_project(root):
+        validate_contract_drift(failed)
+    assert len([f for f in failed if finding in f]) == 1, failed

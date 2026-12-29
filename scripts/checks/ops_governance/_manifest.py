@@ -145,6 +145,8 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/schema_to_field_semantics.py",
             "scripts/field_semantics_event_projection.py",
             "scripts/contract_rules.py",
+            "scripts/checks/contracts/_exemption_owners.py",
+            "role:exemption_owners",
             "src/telemetry/**",
             "scripts/contracts.py",
             "scripts/contracts_schema.py",

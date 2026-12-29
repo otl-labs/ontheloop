@@ -109,7 +109,7 @@ def _parse_jsonencode_statement(block: str) -> _Statement:
         ("Resource", "resources"),
         ("NotResource", "not_resources"),
     ):
-        am = re.search(rf"{attr}\s*=\s*(\[(?:[^][]|\[[^]]*\])*\]|\"(?:[^\"\\\\]|\\\\.)*\")", stripped, re.S)
+        am = re.search(rf"\b{attr}\s*=\s*(\[(?:[^][]|\[[^]]*\])*\]|\"(?:[^\"\\\\]|\\\\.)*\")", stripped, re.S)
         if am is not None:
             setattr(s, target, _list_or_scalar(am.group(1)))
     if any(not _is_resolved_literal(r) for r in (s.resources + s.not_resources)):
