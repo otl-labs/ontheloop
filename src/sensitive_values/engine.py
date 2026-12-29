@@ -7,6 +7,7 @@ import re
 from typing import Callable, NamedTuple
 
 from src.sensitive_values.classes import CLASSES, AcceptSpec, DetectorClass
+from src.sensitive_values.literals import fold, required_literals
 from src.sensitive_values.profiles import MARKER_FORMAT, PROFILES
 
 MAX_PASSES = 8
@@ -39,13 +40,23 @@ def mask(text: str, profile: str) -> MaskResult:
     ids = _profile(profile)
     counts = dict.fromkeys(ids, 0)
     out = text
+    folded: str | None = None
     # One row's replacement can expose a match of an earlier row, and both the staged-ingest check and a masked read
     # need text that a second mask leaves alone.
     for _ in range(MAX_PASSES):
         before = sum(counts.values())
         for class_id in ids:
             row = CLASSES[class_id]
-            out = row.regex.sub(_replacer(row, counts), out)
+            literals = required_literals(row.pattern, row.flags)
+            if literals is not None:
+                haystack = out
+                if row.flags & re.IGNORECASE:
+                    haystack = folded = fold(out) if folded is None else folded
+                if not any(literal in haystack for literal in literals):
+                    continue
+            masked = row.regex.sub(_replacer(row, counts), out)
+            if masked != out:
+                out, folded = masked, None
         if sum(counts.values()) == before:
             break
     return MaskResult(out, {k: v for k, v in counts.items() if v})

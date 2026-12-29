@@ -2,6 +2,8 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from scripts.data_quality_runner import (
     Check,
     CheckResult,
@@ -10,6 +12,29 @@ from scripts.data_quality_runner import (
     _save_latest_result,
     main,
 )
+
+
+@pytest.fixture(autouse=True)
+def _summary_goes_to_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """main() writes logs/debug/dq-latest.json under _ROOT; in the checkout only a live run writes it."""
+    monkeypatch.setattr("scripts.data_quality_runner._ROOT", tmp_path)
+
+
+def test_the_summary_goes_to_the_temporary_folder(tmp_path: Path) -> None:
+    check = Check("ops_recommendations", "title", "not_null", "not_null", "desc", params={"column": "title"})
+    result = RunResult(results=[CheckResult(check=check, verdict="PASS")], verdict="PASS", duration_seconds=0.1)
+    with (
+        patch("sys.argv", ["runner.py", "--file", "custom.yaml"]),
+        patch("scripts.data_quality_runner.load_checks", return_value=([check], {"database": "db"})),
+        patch("scripts.data_quality_runner.load_tombstones", return_value=[]),
+        patch("scripts.data_quality_runner.apply_backend_routing", side_effect=lambda c, d, **k: c),
+        patch("scripts.data_quality_runner.run_checks", return_value=result),
+        patch("scripts.data_quality_runner._save_latest_result", wraps=_save_latest_result) as save,
+    ):
+        assert main() == 0
+    save.assert_called_once_with(result)
+    summary = json.loads((tmp_path / "logs" / "debug" / "dq-latest.json").read_text(encoding="utf-8"))
+    assert summary["verdict"] == "PASS"
 
 
 def test_print_results_with_issues(capsys):
