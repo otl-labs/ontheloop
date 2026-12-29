@@ -112,6 +112,24 @@ def _job_problems(job: dict[str, Any]) -> list[str]:
     return out
 
 
+def _artifact_problems(step: dict[str, Any]) -> list[str]:
+    out: list[str] = []
+    action, artifact = str(step.get("uses", "")).split("@", 1)[0], _map(step.get("with")).get("name")
+    if action == "actions/upload-artifact":
+        out.append(f"{W} uploads {artifact!r}")
+    if action == "actions/download-artifact":
+        if artifact not in ARTIFACTS:
+            out.append(f"{W} downloads {artifact!r}")
+        if set(_map(step.get("with"))) != DOWNLOAD_INPUTS:
+            out.append(f"{W} download of {artifact} does not take exactly name and path")
+    coe = "continue-on-error" in step
+    if coe and not (action == "actions/download-artifact" and artifact in OPTIONAL and step["continue-on-error"] is True):
+        out.append(f"{W} has a step with continue-on-error other than the results and fallback results downloads")
+    if not coe and artifact in OPTIONAL:
+        out.append(f"{W} download of {artifact} lacks continue-on-error: true")
+    return out
+
+
 def _step_problems(job: dict[str, Any]) -> list[str]:
     out: list[str] = []
     steps = _steps(job)
@@ -128,18 +146,7 @@ def _step_problems(job: dict[str, Any]) -> list[str]:
             out.append(f"{W} has a run: step without an id")
         if any(DOCKER_TOKEN.search(line) for line in _logical_lines(str(step.get("run", "")))):
             out.append(f"{W} runs a docker command")
-        action, artifact = uses.split("@", 1)[0], _map(step.get("with")).get("name")
-        if action == "actions/upload-artifact":
-            out.append(f"{W} uploads {artifact!r}")
-        if action == "actions/download-artifact" and artifact not in ARTIFACTS:
-            out.append(f"{W} downloads {artifact!r}")
-        if action == "actions/download-artifact" and set(_map(step.get("with"))) != DOWNLOAD_INPUTS:
-            out.append(f"{W} download of {artifact} does not take exactly name and path")
-        coe = "continue-on-error" in step
-        if coe and not (action == "actions/download-artifact" and artifact in OPTIONAL and step["continue-on-error"] is True):
-            out.append(f"{W} has a step with continue-on-error other than the results and fallback results downloads")
-        if not coe and artifact in OPTIONAL:
-            out.append(f"{W} download of {artifact} lacks continue-on-error: true")
+        out.extend(_artifact_problems(step))
     pips = [_run(s) for s in steps if "pip " in str(s.get("run", ""))]
     if pips != [PIP_INSTALL]:
         out.append(f"{W} pip lines are not exactly the keyed offline install")
