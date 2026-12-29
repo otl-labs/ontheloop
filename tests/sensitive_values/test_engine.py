@@ -182,6 +182,8 @@ def test_a_second_mask_counts_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
             passes.clear()
             with monkeypatch.context() as patch:
                 patch.setattr(engine, "_replacer", lambda row, counts: passes.append(1) or real(row, counts))
+                # every pattern runs, so the count below still shows a mask that used its last pass
+                patch.setattr(engine, "required_literals", lambda pattern, flags: None)
                 out = mask(text, profile).text
             assert len(passes) < engine.MAX_PASSES * len(PROFILES[profile]), (profile, text)
             assert mask(out, profile) == MaskResult(out, {}), (profile, text)
@@ -197,7 +199,7 @@ class _CountingRegex:
 
 
 def test_clean_text_takes_one_pass(monkeypatch: pytest.MonkeyPatch) -> None:
-    row = DetectorClass("BEARER_TOKEN", "token", "hide-me", "whole", sensitivity="secret")
+    row = DetectorClass("BEARER_TOKEN", "token", "h[a-z]+-m", "whole", sensitivity="secret")
     counting = _CountingRegex(row.regex)
     object.__setattr__(row, "regex", counting)
     monkeypatch.setitem(CLASSES, "BEARER_TOKEN", row)

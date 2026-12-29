@@ -11,7 +11,7 @@ Arms: (1) contract SCD2 or event table: declared equals enforced; (2) control ta
 the control registry marks nullable false; (3) contract-less dormant table: write_boundary dormant and a pending_contract
 row_rule_source whose owner resolves to a roadmap criterion; (4) smoke table: the frozen id with a smoke_harness
 disposition; (5) the adapters.ducklake.smoke_harness.tables block holds exactly the smoke harness pair.
-Imports scripts.contract_rules, src.row_rules.rules, src.common.ducklake_control_tables and PyYAML only.
+Imports scripts.contract_rules, _exemption_owners, src.row_rules.rules, src.common.ducklake_control_tables and PyYAML only.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ import yaml
 
 from scripts import contract_rules
 from scripts.checks import registry
+from scripts.checks.contracts import _exemption_owners
 from scripts.paths import CONTRACTS_REL, current, role_rel
 from src.common import ducklake_control_tables as control
 from src.common.ducklake_partition_spec import ducklake_adapter
@@ -206,6 +207,7 @@ def _check_contract_table(table: str, entry: dict[str, Any], contracts_dir: Path
     intents = contract_rules.read_intents(
         table, {}, contracts_dir=contracts_dir, repo_root=repo_root, registry_key_ref=contract_rules.REGISTRY_KEY_REF
     )
+    intents = _exemption_owners.owned_intents(table, intents, _exemption_owners.load_owners(repo_root))
     nullable_false = _contract_nullable_false(raw_fields, contracts_dir) & set(columns)
     compare = _expected_and_actual(kept, rules, nullable_false, references, shapes)
     exempt_expected = _exemption_maps({c: i for c, i in intents.items() if c in columns})

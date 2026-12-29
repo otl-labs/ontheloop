@@ -18,6 +18,7 @@ from typing import Any, Callable
 import yaml
 
 from scripts import contract_rules
+from scripts.checks.contracts import _exemption_owners
 from scripts.checks.contracts._rule_grammar import CONTENT_THRESHOLD, table_class_of
 from scripts.paths import CONTRACTS_REL, current, role_rel
 from src.row_rules.rules import EXEMPTABLE_LEGS, WRITER_SHAPE_KINDS
@@ -84,6 +85,15 @@ def view_of(root: Path, table: str) -> TableView:
         view.amendments[column] = [e for e in log if isinstance(e, dict)]
         if ref and contract_rules.split_ref(ref) == contract_rules.REGISTRY_KEY_REF:
             view.registry_sourced.add(column)
+    return view
+
+
+def _owned_view(root: Path, table: str, owners: dict[str, Any]) -> TableView:
+    view = view_of(root, table)
+    view.exemptions = {
+        (column, kind): _exemption_owners.exemption(table, column, kind, why, owners)
+        for (column, kind), why in view.exemptions.items()
+    }
     return view
 
 
@@ -326,16 +336,18 @@ def ratchet_errors(base_root: Path, head_root: Path) -> list[str]:
         "(Decision 70) -- a redefinition needing its own plan"
         for removed in sorted(registry_ids(base_root) - registry_ids(head_root))
     ]
+    base_owners, head_owners = _exemption_owners.load_owners(base_root), _exemption_owners.load_owners(head_root)
     base_tables, head_tables = set(in_scope_tables(base_root)), set(in_scope_tables(head_root))
     for table in sorted(base_tables | head_tables):
-        head = view_of(head_root, table) if table in head_tables else TableView("scd2")
+        head = _owned_view(head_root, table, head_owners) if table in head_tables else TableView("scd2")
+        same_owners = base_owners.get(table) == head_owners.get(table)
         if table not in base_tables:
             base = TableView(head.table_class)
-        elif table in head_tables and _same_inputs(base_root, head_root, table):
+        elif table in head_tables and same_owners and _same_inputs(base_root, head_root, table):
             # One object on both sides: nothing below may change a view, or the change hides from the comparison.
             base = head
         else:
-            base = view_of(base_root, table)
+            base = _owned_view(base_root, table, base_owners)
         for key in base.rules:
             errors.extend(_leg_errors(table, key, base, head))
         if table in base_tables:

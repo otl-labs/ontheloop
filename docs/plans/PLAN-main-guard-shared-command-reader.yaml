@@ -1,0 +1,242 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: main-guard-shared-command-reader
+intent: >-
+  On the main branch, .claude/hooks/never_on_main.py refuses commands that commit, merge or push. It reads Bash and Monitor commands with
+  the shell reader the protected-action gate uses (rec-7601) and judges each call by the branch of the repository the call acts on
+  (rec-5062).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-main-guard-shared-command-reader.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7601 (Medium), with rec-5062 (Medium). No tier_item is claimed.
+closes_criteria: []
+cites: [dec:138, dec:235]
+amends: []
+introduces: []
+scope:
+  - file: .claude/hooks/never_on_main.py
+    action: Modify
+    purpose: >-
+      Its regular expressions for commands go. A command is read with protected_action_shell.walk(text, ("git",)); a git call is refused
+      when its subcommand is commit, push, merge, pull, cherry-pick, revert, am or rebase, except `git pull --ff-only` without a rebase or
+      merge option, and a lone --abort or --quit. When the reader raises or cannot be imported, a command that names git and one of those
+      subcommands is refused and any other allowed. Each call is judged in the folder it acts on: an edit in its target's, git in the
+      payload's cwd followed by cd, -C, --git-dir and GIT_DIR. The project's repository is recognised by git's common folder, so its
+      linked worktrees count and are judged by their own branch, as does any folder inside the project; a folder the text leaves open
+      counts as the payload's cwd. The message also names `git pull --ff-only`. The docstring says all of this.
+  - file: .claude/settings.json
+    action: Modify
+    purpose: The PreToolUse group for Bash and Monitor also runs never_on_main.py, with the same command string as the first group. Nothing else changes.
+  - file: .claude/hooks/hooks.json
+    action: Modify
+    purpose: Regenerated with bin/venv-python .claude/hooks/plugin_hooks.py render, never edited by hand.
+  - file: tests/hooks/test_never_on_main.py
+    action: Modify
+    purpose: >-
+      The table of forms, module-level lists REFUSED and ALLOWED, run by test_command_forms_on_main (rec-7601's acceptance) as one case per tool, Bash
+      and Monitor, with the real branch lookup. test_call_in_sibling_repo_judged_by_payload_cwd (rec-5062's acceptance) judges git calls and edits in the project, a
+      linked worktree, another repository and a plain folder. Four smaller tests cover the hook lists, a repository nested in the project,
+      the fast-forward pull and the missing reader. The helper names the fixture repository as the project and the fixture links the
+      reader into it; no present assertion changes. Steps 2 and 3 use the module-level names _HOOK, _ROOT, _git(folder, *args), which runs
+      git there, _shell(command, cwd), which builds a Bash payload, REFUSED and ALLOWED.
+bundled_recommendations: [rec-7601, rec-5062]
+followon_recs: [rec-7606]
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One hook answers one tool call at a time; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - With the project on main, every form in REFUSED exits 2 and every form in ALLOWED exits 0, through Bash and through Monitor.
+  - With the project on another branch, each of them is allowed.
+  - An edit or a git call is judged by the branch of the repository it acts on, whatever folder the hook process runs in.
+  - The guard covers this project's own repository and its worktrees; other repositories are left alone.
+  - A command the reader cannot read, or any command when the reader cannot be imported, is refused when it names git and a refused subcommand.
+  - "Covers: git called by any command the shared reader returns, by name or full path, with any global options. Not covered: what the hook's docstring lists as known limitations, aliases and a refspec push to main from another branch, which the push gate reads."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The six new tests; the first two are the recs' acceptance.
+    command: >-
+      bin/venv-python -m pytest tests/hooks/test_never_on_main.py::test_command_forms_on_main
+      tests/hooks/test_never_on_main.py::test_call_in_sibling_repo_judged_by_payload_cwd
+      tests/hooks/test_never_on_main.py::test_both_hook_lists_send_monitor_to_the_guard
+      tests/hooks/test_never_on_main.py::test_nested_repository_counts_as_the_project
+      tests/hooks/test_never_on_main.py::test_fast_forward_pull_makes_no_commit
+      tests/hooks/test_never_on_main.py::test_without_the_reader_a_command_that_names_a_verb_is_refused -q
+    expected: seven pass (the first runs once per tool); red before (the tests do not exist).
+    fix_if: a form is judged wrongly; fix the hook, never the table
+    hermetic: true
+    expected_literals: ["7 passed"]
+    graduation: waive
+    graduation_waiver_reason: Registry entry never-on-main-repo-scoped already runs this file.
+  - step: 2
+    phase: pre-deploy
+    action: Seven weaker versions of the hook, written to a temporary folder; the new tests fail for each and pass for the real one.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import subprocess
+      import sys
+      import tempfile
+      from pathlib import Path
+
+      HOOK = Path(".claude/hooks/never_on_main.py")
+      SOURCE = HOOK.read_text(encoding="utf-8")
+      RUN = """
+      import pathlib, sys, pytest
+      import tests.hooks.test_never_on_main as t
+      t._HOOK = pathlib.Path(sys.argv[1])
+      sys.exit(pytest.main(["tests/hooks/test_never_on_main.py", "-q", "-x", "-k", "forms or sibling_repo or nested or without_the_reader"]))
+      """
+      WEAKER = {
+          "Monitor is not read": ('frozenset({"Bash", "Monitor"})', 'frozenset({"Bash"})'),
+          "a merge passes": ('"merge", ', ""),
+          "every pull passes": ('if verb == "pull" and "--ff-only" in args:', 'if verb == "pull":'),
+          "unread text passes": ("return [cwd] if _NAMES_A_VERB.search(command) else []", "return []"),
+          "the payload's cwd is not used": ('payload.get("cwd") or os.getcwd()', "os.getcwd()"),
+          "every repository counts": ("if own and found != own:", "if False:"),
+          "a nested repository does not count": ("if where.startswith(project + os.sep):", "if False:"),
+      }
+
+
+      def fails(source):
+          with tempfile.TemporaryDirectory() as tmp:
+              copy = Path(tmp) / HOOK.name
+              copy.write_text(source, encoding="utf-8")
+              code = subprocess.run([sys.executable, "-c", RUN, str(copy)], capture_output=True, check=False).returncode
+              assert code in (0, 1), code
+              return code == 1
+
+
+      assert not fails(SOURCE)
+      for name, (old, new) in WEAKER.items():
+          assert SOURCE.count(old) == 1, name
+          assert fails(SOURCE.replace(old, new)), name
+      print("all", len(WEAKER), "weaker versions refused")
+      EOF
+    expected: exit 0 and the literal printed; red before (the new tests do not exist).
+    fix_if: a weaker version passes (add the form that tells it apart), or a pattern is not found once (match it to the built line)
+    hermetic: true
+    expected_literals: ["all 7 weaker versions refused"]
+    graduation: waive
+    graduation_waiver_reason: It measures the new tests once against edits of the hook's own text, which later work may reword.
+  - step: 3
+    phase: pre-deploy
+    action: Nothing in the table that main's guard refuses is allowed by the new one.
+    command: |-
+      set -e
+      git fetch origin main --quiet
+      T=$(mktemp -d)
+      git show origin/main:.claude/hooks/never_on_main.py > "$T/base.py"
+      bin/venv-python - "$T/base.py" <<'EOF'
+      import json
+      import os
+      import subprocess
+      import sys
+      import tempfile
+      from pathlib import Path
+
+      import tests.hooks.test_never_on_main as t
+
+      with tempfile.TemporaryDirectory() as tmp:
+          repo = Path(tmp) / "repo"
+          repo.mkdir()
+          t._git(repo, "init", "-q", "-b", "main")
+          (repo / "scripts").symlink_to(t._ROOT / "scripts")
+          env = {k: v for k, v in os.environ.items() if k != "CLAUDE_HOOK_BRANCH_OVERRIDE"} | {"CLAUDE_PROJECT_DIR": str(repo)}
+
+
+          def refused(hook):
+              forms = t.REFUSED + t.ALLOWED
+              return {
+                  c for c in forms
+                  if subprocess.run([sys.executable, hook], input=json.dumps(t._shell(c, repo)), cwd=repo, env=env, text=True, capture_output=True).returncode == 2
+              }
+
+
+          assert refused(sys.argv[1]) <= refused(str(t._HOOK)) == set(t.REFUSED)
+      print("no form", "loosened")
+      EOF
+      rm -r "$T"
+    expected: exit 0 and the literal printed; red before (the table does not exist).
+    fix_if: a form main's guard refuses is allowed; refuse it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The comparison with main exists only in the build's own pull request.
+  - step: 4
+    phase: pre-deploy
+    action: The suites that read the hook, its registration or its messages, and the files this plan uses but does not change.
+    command: |-
+      set -e
+      git fetch origin main --quiet
+      bin/venv-python -m pytest tests/hooks tests/session/test_hook_canary.py tests/checks/contracts/test_validate_prompt_compliance.py \
+        tests/checks/executor/test_boundary_patterns_cover_instruction_surfaces.py -q -n 4
+      git diff --quiet origin/main...HEAD -- scripts/session AGENTS.md tests/hooks/test_handoff_evidence_gate.py
+      echo "shared reader unchanged"
+    expected: every test passes and the literal is printed; run it on the committed build.
+    fix_if: a test fails, or a named file changed; restore it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The tests run in every full tier, and the diff exists only in the build's own pull request.
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: .claude/hooks/never_on_main.py
+    behavior: on main, the forms in the table are refused or allowed as listed, through Bash and Monitor
+    verification_step: 1
+    test_selector: tests/hooks/test_never_on_main.py::test_command_forms_on_main
+    red_green_expectation: red before (the test does not exist), green after
+  - source: .claude/settings.json
+    behavior: Bash, Monitor and each file-editing tool reach the guard
+    verification_step: 1
+    test_selector: tests/hooks/test_never_on_main.py::test_both_hook_lists_send_monitor_to_the_guard
+    red_green_expectation: red before (the test does not exist), green after
+  - source: .claude/hooks/hooks.json
+    behavior: the rendered list sends the same tools to the guard
+    verification_step: 1
+    test_selector: tests/hooks/test_never_on_main.py::test_both_hook_lists_send_monitor_to_the_guard
+    red_green_expectation: red before (the test does not exist), green after
+constraints:
+  - Build only after rec-5957's and rec-4830's builds are on main; the added command has the form the first gives and its test holds it.
+  - scripts/session/protected_action_shell.py and handoff_push_parse.py are used, never changed.
+  - The hook reads no file location of its own and holds one _project_dir, as tests/hooks/test_hooks_read_project_dir.py requires.
+  - Both commit-safety layers of Decision 138 stay; no present assertion is removed or loosened (Decision 235).
+  - The operator reads the final diff of the hook files and says yes in chat before the build merges.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Forks settled with notice by a blind consult (Fable): the refused subcommands and the ways out above; `git pull --ff-only` as the one way to bring main up to date (`git merge --ff-only` is refused, so that merge has one answer); the shared reader's failure answered by names, as the protected-action gate does; fresh_branch_base.py left to a rec of its own."
+  - "Plumbing and ref moves (update-ref, reset --hard) stay allowed, in the table, so the choice is recorded: reset --hard origin/main is the recovery path."
+  - "rec-5062 also names fresh_branch_base.py and edit_scope_guard.py. The second takes its answer from the project folder and never from its own cwd; the first is rec-7606, built and reviewed on its own because it also moves a branch."
+  - "The guard joins the present Bash and Monitor group rather than a longer first matcher or a new group: two test files hold the first matcher and the number of groups by equality. A Bash call matches both groups; the guard only answers, so a second run changes nothing."
+  - "CLAUDE_HOOK_BRANCH_OVERRIDE keeps its meaning, the branch every lookup returns; the new tests use real branches."
+  - "Verification registry entries kept as they are: never-on-main-repo-scoped, hooks-name-git-ops-contract."
+  - "Prototype on main 3b8afbe8 plus the patches of rec-5957 and rec-4830: /mnt/project-files/hooks-anchoring/rec-7601/prototype.patch (outside the repo). The suites of step 4 pass on it. The full tier's tests ran on it on 2026-12-29: 36,114 passed and one failed, on how a variable was read, which is fixed and passes since."
+  - "Decision 235 cl.1: leaving other repositories alone holds whatever branch the project is on, so a git call aimed at another repository is allowed while the project is on main. The operator chose this scope on 2026-12-29 14:42Z; step 3 compares the table's forms, all inside the project."
+  - "Decision scout round 1: NO_FLAGS. Cites: 138, 235. Decisions triaged: 271 of 271. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.9 2/5."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets; 2026-12-29 14:00Z, this plan's wording; and 2026-12-29 14:42Z, that the guard covers this project only."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:05b5dea46fc9d2574ee40d8e6ab92f29f1a9d8de28e7a2148e8ff96aea4277e4"}
+  - {gate: plan-critique, round: 1, verdict: PROCEED, blocking: 0, nits: 8, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162632883900", findings: [{id: "5d:verification_plan[step=2].command", severity: nit, origin: judgement, anchor: "verification_plan[step=2].command", subject: "Step 2 reads seven code fragments of the prototype; keep them, or match its patterns to the built lines as its fix_if says and report that.", disposition: build-note}, {id: "5d:scope[.claude/hooks/never_on_main.py].purpose", severity: nit, origin: judgement, anchor: "scope[.claude/hooks/never_on_main.py].purpose", subject: "A folder in no repository is left alone; with CLAUDE_HOOK_BRANCH_OVERRIDE set and a payload cwd in no repository the override answers, as present tests expect.", disposition: build-note}, {id: "11:acceptance_criteria[5]", severity: nit, origin: judgement, anchor: "acceptance_criteria[5]", subject: "The criterion names both limits itself, aliases and the refspec push; the rewritten docstring lists the same two.", disposition: build-note}, {id: "9:constraints[0]", severity: nit, origin: judgement, anchor: "constraints[0]", subject: "Read the first group's command on main when the build starts and use that string; test_both_hook_lists_send_monitor_to_the_guard holds it.", disposition: build-note}, {id: "10:scope[.claude/settings.json].purpose", severity: nit, origin: judgement, anchor: "scope[.claude/settings.json].purpose", subject: "Accepted: git is started only for a call that would be refused on main, so any other call costs one more interpreter start.", disposition: build-note}, {id: "12k:bundled_recommendations", severity: nit, origin: judgement, anchor: "bundled_recommendations", subject: "rec-7606 carries the remaining file and is open; name it in the build's pull request beside rec-5062.", disposition: build-note}, {id: "12n:scope[tests/hooks/test_never_on_main.py]", severity: nit, origin: judgement, anchor: "scope[tests/hooks/test_never_on_main.py]", subject: "The prototype's test file is about 256 of 500 lines; no split is needed.", disposition: build-note}, {id: "5d:context[6]", severity: nit, origin: judgement, anchor: "context[6]", subject: "Evidence only: steps 1 to 5 prove the build on its own tree.", disposition: build-note}]}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Confirm rec-5957's and rec-4830's builds are on main; if not, stop and tell the coordinator.
+  - .claude/hooks/never_on_main.py, then the added command in .claude/settings.json, then render .claude/hooks/hooks.json.
+  - tests/hooks/test_never_on_main.py, the helper and fixture lines, the table and the new tests.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Hand the final hook diff to the coordinator for the operator's word; merge per git-ops.yaml after it, with the Resolves trailer for rec-7601 and rec-5062; read both back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
