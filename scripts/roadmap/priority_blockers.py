@@ -14,9 +14,8 @@ from datetime import date, datetime, timezone
 from typing import Any, Optional
 
 from scripts.ops_portal.rec_pause import PAUSED_TAG, parse, read_rows
+from scripts.ops_portal.recs_by_tag import recs_by_tag
 from src.common.ducklake_reader_client import make_reader
-
-_PAGE = 100
 
 
 def _age_days(stamp: Any, today: date) -> Optional[int]:
@@ -76,25 +75,8 @@ def walk(reader: Any, roots: list[str], today: date) -> dict:
 
 
 def paused(reader: Any, today: date) -> dict:
-    """Every open paused rec: one recs_by_tag page per 100, then their reasons by recs_by_ids."""
-    hits: list[dict] = []
-    before = ""
-    while True:
-        page = reader.named(
-            "recs_by_tag",
-            tag=PAUSED_TAG,
-            status="",
-            since_ts="",
-            priority="",
-            source="",
-            before=before,
-            max_rows=str(_PAGE),
-        )
-        hits.extend(page)
-        if not page or len(page) >= page[0]["total"]:
-            break
-        before = f"{page[-1]['last_updated_timestamp']}|{page[-1]['id']}"
-    ids = [h["id"] for h in hits]
+    """Every open paused rec, then their reasons by recs_by_ids; a short read of either raises."""
+    ids = [h["id"] for h in recs_by_tag(reader, PAUSED_TAG, "open")]
     rows = read_rows(reader, ids)
     unread = [i for i in ids if i not in rows]
     if unread:
