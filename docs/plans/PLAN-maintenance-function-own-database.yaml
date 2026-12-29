@@ -1,0 +1,354 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: maintenance-function-own-database
+intent: >-
+  The database maintenance function never resets a live catalogue, and connects only to this project's own database.
+  Its verb contract states both rules, so the function's behaviour is read from one place before release (rec-7670, NS.2).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-maintenance-function-own-database.yaml
+phase: >-
+  T2.18 (DuckLake maintenance): rec-7670, the operational verbs of the maintenance function; closes no criterion.
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+  - file: src/lambdas/ducklake_maintenance/_shared.py
+    action: Modify
+    purpose: >-
+      New SCRATCH_META_SCHEMAS, the closed set of rt.SMOKE_META_SCHEMA, RESTORE_DRILL_META_SCHEMA and CANARY_META_SCHEMA;
+      _require_scratch_catalog returns a name that equals a member exactly and refuses anything else; _branch_dsn gives the owner
+      DSN with the branch host and channel_binding=require (a lower-case name under the last two labels of the owner host).
+    new_imports: [src.common.catalog_dr]
+  - file: src/lambdas/ducklake_maintenance/handler.py
+    action: Modify
+    purpose: >-
+      _drop_meta_schema, action_catalog_reinit and action_restore_drill call _require_scratch_catalog before any connection; the
+      drill's default is RESTORE_DRILL_META_SCHEMA; action_clone_catalog builds its DSN with _branch_dsn. Docstrings follow.
+      Ends at 495 SLOC (495 on main).
+  - file: src/common/ducklake_runtime.py
+    action: Modify
+    purpose: >-
+      _libpq_options appends channel_binding=<value> when the DSN dict carries the key, and nothing otherwise, so libpq_conninfo
+      and open_connection's ATTACH string pass it on. Every other caller's string is byte-identical.
+    new_imports: []
+  - file: docs/contracts/ducklake_maintenance.yaml
+    action: Modify
+    purpose: >-
+      catalog_reinit names the three scratch catalogues it accepts and restore_drill refers to the same rule; a new clone_catalog
+      verb entry states the branch_host rule and channel_binding=require; one terse amendment_log row at the head. Paid for by
+      cutting the header comment and provisional_v0 prose; ends at 50,434 of 50,463 bytes and 495 of 500 effective lines, no
+      raise. contract.governance.human_initiated_value is unchanged.
+  - file: tests/lambdas/ducklake_maintenance/test__shared.py
+    action: Modify
+    purpose: >-
+      Nodes for both helpers, input form by input form; the set holds exactly the three names and no live catalogue; the canary
+      script's own name equals CANARY_META_SCHEMA; the contract text names each member.
+  - file: tests/lambdas/ducklake_maintenance/handler/test_scratch_catalogue_only.py
+    action: Create
+    purpose: >-
+      Through handler(): catalog_reinit and restore_drill accept each scratch catalogue and refuse every other name with no
+      drop, no ATTACH and no driver connection; _drop_meta_schema does the same on its own. The Postgres driver is a stand-in
+      in sys.modules, so the file runs in the fast tier.
+  - file: tests/lambdas/ducklake_maintenance/handler/test_clone_catalog.py
+    action: Modify
+    purpose: >-
+      The fixture DSN and branch host become example.test names; two new nodes for refused and absent hosts through handler();
+      the credentials node also asserts channel_binding=require.
+  - file: tests/lambdas/ducklake_maintenance/handler/test_operational_actions.py
+    action: Modify
+    purpose: >-
+      Three nodes that drop or re-initialise a catalogue name it ducklake_smoke (and the smoke data path); two refusal nodes
+      match the scratch-catalogue message.
+  - file: tests/common/test_ducklake_runtime.py
+    action: Modify
+    purpose: >-
+      Two new nodes: the option string carries channel_binding only when the DSN does, and open_connection's ATTACH string carries it.
+bundled_recommendations: [rec-7670]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    catalog_reinit, restore_drill and _drop_meta_schema act only on ducklake_smoke, ducklake_restore_drill and
+    ducklake_canary_rehearsal, matched exactly; every other value gets a 500 runtime error saying it is not a scratch catalogue,
+    before any drop, ATTACH or driver connection, when called through handler().
+  - >-
+    clone_catalog connects with the owner login, the event's branch host and channel_binding=require, and refuses a host that is
+    not a lower-case name under the last two labels of the owner DSN's host with a 500 catalog_dr error before any connection.
+  - "Covers: each of the three scratch names (accepted unchanged); ducklake_ops and ducklake_telemetry in lower, upper and mixed
+    case, public, a catalogue name outside the set, a scratch name in upper case, with a trailing newline, a space or quotes, a
+    name with a semicolon or a dot, an empty string, None given explicitly and a non-string (all refused). A branch host with a
+    port, a trailing dot, an upper-case letter, a path, a space, a newline or an at-sign, a look-alike suffix (evilexample.test
+    against example.test), the bare domain, an IP address, a non-string (refused); None or an empty string (refused as missing);
+    an owner host that is an IP address, a single label, upper case or dot-terminated (every branch host refused). Not covered:
+    the host rule checks the provider domain only, and the bound connection is what checks the database itself; a database other
+    than the one DSN's is outside this function."
+  - >-
+    Every other caller of _libpq_options and libpq_conninfo gets the string it gets on main; the owner DSN document has no
+    channel_binding key.
+  - The verb contract names the scratch catalogues on catalog_reinit and restore_drill and carries a clone_catalog entry, within its byte cap.
+  - >-
+    In production, one governed run deploys the maintenance function with this build and its smoke gate passes; the next canary
+    rehearsal, run per the runbook, reports clone_ok true on a real branch.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Both verbs and the drop helper act on the three scratch catalogues and refuse every other input form before any connection.
+    command: >-
+      bin/venv-python -m pytest
+      tests/lambdas/ducklake_maintenance/handler/test_scratch_catalogue_only.py::test_drop_meta_schema_refuses_every_other_name_before_any_connection
+      tests/lambdas/ducklake_maintenance/handler/test_scratch_catalogue_only.py::test_drop_meta_schema_drops_each_scratch_catalogue
+      tests/lambdas/ducklake_maintenance/handler/test_scratch_catalogue_only.py::test_catalog_reinit_refuses_every_other_name_before_any_connection
+      tests/lambdas/ducklake_maintenance/handler/test_scratch_catalogue_only.py::test_restore_drill_refuses_every_other_scratch_name_before_any_connection
+      tests/lambdas/ducklake_maintenance/handler/test_scratch_catalogue_only.py::test_catalog_reinit_accepts_each_scratch_catalogue
+      tests/lambdas/ducklake_maintenance/handler/test_scratch_catalogue_only.py::test_restore_drill_defaults_to_its_own_scratch_catalogue
+      tests/lambdas/ducklake_maintenance/test__shared.py::test_the_scratch_catalogues_are_a_closed_set_that_holds_no_live_catalogue
+      tests/lambdas/ducklake_maintenance/test__shared.py::test_the_canary_script_names_a_scratch_catalogue
+      tests/lambdas/ducklake_maintenance/test__shared.py::test_a_scratch_catalogue_name_is_returned_unchanged
+      tests/lambdas/ducklake_maintenance/test__shared.py::test_any_name_outside_the_scratch_set_is_refused
+      -q
+    expected: exit 0 with every test passing; red before (the new nodes are not on main)
+    fix_if: a name outside the set reaches a drop, an ATTACH or a driver connection, or a scratch name is refused
+    hermetic: true
+    expected_literals: [" passed"]
+    graduation: graduate
+    graduation_check_id: maintenance-resets-only-scratch-catalogues
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      clone_catalog's DSN is the owner login on a host under the owner's domain with channel binding required, the option reaches
+      the ATTACH string, and the contract states both rules.
+    command: >-
+      bin/venv-python -m pytest
+      tests/lambdas/ducklake_maintenance/handler/test_clone_catalog.py::test_clone_catalog_refuses_a_host_outside_the_owner_domain_before_any_connection
+      tests/lambdas/ducklake_maintenance/handler/test_clone_catalog.py::test_clone_catalog_refuses_an_absent_host_before_any_connection
+      tests/lambdas/ducklake_maintenance/handler/test_clone_catalog.py::test_action_clone_catalog_branch_dsn_inherits_prod_credentials
+      tests/lambdas/ducklake_maintenance/handler/test_clone_catalog.py::test_action_clone_catalog_happy_path
+      tests/lambdas/ducklake_maintenance/test__shared.py::test_a_branch_dsn_keeps_the_owner_login_and_requires_channel_binding
+      tests/lambdas/ducklake_maintenance/test__shared.py::test_a_branch_host_outside_the_owner_domain_or_not_a_plain_host_is_refused
+      tests/lambdas/ducklake_maintenance/test__shared.py::test_an_owner_host_that_names_no_lower_case_domain_refuses_every_branch_host
+      tests/lambdas/ducklake_maintenance/test__shared.py::test_the_contract_states_the_scratch_catalogue_rule_and_the_branch_host_rule
+      tests/common/test_ducklake_runtime.py::test_libpq_options_pass_channel_binding_on_only_when_the_dsn_carries_it
+      tests/common/test_ducklake_runtime.py::test_open_connection_attaches_with_channel_binding_when_the_dsn_carries_it
+      -q
+    expected: exit 0 with every test passing; red before (the new nodes are not on main)
+    fix_if: >-
+      a refused host form reaches open_connection, the DSN lacks channel_binding, the ATTACH string lacks it, or a DSN without the
+      key gets a changed string
+    hermetic: true
+    expected_literals: [" passed"]
+    graduation: graduate
+    graduation_check_id: maintenance-clone-connects-to-own-database
+  - step: 3
+    phase: pre-deploy
+    action: The existing nodes that drop, re-initialise or refuse a catalogue pass on the scratch rule, with the rest of their file.
+    command: >-
+      bin/venv-python -m pytest
+      tests/lambdas/ducklake_maintenance/handler/test_operational_actions.py::test_drop_meta_schema_drops_only
+      tests/lambdas/ducklake_maintenance/handler/test_operational_actions.py::test_drop_meta_schema_recreate_also_creates
+      tests/lambdas/ducklake_maintenance/handler/test_operational_actions.py::test_drop_meta_schema_rejects_bad_identifier
+      tests/lambdas/ducklake_maintenance/handler/test_operational_actions.py::test_catalog_reinit_rejects_bad_meta_schema
+      tests/lambdas/ducklake_maintenance/handler/test_operational_actions.py::test_catalog_reinit_drops_then_reattaches
+      tests/lambdas/ducklake_maintenance/handler/test_operational_actions.py::test_restore_drill_ok
+      -q
+    expected: exit 0, six passed
+    fix_if: a node names a catalogue outside the scratch set, or the default scratch name of restore_drill is refused
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      Three of these nodes patch the real Postgres driver, which the fast-tier environment does not install, so the file runs in the full
+      tier only. Steps 1 and 2 carry the durable regression with a stand-in driver.
+  - step: 4
+    phase: pre-deploy
+    action: The contract is within its byte cap and its amendment log keeps every row.
+    command: >-
+      test "$(wc -c < docs/contracts/ducklake_maintenance.yaml)" -le 50463 &&
+      test "$(grep -c 'semantic_break' docs/contracts/ducklake_maintenance.yaml)" -ge 15 &&
+      grep -q 'PLAN-maintenance-function-own-database' docs/contracts/ducklake_maintenance.yaml
+    expected: exit 0
+    fix_if: over the cap -- cut more of the same header or provisional_v0 prose, never raise the budget and never drop a log row
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      Moment claim: the byte figure and the row count are true of this build's tree; validate_structural_size_limits and
+      validate_contract_drift hold both from then on.
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and steps 1 and 2 carry the durable regression.
+  - step: 6
+    phase: post-deploy
+    action: One governed run deployed the maintenance function with the build, and its smoke gate passed.
+    command: |
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-maintenance-function-own-database.yaml) && test -n "$build" || exit 1
+      since=$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$build"); ok=
+      for id in $(for page in 1 2 3 4 5 6; do gh api "repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?per_page=100&page=$page" --jq ".workflow_runs[] | select(.created_at >= \"$since\" and (.conclusion == \"success\" or .conclusion == \"failure\")) | .id"; done); do
+        jobs=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.conclusion=="success") | .name + " " + (.id|tostring)')
+        job=$(echo "$jobs" | sed -n 's/^deploy-maintenance //p'); test -n "$job" || continue
+        echo "$jobs" | grep -q "^maintenance-smoke " || continue
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        echo "run $id deployed $deployed"
+        git merge-base --is-ancestor "$build" "$deployed" && echo contains && ok=1 && break
+      done
+      test -n "$ok"
+    expected: >-
+      "run <id> deployed <sha>" then contains, exit 0. Non-zero before the deploy exists is a wait, not a failure.
+    fix_if: >-
+      the deploy or maintenance-smoke failed on this build's change; read deploy-paths.yaml's code-deploy recovery and RCA (Decision 55)
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the build merged and the next green full tier on main, which the deploy waits for.
+    after_merge_due_days: 3
+  - step: 7
+    phase: post-deploy
+    action: >-
+      Read-only. After step 6's deploy the canary rehearsal is run per the runbook (docs/runbooks/ducklake-catalog-operations.md,
+      Clone-rehearsal gate step 4, with --json piped through jq -c '{attach_ok, ryw_ok, clone_ok, torn_down}') and its line is
+      posted, with the first 7 characters of the deployed main sha, as a comment on the build pull request. This step reads that
+      comment. The planner thread asks for the go-ahead for that run when the deploy is in; this step starts no run.
+    command: |
+      test -n "$PR" && test -n "$DEPLOY" || { echo "export PR=<build pull request number> DEPLOY=<completed_at of step 6's deploy-maintenance job, ending in Z> first"; exit 1; }
+      gh api "repos/otl-labs/ontheloop/issues/$PR/comments?per_page=100" --paginate --jq ".[] | select((.author_association == \"OWNER\" or .author_association == \"MEMBER\" or .author_association == \"COLLABORATOR\") and .created_at >= \"$DEPLOY\") | .body" | grep -o '{"attach_ok".*}' | tail -1 > "${TMPDIR:-/tmp}/rehearsal.json"
+      test -s "${TMPDIR:-/tmp}/rehearsal.json" || { echo "WAIT: no rehearsal comment after the deploy yet"; exit 1; }
+      jq -e '.attach_ok and .ryw_ok and .clone_ok and .torn_down.branch and .torn_down.canary_functions' "${TMPDIR:-/tmp}/rehearsal.json" && echo REHEARSAL_CLONE_OK
+    expected: >-
+      true, then REHEARSAL_CLONE_OK, exit 0. The proof row's evidence_url is that comment (post-merge-proof.yaml pr_comment shape).
+      WAIT is a wait, not a failure.
+    fix_if: >-
+      The rehearsal exits non-zero and prints no JSON when a gate fails. Its CANARY_CLONE_CATALOG FAIL line means the branch
+      endpoint refused the bound connection or the host rule refused the branch host: record FAIL with a new rec that owns it, tell
+      the planner, and never remove channel_binding or widen the host rule to obtain green. Any earlier FAIL line is the
+      rehearsal's own; it is re-run after its RCA (Decision 55)
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the deployed function zip (step 6) and a rehearsal run against a real branch of the database.
+    after_merge_due_days: 14
+test_obligations:
+  - source: src/lambdas/ducklake_maintenance/_shared.py
+    behavior: only a name in the closed scratch set is returned, and a branch DSN requires channel binding on a host under the owner domain
+    verification_step: 1
+    test_selector: tests/lambdas/ducklake_maintenance/test__shared.py::test_any_name_outside_the_scratch_set_is_refused
+    red_green_expectation: red before (the node is not on main), green after
+  - source: src/lambdas/ducklake_maintenance/handler.py
+    behavior: catalog_reinit refuses every name outside the scratch set through handler() before any drop, ATTACH or driver connection
+    verification_step: 1
+    test_selector: tests/lambdas/ducklake_maintenance/handler/test_scratch_catalogue_only.py::test_catalog_reinit_refuses_every_other_name_before_any_connection
+    red_green_expectation: red before (the node is not on main), green after
+  - source: src/common/ducklake_runtime.py
+    behavior: the libpq option string carries channel_binding only when the DSN carries it
+    verification_step: 2
+    test_selector: tests/common/test_ducklake_runtime.py::test_libpq_options_pass_channel_binding_on_only_when_the_dsn_carries_it
+    red_green_expectation: red before (the node is not on main), green after
+  - source: docs/contracts/ducklake_maintenance.yaml
+    behavior: the contract names the scratch catalogues and states the branch host rule
+    verification_step: 2
+    test_selector: tests/lambdas/ducklake_maintenance/test__shared.py::test_the_contract_states_the_scratch_catalogue_rule_and_the_branch_host_rule
+    red_green_expectation: red before (the node is not on main), green after
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/lambdas/ducklake_maintenance/handler/test_clone_catalog.py::test_action_clone_catalog_branch_dsn_inherits_prod_credentials"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
+  - candidate: "[assertion-changed] tests/lambdas/ducklake_maintenance/handler/test_clone_catalog.py::test_action_clone_catalog_happy_path"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
+  - candidate: "[assertion-changed] tests/lambdas/ducklake_maintenance/handler/test_operational_actions.py::test_catalog_reinit_drops_then_reattaches"
+    disposition: planned-change
+    cite: "acceptance_criteria[0]"
+  - candidate: "[assertion-changed] tests/lambdas/ducklake_maintenance/handler/test_operational_actions.py::test_drop_meta_schema_drops_only"
+    disposition: planned-change
+    cite: "acceptance_criteria[0]"
+  - candidate: "[assertion-changed] tests/lambdas/ducklake_maintenance/handler/test_operational_actions.py::test_drop_meta_schema_recreate_also_creates"
+    disposition: planned-change
+    cite: "acceptance_criteria[0]"
+  - candidate: "[assertion-changed] tests/lambdas/ducklake_maintenance/handler/test_operational_actions.py::test_catalog_reinit_rejects_bad_meta_schema"
+    disposition: planned-change
+    cite: "acceptance_criteria[0]"
+  - candidate: "[assertion-changed] tests/lambdas/ducklake_maintenance/handler/test_operational_actions.py::test_drop_meta_schema_rejects_bad_identifier"
+    disposition: planned-change
+    cite: "acceptance_criteria[0]"
+constraints:
+  - >-
+    The implementing agent does not invoke the deployed function, start the rehearsal or run maintenance on a real catalog
+    (Decision 284 cl.4); the rehearsal is run per the runbook on the go-ahead the planner thread obtains; step 7 only reads.
+  - >-
+    docs/contracts/ducklake_maintenance.yaml contract.governance.human_initiated_value is not edited (Decision 284 delegates it
+    under operator approval).
+  - The function's memory, timeout, schedules, IAM and all Terraform stay as they are; no manifest row changes.
+  - >-
+    The canary orchestrator (scripts/ducklake_smoke/canary.py) and its event shapes are unchanged; a test holds its scratch name
+    equal to CANARY_META_SCHEMA. A fourth scratch name is a deliberate edit of SCRATCH_META_SCHEMAS and the contract, never a
+    wider match.
+  - >-
+    This repository is public; tests use example.test hosts, and no real host, endpoint id or branch id goes into a test, log,
+    evidence or comment.
+  - No SLOC or byte budget is raised (Decisions 128, 275).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Prototype: the planner holds PROTOTYPE.diff (applies to main a7dc9b76). On it steps 1 and 2 pass (10 and 10 selectors) and step 3
+    passes, 2026-12-29; each guard removed in turn turns at least two of those nodes red."
+  - "Entry point: handler() -> _ACTIONS -> action_catalog_reinit / action_restore_drill -> _drop_meta_schema; action_clone_catalog ->
+    _shared._branch_dsn -> rt.open_connection -> _libpq_options. Each promise is asserted through handler() or on the ATTACH string."
+  - "One home (strict DRY): the smoke name is rt.SMOKE_META_SCHEMA; the drill's and the canary's names are constants in _shared.py
+    beside the set. canary.py keeps its own literal (a script, outside this scope); test_the_canary_script_names_a_scratch_catalogue
+    ties the two. _require_identifier is unchanged and still guards the other verbs."
+  - "UNPROVEN until step 7: the branch host the provider API returns sits under the last two labels of the owner DSN's host."
+  - "Channel binding, measured 2026-12-29 on a local PostgreSQL 16 with TLS, DuckDB 1.5.4 and the ducklake ATTACH string from
+    _libpq_options: it attaches to a SCRAM database with the right password and to nothing else tried. UNPROVEN on
+    a provider branch endpoint; step 7 is that proof (provider doc: connect-securely)."
+  - "No other string changes: the owner DSN document (terraform/personal/neon_ducklake_catalog.tf ducklake_neon_dsn_document) and the
+    scoped login documents (deploy-paths.yaml scoped_login_provisioning) carry no channel_binding key."
+  - "Deploy (Decisions 79, 125): compute_affected_artifacts names eight artifacts for ducklake_runtime.py. The governed DuckLake
+    channel (build-lambda.yaml deploy_channels.ducklake_functions, deploy-ducklake-lambdas.yml) deploys all its functions with the
+    build: maintenance, maintenance-smoke, writer, reader, catalog-dr, telemetry writer and its smoke twin, telemetry reader. The
+    content reader bundles the file, but its channel's protective set (scripts.ci.deploy_gate pathspecs --channel
+    telemetry-content) does not hold it, so that channel does not deploy on this build."
+  - "Proof-gated (post-merge-proof.yaml): steps 6 and 7 carry after_merge_due_days, so the build PR carries no Resolves trailer; it
+    rides the first proof PR whose rows are all PASS. Rehearsal runner: the runbook's 'Canonical pre-deploy path (CC-web
+    compatible)' and step 4 'Run the canary rehearsal from CC-web' with --profile agent_platform; the contract's
+    human_initiated_value keeps catalog_reinit human-invoked, hence the go-ahead. It has no schedule; 14 days is its window."
+  - "Callers, read 2026-12-29: canary.py sends catalog_reinit only for ducklake_canary_rehearsal and clone_catalog with the host the
+    provider API returned; lambda_ops_gates.catalog_restore_drill sends no scratch_meta; deploy-paths.yaml names catalog_reinit of
+    ducklake_smoke. No script, workflow, test fixture or contract procedure sends either verb a fourth name."
+  - "Near cap, measured on the prototype: handler.py 495 of 500 SLOC (495 on main). Relief if main has moved: cut docstring prose,
+    else move action_clone_catalog into its own module behind the handler facade; never a raise. ducklake_maintenance.yaml 50,434
+    of 50,463 bytes and 495 of 500 effective lines (490 on main). Relief: cut more header or provisional_v0 prose, join folded lines."
+  - "Registry shards kept, their nodes unchanged and green on the prototype: ducklake-partition-actions-guards,
+    ducklake-session-utc-timezone, maintenance-failure-alarms-are-wired, maintenance-metric-catalog-dimension,
+    merge-ops-count-pair-nulled-together, telemetry-owner-role-membership."
+  - "Not gated wording: ducklake_maintenance.yaml is outside approval-routing.yaml's gated set and no main commit since 2026-11-16
+    reverted it; notice class, no approved-text sidecar."
+  - "No numbered Decision: accepted values and field semantics of three verbs route to the owning contract (decision-entry.yaml
+    significance.routing field_semantics)."
+  - "Data-Model Assessment: no table, column, grain, key, partition or stored fact changes."
+  - "red_overlap 2026-12-29 on 208ab60f: blocked on rec-7630 by age alone (slo_breached, shared paths none). Deferral: rec-7630 is a known
+    failure this plan neither causes nor repairs; rec-7548 repairs it, and the plan shares none of its files."
+  - "Decision-scout verdict + CITE list (verbatim decision ids): pending; the planner records it in gate_rounds and cites."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The five test files -- add and update the nodes; see steps 1 and 2 fail on the unchanged source.
+  - src/lambdas/ducklake_maintenance/_shared.py -- SCRATCH_META_SCHEMAS and its two name constants, _require_scratch_catalog, _branch_dsn.
+  - src/lambdas/ducklake_maintenance/handler.py -- the three guard calls and _branch_dsn in action_clone_catalog; measure SLOC, at most 500.
+  - src/common/ducklake_runtime.py -- _libpq_options passes channel_binding on when the DSN carries it.
+  - docs/contracts/ducklake_maintenance.yaml -- the three verb texts, the prose cuts, the amendment row; measure bytes, at most 50,463.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer handled as post-merge-proof.yaml directs; then steps 6 and 7 and the proof PR.
+  - 'Report: what was implemented, verification results'
+rollback: >-
+  A plain revert of the build commit restores the previous code and contract text; the next governed deploy ships it. No data, schema,
+  catalog option or infrastructure changes, so nothing else is undone.
