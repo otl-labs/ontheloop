@@ -32,6 +32,8 @@ can only grow, never shrink):
      longer the only path to protection.
   5. prose-mention and newly-added-file directory-reference edges -- see the roster and the
      escape evidence in scripts/checks/deps/affected_channels.py.
+  6. run-by-path (affected_channels.run_by_path_hits): a test that starts or loads a changed .py file by its path or name.
+     Joined to the finished selection (_POST_CAP_CHANNELS), so its hits never move the cap's cut.
 
 A ~35-module CAP protects against the import-closure channel's combinatorial blow-up. Every
 channel in _PROTECTED_CHANNELS is NEVER deferred (the additive-only invariant); only the
@@ -80,6 +82,7 @@ from scripts.checks.deps.affected_channels import (
     is_extra_tree_py,
     new_file_reference_dirs,
     roles_naming,
+    run_by_path_hits,
     scan_reference_channels,
 )
 from scripts.checks.deps.affected_graph import (
@@ -87,6 +90,7 @@ from scripts.checks.deps.affected_graph import (
     _is_changed_source_py,
     _is_changed_tests_helper_py,
     _mirror_map_channel,
+    _residue_keep_set,
     _tests_tree_import_closure_channel,
     edited_test_re,
 )
@@ -97,11 +101,6 @@ CAP = 35
 # How _residue_keep_set ranks the cappable residue, recorded in the manifest so a post-merge
 # escape can be attributed to the ranking that produced it and not just to "the cap".
 _RESIDUE_RANKING = "bfs_distance_layers_then_path"
-
-# Defensive rank for a residue member with no measured import distance. Every residue member
-# comes from the import closure, so a distance is always recorded; ranking an impossible member
-# last beats a KeyError, which would drop the whole derivation to the edited-set fallback.
-_UNRANKED_DISTANCE = 1 << 30
 
 # Channels that are NEVER capped, in provenance-precedence order (a test hit by several channels
 # is attributed to the first one here). Decision 135 permits deferring only the transitive
@@ -124,7 +123,11 @@ _PROTECTED_CHANNELS = (
     "conftest_subtree_structural",
 )
 
-CHANNEL_NAMES = _PROTECTED_CHANNELS + ("import_closure_transitive",)
+# Joined to the finished selection, never counted in the protected set: _residue_keep_set's floor reads that set's size, so a
+# hit counted there would defer another test (Decision 281 cl.2).
+_POST_CAP_CHANNELS = ("run_by_path",)
+
+CHANNEL_NAMES = _PROTECTED_CHANNELS + ("import_closure_transitive",) + _POST_CAP_CHANNELS
 
 # VTS-06: emit_manifest's write target when repo_root is None (production default). A
 # module-level constant (rather than an inline expression in emit_manifest) so an autouse test
@@ -297,39 +300,6 @@ def _conftest_subtree_channel(
     return forcing, structural
 
 
-def _residue_keep_set(
-    residue_pool: set[str], distance: dict[str, int], protected_size: int, cap: int
-) -> tuple[set[str], int | None]:
-    """Which transitive-residue members survive the cap, and the deepest import distance kept.
-
-    Decision 135 fixes WHICH channel is cappable (only this one) and that overflow defers loudly;
-    the budget arithmetic below is the implementation's.
-
-    1. FIXED BUDGET -- the residue holds its OWN cap-sized budget, not `cap - protected_size`. The
-       cap bounds the transitive tail; it must not shrink as the protected channels' recall
-       improves, because that EVICTS residue an earlier revision kept (measured: promoting one
-       channel plus a graph edge fix dropped 3 of 4 pinned registry driver tests).
-    2. LAYER-ATOMIC, NEAREST-FIRST -- members rank by import distance and the budget cuts on a
-       DISTANCE boundary, whole BFS layers at a time. One layer's members carry identical relevance
-       evidence, so splitting a layer decides coverage by filename.
-    3. NO-REGRESSION FLOOR -- what the superseded `cap - protected_size` alphabetical accounting
-       would have kept is kept too, making the switch additive by construction, not by measurement.
-    """
-    if not residue_pool:
-        return set(), None
-    by_distance: dict[int, list[str]] = {}
-    for path in residue_pool:
-        by_distance.setdefault(distance.get(path, _UNRANKED_DISTANCE), []).append(path)
-    kept: set[str] = set()
-    depth = max(by_distance)
-    for layer in sorted(by_distance):
-        kept.update(by_distance[layer])
-        if len(kept) >= cap:
-            depth = layer
-            break
-    return kept | set(sorted(residue_pool)[: max(cap - protected_size, 0)]), depth
-
-
 def _default_edited_test(path: str) -> bool:
     name = path.rsplit("/", 1)[-1]
     return name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py"))
@@ -466,13 +436,15 @@ def derive_affected_tests(
             "conftest_subtree_forced": conftest_forced_hits,
             "conftest_subtree_structural": conftest_structural_hits,
             "import_closure_transitive": transitive,
+            "run_by_path": run_by_path_hits(root, roots, entries, source),
         }
         protected = set().union(*(channel_sets[name] for name in _PROTECTED_CHANNELS))
+        post_cap = set().union(*(channel_sets[name] for name in _POST_CAP_CHANNELS))
         residue_pool = transitive - protected
 
         kept_set, kept_depth = _residue_keep_set(residue_pool, residue_distance, len(protected), cap)
         kept_residue = sorted(kept_set)
-        deferred_residue = sorted(residue_pool - kept_set)
+        deferred_residue = sorted(residue_pool - kept_set - post_cap)
 
         provenance: dict[str, str] = {}
         for name in _PROTECTED_CHANNELS:
@@ -480,8 +452,10 @@ def derive_affected_tests(
                 provenance.setdefault(p, name)
         for p in kept_residue:
             provenance.setdefault(p, "import_closure_transitive")
+        for p in sorted(post_cap):
+            provenance.setdefault(p, "run_by_path")
 
-        selected = sorted(protected | kept_set)
+        selected = sorted(protected | kept_set | post_cap)
         capped = bool(deferred_residue)
 
         if capped:

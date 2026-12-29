@@ -26,10 +26,13 @@ _SDIST_GENERATED = ("PKG-INFO", "setup.cfg", "src/ontheloop.egg-info/")
 
 
 class BuildFailedError(RuntimeError):
-    """The build backend refused the tree; the message carries the end of its output."""
+    """The tree cannot be built: a package file is missing from it, or the backend refused it and its output's end is here."""
 
 
 def _tracked(root: Path, prefix: str) -> dict[str, bytes]:
+    gone = [p for p in release_table.deleted_paths(root) if p.startswith(prefix)]
+    if gone:
+        raise BuildFailedError(f"deleted here but not staged: {', '.join(gone)}; stage the deletion or restore the file")
     return {p[len(prefix) :]: (root / p).read_bytes() for p in release_table.tracked_paths(root) if p.startswith(prefix)}
 
 
