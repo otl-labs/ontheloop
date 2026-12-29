@@ -1,6 +1,6 @@
 import json
 
-from src.persona_backends.read_input import READ_CAP_BYTES, serve, tool_spec
+from src.persona_backends.read_input import READ_CAP_BYTES, serve, serve_recorded, tool_spec
 
 BLOBS = {"notes": "a\nb\nc\nd", "data": {"z": 1, "a": 2}}
 
@@ -52,3 +52,28 @@ def test_bad_arguments_return_error_text():
     assert call(blob="notes", mode="lines", start=0).startswith("error:")
     assert call(blob="notes", mode="search").startswith("error:")
     assert serve("[]", BLOBS).startswith("error:")
+
+
+def _recorded(blobs=None, **arguments):
+    return serve_recorded(json.dumps(arguments), BLOBS if blobs is None else blobs)
+
+
+def test_a_lines_call_records_the_range_it_served():
+    text, row = _recorded(blob="notes", mode="lines", start=2, end=9)
+    assert row == {"blob": "notes", "start": 2, "end": 4} and text == call(blob="notes", mode="lines", start=2, end=9)
+    assert _recorded(blob="notes", mode="lines")[1] == {"blob": "notes", "start": 1, "end": 4}
+
+
+def test_a_cut_read_records_only_the_lines_it_served():
+    big = {"notes": "\n".join("x" * 100 for _ in range(1000))}
+    text, row = _recorded(big, blob="notes", mode="lines", start=5)
+    cut = int(text.split("[truncated: next line ")[1].split(" ")[0])
+    assert row == {"blob": "notes", "start": 5, "end": cut - 1} and f"{cut - 1}: x" in text and f"\n{cut}: x" not in text
+
+
+def test_a_search_an_error_and_an_empty_range_record_nothing():
+    assert _recorded(blob="notes", mode="search", query="a")[1] is None
+    assert _recorded(blob="notes", mode="lines", start=0)[1] is None
+    assert _recorded(blob="nope", mode="lines")[1] is None
+    assert _recorded(blob="notes", mode="lines", start=9)[1] is None
+    assert serve_recorded("{", BLOBS)[1] is None
