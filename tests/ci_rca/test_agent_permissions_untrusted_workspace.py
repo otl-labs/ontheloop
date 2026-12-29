@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -80,11 +81,28 @@ def _agent_step_run() -> str:
 def test_ci_rca_step_declares_its_own_mcp_and_read_verbs() -> None:
     run = _agent_step_run()
     assert re.search(r'--mcp-config "\$\{GITHUB_WORKSPACE\}/\.mcp\.json"', run)
+    configs = re.search(r"--mcp-config((?: \"[^\"]+\")+)", run)
+    assert configs
+    assert re.findall(r'"([^"]+)"', configs.group(1)) == [
+        "${GITHUB_WORKSPACE}/.mcp.json",
+        "${GITHUB_WORKSPACE}/scripts/ci_rca/filing_mcp.json",
+    ]
     assert "--strict-mcp-config" in run
     assert "--add-dir" not in run
     assert "--setting-sources" not in run and "--settings" not in run
     allowed = re.search(r'--allowedTools "([^"]+)"', run)
     assert allowed
     mcp = [e for e in allowed.group(1).split(",") if e.startswith("mcp__")]
-    assert mcp
-    assert all(re.fullmatch(r"mcp__ducklake-reads__\w+", e) for e in mcp)
+    assert sorted(mcp) == [
+        "mcp__ci-rca-filing__file_ci_rca_rec",
+        "mcp__ducklake-reads__ci_rca_open",
+        "mcp__ducklake-reads__ci_rca_since",
+        "mcp__ducklake-reads__recs_by_ids",
+    ]
+
+
+def test_filing_config_launches_only_the_filing_tool() -> None:
+    config = json.loads((ROOT / "scripts" / "ci_rca" / "filing_mcp.json").read_text(encoding="utf-8"))
+    assert config == {
+        "mcpServers": {"ci-rca-filing": {"command": "bin/venv-python", "args": ["-m", "scripts.ci_rca.filing_tool"]}}
+    }
