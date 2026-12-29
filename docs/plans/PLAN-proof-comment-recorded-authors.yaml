@@ -1,0 +1,167 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: proof-comment-recorded-authors
+intent: >-
+  A pull request comment linked as proof evidence counts only when its author is one the repository records, by the same rule the code
+  reviewer's input uses for comments (rec-7472).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-proof-comment-recorded-authors.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7472 (Low, ws-agents-in-github). No tier_item is claimed.
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/verification/proof_evidence.py
+    action: Modify
+    purpose: >-
+      comment_refusal takes whether the comment's author is recorded in place of author_association, and TRUSTED_ASSOCIATIONS goes.
+      _read asks a recorded(login, user_id) callable, which refusals takes as an optional argument; its default calls
+      resolve_pr.is_recorded_author with the repository, the dedicated token and root set to the project root. A comment with no
+      user login is refused without a read. A role read that raises is an unreadable refusal, as any other failed read is.
+    new_imports: [scripts.personas.resolve_pr]
+  - file: scripts/checks/verification/_manifest.py
+    action: Modify
+    purpose: >-
+      The validate_post_merge_proof Entry's pre_globs gain the files the reader now imports through resolve_pr:
+      scripts/personas/resolve_pr.py, scripts/personas/execute.py, scripts/personas/override.py, scripts/session/merge_checks.py and
+      scripts/ci/push_scope.py, each a bare string literal.
+  - file: docs/contracts/post-merge-proof.yaml
+    action: Modify
+    purpose: >-
+      evidence_readback.pr_comment says the author is a recorded author (resolve_pr.is_recorded_author) in place of the
+      author_association list, and the token line names the collaborator permission read; a new amendment_log entry.
+  - file: docs/contracts/structural-assumptions.yaml
+    action: Modify
+    purpose: >-
+      SA-25 names the issue comment's user.login and user.id in place of author_association, and the collaborator permission
+      body's role_name; a new amendment_log entry.
+  - file: tests/checks/verification/test_proof_evidence.py
+    action: Modify
+    purpose: >-
+      test_comment_author_follows_the_recorded_author_rule is new. The comment fixture carries a user, the fake reader answers
+      the recorded question, and the two tests that name author_association expect the recorded-author rule.
+bundled_recommendations: [rec-7472]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One read-only rule inside a check that reads each new PASS row; nothing is taken from a queue or stored.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A linked comment whose author resolve_pr.is_recorded_author accepts is accepted when its other conditions hold, whatever its author_association.
+  - A linked comment by any other account, by a bot, or with no user login is refused, whatever its author_association, and the refusal names the login.
+  - An author role that cannot be read refuses the row as unreadable in enforce mode and fails nothing in advisory mode.
+  - "Covers: an issue comment body with user.login and user.id, read for a pr_comment evidence link. Not covered: review comments and reviews, which no evidence shape links; a comment whose author's role changed after it was written, which is read as the role is now."
+  - proof_evidence.py holds no list of associations, logins or roles; the rule's one home stays scripts/personas/resolve_pr.py.
+  - The contract line and SA-25 describe the rule the code applies, and their tests read them.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-7472's acceptance, and the existing comment refusals under the new rule.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/verification/test_proof_evidence.py::test_comment_author_follows_the_recorded_author_rule
+      tests/checks/verification/test_proof_evidence.py::test_comment_refusals
+      tests/checks/verification/test_proof_evidence.py::test_each_evidence_kind_is_accepted_on_a_good_body
+    expected: exit 0; the first test is new
+    fix_if: an author is accepted or refused wrongly, then fix the call into is_recorded_author; never restate its rule
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: proof-comment-author-is-recorded
+  - step: 2
+    phase: pre-deploy
+    action: The contract line and the structural-assumption row describe the reader.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/verification/test_proof_evidence.py::test_contract_evidence_readback_covers_every_evidence_shape
+      tests/checks/verification/test_proof_evidence.py::test_structural_assumption_row_names_the_proof_evidence_reader
+    expected: exit 0
+    fix_if: a row names a field the reader no longer reads, then fix the row
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Both nodes already run in the registry's proof-evidence shard; the step re-runs them on the build's tree.
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Live and read-only, with the session's GitHub access: the default recorded callable answers yes for the agent account and
+      no for an account that is no collaborator, read with root set to the project root. Under 30 seconds.
+    command: |-
+      bin/venv-python - <<'PY'
+      import os, sys
+      sys.path.insert(0, ".")
+      from pathlib import Path
+      from scripts import repo_identity
+      from scripts.personas import resolve_pr
+      repo, token, root = repo_identity.full_name(), os.environ["GH_TOKEN"], Path(".").resolve()
+      agent = resolve_pr.agent_user_id(root)
+      assert isinstance(agent, int), agent
+      assert resolve_pr.is_recorded_author(repo, "otl-labs-agent", token, agent, root=root) is True
+      assert resolve_pr.is_recorded_author(repo, "octocat", token, 583231, root=root) is False
+      print("live_reads_hold")
+      PY
+    expected: exit 0; the last line prints
+    fix_if: the agent row is unreadable under the project root, then the root passed is wrong; fix the caller
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/checks/verification/proof_evidence.py
+    behavior: a comment counts only from a recorded author, and an unreadable role refuses the row
+    verification_step: 1
+    test_selector: tests/checks/verification/test_proof_evidence.py::test_comment_author_follows_the_recorded_author_rule
+    red_green_expectation: red before (the test is new), green after
+weakening_dispositions:
+  # rec-7472: both tests change only which field decides the author, to the recorded-author rule.
+  - candidate: "[assertion-changed] tests/checks/verification/test_proof_evidence.py::test_comment_refusals"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
+  - candidate: "[assertion-changed] tests/checks/verification/test_proof_evidence.py::test_structural_assumption_row_names_the_proof_evidence_reader"
+    disposition: planned-change
+    cite: "acceptance_criteria[5]"
+constraints:
+  - The author rule keeps one home, resolve_pr.py; proof_evidence.py adds no list of logins, roles or associations.
+  - The reader stays fail closed, a refusal in enforce mode and a printed line in advisory mode (post-merge-proof.yaml evidence_readback.mode).
+  - No assertion on the run, job or check-run evidence kinds changes (Decision 235).
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator: Benjamin approved this approach 2026-12-29; rec-7471 (closed, PR 3878) gave the reviewer input the rule this plan reuses."
+  - "The check runs in pr-validate from the pull request's checkout, where $GITHUB_WORKSPACE/main does not exist, so the caller passes root; resolve_pr.agent_user_id(None) would read no row there and every write-role author would raise."
+  - "The agent row is therefore read from the tree under validation. A pull request that changes that row changes who counts for its own proof rows; only a recorded author can open a reviewed pull request, and such an author can post the comment anyway."
+  - "UNPROVEN: pr-validate's token (contents, actions, checks, pull-requests read) can make the collaborator permission read. The persona prepare job makes the same read with the same four permissions (persona-verdict.yml), so it is expected to; if it cannot, comment evidence is refused as unreadable, fail closed, and the build's first proof PR with a comment link shows it. rec-7472 owns the proof."
+  - "The workflow bot is not a recorded author here: no proof evidence is a bot's comment. The reviewer input's bot exception (review_context.py) stays there."
+  - "is_recorded_author makes its own request with a 60 second timeout, outside the reader's shared deadline; one read per comment link."
+  - "Today's rows: comment evidence so far is posted by the agent account, a recorded author, so no existing PASS row changes; unchanged base rows are not read again."
+  - "Kept shard: proof-evidence-readback-units; its tests keep their names."
+  - "selection_budget: breadth_waived (predicted test half 215-816 s); the proof contract and the structural-assumptions file are read widely."
+  - "red_overlap 2026-12-29 on f20bdef8: blocked by rec-7630 (overlap, through selected ci_guards tests only). Deferral: rec-7630 is the Terraform apply workflow's sign-in, owned elsewhere and fixed by rec-7548; this plan edits none of its files and nothing here can repair or worsen it. The build re-runs red_overlap before it starts."
+  - "PLAN-approved-text-resolver and PLAN-persona-chain-onto-resolver (unbuilt) also edit structural-assumptions.yaml; whichever builds second brings main in."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - scripts/checks/verification/proof_evidence.py, as the scope row says.
+  - scripts/checks/verification/_manifest.py, the five pre_globs literals.
+  - docs/contracts/post-merge-proof.yaml and docs/contracts/structural-assumptions.yaml, one line and one new amendment_log entry each.
+  - tests/checks/verification/test_proof_evidence.py; record each changed assertion as a weakening disposition in the build pull request.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7472; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; comment evidence is then judged by author_association again.
