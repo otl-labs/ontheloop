@@ -1,4 +1,4 @@
-"""Session-close housekeeping: log pruning, metrics, log-housekeeping commit/push.
+"""Session-close housekeeping: log pruning and metrics.
 
 Moved verbatim from scripts/session/postflight.py (SLOC decomposition, PLAN-sloc-session-postflight).
 Shared primitives resolve via scripts.postflight._common so the facade's single canonical patch
@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import sys
 
 from scripts.paths import current
 from scripts.postflight import _common
@@ -151,44 +150,3 @@ def run_metrics(steps_total: int = 0, steps_friction: int = 0) -> int:
 def _stage_document_derived_tables() -> None:
     """Postflight ETL bypass neutered in Phase 0+1 of ops-decisions-graduation arc."""
     _common.logger.warning("ops_decisions postflight ETL bypass neutered per Phase 0+1 of ops-decisions-graduation arc")
-
-
-def run_log_housekeeping() -> int:
-    """Commit and push uncommitted JSONL log files."""
-    logs_dir = current().project_root / "logs"
-    if not logs_dir.exists():
-        print("No logs/ directory found.")
-        return 0
-
-    status_result = _common._run(["git", "status", "--porcelain", "logs/"])
-    if not status_result.stdout.strip():
-        print("No uncommitted log files found.")
-        return 0
-
-    uncommitted_logs = [
-        line.split()[-1]
-        for line in status_result.stdout.splitlines()
-        if line.strip() and line.strip().split()[-1].endswith(".jsonl")
-    ]
-
-    if not uncommitted_logs:
-        print("No uncommitted JSONL files in logs/.")
-        return 0
-
-    add_result = _common._run(["git", "add"] + uncommitted_logs)
-    if add_result.returncode != 0:
-        print(f"git add failed: {add_result.stderr}", file=sys.stderr)
-        return 1
-
-    commit_result = _common._run(["git", "commit", "-m", "chore: session log updates"])
-    if commit_result.returncode != 0:
-        print(f"Commit failed: {commit_result.stdout}", file=sys.stderr)
-        return 1
-
-    push_result = _common._run(["git", "push"])
-    if push_result.returncode != 0:
-        print(f"Push failed: {push_result.stderr}", file=sys.stderr)
-        return 1
-
-    print(f"Committed and pushed {len(uncommitted_logs)} log file(s).")
-    return 0

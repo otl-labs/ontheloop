@@ -122,7 +122,6 @@ FROZEN_REPORT_KEYS = frozenset(
         "telemetry_health",
         "recent_main_commits",
         "friction_patterns",
-        "log_sync_result",
         "recommendation_sync",
         "data_quality",
         "context",
@@ -149,7 +148,7 @@ FROZEN_REPORT_KEYS = frozenset(
         "prose_context",
     }
 )
-assert len(FROZEN_REPORT_KEYS) == 57, "frozen report key list itself drifted -- fix the constant, not the assertion"
+assert len(FROZEN_REPORT_KEYS) == 56, "frozen report key list itself drifted -- fix the constant, not the assertion"
 
 # Frozen export list: every public function + every test-referenced private symbol from the
 # pre-refactor module (facade-resident + all 9 domain modules + _common + the back-compat
@@ -173,7 +172,6 @@ FROZEN_EXPORTS = frozenset(
         "get_git_status",
         "check_main_freshness",
         "_get_recent_main_commits",
-        "run_log_sync",
         "_print_recent_main_commits",
         # aws_infra
         "check_credentials",
@@ -285,7 +283,6 @@ def _base_stub_specs() -> list[tuple[object, str, object]]:
         (env_git, "check_venv", True),
         (env_git, "get_git_status", ("claude/test", False, [])),
         (env_git, "check_main_freshness", _FRESHNESS_STUB),
-        (env_git, "run_log_sync", {"status": "skipped", "files": []}),
         (env_git, "_get_recent_main_commits", []),
         (aws_infra, "check_terraform_pending", (False, None)),
         (aws_infra, "check_credentials", "unavailable"),
@@ -391,7 +388,7 @@ class TestReportSchemaFreeze:
     def test_report_key_set_matches_frozen_keys(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
         _, report, _ = _run_stubbed_main(tmp_path, capsys)
         assert set(report.keys()) == FROZEN_REPORT_KEYS
-        assert len(report.keys()) == 57
+        assert len(report.keys()) == 56
 
 
 class TestFacadeCompleteness:
