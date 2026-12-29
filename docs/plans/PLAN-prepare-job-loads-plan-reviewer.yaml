@@ -22,19 +22,28 @@ scope:
     purpose: >-
       The prepare job's Install dependencies step installs jsonschema beside pyyaml and pydantic, under the same constraint
       file (requirements.txt pins it). No other step, job, permission or secret changes.
+  - file: scripts/checks/ci_guards/validate_persona_verdict_chain.py
+    action: Modify
+    purpose: >-
+      PIP_SETS["prepare"] becomes "pyyaml pydantic jsonschema". The guard decides on the prepare job's exact pip line: today
+      any line but pip install pyyaml pydantic under the constraint file fails, so the new line fails until this value
+      changes with it. The rule stays an exact match, the wake job's set and every other rule are untouched, and no line
+      is added.
   - file: tests/personas/test_run.py
     action: Modify
     purpose: >-
       One new node, test_trusted_plan_reviewer_imports_with_the_prepare_job_installs: it reads the package names from the
       prepare job's install step, and in a child interpreter that can import only the standard library, those packages
       with what they require, and the repository's own code, it loads the trusted plan reviewer's bound module the way
-      resolve does. No existing node or assertion changes.
+      resolve does. The child is started without GITHUB_WORKSPACE, so it reads this checkout. No existing node or assertion
+      changes.
 bundled_recommendations: [rec-7704]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
   - With only the packages the prepare job's install step names, resolve_pr.trusted_plan_reviewer() imports the reviewer's bound module.
   - A package the bound module needs and the install step does not name fails the new node by name.
+  - The guard passes the prepare job's new pip line and still fails any other, a fourth package included.
   - "Covers: the import of the trusted plan reviewer's bound module in the prepare job. Not covered: a package a function imports only when it is called, the other jobs' installs (test_import_closure_matches_the_jobs_install has those), and the bound module of any other persona."
 verification_plan:
   - step: 1
@@ -49,13 +58,13 @@ verification_plan:
     graduation_check_id: prepare-job-loads-plan-reviewer
   - step: 2
     phase: pre-deploy
-    action: The entry point's other import checks still pass.
-    command: bin/venv-python -m pytest tests/personas/test_run.py -q
+    action: The entry point's other import checks and the guard's own tests still pass, the one that fails a pip line with another package included.
+    command: bin/venv-python -m pytest tests/personas/test_run.py tests/checks/ci_guards/test_validate_persona_verdict_chain.py -q
     expected: exit 0
     fix_if: a node fails; fix the source, never the older assertion
     hermetic: false
     graduation: waive
-    graduation_waiver_reason: the node that guards this change graduates in step 1, and the older nodes have their own graduated records
+    graduation_waiver_reason: the node that guards this change graduates in step 1, and the older nodes, the guard's included, have their own graduated records
   - step: 3
     phase: pre-deploy
     action: The full tier passes on the committed tree (handoff_policy).
@@ -66,11 +75,17 @@ verification_plan:
     graduation: not-applicable
 test_obligations:
   - source: .github/workflows/persona-verdict.yml
-    behavior: the prepare job installs every package the trusted plan reviewer's bound module imports
+    behavior: the prepare job installs every package the trusted plan reviewer's bound module imports at import time
     verification_step: 1
     test_selector: tests/personas/test_run.py::test_trusted_plan_reviewer_imports_with_the_prepare_job_installs
     red_green_expectation: red before (ModuleNotFoundError naming jsonschema), green after
+  - source: scripts/checks/ci_guards/validate_persona_verdict_chain.py
+    behavior: the guard admits the prepare job's pip line with jsonschema and no other line
+    verification_step: 2
+    test_selector: tests/checks/ci_guards/test_validate_persona_verdict_chain.py::test_green_on_an_unedited_copy
+    red_green_expectation: red before with the workflow edit alone (the pip line is not exactly the pinned one), green after
 constraints:
+  - "Guard loosened, by name (Decisions 235, 299): the prepare job's allowed install set grows from two packages to three. That is the operator's to allow and was put to them on a card on 2026-12-29; the build does not start without their answer, and it widens nothing else."
   - "Nothing under scripts/personas/terraform_review/, the reviewer's contract or prompt, the registered input scripts or the persona image pin is edited: rec-7141's counted runs are held to their hashes, and builder.py is one of them. That is why the fix is the install step and not the import."
   - The prepare job holds no model key and no write token; it gains one package, already pinned in requirements.txt, and nothing else.
   - No existing assertion is loosened (Decision 235).
@@ -82,7 +97,7 @@ context:
   - "The trial's rehearsal and counted runs (rec-7141) run locally through scripts.personas.local_run and never the prepare job, so they are not affected."
   - "Live proof: rec-6528's open steps 6 and 7 read the first terraform/personal pull request's review; this plan adds no step of its own."
   - "Tested build (red on main, green with it; ruff clean): /mnt/project-files/plan-reviewer-alignment/rec-7704/prototype.patch."
-  - "Neither file is in .github/CODEOWNERS (read 2026-12-29). The coordinator chose this fix over editing builder.py on 2026-12-29 22:03Z as a repair inside the approved trial plan."
+  - "None of the three files is in .github/CODEOWNERS (read 2026-12-29). The coordinator chose this fix over editing builder.py on 2026-12-29 22:03Z as a repair inside the approved trial plan."
   - "Graduated shards persona-placement-rerun-integrity-read, persona-transcript-stage and persona-verdict-fixture-run-units kept unchanged: each reruns older nodes of tests/personas/test_run.py, and none loses an assertion."
   - "persona-verdict.yml is at 498 of 500 lines: the edit adds one word to an existing line and no line. Unbuilt plans that also edit these files: PLAN-persona-chain-onto-resolver, PLAN-persona-entry-egress-onto-resolver, PLAN-posting-job-reads-its-inputs, PLAN-posting-step-loads-listed-files; different lines, whichever builds second rebases."
   - "red_overlap 2026-12-29: blocked by rec-7630 alone (slo_breached, no shared file). Deferral: rec-7630 is a known deliberate failure the operator deferred on 2026-12-29 17:21Z; its fix is rec-7548, and this plan does not touch it."
@@ -92,6 +107,19 @@ gate_rounds:
     round: 1
     verdict: NO_FLAGS
     scout_input_fingerprint: v1:1b1bf3cc5df84ac5e77d4e63333cd5f1e8890d901bd5e3521c1834fcacaebc78
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/162852405457
+    findings:
+      - {id: "5d:verification_plan[step=3]", severity: blocking, origin: mechanical, anchor: "verification_plan[step=3]", subject: "the guard validate_persona_verdict_chain pins the prepare job's pip line; it joins scope with its new value and step 2 runs its tests", disposition: fixed}
+      - {id: "5c:scope[.github/workflows/persona-verdict.yml]", severity: blocking, origin: mechanical, anchor: "scope[.github/workflows/persona-verdict.yml]", subject: "the guard, the form it decides on, today's outcome and the change that admits it are named in scope and constraints", disposition: fixed}
+      - {id: "5d:scope[tests/personas/test_run.py]", severity: nit, origin: judgement, anchor: "scope[tests/personas/test_run.py]", subject: "the child interpreter starts without GITHUB_WORKSPACE", disposition: fixed}
+      - {id: "5d:execution_steps[0]", severity: nit, origin: judgement, anchor: "execution_steps[0]", subject: "the node is added and run red before the two fixes", disposition: fixed}
+      - {id: "12c-1:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "the obligation says at import time", disposition: fixed}
+      - {id: "10:context[4]", severity: nit, origin: judgement, anchor: "context[4]", subject: "the build report says the fix is unproven live until the first trusted plan run", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -99,6 +127,8 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - Apply the prototype patch (or make the same two edits) and run steps 1 and 2
+  - Add the new node to tests/personas/test_run.py and run step 1; it must fail naming jsonschema
+  - Add jsonschema to the prepare job's install step and to PIP_SETS in the guard (the prototype patch holds all three edits), then run steps 1 and 2
+  - "In the report, say the fix is unproven live until the first terraform-plan-trusted run after the merge, which rec-6528's steps 6 and 7 read"
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
   - 'Report: what was implemented, verification results'
