@@ -43,6 +43,7 @@ def root(tmp_path: Path) -> Path:
         "-r requirements-fast.txt -r requirements.txt -c requirements-dev.txt pytest-free",
         'pyyaml -c "$GITHUB_WORKSPACE/main/requirements.txt"',
         'pyyaml -c "${{ github.workspace }}/requirements.txt"',
+        "pyyaml -c ./requirements.txt",
         "--no-index --find-links w --require-hashes --no-deps --only-binary :all: -r docker/persona/requirements-persona.txt",
     ],
 )
@@ -66,6 +67,8 @@ def test_a_recorded_install_passes(root: Path, arguments: str) -> None:
         ("-r requirements-fast.txt", "pytest from requirements-fast.txt"),
         ("-r requirements-fast.txt -c requirements-dev.txt", "pyyaml from requirements-fast.txt"),
         ("-r absent.txt", "-r absent.txt"),
+        ("-r ../outside.txt", "-r ../outside.txt"),
+        ("pyyaml -c sub/requirements.txt", "-c sub/requirements.txt"),
         ("pyyaml -c absent.txt", "-c absent.txt"),
         ("pyyaml -c requirements-fast.txt", "-c requirements-fast.txt"),
         ('-e "packages/ontheloop-py[aws]"', "boto3 from packages/ontheloop-py[aws]"),
@@ -78,6 +81,7 @@ def test_a_recorded_install_passes(root: Path, arguments: str) -> None:
     ],
 )
 def test_an_unrecorded_install_is_named(root: Path, arguments: str, named: str) -> None:
+    (root.parent / "outside.txt").write_text("requests==1\n", encoding="utf-8")
     assert any(gap.startswith(named) for gap in guard.gaps(arguments, root))
 
 

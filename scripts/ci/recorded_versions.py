@@ -37,8 +37,9 @@ _COMMENT_RE = re.compile(r"^[ \t]*#.*$", re.MULTILINE)
 _PINNED_LINE_RE = re.compile(r"(?P<name>[A-Za-z0-9][\w.-]*)(?:\[[^\]]*\])?==[^\s;*]+")
 _NAME_RE = re.compile(r"[A-Za-z0-9][\w.-]*")
 _LOCAL_RE = re.compile(re.escape(PACKAGE) + r"(?P<extras>\[[\w,-]+\])?")
+# Only a checkout folder named after the workspace variable is dropped; any other folder is part of the file's path.
 _CHECKOUT_RE = re.compile(
-    r"^(?:\$\{?GITHUB_WORKSPACE\}?/|\$\{\{\s*github\.workspace\s*\}\}/)?(?:[.\w-]+/)*?(?=requirements|docker/|packages/)"
+    r"^(?:(?:\$\{?GITHUB_WORKSPACE\}?|\$\{\{\s*github\.workspace\s*\}\})/(?:[.\w-]+/)*?(?=requirements|docker/|packages/)|(?:\./)+)"
 )
 _BARE_FLAGS = frozenset(
     {"--quiet", "-q", "--no-cache-dir", "--no-deps", "--no-index", "--require-hashes", "--disable-pip-version-check"}
@@ -95,8 +96,8 @@ def parse(arguments: str) -> Install:
 @functools.lru_cache(maxsize=None)
 def _pins(root: Path, written: str) -> tuple[frozenset[str], frozenset[str]] | None:
     """(names pinned with ==, requirement lines that are not) of a tracked requirements file, or None when there is none."""
-    path = root / _CHECKOUT_RE.sub("", written, count=1)
-    if not path.is_file():
+    path = (root / _CHECKOUT_RE.sub("", written, count=1)).resolve()
+    if not path.is_relative_to(root.resolve()) or not path.is_file():
         return None
     pinned: set[str] = set()
     loose: set[str] = set()
