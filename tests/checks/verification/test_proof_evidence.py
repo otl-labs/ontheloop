@@ -157,6 +157,8 @@ def test_comment_refusals():
     for needle, body in cases.items():
         text = " ".join(_refusals(COMMENT_URL, _all(**{key: body})))
         assert needle in text or "not the linked PR" in text and needle == "another PR", (needle, text)
+    assert _refusals(COMMENT_URL, _all(**{key: _comment(author_association="OWNER")})) == []
+    assert _refusals(COMMENT_URL, _all(**{key: _comment(author_association="MEMBER")})) == []
 
 
 def test_unreadable_links_and_an_expired_deadline_refuse():
