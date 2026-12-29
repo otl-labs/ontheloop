@@ -36,6 +36,11 @@ def _named(doc: dict[str, Any], name: str) -> dict[str, Any]:
     return found
 
 
+def _prepared_download(doc: dict[str, Any]) -> dict[str, Any]:
+    (found,) = [s for s in doc["jobs"]["wake"]["steps"] if s.get("name") == "Download prepared inputs"]
+    return copy.deepcopy(found)
+
+
 def _move_after(doc: dict[str, Any], name: str, after: str) -> None:
     steps = _post(doc)["steps"]
     step = _named(doc, name)
@@ -112,8 +117,14 @@ RED = [
     (
         "download-of-another-artifact",
         "downloads",
-        lambda d: _named(d, "Download prepared inputs")["with"].update({"name": "persona-verdict-snapshot"}),
+        lambda d: _named(d, "Download verdict results")["with"].update({"name": "persona-verdict-snapshot"}),
     ),
+    (
+        "download-of-the-prepared-inputs",
+        "downloads",
+        lambda d: _post(d)["steps"].insert(8, _prepared_download(d)),
+    ),
+    ("no-pull-request-read", "permissions are not exactly", lambda d: _post(d)["permissions"].pop("pull-requests")),
     (
         "results-without-an-attempt",
         "downloads",
@@ -123,6 +134,21 @@ RED = [
         "results-of-posts-own-attempt",
         "downloads",
         lambda d: _named(d, "Download fallback verdict results")["with"].update({"name": k.RESULTS_FALLBACK}),
+    ),
+    (
+        "download-with-a-pattern",
+        "does not take exactly name and path",
+        lambda d: _named(d, "Download verdict results")["with"].update({"pattern": "persona-verdict-*"}),
+    ),
+    (
+        "download-with-an-artifact-id",
+        "does not take exactly name and path",
+        lambda d: _named(d, "Download verdict results")["with"].update({"artifact-ids": "1"}),
+    ),
+    (
+        "download-with-a-run-id",
+        "does not take exactly name and path",
+        lambda d: _named(d, "Download verdict results")["with"].update({"run-id": "1"}),
     ),
     (
         "continue-on-error-on-the-wheels-download",

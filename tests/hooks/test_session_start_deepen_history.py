@@ -122,10 +122,10 @@ def test_hook_registered_adjacent_to_sync_main() -> None:
     """
     settings = json.loads((_REPO_ROOT / ".claude/settings.json").read_text(encoding="utf-8"))
     commands = [item["command"] for item in settings["hooks"]["SessionStart"][0]["hooks"]]
-    assert "bash .claude/hooks/session_start_deepen_history.sh" in commands
+    assert 'bash "$CLAUDE_PROJECT_DIR/.claude/hooks/session_start_deepen_history.sh"' in commands
     assert (
-        commands.index("bash .claude/hooks/session_start_deepen_history.sh")
-        == commands.index("bash .claude/hooks/session_start_sync_main.sh") + 1
+        commands.index('bash "$CLAUDE_PROJECT_DIR/.claude/hooks/session_start_deepen_history.sh"')
+        == commands.index('bash "$CLAUDE_PROJECT_DIR/.claude/hooks/session_start_sync_main.sh"') + 1
     )
 
 
