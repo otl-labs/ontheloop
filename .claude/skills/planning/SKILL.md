@@ -21,9 +21,6 @@ When reading the preflight report, apply these conditionals:
 - **`venv_ok: false`** -- Verify `bin/venv-python -c "import sys; print(sys.executable)"` resolves to the venv interpreter and rerun preflight. If still false, STOP.
 - **`creds_status: "unavailable"`** -- **Static-key recovery (non-fatal, Decision 60):** the static-key assume-role chain has no interactive login. Verify it with `bin/venv-python -m scripts.aws_identity caller-arn --profile agent_platform`; if the `agent_static` key was rotated, update its network secret. Do NOT block (except the CI-RCA signal, next bullet) -- continue in degraded mode (credential-dependent verifiers are skipped, emitting SKIPPED). Autonomous executors never attempt recovery.
 - **`recs_read_status != "ok"` or `ci_rca_unresolved_recs` null** -- HARD BLOCK at commitment (fail-closed, Decision 215): every recs-derived field is null (never `[]` or 0) when the reader was unreachable, so the CI-RCA hard block cannot be evaluated. This supersedes the `creds_status` "Do NOT block" bullet for the CI-RCA signal. Surface it; proceed only if the human explicitly overrides.
-- **`log_sync_result.status == "committed"`** -- Print a one-line confirmation naming the file
-  count committed to main. Continue.
-- **`log_sync_result.status == "conflict"`** -- STOP. Print error and require human resolution.
 - **`uncommitted_changes` non-empty** -- Ask human: resume, stash, or discard? Wait.
 - **`main_freshness.status == "fetch_failed"`** -- Informational: surface the fetch error and note
   that Critique and Scope-overlap checks will use the stale local main ref. Continue.
