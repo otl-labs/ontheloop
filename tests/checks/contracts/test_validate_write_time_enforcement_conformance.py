@@ -303,7 +303,7 @@ def test_registered_in_the_contracts_manifest() -> None:
         True,
         "full_after_lint",
     )
-    globs = set(entry.pre_globs or ())
+    globs = set(registry.entry_globs(entry) or ())
     for required in (
         "docs/contracts/*.yaml",
         role_rel("field_semantics"),

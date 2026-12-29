@@ -43,6 +43,7 @@ CLOSERS: dict[str, str] = {
     "scripts/checks/decisions/append_only_census_recs.py": BASIS_BOUND,
     "scripts/backlog_health/escalate.py": BASIS_BOUND,
     "scripts/ci/actions_capacity_alarm.py": BASIS_BOUND,
+    "scripts/ci/batch_alarm.py": BASIS_BOUND,
     "scripts/convergence_health/code_drift.py": BASIS_BOUND,
     "scripts/convergence_health/dispatch_integrity.py": BASIS_BOUND,
     "scripts/convergence_health/escalate.py": BASIS_BOUND,
@@ -68,6 +69,7 @@ MONITOR_SOURCES: dict[str, tuple[str, ...]] = {
     "scripts/ci_rca/probe_health.py": ("ci_rca_probe_health",),
     "scripts/preflight/ci_rca_gauges.py": ("ci_rca",),
     "scripts/ci/actions_capacity_alarm.py": ("actions_capacity",),
+    "scripts/ci/batch_alarm.py": ("full_tier_batch_alarm",),
     "scripts/convergence_health/escalate.py": ("tf_convergence_stale",),
     "scripts/convergence_health/code_drift.py": ("ducklake_code_drift", "prod_code_drift"),
     "scripts/convergence_health/dispatch_integrity.py": ("workflow_dispatch_integrity",),
@@ -362,6 +364,14 @@ def _capacity() -> Any:
         return mod.act(MagicMock(verdict="green"), [], contract, datetime.now(timezone.utc), "u", rows=[row])
 
 
+def _batch() -> Any:
+    from scripts.ci import batch_alarm as mod
+
+    record = {"head": "h", "alarm_fields": "readable", "range_status": "resolved", "aborted": [], "last_green": "g"}
+    row = _refused_row(mod.ALARM_SOURCE, context="class=batch_aborted aborted=x")
+    return mod.act(record, main_validate_result="success", plans_only="false", run_attempt=1, run_url="u", rows=[row])
+
+
 def _convergence() -> Any:
     from scripts.convergence_health.escalate import escalate
 
@@ -455,6 +465,7 @@ REFUSED_CLOSE_DRIVERS: dict[str, Callable[[], Any]] = {
     "scripts/checks/decisions/append_only_census_recs.py": _decision_census,
     "scripts/backlog_health/escalate.py": _backlog,
     "scripts/ci/actions_capacity_alarm.py": _capacity,
+    "scripts/ci/batch_alarm.py": _batch,
     "scripts/convergence_health/code_drift.py": _code_drift,
     "scripts/convergence_health/dispatch_integrity.py": _dispatch,
     "scripts/convergence_health/escalate.py": _convergence,

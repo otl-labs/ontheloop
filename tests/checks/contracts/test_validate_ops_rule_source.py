@@ -13,6 +13,7 @@ from typing import Callable
 import pytest
 import yaml
 
+from scripts.checks import registry
 from scripts.checks.contracts import _rule_grammar as grammar
 from scripts.checks.contracts import validate_ops_rule_source as check_mod
 from scripts.checks.contracts._manifest import ENTRIES
@@ -387,7 +388,7 @@ def test_registered_in_the_contracts_manifest() -> None:
         True,
         "full_after_lint",
     )
-    globs = set(entry.pre_globs or ())
+    globs = set(registry.entry_globs(entry) or ())
     for required in (
         "docs/contracts/ops_recommendations.yaml",
         "docs/contracts/ops_decisions.yaml",

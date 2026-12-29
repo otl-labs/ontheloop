@@ -13,6 +13,7 @@ from scripts.decisions.ids import (
     DecisionId,
     IdGrammarError,
     authored_decision_id,
+    dec_number,
     decision_number,
     load_id_grammar,
     parse_decision_id,
@@ -126,3 +127,8 @@ def test_settings_registry_reads_ids_through_the_parser(tmp_path: Path) -> None:
     assert _check_layers(body, tmp_path, set()) == [
         "decision-entry.yaml id_grammar.pattern cannot be used for rule (q): IdGrammarError"
     ]
+
+
+def test_dec_number_reads_a_legacy_id_and_nothing_else() -> None:
+    read = {text: dec_number(text) for text in ("dec-7", "dec-007", "dec-1000", "dec-0", "dec-7x", "otl-7", "")}
+    assert read == {"dec-7": 7, "dec-007": 7, "dec-1000": 1000, "dec-0": None, "dec-7x": None, "otl-7": None, "": None}

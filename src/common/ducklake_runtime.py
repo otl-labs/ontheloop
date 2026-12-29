@@ -244,12 +244,15 @@ def libpq_conninfo(dsn: dict[str, str]) -> str:
     stale/unreachable endpoint fails fast with a precise libpq error instead of hanging to the
     120s Lambda wall.
     """
+    base = f"dbname={dsn['dbname']} host={dsn['host']} user={dsn['username']} password={dsn['password']}"
+    return f"{base} {_libpq_options(dsn)}"
+
+
+def _libpq_options(dsn: dict[str, str]) -> str:
     import os  # noqa: PLC0415
 
-    sslmode = dsn.get("sslmode") or "require"
     timeout = int(os.environ.get("DUCKLAKE_CONNECT_TIMEOUT_S", "10"))
-    base = f"dbname={dsn['dbname']} host={dsn['host']} user={dsn['username']} password={dsn['password']}"
-    return f"{base} sslmode={sslmode} connect_timeout={timeout}"
+    return f"sslmode={dsn.get('sslmode') or 'require'} connect_timeout={timeout}"
 
 
 # ---------------------------------------------------------------------------
@@ -286,7 +289,7 @@ def open_connection(
 
     Inlining is disabled (ducklake_default_data_inlining_row_limit=0) on every connection so S3
     Parquet is written immediately for ALL tables (EC11 / smoke #921). The ATTACH targets the Neon
-    DIRECT endpoint over TLS (sslmode=require, enforced by libpq_conninfo).
+    DIRECT endpoint over TLS (sslmode=require, enforced by _libpq_options), signed in through a DuckDB postgres secret.
     """
     duckdb = ducklake_spike._require_duckdb()
     engine_version = assert_duckdb_version(duckdb)
@@ -327,10 +330,13 @@ def open_connection(
     # with autoload disabled.
     con.execute("SET TimeZone='UTC'")
 
-    conninfo = libpq_conninfo(dsn)
+    con.execute(
+        "CREATE SECRET (TYPE postgres, HOST ?, DATABASE ?, USER ?, PASSWORD ?)",
+        [dsn["host"], dsn["dbname"], dsn["username"], dsn["password"]],
+    )
     read_only_option = ", READ_ONLY" if read_only else ""
     con.execute(
-        f"ATTACH 'ducklake:postgres:{conninfo}' AS {alias} "
+        f"ATTACH 'ducklake:postgres:{_libpq_options(dsn)}' AS {alias} "
         f"(DATA_PATH '{data_path}', META_SCHEMA '{meta_schema}'{read_only_option}{attach_format_option(engine_version)})"
     )
     return con

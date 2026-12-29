@@ -14,9 +14,10 @@ from typing import Annotated, Any, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from src.decision_id import DEC_ID_TEXT
 from src.schemas.annotations import DqAcceptedValues, DqNotNull
 
-_DECISION_ID_RE = re.compile(r"^dec-\d+$")
+_DECISION_ID_RE = re.compile(rf"^{DEC_ID_TEXT}$")
 
 
 class DecisionPayload(BaseModel):
@@ -57,7 +58,7 @@ class DecisionPayload(BaseModel):
     def validate_id(cls, v: str) -> str:
         val = str(v).strip()
         if not _DECISION_ID_RE.match(val):
-            raise ValueError(f"Decision ID must match ^dec-\\d+$: {val!r}")
+            raise ValueError(f"Decision ID must match {_DECISION_ID_RE.pattern}: {val!r}")
         return val
 
     @field_validator("related_decisions_v2", mode="before")
@@ -87,7 +88,7 @@ class DecisionRecord(BaseModel):
     ValidationError -- Phase 6 column drop depends on this holding for every row.
     """
 
-    id: str = Field(..., description="Decision ID matching dec-\\d+")
+    id: str = Field(..., description=f"Decision ID matching {DEC_ID_TEXT}")
     title: str
     status: str
     created_timestamp: str
@@ -115,7 +116,7 @@ class DecisionRecord(BaseModel):
     @classmethod
     def validate_id(cls, v: str) -> str:
         if not _DECISION_ID_RE.match(v):
-            raise ValueError(f"Decision ID must match ^dec-\\d+$: {v!r}")
+            raise ValueError(f"Decision ID must match {_DECISION_ID_RE.pattern}: {v!r}")
         return v
 
     @model_validator(mode="after")

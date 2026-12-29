@@ -18,13 +18,14 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from scripts.decisions.ids import DEC_ID_TEXT
 from scripts.decisions_md import iter_decision_headings
 from scripts.paths import role_rel
 
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 _DECISIONS_RUN_RE = re.compile(r"\bDecisions\s+(\d+(?:(?:\s*,\s*and\s+|\s*,\s*|\s*/\s*|\s+and\s+)\d+)*)(?!\d)")
 _DECISION_RE = re.compile(r"\bDecision\s+(\d+)(?![\d])")
-_DEC_ID_RE = re.compile(r"\bdec-(\d+)(?!\d)")
+_DEC_ID_RE = re.compile(rf"\b{DEC_ID_TEXT}(?!\d)")
 _KEY_RE = re.compile(r"(?<![\w])\"?(?:number|decision|decision_id)\"?\s*:\s*(\d+)(?!\d)")
 _BLOCKED_RUN_RE = re.compile(r"\d+(?:\s*(?:\+|/)\s*\d+)+")
 _TOKEN_RE = re.compile(r"(?<![\w.\-])\d+(?![\w\-]|\.\d)")
@@ -145,9 +146,11 @@ def _rewrite_line(line: str, mapping: dict[int, int], is_decisions: bool) -> tup
     for run in _DECISIONS_RUN_RE.finditer(line):
         for number in _DIGITS_RE.finditer(run.group(1)):
             consider(run.start(1) + number.start(), run.start(1) + number.end())
-    for pattern in (_DECISION_RE, _DEC_ID_RE):
-        for match in pattern.finditer(line):
-            consider(match.start(1), match.end(1))
+    for match in _DECISION_RE.finditer(line):
+        consider(match.start(1), match.end(1))
+    for cited in _DEC_ID_RE.finditer(line):
+        for number in _DIGITS_RE.finditer(line, cited.start(), cited.end()):
+            consider(number.start(), number.end())
     if is_decisions:
         for match in _KEY_RE.finditer(line):
             consider(match.start(1), match.end(1))

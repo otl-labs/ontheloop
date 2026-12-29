@@ -1,0 +1,261 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: session-steps-never-commit-logs
+implementation_declared: true
+intent: >-
+  No session step commits or pushes log files to main any more. The preflight step and the postflight option that did so are
+  deleted with everything that reads their result: nothing under logs/ is tracked (Decision 84) and each clone's logs now sit in the
+  ignored ontheloop/.local/ (Decision 295 cl.2), so both have nothing left to commit (rec-6935).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-session-steps-never-commit-logs.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category: rec-6935, Low, follow-on of the Decision 295 cl.2 moves in the resolver migrations
+  of T4.40; closes no criterion)
+closes_criteria: []
+cites: [dec:235, dec:295, dec:38, dec:84]
+amends: []
+introduces: []
+scope:
+  - file: scripts/preflight/env_git.py
+    action: Modify
+    purpose: run_log_sync is deleted. Nothing else in the module changes.
+  - file: scripts/session/preflight.py
+    action: Modify
+    purpose: >-
+      The run_log_sync import and call go, with the branch that called a dirty tree clean after a sync and the report's
+      log_sync_result field. uncommitted_changes is then always what get_git_status reports.
+  - file: scripts/postflight/housekeeping.py
+    action: Modify
+    purpose: run_log_housekeeping and the then unused sys import are deleted; the module docstring no longer names the step.
+  - file: scripts/postflight/_common.py
+    action: Modify
+    purpose: _PRUNE_SKIP_NAMES is deleted. Pruning has named its two files since rec-6938, so nothing reads the constant.
+  - file: scripts/session/postflight.py
+    action: Modify
+    purpose: >-
+      The --log-housekeeping option, its dispatch, its two docstring lines, the two re-exports and the comment that keeps the step
+      for direct callers are deleted. The order of --auto does not change.
+  - file: .claude/skills/planning/SKILL.md
+    action: Modify
+    purpose: >-
+      The two log_sync_result bullets of Preflight Constraints are deleted. config/prose_budgets.yaml's entry for this file goes down
+      to the measured size in the same commit (sanctioned ratchet, no scope row).
+  - file: tests/session/preflight/test_env_git.py
+    action: Modify
+    purpose: >-
+      TestLogSync (five tests of the deleted function) goes, and the module docstring stops naming it. test_preflight_never_commits_log_files is new: in a real git project on
+      main whose only change is a tracked log file, main() leaves HEAD and the tree as they were and reports uncommitted_changes true.
+  - file: tests/session/preflight/test_main_branches.py
+    action: Modify
+    purpose: >-
+      TestLogSyncCommittedClearsUncommitted (one test of the deleted branch) goes, and the module docstring stops naming it. The new
+      test in test_env_git.py asserts the opposite, correct result.
+  - file: tests/session/preflight/test_aws_infra.py
+    action: Modify
+    purpose: The patch of the deleted function goes; no assertion changes.
+  - file: tests/session/preflight/test_priority_queue.py
+    action: Modify
+    purpose: The two patches of the deleted function go; no assertion changes.
+  - file: tests/session/preflight/test_telemetry_health.py
+    action: Modify
+    purpose: The patch of the deleted function goes; no assertion changes.
+  - file: tests/test_session_preflight_cache_serving.py
+    action: Modify
+    purpose: The patch of the deleted function goes; no assertion changes.
+  - file: tests/test_session_preflight_decomposition.py
+    action: Modify
+    purpose: >-
+      The frozen exports lose run_log_sync, the frozen report keys lose log_sync_result (57 to 56 in both counts) and the stub list
+      loses its row. Both sets stay exact.
+  - file: tests/session/postflight/test_auto.py
+    action: Modify
+    purpose: >-
+      The fake of the deleted step goes. The exact order of calls is asserted as before, and the assertion that the step is not called
+      becomes one that it does not exist.
+  - file: tests/session/postflight/test_postflight_reads_through_resolver.py
+    action: Modify
+    purpose: test_log_housekeeping_reads_the_project_logs (the deleted function's only test here) goes.
+  - file: tests/test_session_postflight_decomposition.py
+    action: Modify
+    purpose: The frozen exports lose run_log_housekeeping and _PRUNE_SKIP_NAMES, and the option list loses --log-housekeeping.
+  - file: tests/fixtures/retired_session_cli.py
+    action: Modify
+    purpose: RETIRED_POSTFLIGHT_FLAGS gains --log-housekeeping, so the existing tests assert that the option stays gone from --help.
+  - file: tests/session/test_session_cli_retired.py
+    action: Modify
+    purpose: test_postflight_refuses_the_retired_flags unpacks the longer tuple; its assertions do not change.
+bundled_recommendations: [rec-6935]
+followon_recs: []
+infrastructure_dependencies:
+  - "None. No scope file is packed in a Lambda or copied into the persona image, and no Terraform changes."
+acceptance_criteria:
+  - A session preflight makes no commit and no push, also on main with only a tracked log file changed, and reports that tree as changed.
+  - Postflight has no option or function that commits log files, and the order of --auto is as it was.
+  - The preflight report has no log_sync_result field, and its other 56 fields are unchanged.
+  - No script, skill, command, contract or config names the deleted functions, option, field or constant.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The rec's acceptance node and the frozen order, export and option surfaces pass.
+    command: >-
+      bin/venv-python -m pytest
+      tests/session/preflight/test_env_git.py::test_preflight_never_commits_log_files
+      tests/session/postflight/test_auto.py::TestAutoMode::test_auto_commits_before_full_tier_and_pushes_only_after_pass
+      tests/session/test_session_cli_retired.py::test_postflight_refuses_the_retired_flags
+      tests/test_session_preflight_decomposition.py::TestFacadeCompleteness::test_every_frozen_export_resolves_via_standard_import
+      tests/test_session_postflight_decomposition.py::TestFacadeCompleteness::test_every_frozen_export_resolves_via_standard_import
+      -q && echo NO-LOG-COMMIT-OK
+    expected: The selected nodes pass and the marker prints last.
+    hermetic: true
+    expected_literals: [NO-LOG-COMMIT-OK]
+    fix_if: A node fails; fix the code or the fixture project, never the assertion (Decision 235).
+    graduation: graduate
+    graduation_check_id: session-steps-never-commit-logs
+  - step: 2
+    phase: pre-deploy
+    action: The preflight report has exactly its remaining 56 fields.
+    command: >-
+      bin/venv-python -m pytest
+      tests/test_session_preflight_decomposition.py::TestReportSchemaFreeze::test_report_key_set_matches_frozen_keys
+      -q && echo REPORT-FIELDS-OK
+    expected: The node passes and the marker prints last.
+    hermetic: true
+    expected_literals: [REPORT-FIELDS-OK]
+    fix_if: A field other than log_sync_result differs; restore it, never edit the frozen set to fit.
+    graduation: waive
+    graduation_waiver_reason: an exact whole set and count is a claim about this moment that the next added report field makes false (Decision 244 cl.4); the test itself stays in the suite
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Stale-reference sweep; the marker prints only on git grep's exit 1 (no match). Plans, audits, Decisions and the tests that assert
+      the names are gone are not searched.
+    command: >-
+      git grep -nE 'run_log_sync|log_sync_result|run_log_housekeeping|log[-_]housekeeping|_PRUNE_SKIP_NAMES'
+      -- scripts .claude .github config docs/contracts ontheloop AGENTS.md docs/PROJECT_CONTEXT.md; test $? -eq 1 && echo SWEEP-OK
+    expected: No line is listed and the marker prints.
+    hermetic: true
+    expected_literals: [SWEEP-OK]
+    fix_if: A file still names a deleted surface; delete the reference, never leave a stub that keeps the old name.
+    graduation: waive
+    graduation_waiver_reason: the retired-flag test and the export lists graduated in step 1 and the report-field test in the suite hold the same surfaces, so a standing text scan would guard little more
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      A real preflight in this checkout makes no commit and writes a report without the field, and the real postflight refuses the
+      old option. The preflight is the one every session starts with, so its two standing escalations (ci_rca_probe_health and
+      dedup_effectiveness) may file, update or close their own rec as at any start; the step adds no other write outside this checkout.
+    command: >-
+      H=$(git rev-parse HEAD); bin/venv-python -m scripts.session.preflight && test "$(git rev-parse HEAD)" = "$H" &&
+      grep -q '"uncommitted_changes"' ontheloop/.local/logs/.preflight-report.json && test "$(grep -c log_sync_result
+      ontheloop/.local/logs/.preflight-report.json)" = 0 && { bin/venv-python -m scripts.session.postflight --log-housekeeping; test $? -eq 2; }
+      && echo LIVE-PREFLIGHT-OK
+    expected: The preflight exits 0, argparse refuses the option with exit 2, and the marker prints last.
+    hermetic: false
+    fix_if: >-
+      HEAD moved, the field is present or the option still runs; finish the deletion. An exit 1 with a refused close named in the
+      preflight's output is that rec's closure being refused, not an incomplete deletion; report it and never edit the closure path. A
+      reader outage is retried, never waived.
+    graduation: not-applicable
+  - step: 5
+    phase: pre-deploy
+    action: Fast tier on each PR head (advisory locally; PR CI is authoritative, Decision 281 cl.1), then the full tier in the background from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate --pre && bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: The fast tier exits 0; the verify-head read reports a completed full run for HEAD with exit 0.
+    fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235). A full-tier timeout is blocked.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: it is the full-tier hand-off gate itself; a graduated check that runs the full tier would recurse into the tier that runs it
+test_obligations:
+  - source: scripts/preflight/env_git.py
+    behavior: preflight on main with a changed log file makes no commit
+    verification_step: 1
+    test_selector: tests/session/preflight/test_env_git.py::test_preflight_never_commits_log_files
+    red_green_expectation: red before (the step commits the file, HEAD moves), green after
+  - source: scripts/session/preflight.py
+    behavior: the report has exactly the 56 remaining fields
+    verification_step: 2
+    test_selector: tests/test_session_preflight_decomposition.py::TestReportSchemaFreeze::test_report_key_set_matches_frozen_keys
+    red_green_expectation: red before (log_sync_result is an extra field), green after
+  - source: scripts/postflight/housekeeping.py
+    behavior: no log-commit step exists for --auto to call, and its order is unchanged
+    verification_step: 1
+    test_selector: tests/session/postflight/test_auto.py::TestAutoMode::test_auto_commits_before_full_tier_and_pushes_only_after_pass
+    red_green_expectation: red before (the function exists), green after
+  - source: scripts/postflight/_common.py
+    behavior: the shared constants the facade re-exports still resolve without the unused one
+    verification_step: 1
+    test_selector: tests/test_session_postflight_decomposition.py::TestFacadeCompleteness::test_every_frozen_export_resolves_via_standard_import
+    red_green_expectation: green before and after; step 3's sweep is red before
+  - source: scripts/session/postflight.py
+    behavior: the old option is gone from the command line
+    verification_step: 1
+    test_selector: tests/session/test_session_cli_retired.py::test_postflight_refuses_the_retired_flags
+    red_green_expectation: red before (--help lists the option), green after
+constraints:
+  - No rescue agents or workaround loops (Decision 55).
+  - Only the seven tests listed as removed under weakening_dispositions are deleted, on the operator's word (yes to the first six on 2026-12-27, to the seventh on 2026-12-29). The two listed as changed are not loosened; one still asserts an exact set and count, the other goes from "not called" to "does not exist".
+  - prune_telemetry_logs, the metrics step and session_logs.py are untouched.
+  - "git-ops.yaml, the graduated records and tests/test_workflow_skill_antidrift.py are untouched: they name test nodes that stay, and the last asserts that the option is absent from implement.md."
+context:
+  - "Decision scout r1 FLAGS_FOUND. CITE 38, 84, 235, 295. Decisions triaged: 271 of 271. Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.9 2/5. Its one NOTE (Decision 244 cl.4: an exact whole set is a moment claim, so it is not graduated) is folded: the report-field test has its own waived step 2."
+  - "red_overlap, 2026-12-29: clear, no open red."
+  - "Both steps do nothing today: nothing under logs/ is tracked, and each skips an untracked logs/ folder (git reports it as one entry, which neither matches). No commit on main carries either step's message since 2026-05-28."
+  - "Prototype on main d346d15b, with all of tests/ run on it and no failure caused by it (36,223 pass; of the 58 others 55 need the CI Postgres, two S3 credentials, and one fails on main in this container too): /mnt/project-files/resolver-migrations/rec-6935/prototype.patch."
+  - "selection_budget, 2026-12-29: breadth_waived, declared: 19 paths, 118 selected, predicted CI test half 276-1076 s."
+  - "rec-6766 (make run_log_housekeeping work in a nested project) loses its subject; its acceptance names a test that will never exist, so it needs a hand close after the merge. rec-6716 and rec-6717 share housekeeping.py and keep theirs."
+  - "Shared files: PR 3858 (rec-6371) edits another line of .claude/skills/planning/SKILL.md and of config/prose_budgets.yaml; whoever merges second measures the budget again with wc -c. PR 3924 (plan only) moves the budget file; follow it to its new path."
+  - "Graduated records naming touched files, none edited: postflight-auto-commits-before-full-tier, session-cli-retired-tombstone, session-reads-through-resolver, aws-profile-literals-use-resolver-units, preflight-ci-rca-liveness-rendered, telemetry-health-gauge and telemetry-read-clients-build-the-routed-reader are kept (their nodes stay); postflight-reads-through-resolver is kept (it names a whole file)."
+gate_rounds:
+- gate: decision-scout
+  round: 1
+  verdict: FLAGS_FOUND
+  scout_input_fingerprint: v1:7f11f7e04987337ceba3e47dfecc24e72bb5ba8834534df639dccbced31445fa
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/162520658062
+  blocking: 1
+  nits: 3
+  findings:
+  - {id: '5d:verification_plan[step=4].action', severity: blocking, origin: judgement, anchor: 'verification_plan[step=4].action', subject: 'Step 4 said the live preflight only reads and ends OK; it may write its two escalation recs and exit 1 on a refused close', disposition: fixed}
+  - {id: '6:constraints[1]', severity: nit, origin: judgement, anchor: 'constraints[1]', subject: 'The record of the operator word covers the seven removals; the two changed assertions are now described as not loosened', disposition: fixed}
+  - {id: '5d:scope[tests/session/preflight/test_env_git.py].purpose', severity: nit, origin: judgement, anchor: 'scope[tests/session/preflight/test_env_git.py].purpose', subject: 'The module docstring of test_env_git.py also stops naming run_log_sync', disposition: fixed}
+  - {id: '5d:context[3]', severity: nit, origin: judgement, anchor: 'context[3]', subject: 'Three measured context claims cannot be traced from the tree; no change asked, the build measures again', disposition: build-note}
+- gate: plan-critique
+  round: 2
+  verdict: PROCEED
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/162527336025
+  blocking: 0
+  nits: 4
+  findings:
+  - {id: '5d:verification_plan[step=5].action', severity: nit, origin: judgement, anchor: 'verification_plan[step=5].action', subject: 'Run the full-tier half of step 5 as its own background task with the 2 h limit; the listed chain is its foreground form', disposition: build-note}
+  - {id: '5d:scope[tests/session/preflight/test_env_git.py].purpose', severity: nit, origin: judgement, anchor: 'scope[tests/session/preflight/test_env_git.py].purpose', subject: 'The fixture project of the new test ignores ontheloop/.local/ as a real clone does, so the report the run writes does not show in git status', disposition: build-note}
+  - {id: '5d:acceptance_criteria[3]', severity: nit, origin: judgement, anchor: 'acceptance_criteria[3]', subject: 'ontheloop/agents/source_registry.yaml describes a retired agent source as doing log sync; it names no deleted surface, so leave it', disposition: build-note}
+  - {id: '5d:context[3]', severity: nit, origin: judgement, anchor: 'context[3]', subject: 'Measure the context figures again at build time; step 4 reads the live refused-close case', disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - "rec-6938's build is on the branch: scripts/session/session_logs.py exists"
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Put the test files in place first and record the red runs of steps 1 and 2.
+  - Delete the two functions, then their imports, callers, option, report field, constant and re-exports.
+  - Delete the two planning skill bullets and lower that file's prose budget to the measured size.
+  - Execute the Verification Plan; loop until pass; an unrecoverable failure stops for RCA (Decision 55).
+  - "Report: what was implemented, verification results. The squash carries Resolves: rec-6935."
+rollback: Revert the build commit; no data or state is involved.
+weakening_dispositions:
+- {candidate: "[test-removed] tests/session/preflight/test_env_git.py::TestLogSync::test_log_sync_clean_when_no_dirty_files", disposition: retirement, cite: "scripts/preflight/env_git.py::run_log_sync"}
+- {candidate: "[test-removed] tests/session/preflight/test_env_git.py::TestLogSync::test_log_sync_committed_when_only_logs_dirty", disposition: retirement, cite: "scripts/preflight/env_git.py::run_log_sync"}
+- {candidate: "[test-removed] tests/session/preflight/test_env_git.py::TestLogSync::test_log_sync_conflict_on_push_fail", disposition: retirement, cite: "scripts/preflight/env_git.py::run_log_sync"}
+- {candidate: "[test-removed] tests/session/preflight/test_env_git.py::TestLogSync::test_log_sync_skipped_on_feature_branch", disposition: retirement, cite: "scripts/preflight/env_git.py::run_log_sync"}
+- {candidate: "[test-removed] tests/session/preflight/test_env_git.py::TestLogSync::test_log_sync_skipped_when_non_log_dirty", disposition: retirement, cite: "scripts/preflight/env_git.py::run_log_sync"}
+- {candidate: "[test-removed] tests/session/preflight/test_main_branches.py::TestLogSyncCommittedClearsUncommitted::test_committed_log_sync_clears_uncommitted_flag", disposition: retirement, cite: "scripts/preflight/env_git.py::run_log_sync"}
+- {candidate: "[test-removed] tests/session/postflight/test_postflight_reads_through_resolver.py::test_log_housekeeping_reads_the_project_logs", disposition: retirement, cite: "scripts/postflight/housekeeping.py::run_log_housekeeping"}
+- {candidate: "[assertion-changed] tests/session/postflight/test_auto.py::TestAutoMode::test_auto_commits_before_full_tier_and_pushes_only_after_pass", disposition: retirement, cite: "scripts/postflight/housekeeping.py::run_log_housekeeping"}
+- {candidate: "[assertion-changed] tests/test_session_preflight_decomposition.py::TestReportSchemaFreeze::test_report_key_set_matches_frozen_keys", disposition: planned-change, cite: "acceptance_criteria[2]"}

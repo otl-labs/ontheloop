@@ -358,6 +358,33 @@ def test_shim_maps_hook_failure_by_payload(repo: Path) -> None:
     assert run(repo, SECRET, script=shim).returncode == 2
 
 
+@pytest.mark.parametrize("state", ["absent", "broken", "stale"])
+def test_coarse_payload_denied_when_engine_is_unimportable(repo: Path, state: str) -> None:
+    shim = repo / ".claude/hooks/protected_action_gate.sh"
+    shim.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(SHIM, shim)
+    _fixture_gate(repo, f'#!/bin/sh\nexec {sys.executable} "$@"\n')
+    (repo / "scripts").unlink()
+    if state != "absent":
+        (repo / "scripts/session").mkdir(parents=True)
+        body = "def broken(:\n" if state == "broken" else ""
+        (repo / "scripts/session/protected_action_match.py").write_text(body, encoding="utf-8")
+        (repo / "scripts/session/protected_action_approvals.py").write_text("", encoding="utf-8")
+    t = transcript_of(repo)
+    for tool in ("Bash", "Monitor"):
+        for command in (APPLY, SECRET, ADMIN_LS):
+            denied = run(repo, command, tool=tool, script=shim, transcript=t)
+            assert denied.returncode == 2 and "unavailable" in denied.stderr, (tool, command, denied.stderr)
+    assert run(repo, "aws s3 ls", script=shim, transcript=t, profile="agent_platform_admin").returncode == 2
+    for command in ("aws s3 ls", "git status"):
+        assert run(repo, command, script=shim, transcript=t).returncode == 0, command
+    for text, code in (("x = 1", 0), ("terraform", 0 if state == "stale" else 2)):
+        edit = {"file_path": str(repo / "a.py"), "old_string": "", "new_string": text}
+        assert run(repo, tool="Edit", tool_input=edit, script=shim, transcript=t).returncode == code, text
+    adapter = run(repo, APPLY, script=repo / ".claude/hooks/protected_action_gate.py", transcript=t)
+    assert adapter.returncode == 1 and "do not load" in adapter.stderr
+
+
 def test_planted_stdlib_names_do_not_load(repo: Path) -> None:
     shim = repo / ".claude/hooks/protected_action_gate.sh"
     shim.parent.mkdir(parents=True, exist_ok=True)
