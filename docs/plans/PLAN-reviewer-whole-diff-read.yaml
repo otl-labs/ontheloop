@@ -121,7 +121,7 @@ acceptance_criteria:
   - Each turn of a code_reviewer run records, as input_reads, the blob and the first and last line of every range read_input mode lines returned in that turn.
   - A PROCEED returned after every non-blank line of diff was returned by read_input mode lines is accepted as today, and a REVISE is accepted as today whatever was read.
   - The first valid PROCEED returned with lines of diff unread is answered with one reminder that lists the unread line ranges, and is accepted when the reviewer returns a result after reading them.
-  - A later valid PROCEED with lines of diff still unread ends the run as the failure changes_unread, whose detail names the heading of every diff section that holds an unread line; the check page shows that detail under the title failed changes_unread, and the merge gate reads it as a failed review, as it does for any failed review.
+  - "A later valid PROCEED with lines of diff still unread ends the run as the failure changes_unread, whose detail names the heading of every diff section that holds an unread line; the check page shows that detail under the title 'failed: changes_unread', and the merge gate reads it as a failed review, as it does for any failed review."
   - "Covers: a line of diff returned by a read_input lines call, counted up to the last line a cut read returned; a search, a refused or failed read, and a read of another blob, none of which counts. Not covered: a REVISE, which refuses the merge already and is accepted as returned; a blank or whitespace-only line, which needs no read; a failure envelope the reviewer returns, which stays a failed review without a reminder; whether the reviewer weighed a line it was handed; a diff too long to read within max_turns, where a PROCEED ends as budget_exhausted or changes_unread."
   - A persona contract whose budget has no whole_reads (every contract but code_reviewer) runs as today, and its records carry no new key.
   - The rule runs from the persona image update that follows the merge; until then reviews run the pinned image and are unchanged.
@@ -174,7 +174,7 @@ verification_plan:
     graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
   - step: 6
     phase: post-deploy
-    action: After the persona image update that carries this build, the first ten code_reviewer runs are read back - each run's turns carry input_reads, and the count of runs that were reminded and of runs that ended changes_unread is reported to the coordinator.
+    action: After the persona image update that carries this build, the first ten code_reviewer runs are read back - each run's turns carry input_reads, and the count of runs that were reminded and of runs that ended changes_unread is reported to the coordinator. Read-only, under the session's agent_platform reader identity, at most ten runs.
     command: bin/venv-python -m scripts.telemetry_content persona code_reviewer --from "$FROM" --to "$TO" --producer litellm --read --max-runs 10
     expected: ten runs print; the proof records how many carried a reminder and how many ended changes_unread
     fix_if: no run carries input_reads, then the image update did not carry the build (tell the coordinator); more than three of ten end changes_unread, then stop and tell the planner before any further change
@@ -184,7 +184,7 @@ verification_plan:
     after_merge_due_days: 21
 test_obligations:
   - source: src/persona_backends/whole_reads.py
-    behavior: unread ranges, the reminder, the detail and the accept, remind or end answer
+    behavior: hold's accept, remind or end answer (step 2 runs the range and detail nodes by name)
     verification_step: 2
     test_selector: tests/persona_backends/test_whole_reads.py::test_hold_reminds_once_then_ends_and_accepts_a_failure_or_a_fully_read_blob
     red_green_expectation: red before (absent on main), green after
@@ -199,7 +199,7 @@ test_obligations:
     test_selector: tests/persona_backends/test_events.py::test_turn_record_carries_input_reads_only_when_non_empty
     red_green_expectation: red before (absent on main), green after
   - source: src/persona_backends/contract.py
-    behavior: a malformed whole_reads, or one without the changes_unread failure output, refuses the run
+    behavior: a whole_reads without the changes_unread failure output refuses the run (step 3 runs the malformed-shape nodes)
     verification_step: 2
     test_selector: tests/persona_backends/test_contract.py::test_whole_reads_needs_the_changes_unread_failure_output
     red_green_expectation: red before (absent on main), green after
@@ -225,7 +225,7 @@ context:
   - "Image input: src/persona_backends/ and docs/contracts/personas/ are in config/persona_image.yaml build.copy, so the rule runs from the next persona image update (the coordinator's shared update; the operator merges the pin). The check, schema, index and plan.md edits are live at merge and change no run."
   - "Order at merge: scripts/personas/execute.py failure_schema_for reads failure ids from main's contract, so main lists changes_unread before any image can return it. Between merge and the update, main's contract is version 7 and runs use the image's version 6; scripts/persona_contracts/guidance_evidence.py compares those two, as it does across every contract change that waits for an update."
   - "Depends on rec-7616 (on main, PR 3990, 242943d6): the diff holds one section per changed file, made from the two contents, and a changed file without an entry already fails the review; so every line of diff read means every changed file opened."
-  - "No line is too long for one read: a diff line is at most LINE_LIMIT (60,000 bytes, scripts/personas/git_contents.py) plus its sign, the cut note and the line number, about 60,045 bytes, under READ_CAP_BYTES (65,536); tests/personas/test_git_contents.py::test_entry_problem_and_the_line_limit holds the relation."
+  - "No line is too long for one read: a diff line is at most LINE_LIMIT (60,000 bytes, scripts/personas/git_contents.py) plus its sign, the cut note and the line number, about 60,045 bytes, under READ_CAP_BYTES (65,536); tests/personas/test_git_contents.py::test_entry_problem_and_the_line_limit holds LINE_LIMIT under READ_CAP_BYTES and test_patch_shows_the_whole_change_and_the_modes holds the length of a cut line."
   - "Step 6 reads back, after the image update, how often the reminder is given and how often a run ends changes_unread."
   - "Decision 312: only a PROCEED needs the whole read. A REVISE is posted as returned and stands on its commit, so the new failure never replaces a REVISE and its re-run cannot clear one. The reminder costs one turn of max_turns 120; the second held turn is also kind terminal_held and the end record carries changes_unread."
   - "Re-run: a head whose check reads failed changes_unread gets the one full re-run plan.md's lane gives budget_exhausted (Decision 312 cl.3, a run without a verdict). Unlike review_incomplete, a limit a re-run would reach again, this outcome turns on the reviewer's own reads in that run, as schema_invalid does. A second failure goes to the coordinator as that lane says. A change too large to read within max_turns fails on every run and is split or merged by the operator."
@@ -246,6 +246,20 @@ context:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:173958d46ac6f852f4c3c83964f8c5a6a549d27b24d0adf3169d2446b11e6e51"}
   - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:9f77b23a700495422b3f8d5e83c4eb604ba421b4a96084a553590bb7cf27eea2"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162858065364"
+    findings:
+      - {id: '11:acceptance_criteria[3]', severity: nit, origin: mechanical, anchor: 'acceptance_criteria[3]', subject: "The check title is written 'failed: changes_unread', as post_verdict posts it", disposition: applied-wording}
+      - {id: '12c-1:test_obligations[0]', severity: nit, origin: judgement, anchor: 'test_obligations[0]', subject: The whole_reads obligation's behavior text is narrowed to hold's answers, disposition: applied-wording}
+      - {id: '12c-1:test_obligations[3]', severity: nit, origin: judgement, anchor: 'test_obligations[3]', subject: The contract.py obligation's behavior text is narrowed to the cited node, disposition: applied-wording}
+      - {id: '12o:verification_plan[3]', severity: nit, origin: judgement, anchor: 'verification_plan[3]', subject: 'Step 4 stays not-applicable; the render half is held for good by validate_persona_contracts, and the build may give the plan.md grep a test node if it wants a permanent home', disposition: build-note}
+      - {id: '5d:context[4]', severity: nit, origin: judgement, anchor: 'context[4]', subject: The context cites both tests that hold the line-length relation, disposition: applied-wording}
+      - {id: '5c:verification_plan[6]', severity: nit, origin: judgement, anchor: 'verification_plan[6]', subject: Step 6 names its read-only identity and its limit of ten runs, disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
