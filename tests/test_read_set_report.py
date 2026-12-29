@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts.history_scrub import commit_map
 from scripts.roadmap import read_set_report as rsr
 
 REPO = Path(__file__).resolve().parents[1]
@@ -191,15 +190,17 @@ def test_real_config_has_three_bands_per_run() -> None:
 
 
 def test_stored_baselines_match_recompute() -> None:
+    """From saved file sizes, so an edit to ontheloop/roadmap/read_sets.yaml is judged on every clone (rec-5076)."""
+    saved = yaml.safe_load(
+        (REPO / "tests/fixtures/historical_inputs/read-set-baseline-sizes.yaml").read_text(encoding="utf-8")
+    )
     data, _ = rsr.load_read_sets(REPO / rsr.default_config())
     assert data is not None
-    new_for = commit_map.load(REPO).new_for
     for name, run in data["runs"].items():
+        paths = {row["path"] for row in run["files"]}
         for base in run["baselines"]:
-            ref = new_for(base["ref"])
-            probe = subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", ref], capture_output=True, check=False)
-            if probe.returncode != 0:
-                pytest.skip("env: baseline ref not in this clone")
-            sizes = rsr.file_sizes(REPO, ref)
+            at_ref = saved[base["ref"]]
+            assert paths <= set(at_ref), f"save the size at {base['ref']} of {sorted(paths - set(at_ref))}"
+            sizes = {path: size for path, size in at_ref.items() if size is not None}
             for reading in rsr.READINGS:
                 assert base[reading] == rsr.band_totals(run, sizes, reading), (name, base["boundary"], reading)
