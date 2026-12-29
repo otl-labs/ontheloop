@@ -40,7 +40,7 @@ _BROKEN = {
 }
 NOTICE_SESSION_START = _SKIP + f"bash {LOCATOR} --notice SessionStart </dev/null || :"
 NOTICE_PROMPT = _SKIP + f"bash {LOCATOR} --notice UserPromptSubmit </dev/null || printf '%s\\n' '{json.dumps(_BROKEN)}'"
-CHECK = "bin/venv-python .claude/hooks/plugin_hooks.py check"
+CHECK = '"$CLAUDE_PROJECT_DIR/bin/venv-python" "$CLAUDE_PROJECT_DIR/.claude/hooks/plugin_hooks.py" check'
 TAG = "[plugin_hooks]"
 _CONTROL = (";", "&", "|", "\n", "`", "$(")
 
