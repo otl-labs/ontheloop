@@ -1,10 +1,11 @@
 schema_version: 1
 slug: applies-wait-for-approval
 tldr: >-
-  Every change to terraform/personal waits for your approval on GitHub before it is applied, and the jobs that change AWS sign in only
-  after it. The automatic checks inform the approval and never replace it. A plan that is made fresh in the run, or that a check has
-  stopped, needs a second approval once its changes are listed in the run's summary. While a change waits, the hourly drift check
-  raises no alarm for it; a change left waiting for six hours is still reported, and a change made outside Terraform still raises one.
+  Every change to terraform/personal waits for your approval on GitHub before it is applied, and the jobs that apply it sign in to AWS
+  only after that approval. The automatic checks inform the approval and never replace it. A plan that is made fresh in the run, or
+  that a check has stopped, needs a second approval once its changes are listed in the run's summary. While a change waits, the hourly
+  drift check raises no alarm for it; a change left waiting for six hours is still reported, and a change made outside Terraform still
+  raises one.
 blocks:
 - id: decisions-1
   file: docs/DECISIONS.md
@@ -40,7 +41,7 @@ blocks:
     apply role trusts only the approval-gated Environment (Decision 277's 2026-12-28 update). The entries that describe
     the pipeline still let a guard-passed change apply on its own.
 
-    **Intent:** Nothing changes the operator deployment's AWS resources through CI until the operator has approved that run.
+    **Intent:** No change to terraform/personal is applied through CI until the operator has approved that run.
 
     **Decision:**
     1. **One approval before the role (amends Decisions 77 cl.3, 249 cl.5, 277 cl.1 and cl.3).** Every job that signs in with the
@@ -90,7 +91,7 @@ blocks:
   after: |+
     forward), 55, 72, 77, 98, 101, 120, 125, 127, 149, 158, 178, 180, 256, 276, 277, 278; rec-5446, rec-3298, rec-3568.
 
-    > **Amended by Decision {{N}} ({{DATE}}):** Clause 2's "at most one approval" becomes at most two: one before the job holds the apply role, one for a plan made fresh or blocked by the guard.
+    > **Amended by Decision {{N}} ({{DATE}}):** Clause 2's "at most one approval" becomes at most two: one before the job holds the apply role, one for a plan made fresh or blocked by the guard. The same bound in deploy-paths.yaml's heal_verb_selection moves with it.
 
 - id: decisions-3
   file: docs/DECISIONS.md
@@ -240,12 +241,32 @@ blocks:
 - id: environment-taxonomy-7
   file: docs/contracts/environment-taxonomy.yaml
   before: |2
+        written_by: terraform-drift.yml's Handle-drift step (plan_ec==2 branch)
+  after: |2
+        written_by: terraform-drift.yml's Handle-drift step (plan_ec==2 branch), never while an apply run of main is unfinished (Decision {{N}})
+- id: environment-taxonomy-8
+  file: docs/contracts/environment-taxonomy.yaml
+  before: |2
+          the pending_codification escalation fired while a routed gated change (pending_gated, routed
+          at or before the marker's first_seen) still awaited approval -- an unapproved gated change, not
+  after: |2
+          the pending_codification escalation fired for a routed gated change (pending_gated, routed at or
+          before the marker's first_seen) whose run ended with no apply -- an unapproved gated change, not
+- id: environment-taxonomy-9
+  file: docs/contracts/environment-taxonomy.yaml
+  before: |2
+        record_effect: "pending_codification marker merged; status unchanged"
+  after: |2
+        record_effect: "pending_codification marker merged, or nothing while an apply run of main is unfinished (Decision {{N}}); status unchanged"
+- id: environment-taxonomy-10
+  file: docs/contracts/environment-taxonomy.yaml
+  before: |2
           in_budget_managed_role_prefix ("agent-platform-") with the apply role self-excluded
         guard_verdict: "exit 0 (auto-apply, still subject to subagent review)"
   after: |2
           in_budget_managed_role_prefix ("agent-platform-") with the apply role self-excluded
         guard_verdict: "exit 0 (on a push, applied by the approved apply-sandbox job, still subject to subagent review)"
-- id: environment-taxonomy-8
+- id: environment-taxonomy-11
   file: docs/contracts/environment-taxonomy.yaml
   before: |2
           conjunctively -- the routine EventBridge-rule-invokes-Lambda wiring pattern
@@ -253,13 +274,13 @@ blocks:
   after: |2
           conjunctively -- the routine EventBridge-rule-invokes-Lambda wiring pattern
         guard_verdict: "exit 0 (on a push, applied by the approved apply-sandbox job, still subject to subagent review)"
-- id: environment-taxonomy-9
+- id: environment-taxonomy-12
   file: docs/contracts/environment-taxonomy.yaml
   before: |2
         policy/attachment on a boundary-carrying agent-platform-* role now auto-applies; was
   after: |2
         policy/attachment on a boundary-carrying agent-platform-* role now passes the guard; was
-- id: environment-taxonomy-10
+- id: environment-taxonomy-13
   file: docs/contracts/environment-taxonomy.yaml
   before: |2
         extended, an unclassified type fails open to whatever the pre-T2.45 posture was (auto-apply on
@@ -290,6 +311,17 @@ blocks:
         (acknowledge_red_commit=<red sha>, plans fresh at main HEAD). Either
         way one dispatch, at most two approvals (Decision {{N}}), and EITHER verb is dispatched only AFTER the ci-rca rec
 - id: deploy-paths-4
+  file: docs/contracts/deploy-paths.yaml
+  before: |2
+        A red carrying stale_gated_approval (a routed gated change left unapproved past the 2.0h
+        bound) still derives red_cause=out_of_band_drift for dedup, but its heal is to approve or
+        reject the waiting tf-gated-apply run (an approval writes green); after a rejection, the
+        acknowledge-and-retry dispatch. A gated apply whose green write the drift guard refused (a
+  after: |2
+        A red carrying stale_gated_approval (a routed gated change whose run ended with no
+        apply) still derives red_cause=out_of_band_drift for dedup, but its heal is the
+        acknowledge-and-retry dispatch, or a revert. A gated apply whose green write the drift guard refused (a
+- id: deploy-paths-5
   file: docs/contracts/deploy-paths.yaml
   before: |2
         Navigation only (Decision 126/86 -- never apply-model content): what a guard-routed dispatch
@@ -339,12 +371,18 @@ blocks:
 - id: terraform-personal-cd-7
   file: docs/contracts/terraform-personal-cd.yaml
   before: |2
+        - "2 -- planned changes; the plan is classified, and only acting drift reaches drift_signal below."
+  after: |2
+        - "2 -- planned changes; the plan is classified, and only acting drift reaches drift_signal below. A merged change records nothing while an apply run of main is unfinished (Decision {{N}})."
+- id: terraform-personal-cd-8
+  file: docs/contracts/terraform-personal-cd.yaml
+  before: |2
         in-budget UPDATE on a boundary-carrying role AUTO-APPLIES (Decision 92 pt5 / T2.25), NOT the
         human gate. Its real protection is the standing check
   after: |2
         in-budget UPDATE on a boundary-carrying role passes the guard (T2.25), so NO second approval
         asks about it. Its real protection is the standing check
-- id: terraform-personal-cd-8
+- id: terraform-personal-cd-9
   file: docs/contracts/terraform-personal-cd.yaml
   before: |2
         workflow concurrency group (cancel-in-progress: false). The routed case is no longer a dead
@@ -353,13 +391,13 @@ blocks:
   after: |2
         workflow concurrency group (cancel-in-progress: false). The fresh plan the dispatch builds at
         main HEAD is routed whatever the guard says (Decisions 183 and {{N}}): the same run's gated-apply job picks it up via
-- id: terraform-personal-cd-9
+- id: terraform-personal-cd-10
   file: docs/contracts/terraform-personal-cd.yaml
   before: |2
         apply step of the job was skipped (apply; in apply-reconcile both apply and apply_fresh) and a step from the closed
   after: |2
         apply step of the job was skipped and a step from the closed
-- id: terraform-personal-cd-10
+- id: terraform-personal-cd-11
   file: docs/contracts/terraform-personal-cd.yaml
   before: |2
         main's push run or by the dispatch run whose fresh plan routed, and only main's jobs write them (rec-6662: a pull
