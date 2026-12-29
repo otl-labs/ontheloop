@@ -1,0 +1,119 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: never-commit-hook-more-shapes
+intent: >-
+  The never-commit hook refuses labelled AWS account IDs, account IDs in service addresses, and two more token formats (rec-7610).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-never-commit-hook-more-shapes.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category: rec-7610, High). No tier_item is claimed.
+closes_criteria: []
+cites: [dec:290]
+amends: []
+introduces: []
+scope:
+  - file: .pre-commit-config.yaml
+    action: Modify
+    purpose: >-
+      The block-sensitive-identifiers entry gains three top-level branches after the three it has: a 12-digit account ID after the
+      word account (also account id, account_id, AccountId and their plurals, up to six non-word characters before the number) or in an
+      SQS or ECR address, with the AWS-managed layer account and the AWS documentation account allowed; an Anthropic API key; a
+      fine-grained GitHub token. The description and the comment name the new shapes. The existing branches stay byte for byte.
+  - file: tests/sensitive_values/test_copies_no_stronger.py
+    action: Modify
+    purpose: >-
+      HOOK_BRANCH_DIGESTS pins the three new branches. test_hook_blocks_the_confidential_shapes, rec-7610's acceptance, gives one
+      sample per covered form, and shows that the documentation account and a shorter number stay allowed. Samples are built from parts,
+      so the file itself holds none of the shapes.
+  - file: tests/test_terraform_github_plan_comment.py
+    action: Modify
+    purpose: One made-up account number is written as "4242" * 3, so the file passes the hook. The value is unchanged.
+bundled_recommendations: [rec-7610]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A commit-time pattern; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "Covers: a 12-digit AWS account ID inside an ARN, after the word account, in an SQS address and in an ECR address; an Anthropic API key; a fine-grained GitHub token. Not covered: a 12-digit number anywhere else, since run ids and other long numbers stay allowed; the AWS documentation account and the public AWS layer account, which stay allowed."
+  - The hook passes on every tracked file.
+  - The three branches the hook has are unchanged, and the test pins all six by digest.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-7610's acceptance node.
+    command: bin/venv-python -m pytest tests/sensitive_values/test_copies_no_stronger.py::test_hook_blocks_the_confidential_shapes -q
+    expected: exit 0; red before, because the node does not exist
+    fix_if: a parameter id names the form that broke; fix the pattern, never the sample
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: never-commit-hook-more-shapes
+  - step: 2
+    phase: pre-deploy
+    action: The hook as pre-commit runs it passes on every tracked file, refuses a file with a labelled account ID and passes the same file with the documentation account.
+    command: |
+      set -u
+      run() { bin/venv-python -m pre_commit run block-sensitive-identifiers "$@" >/dev/null 2>&1; }
+      run --all-files || { echo TRACKED-FILE-BLOCKED; exit 1; }
+      F=$(mktemp -p . vp-hook-XXXXXX.txt); trap 'rm -f "$F"' EXIT
+      printf 'account_id = "47%s"\n' 1717171713 > "$F"; run --files "$F" && { echo NOT-REFUSED; exit 1; }
+      printf 'account_id = "12%s"\n' 3456789012 > "$F"; run --files "$F" || { echo DOCUMENTATION-ACCOUNT-REFUSED; exit 1; }
+      echo HOOK-OK
+    expected: exit 0, printing HOOK-OK
+    fix_if: the marker says which half broke; for TRACKED-FILE-BLOCKED run the hook without the redirect and read the file name
+    hermetic: false
+    graduation: not-applicable
+  - step: 3
+    phase: pre-deploy
+    action: The suites that pin and use the pattern pass whole.
+    command: bin/venv-python -m pytest tests/sensitive_values tests/test_terraform_github_plan_comment.py tests/ci/test_claude_p_seam_contract.py -q -n 4
+    expected: exit 0, under a minute
+    fix_if: an existing test other than the digest pin fails; fix the pattern, never the test
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Existing suites every full tier already runs.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and the merge of origin/main and before the handoff (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun what failed, then the full tier
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: .pre-commit-config.yaml
+    behavior: the hook matches each covered form and none of the allowed ones
+    verification_step: 1
+    test_selector: tests/sensitive_values/test_copies_no_stronger.py::test_hook_blocks_the_confidential_shapes
+    red_green_expectation: red before (the node does not exist), green after
+constraints:
+  - "Shapes only, never a literal value (Decision 290 cl.2). Build every sample from parts."
+  - "AGENTS.md's never-commit line stays as it is; rec-5887 owns it."
+  - "tests/sensitive_values/ is a code-owner path: the build PR needs benjamin-blake's review on its final head."
+  - "No rescue agents or workaround loops (Decision 55)."
+context:
+  - "Tested prototype on main 470fdadd: the new pattern matches none of 8,031 tracked files, and the suites of step 3 pass."
+  - "Order: this goes first. rec-5833 (PLAN-personal-detail-commit-guards, ws-agents-in-github) appends its branches to the same entry afterwards and re-plans on top of it, as agreed with its owner."
+  - "scripts/ci/claude_p_seam_contract.py reads the entry out of the file text and needs no edit."
+  - "Selection budget: within_budget, 15 test files; a .pre-commit-config.yaml change makes pre-commit run on all files."
+  - "Graduated record kept and unedited: terraform-github-plan-comment-gate."
+  - "Step 1 graduates to ontheloop/verification_registry/entries/never-commit-hook-more-shapes.yaml (check_id and plan_slug never-commit-hook-more-shapes); the records named as kept are other records."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - Only the plan-cited decision sections read
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan."
+  - "Write test_hook_blocks_the_confidential_shapes and see it fail, then add the three branches and their digests."
+  - "Commit, then run VP 1 to 3, then VP 4."
+  - "CLOSURE (implement skill Commit Flows; git-ops.yaml): implementation_declared: true in the build PR, full gate and the code_reviewer check's PROCEED on the final head, then benjamin-blake's review, then scripts.session.merge_pr with Resolves: rec-7610 in the squash body."
+  - "Report: what was implemented and the verification results."
+rollback: Revert the build PR.
