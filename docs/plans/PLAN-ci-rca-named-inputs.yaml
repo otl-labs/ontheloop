@@ -27,12 +27,15 @@ scope:
     An accept step, a step that writes the agent's reference files, values passed through env, checkout options, and the
     agent step's env and tool list. The accept step comes after the first checkout, which now fetches main's full history,
     and before the checkout at the failing commit; it is part of the same outcome, as the inputs are written from that commit.
-    The two steps that run after a failure without the agent (the fallback filing and the class tally) also require
-    steps.accept.outcome == 'success', so a run that is not accepted files nothing. With the change the file measures 461 of
-    500 effective lines, so it needs no split and no raise.
+    It sits after the aws-region step. The two steps that run after a failure without the agent (the fallback filing and the class tally) also require
+    steps.accept.outcome == 'success', so a run that is not accepted files nothing. The file
+    measures 432 effective lines on main and 461 of 500 with this change, so it needs no split and no raise.
 - file: .github/workflows/ci-rca-smoke.yml
   action: Modify
-  purpose: The same agent command and reference step, with a range file from the fixtures.
+  purpose: >-
+    The same agent command and reference step, with a range file from the fixtures. The reference step does not read that file:
+    its range is the checked-out commit and its parent (CI_RCA_RANGE_PREV is HEAD^), and the smoke job's checkout fetches 50
+    commits, so both are in the clone.
 - file: scripts/ci/ci_rca_accept.sh
   action: Create
   purpose: >-
@@ -53,7 +56,8 @@ scope:
   purpose: >-
     An MCP stdio server with one tool, file_ci_rca_rec, over the portal's file_rec_with_outcome. One record per evidence
     bundle, keyed on the bundle's sha256, or one when the run has no bundle; the key and the record's id are kept in a file
-    for the job, so a repeat call returns the first id. A portal duplicate returns that record's id with inserted false.
+    for the job, so a repeat call returns the first id. That file's path is a constant
+    (a test passes its own by argument), and the one environment name it reads, CI_RCA_BUNDLE_EMIT_DIR, has its row already. A portal duplicate returns that record's id with inserted false.
 - file: scripts/ci_rca/filing_mcp.json
   action: Create
   purpose: >-
@@ -68,7 +72,7 @@ scope:
 - file: ontheloop/ci_rca/coverage.yaml
   action: Modify
   purpose: >-
-    Rows for the two new steps, and the filing config in known_top_level, so the filing tool is followed from it. The agent
+    Rows for the two new steps (the accept step comes after aws-region, so rca::#2 keeps its key), and the filing config in known_top_level, so the filing tool is followed from it. The agent
     row's declared_inputs stay as they are, which tests/test_ci_rca_smoke.py checks.
 - file: config/composite_action_body_baseline.yaml
   action: Modify
@@ -109,8 +113,8 @@ bundled_recommendations: []
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
-- The agent's tools are Read, Grep, Glob, three warehouse reads and file_ci_rca_rec, and every input its prompt names is in
-  its tool list.
+- The agent's tools are exactly Read, Grep, Glob, the three ducklake-reads verbs it has today and file_ci_rca_rec; it has no
+  Bash grant. Every file its prompt names has a Read grant.
 - file_ci_rca_rec files one ci_rca record per evidence bundle through the portal, and returns the first record's id when
   called again.
 - The job works on a run of main whose commit is in main's history, and reads each step's values from env.
@@ -128,6 +132,7 @@ verification_plan:
     tests/ci_rca/test_workflow_step_inputs.py::test_reference_files
     tests/ci_rca/test_filing_tool.py::test_launched_from_its_config_it_files_to_the_sink_once
     tests/ci_rca/test_workflow_step_inputs.py::test_smoke_agent_gets_a_range_file_and_the_real_note
+    tests/ci_rca/test_workflow_step_inputs.py::test_smoke_reference_range_is_in_the_clone
     tests/test_ci_rca_coverage.py::test_real_tree_checks_clean
     tests/checks/ci_guards/test__workflow_shell_bodies.py::TestWorkflowRatchetLiveSurface::test_seeded_ceiling_equals_measured
     tests/ci_rca/test_workflow_step_inputs.py::test_the_run_is_accepted_before_its_commit_is_used
@@ -137,6 +142,8 @@ verification_plan:
     tests/ci_rca/test_filing_tool.py::test_each_bundle_takes_one_record
     tests/ci_rca/test_agent_permissions_untrusted_workspace.py::test_ci_rca_step_declares_its_own_mcp_and_read_verbs
     tests/test_ci_rca_prompt_contract.py::TestRequiredTokensPresent::test_filing_tool_used_with_its_declared_fields
+    tests/test_ci_rca_prompt_contract.py::TestRequiredTokensPresent::test_structured_context_argument_present
+    tests/test_ci_rca_prompt_contract.py::TestRequiredTokensPresent::test_guidance_file_is_read
     -q
   expected: exit 0; red before (the script, the tool and the two steps do not exist)
   expected_literals:
@@ -243,7 +250,9 @@ constraints:
 - No rescue agents or workaround loops (Decision 55)
 context:
 - "The smoke workflow runs by itself on the merge push, because a file one of its steps names changed; it files to its dry-run sink."
-- "A red on a commit older than this change gets the fallback step's record, because that commit has no filing tool."
+- >-
+  An automatic start on a commit older than this change gets the fallback step's record, because that commit has no filing
+  tool. A manual start checks out main, which has the tool.
 - "The operator approved the plan for this change, with its test replacements, before the build."
 - >-
   Decision-scout verdict, round 2: FLAGS_FOUND, 0 BLOCK. Decisions triaged: 271 of 271. Roadmap items intersected: 6;
@@ -319,6 +328,20 @@ gate_rounds:
   - {id: "12n", severity: nit, origin: judgement, anchor: "scope[.github/workflows/ci-rca.yml]", subject: "state the measured size (461 of 500 with the change) and the raised baseline entries", disposition: applied-wording}
   - {id: "10", severity: nit, origin: judgement, anchor: "scope[scripts/ci_rca/filing_mcp.json]", subject: "say that --mcp-config takes several files and what runs both", disposition: applied-wording}
   - {id: "5d-c", severity: nit, origin: mechanical, anchor: "scope[.claude/agents/scheduled/ci-rca.md]", subject: "name the prompt test test_reads_evidence_bundle; it stays and passes", disposition: applied-wording}
+- gate: plan-critique
+  round: 3
+  verdict: REVISE
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/162613271833
+  blocking: 1
+  nits: 6
+  findings:
+  - {id: "5d-a", severity: blocking, origin: judgement, anchor: "scope[.github/workflows/ci-rca-smoke.yml]", subject: "say which commits the smoke reference step compares; the smoke checkout fetches 50 commits and the range is HEAD^ to HEAD", disposition: fixed}
+  - {id: "12n", severity: nit, origin: mechanical, anchor: "scope[.github/workflows/ci-rca.yml]", subject: "give both sizes: 432 effective lines on main, 461 with the change", disposition: applied-wording}
+  - {id: "5d-b", severity: nit, origin: judgement, anchor: "scope[ontheloop/ci_rca/coverage.yaml]", subject: "say that the accept step comes after aws-region, so the positional row keeps its key", disposition: applied-wording}
+  - {id: "5d-c", severity: nit, origin: judgement, anchor: "context", subject: "say that the old-commit record is for an automatic start; a manual start checks out main", disposition: applied-wording}
+  - {id: "11", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "name the exact tool set and that no Bash grant stays", disposition: applied-wording}
+  - {id: "5d-d", severity: nit, origin: judgement, anchor: "weakening_dispositions", subject: "step 1 now runs both replacement tests", disposition: fixed}
+  - {id: "5d-e", severity: nit, origin: judgement, anchor: "scope[scripts/ci_rca/filing_tool.py]", subject: "say that the state file's path is a constant and the one environment name has its row", disposition: applied-wording}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read

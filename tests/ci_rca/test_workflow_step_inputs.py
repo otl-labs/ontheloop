@@ -42,9 +42,10 @@ def test_run_bodies_take_their_values_from_env(workflow: str) -> None:
     assert offenders == []
 
 
-def test_every_name_a_run_body_reads_is_set() -> None:
-    builtin = {"GITHUB_OUTPUT", "GITHUB_REPOSITORY", "GITHUB_WORKSPACE", "PIPESTATUS"}
-    for step in RCA:
+@pytest.mark.parametrize("steps", [RCA, SMOKE], ids=["ci-rca", "smoke"])
+def test_every_name_a_run_body_reads_is_set(steps: list[dict[str, Any]]) -> None:
+    builtin = {"GITHUB_OUTPUT", "GITHUB_REPOSITORY", "GITHUB_SHA", "GITHUB_WORKSPACE", "PIPESTATUS"}
+    for step in steps:
         body = "\n".join(ln for ln in step.get("run", "").splitlines() if not ln.strip().startswith("#"))
         read = set(re.findall(r"\$\{?([A-Z][A-Z0-9_]+)", body))
         local = set(re.findall(r"\b([A-Z][A-Z0-9_]+)=", body)) | set(re.findall(r"\bfor ([A-Z]+) in", body))
@@ -115,6 +116,12 @@ def test_reference_patch_covers_the_failing_range() -> None:
     }
     outcomes = RCA[_index(RCA, "fallback")]["env"]["STEP_OUTCOMES"]
     assert "reference=${{ steps.reference.outcome }}" in outcomes.split(" rca_agent=")[0]
+
+
+def test_smoke_reference_range_is_in_the_clone() -> None:
+    assert SMOKE[_index(SMOKE, "reference")]["env"] == {"CI_RCA_RANGE_PREV": "HEAD^"}
+    checkouts = [s for s in SMOKE if s.get("uses", "").startswith("actions/checkout@")]
+    assert len(checkouts) == 1 and checkouts[0]["with"]["fetch-depth"] >= 2
 
 
 def test_smoke_agent_gets_a_range_file_and_the_real_note() -> None:
