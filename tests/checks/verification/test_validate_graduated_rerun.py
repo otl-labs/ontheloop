@@ -54,7 +54,7 @@ def _alive(pid: int) -> bool:
 
 
 def _decl() -> registry._Declaration:
-    declaration = registry._CURRENT_DECLARATION
+    declaration = registry.pop_declaration()
     assert declaration is not None
     return declaration
 
@@ -204,8 +204,9 @@ class TestRerun:
         _record(tmp_path, "b")
         _listed(tmp_path, [])
         _run(tmp_path)
-        assert _decl().kind == "examined"
-        assert _decl().count == 2
+        declaration = _decl()
+        assert declaration.kind == "examined"
+        assert declaration.count == 2
         assert rerun.live_ids(tmp_path) == {"a", "b"}
         assert rerun.red_records(tmp_path) == set()
 

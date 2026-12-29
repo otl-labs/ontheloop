@@ -498,7 +498,7 @@ def test_no_diff_base_skips_loudly_and_records_a_skip(repo: Path, capsys: pytest
     _git(repo, "update-ref", "-d", "refs/remotes/origin/main")
     _change(repo, marker=None)
     _passes(repo, capsys)
-    assert registry._CURRENT_DECLARATION.kind == "skipped"  # type: ignore[union-attr]
+    assert registry.pop_declaration().kind == "skipped"  # type: ignore[union-attr]
 
 
 def test_no_diff_base_still_runs_the_head_legs(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -514,7 +514,7 @@ def test_unparseable_base_skips_the_diff_legs_loudly(repo: Path, capsys: pytest.
     _sub(repo, *_EDIT4)
     _failed, out = _run(repo, capsys)
     assert "SKIP: base north-star.yaml unparseable" in out
-    assert registry._CURRENT_DECLARATION.kind == "skipped"  # type: ignore[union-attr]
+    assert registry.pop_declaration().kind == "skipped"  # type: ignore[union-attr]
 
 
 def test_base_reader_failure_skips_loudly(
@@ -522,7 +522,7 @@ def test_base_reader_failure_skips_loudly(
 ) -> None:
     monkeypatch.setattr(guard, "_cat_batch", lambda *a: None)
     _passes(repo, capsys)
-    assert registry._CURRENT_DECLARATION.reason == "git cat-file --batch failed"  # type: ignore[union-attr]
+    assert registry.pop_declaration().reason == "git cat-file --batch failed"  # type: ignore[union-attr]
 
 
 def test_cat_batch_skips_every_body_by_declared_size(repo: Path) -> None:

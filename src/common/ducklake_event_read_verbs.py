@@ -197,7 +197,7 @@ PERSONA_RUNS_SQL = sql.compose(
     "mc.tokens_output_total AS tokens_output_total, mc.tokens_cache_read_total AS tokens_cache_read_total, "
     "mc.tokens_cache_creation_total AS tokens_cache_creation_total, "
     "coalesce(mc.usage_missing_count, 0) AS usage_missing_count, "
-    "coalesce(trows.n, 0) AS transcript_row_count, "
+    "coalesce(trows.n, 0) AS transcript_row_count, pr.tenant_id AS tenant_id, pr.project_id AS project_id, "
     + sql._TREE_STAMPS
     + " FROM pr JOIN tx ON (pr.tenant_id, pr.project_id, pr.session_started_at) = "
     "(tx.tenant_id, tx.project_id, tx.session_started_at) LEFT JOIN mc ON mc.session_id = pr.session_id "
@@ -411,7 +411,7 @@ EVENT_READS: dict[str, EventRead] = {
             max_window_days=MAX_WINDOW_DAYS,
             description=_derived_rows_note(
                 "Verdict-persona runs, one row per persona agent run (persona is a registry key or all) of real-purpose "
-                "projects whose tree started in the window, with the run session's model-call count and token totals "
+                "projects whose tree started in the window, with tenant_id, project_id, model-call count and token totals "
                 "(per run session) and transcript_row_count, the number of keys session_transcript_keys returns for that "
                 "session; no row carries content" + _TREE_NOTE
             ),

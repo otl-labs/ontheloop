@@ -29,6 +29,7 @@ from scripts.personas import (
     plan_critic_carry,
     rescout,
     resolve_pr,
+    shown_text,
 )
 
 BINDING_PREFIX = "<!-- persona-verdict-binding v1 "
@@ -60,7 +61,8 @@ def judge(root: Path, route_id: str, result: Any, allowlisted: bool) -> tuple[st
     if not isinstance(result, dict) or result.get("route") != route_id:
         return "failure", "no result", "The run produced no usable result for this route."
     if result.get("failure"):
-        return "failure", f"failed: {result['failure']}", f"The route failed before a verdict: {result['failure']}."
+        failure = _failure_id(result["failure"])
+        return "failure", f"failed: {failure}", f"The route failed before a verdict: {failure}."
     if result.get("timed_out"):
         return "failure", "timed out", "The persona run exceeded its time budget."
     if result.get("exit_code") != 0:
@@ -78,10 +80,12 @@ def judge(root: Path, route_id: str, result: Any, allowlisted: bool) -> tuple[st
     except (ValueError, jsonschema.ValidationError):
         return "failure", "output failed its schema", "The persona output does not match its output schema."
     if failed:
-        failure = str(out["failure"])
-        return "failure", f"failed: {failure}", str(out.get("detail") or failure)[:TEXT_LIMIT]
+        failure = _failure_id(out.get("failure"))
+        detail = shown_text.span(str(out.get("detail") or ""))
+        said = f"The reviewer stopped before a verdict: {failure}."
+        return "failure", f"failed: {failure}", f"{said} Its explanation: {detail}" if detail else said
     verdict = str(out.get("verdict"))
-    said = f"Verdict: {verdict}." + (f" {_escape(str(out['reason']))}" if out.get("reason") else "")
+    said = f"Verdict: {verdict}." + (f" {shown_text.span(str(out['reason']))}" if out.get("reason") else "")
     if verdict in SUCCESS_VERDICTS:
         return "success", f"verdict {verdict}", said
     if verdict in FAILURE_VERDICTS:
@@ -331,12 +335,12 @@ def _override_form(
     who = approved["approver"]
     title = f"{verdict} dispositioned by {who}" if verdict == "FLAGS_FOUND" else f"{verdict} overridden by {who}"
     summary = (
-        f"Original verdict: {verdict}. Covered ids: {', '.join(ids)}. Approver: {who}. "
+        f"Original verdict: {verdict}. Covered ids: {shown_text.span(', '.join(ids))}. Approver: {who}. "
         f"Approved at: {approved['approved_at']}. Override run: {approved['url']}."
     )
     marker = {"run_id": approved["run_id"], "approver": who, "approved_at": approved["approved_at"]}
     kept = rescout.input_line(source if source is not None else record)
-    mark = override.OVERRIDE_PREFIX + json.dumps(marker, sort_keys=True) + " -->"
+    mark = override.OVERRIDE_PREFIX + shown_text.machine_json(marker, sort_keys=True) + " -->"
     found = findings_record.line_of(source if source is not None else record)
     text = record.split("\n", 1)[0] + "\n" + (kept + "\n" if kept else "") + (found + "\n" if found else "") + mark
     return title, summary, text
@@ -364,7 +368,8 @@ def plan_override(resolution: dict[str, Any], repo: str, read_token: str | None)
 
 
 def _body(name: str, head_sha: str, conclusion: str, title: str, summary: str, text: str | None) -> dict[str, Any]:
-    return {"name": name, "head_sha": head_sha, "conclusion": conclusion, "title": title, "summary": summary, "text": text}
+    shown = shown_text.block(text, TEXT_LIMIT)
+    return {"name": name, "head_sha": head_sha, "conclusion": conclusion, "title": title, "summary": summary, "text": shown}
 
 
 def _carried_body(
@@ -447,7 +452,7 @@ def with_binding(root: Path, work: Path, route_id: str, binding: Any, result: An
     hashes = {k: hashlib.sha256(v.encode("utf-8")).hexdigest() for k, v in body.items() if isinstance(v, str) and v}
     contract = execute._contract(root, route_id) or {}  # noqa: SLF001 -- the one loader
     judged = {"contract_version": contract.get("contract_version"), "image_digest": result.get("image_digest")}
-    line = BINDING_PREFIX + json.dumps({**binding, "input_sha256": hashes, **judged}, sort_keys=True) + " -->"
+    line = BINDING_PREFIX + shown_text.machine_json({**binding, "input_sha256": hashes, **judged}, sort_keys=True) + " -->"
     return rescout.with_input(text, line)
 
 

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import dataclasses
 
+from ontheloop import checks as _engine
+
 # The full-tier segment tokens a manifest Entry.full_segment may declare (or None if the check is
 # not in the full tier). Must equal docs/contracts/check-manifest.yaml's declared segment token
 # set -- asserted by scripts/checks/deps/validate_check_manifests.py, never restated by import.
@@ -25,7 +27,7 @@ SEGMENT_TOKENS: frozenset[str] = frozenset(
 
 
 @dataclasses.dataclass(frozen=True)
-class Entry:
+class Entry(_engine.Entry):
     """One registered check's manifest entry.
 
     `module` holds the check and `name` is the function in it, never a combined "module:attr"
@@ -37,21 +39,15 @@ class Entry:
     (today's sole instance: validate_terraform_try).
     """
 
-    name: str
-    module: str
-    attr: str = ""
     owner: str = "platform"
     product_coupled: bool = False
     pre: bool = False
     pre_globs: tuple[str, ...] | None = None
     full_segment: str | None = None
 
-    def __post_init__(self) -> None:
-        if not self.attr:
-            object.__setattr__(self, "attr", self.name)
-
 
 PACKAGE_GLOBS: tuple[str, ...] = ("packages/ontheloop-py/src/**", "pyproject.toml")
+REGISTRY_GLOBS: tuple[str, ...] = ("scripts/checks/registry.py", "packages/ontheloop-py/src/**")
 COMMON_GLOBS: tuple[str, ...] = (
     "scripts/checks/_common.py",
     "scripts/checks/_enforces.py",
@@ -59,5 +55,10 @@ COMMON_GLOBS: tuple[str, ...] = (
     "scripts/checks/_testpaths.py",
     "scripts/paths/**",
 )
-CHECKS_TOP_GLOBS: tuple[str, ...] = ("scripts/checks/*.py", "scripts/paths/**", "scripts/settings/**")
-CHECKS_TREE_GLOBS: tuple[str, ...] = ("scripts/checks/**", "scripts/paths/**")
+CHECKS_TOP_GLOBS: tuple[str, ...] = (
+    "scripts/checks/*.py",
+    "packages/ontheloop-py/src/**",
+    "scripts/paths/**",
+    "scripts/settings/**",
+)
+CHECKS_TREE_GLOBS: tuple[str, ...] = ("scripts/checks/**", "packages/ontheloop-py/src/**", "scripts/paths/**")

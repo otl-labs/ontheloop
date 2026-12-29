@@ -131,7 +131,7 @@ class TestAccountingDeclaration:
         probe = nullcontext() if run_result is None else patch("scripts.checks._common.run", return_value=run_result)
         with patch("scripts.checks._common.ROOT", tmp_path), probe:
             validate_requirements([])
-        return registry._CURRENT_DECLARATION
+        return registry.pop_declaration()
 
     def test_pass_path_declares_declared_packages(self, tmp_path: Path) -> None:
         declaration = self._declare(tmp_path, ["requests"], MagicMock(returncode=0, stderr=""))
