@@ -18,16 +18,25 @@ scope:
   - file: scripts/checks/deps/affected_channels.py
     action: Modify
     purpose: >-
-      New run_by_path_hits(repo_root, roots, entries, source) returns the test modules that name a changed .py file by its text. A file
-      under a source root: its path, or its quoted basename in a module that also holds its folder's name as a quoted or slash-bounded
+      New run_by_path_hits(repo_root, roots, entries, source) returns the test modules that name a changed .py file by its text. The path
+      counts as a plain substring, so a longer literal such as /app/scripts/run_persona.py counts. A file under a source root: its path,
+      or its quoted basename in a module that also holds its folder's name as a quoted or slash-bounded
       part. A file outside every source and test root (a hook): its path, or its bare module name, imported at a line start or quoted.
-      Deleted files and __init__.py are left out. The module docstring names the edge.
+      Deleted files, __init__.py and files under a
+      test root are left out; the import channels already follow a changed test helper. The module docstring names the edge.
   - file: scripts/checks/deps/affected_tests.py
     action: Modify
     purpose: >-
-      New protected channel run_by_path. Its hits are left out of the set the residue is taken from and join the selection after the
+      Imports run_by_path_hits by name.       New protected channel run_by_path. Its hits are left out of the set the residue is taken from and join the selection after the
       cap, so they never move the cut; a deferred residue member that is also a hit is no longer listed as deferred. The module
-      docstring names the channel.
+      docstring names the channel. _residue_keep_set and its rank constant move out unchanged (the relief step for this file's size) and are
+      imported back by name.
+    new_imports: []
+  - file: scripts/checks/deps/affected_graph.py
+    action: Modify
+    purpose: >-
+      Takes _residue_keep_set and _UNRANKED_DISTANCE from affected_tests.py, a pure move: this module already computes the distances they
+      rank on. Two docstring lines follow.
   - file: docs/contracts/fast-tier.yaml
     action: Modify
     purpose: >-
@@ -45,7 +54,7 @@ item_outcomes:
   not_pipeline_reason: Chooses which tests one run executes; nothing takes items from a source and acts on each.
 infrastructure_dependencies: []
 acceptance_criteria:
-  - "Covers: a changed .py file under a source root that a test module names by its path or by its quoted basename beside its folder's name; a changed .py file outside the source and test roots that a test module names by its path, imports by its module name or quotes by its module name. Not covered: a deleted file, an __init__.py, a name built at run time, and a test that reaches the file through a shared helper (rec-4429)."
+  - "Covers: a changed .py file under a source root that a test module names by its path or by its quoted basename beside its folder's name; a changed .py file outside the source and test roots that a test module names by its path, imports by its module name or quotes by its module name. Not covered: a deleted file, an __init__.py, a file under a test root, a name built at run time, and a test that reaches the file through a shared helper (rec-4429)."
   - A change to scripts/run_persona.py alone selects tests/persona_hosts/test_fixture_persona_run.py, in the run_by_path channel.
   - Every test that the selection holds without the channel is still in it with the channel, whatever the cap.
   - CAP, the other channels and their order stay as they are, and a derivation error still takes the loud edited-set fallback.
@@ -62,7 +71,7 @@ verification_plan:
     graduation_check_id: scripts-select-their-tests
   - step: 2
     phase: pre-deploy
-    action: On the real tree, the channel only adds. Compares the selection with and without it for 24 changed scripts and hooks.
+    action: On the real tree, the channel only adds. Compares the selection with and without it for scripts/run_persona.py and 24 other changed scripts and hooks.
     command: |
       bin/venv-python - <<'PY'
       import subprocess
@@ -70,21 +79,23 @@ verification_plan:
       from scripts.checks.deps import affected_tests as at
       files = subprocess.run(["git", "ls-files", "scripts/*.py", ".claude/hooks/*.py"], capture_output=True, text=True, check=True).stdout.split()
       files = [f for f in files if not f.endswith("__init__.py")]
-      files = files[:: max(1, len(files) // 24)][:24]
-      added = 0
+      persona = "scripts/run_persona.py"
+      files = [persona] + [f for f in files[:: max(1, len(files) // 24)] if f != persona][:24]
+      added = {}
       for name in files:
           after = set(at.derive_affected_tests([("M", name)])["selected"])
           with patch.object(at, "run_by_path_hits", return_value=set()):
               before = set(at.derive_affected_tests([("M", name)])["selected"])
           assert before <= after, (name, sorted(before - after))
-          added += len(after - before)
-      assert len(files) == 24 and added > 0
-      print("ONLY-GROWS-OK", added)
+          added[name] = after - before
+      assert "tests/persona_hosts/test_fixture_persona_run.py" in added[persona], added[persona]
+      print("ONLY-GROWS-OK", sum(map(len, added.values())))
       PY
     expected: exit 0, printing ONLY-GROWS-OK and the number of added test modules
     fix_if: the assertion names the file and the dropped modules; fix where the hits join
     hermetic: false
-    graduation: not-applicable
+    graduation: waive
+    graduation_waiver_reason: A one-time measurement over a sample of the tree of the day; TestRunByPath, which step 1 graduates, holds the same two rules on fixed inputs.
   - step: 3
     phase: pre-deploy
     action: The selector's existing suites pass whole.
@@ -110,13 +121,18 @@ test_obligations:
   - source: scripts/checks/deps/affected_channels.py
     behavior: each covered form selects the test, and a longer name or a basename without its folder does not
     verification_step: 1
-    test_selector: tests/checks/deps/affected_tests/test_channels.py::TestRunByPath::test_the_test_that_starts_the_file_is_selected
+    test_selector: tests/checks/deps/affected_tests/test_channels.py::TestRunByPath
     red_green_expectation: red before (run_by_path_hits does not exist), green after
   - source: scripts/checks/deps/affected_tests.py
     behavior: the channel's hits never drop a test that the cap would keep
     verification_step: 1
     test_selector: tests/checks/deps/affected_tests/test_channels.py::TestRunByPath::test_its_hits_never_drop_a_test_the_cap_would_keep
     red_green_expectation: red before (no run_by_path provenance), and red when the hits are taken out of the residue before the cap; green after
+  - source: scripts/checks/deps/affected_graph.py
+    behavior: the residue's budget and ranking are the same after the move
+    verification_step: 3
+    test_selector: tests/checks/deps/affected_tests/test_residue_budget.py
+    waiver_reason: A pure move with no new behaviour; this existing suite pins the budget and the ranking, and is green before and after.
   - source: docs/contracts/fast-tier.yaml
     behavior: the contract describes the channel and the cap rule the code runs
     verification_step: 1
@@ -131,9 +147,9 @@ context:
   - "rec-6897 (ws-agents-in-github) is not bundled: its run_persona.py half is covered by the new real-repository case, its litellm_transport.py half is not. Tell its owner after the build merges."
   - "Not this plan: rec-4429 (shared helpers), rec-7451 (package folders), rec-7362 (a check folder's __init__.py)."
   - "tests/checks/deps/test_affected_channels.py kept: its scan tests cover the shared reader; TestRunByPath reaches the new function."
-  - "SLOC: affected_tests.py is 496 of 500 on the prototype."
+  - "Size (author's measurement): affected_tests.py goes from 491 to 467 SLOC and affected_graph.py from 184 to 215, both of 500."
   - "Graduated records kept and unedited: conformance-suite-selection-derive, role-reads-select-their-tests; every graduated record that names the selector or its contract passes on the prototype."
-  - "Selection budget (author's measurement): 77 modules, predicted CI test half 88-334 s, breadth_waived; declared here (Decision 208)."
+  - "Selection budget (author's measurement): 77 modules, predicted CI test half 87-330 s, breadth_waived; declared here (Decision 208)."
   - "Step 1 graduates to ontheloop/verification_registry/entries/scripts-select-their-tests.yaml (check_id and plan_slug scripts-select-their-tests); the records named as kept are other records."
   - "Red-overlap deferral: rec-7630 is a known failure that rec-7548 settles; the operator confirmed on 2026-12-29 that plans and builds carry on past it."
   - "Decision-scout: NO_FLAGS, CITE dec:281. Decisions triaged: 271 of 271. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: mission 3/5."
@@ -142,6 +158,20 @@ gate_rounds:
     round: 1
     verdict: NO_FLAGS
     scout_input_fingerprint: v1:6d686fd57eedc573400377ef97e2661d147359228b6f7736cdbaa50d8df31480
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/162662093087
+    category_consistency: []
+    findings:
+      - {id: "12n:scope[scripts/checks/deps/affected_tests.py]", severity: blocking, origin: mechanical, anchor: "scope[scripts/checks/deps/affected_tests.py]", subject: "the plan carries a decomposition step: _residue_keep_set moves to affected_graph.py first, so the file ends smaller than on main", disposition: fixed}
+      - {id: "12o:verification_plan[step=2].graduation", severity: nit, origin: judgement, anchor: "verification_plan[step=2].graduation", subject: "step 2 is waived with its reason", disposition: fixed}
+      - {id: "5d:verification_plan[step=2]", severity: nit, origin: judgement, anchor: "verification_plan[step=2]", subject: "the scope row says the function is imported by name, and the step asserts a named hit instead of a count", disposition: fixed}
+      - {id: "5d:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "the scope row states that the path counts as a plain substring", disposition: fixed}
+      - {id: "5d:scope[scripts/checks/deps/affected_channels.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/affected_channels.py]", subject: "files under a test root are named as left out", disposition: fixed}
+      - {id: "12c-1:test_obligations[source=scripts/checks/deps/affected_channels.py]", severity: nit, origin: judgement, anchor: "test_obligations[source=scripts/checks/deps/affected_channels.py]", subject: "the obligation names the class", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -150,7 +180,7 @@ pre_implementation_checklist:
   - Acceptance criteria understood and verifiable
 execution_steps:
   - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan."
-  - "Measure affected_tests.py on current main; the change adds a few lines and the limit is 500 SLOC. If it would pass 500, stop and report a plan defect; never raise a budget."
+  - "Relief step first, as its own commit: move _residue_keep_set and _UNRANKED_DISTANCE from affected_tests.py to affected_graph.py unchanged, and run step 3. Then measure both files with scripts.checks.sloc.sloc_limits; affected_tests.py ends smaller than on main. Never raise a budget."
   - "Add TestRunByPath and see it fail, then edit affected_channels.py and affected_tests.py until step 1 passes."
   - "Edit fast-tier.yaml and the docstrings. If its amendment_log is full, compact it with the amendment_compact tool. Commit, then run VP 1 to 3, then VP 4."
   - "CLOSURE (implement skill Commit Flows; git-ops.yaml): implementation_declared: true in the build PR, full gate and the code_reviewer check's PROCEED on the final head, then scripts.session.merge_pr with Resolves: rec-7609 in the squash body."
