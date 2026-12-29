@@ -224,7 +224,7 @@ class TestPassesUnguardedTarget:
     def test_unreachable_origin_skips(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _setup(tmp_path, {"tests/t/test_g.py": GUARD_SKIP}, [_step("pytest tests/t/test_g.py")])
         failed, _ = _run(tmp_path, monkeypatch, reachable=False)
-        assert failed == [] and registry._CURRENT_DECLARATION.kind == "skipped"
+        assert failed == [] and registry.pop_declaration().kind == "skipped"
 
 
 class TestAbsentSetDerivation:
@@ -241,13 +241,13 @@ class TestAccounting:
     def test_examined_declared_with_step_count(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _setup(tmp_path, {"tests/t/test_ok.py": PLAIN}, [_step("pytest tests/t/test_ok.py"), _step("true", number=2)])
         _run(tmp_path, monkeypatch)
-        declaration = registry._CURRENT_DECLARATION
+        declaration = registry.pop_declaration()
         assert (declaration.kind, declaration.count, declaration.unit) == ("examined", 1, "hermetic_pytest_steps")
 
     def test_zero_added_plans_declares_empty_domain(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _setup(tmp_path, {}, [], status="M")
         _run(tmp_path, monkeypatch)
-        assert registry._CURRENT_DECLARATION.count == 0
+        assert registry.pop_declaration().count == 0
 
 
 class TestSegmentSplitEquivalence:

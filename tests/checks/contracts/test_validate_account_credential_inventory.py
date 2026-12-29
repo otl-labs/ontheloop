@@ -258,7 +258,7 @@ class TestValidateAccountCredentialInventory:
         assert not module._ref_resolves(tmp_path, "docs/contracts/github-org-transfer.yaml#items.a")
 
     def test_is_registered_and_dispatched(self) -> None:
-        assert "validate_account_credential_inventory" in registry._REGISTRY
+        assert registry.get_check("validate_account_credential_inventory").name == "validate_account_credential_inventory"
         entry = next(e for e in _manifest.ENTRIES if e.name == "validate_account_credential_inventory")
         assert entry.pre is True
         assert entry.pre_globs is None

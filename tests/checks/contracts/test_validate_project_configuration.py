@@ -39,7 +39,7 @@ def test_real_contract_passes() -> None:
     failed: list[str] = []
     validate_project_configuration(failed)
     assert failed == []
-    declaration = registry._CURRENT_DECLARATION
+    declaration = registry.pop_declaration()
     settings = yaml.safe_load((_REPO / _CONTRACT).read_text(encoding="utf-8"))["settings"]
     assert declaration is not None and declaration.count == len(settings)
 
