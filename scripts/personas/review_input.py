@@ -20,7 +20,7 @@ import yaml
 from scripts.checks._source_roots import PYPROJECT_REL, SourceRoot, SourceRootsError, module_stem, require_source_roots
 from scripts.checks.verification import directory_moves
 from scripts.checks.verification import validate_weakening_candidates as weakening
-from scripts.personas import materialise, reference_hits, route, snapshot
+from scripts.personas import git_contents, materialise, reference_hits, route, snapshot
 from scripts.personas.materialise import Unusable
 from scripts.session import merge_checks
 
@@ -206,6 +206,21 @@ def _file_block(root: Path, rel: str) -> str:
     return f"=== {rel} ===\n" + (text if text is not None else f"[{note}]")
 
 
+def _require_entries(root: Path, files: list[dict[str, Any]]) -> None:
+    """Every changed file that is not removed has readable text the input can carry."""
+    for item in files:
+        rel = str(item["filename"])
+        if item["status"] in ("removed", "unchanged") or not _clean(rel):
+            continue
+        try:
+            data = snapshot.read_bytes(root, rel)
+        except snapshot.SnapshotRefused as exc:
+            raise Unusable("input_unusable", f"the changed file {rel} has no entry: {exc}") from exc
+        problem = "it is not in the head copy" if data is None else git_contents.entry_problem(data)
+        if problem:
+            raise Unusable("input_unusable", f"the changed file {rel} has no entry: {problem}")
+
+
 def _scope_files(root: Path, entries: list[dict[str, str]], files: list[dict[str, Any]]) -> str:
     blocks: list[str] = []
     seen: set[str] = set()
@@ -357,6 +372,7 @@ def build(root: Path, ctx: dict[str, Any]) -> dict[str, Any]:
     resolution = ctx["resolution"]
     review = _load_context()
     files = [f for f in review["files"] if f["status"] != route.MOVED_UNCHANGED]
+    _require_entries(root, files)
     plan_rel, plan_text = _plan(root, list(ctx.get("plan_paths") or []), review["head_ref"])
     roots = _source_roots(base)
     entries = _scope_entries(root, files, plan_rel, plan_text, roots)
