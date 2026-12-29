@@ -22,7 +22,8 @@ import yaml
 
 import scripts.field_semantics_rule_projection as projection
 import scripts.schema_to_field_semantics as generator
-from scripts.contract_rules import CONTRACTS_DIR, DeclaredRule, declared_rules
+from scripts.checks.contracts._exemption_owners import exemption, load_owners
+from scripts.contract_rules import CONTRACTS_DIR, REPO_ROOT, DeclaredRule, declared_rules
 from scripts.schema_to_field_semantics import generate
 from src.row_rules.rules import RuleProjectionError
 
@@ -113,6 +114,7 @@ def test_projects_every_declared_rule_once() -> None:
     real = generate()
     rule_tables = _rule_invariants(real, plain)
     assert "ops_recommendations" in rule_tables
+    owners = load_owners(REPO_ROOT)
     for table in sorted(rule_tables):
         columns = real["ops_tables"][table]["columns"]
         seen: set[tuple[str, str]] = set()
@@ -123,7 +125,8 @@ def test_projects_every_declared_rule_once() -> None:
             seen.add(key)
             if rule.exemption is not None:
                 assert rule.kind not in spec, key
-                assert spec["write_time_exemptions"][rule.kind]["owner"] == rule.exemption["owner"]
+                joined = exemption(table, rule.column, rule.kind, dict(rule.exemption), owners)
+                assert spec["write_time_exemptions"][rule.kind] == joined and joined["owner"], key
                 continue
             if rule.kind == "not_null":
                 if spec["nullable"] is False:
