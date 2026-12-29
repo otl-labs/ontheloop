@@ -175,7 +175,7 @@ bin/venv-python -m scripts.ops_data_portal --file-rec \
   --file "<repo-relative path of the primary file implicated by the diagnosis>" \
   --title "<concise problem statement -- what broke and where>" \
   --context "<root cause with evidence: error message, resource ARN/table/file, CI step name, log reference>" \
-  --acceptance "<single unambiguous condition that proves the fix is correct>" \
+  --acceptance "bin/venv-python -m pytest <tests/file.py::test> -q" \
   --context-v2-json '<json-encoded CiRcaContext object from Step 4>'
 ```
 
@@ -189,8 +189,9 @@ Requirements for each field:
 - **--title**: Under 80 characters. States the broken thing, not the symptom.
 - **--context**: At least 100 characters. Include the exact error message, the CI step, and
   any resource identifiers. Autonomous executors read only this field.
-- **--acceptance**: A single inline command that returns a non-zero exit or an explicit
-  string confirming the fix. No prose after the command.
+- **--acceptance**: One pytest `::node_id` command: the failing test, or the test the fix should add. When no test
+  fits, `bin/venv-python -m scripts.ci_rca.workflow_green --assert-workflow-green <workflow file>`. The portal
+  refuses anything else and prints the shapes it admits; correct the command and file again.
 - **--context-v2-json**: The JSON object composed in Step 4, single-quoted to avoid shell
   expansion. If `json.loads` fails, the portal exits non-zero and files nothing.
 

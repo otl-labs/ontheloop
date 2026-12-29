@@ -35,6 +35,7 @@ SCD2_VOCABULARY = frozenset(
         "pattern",
         "array_element_format",
         "array_element_reference",
+        "acceptance_closable",
         "acceptance_lint",
         "glossary_lint",
         "json_object",
@@ -51,11 +52,13 @@ _SUBKEYS: dict[str, frozenset[str]] = {
     "array_element_format": frozenset({"pattern", "exclude_before"}),
     "array_element_reference": frozenset({"exclude_before"}),
     "acceptance_lint": frozenset({"require_discrimination", "advisory", "exclude_before"}),
+    "acceptance_closable": frozenset({"exclude_before"}),
     "glossary_lint": frozenset({"advisory", "exclude_before"}),
     "json_object": frozenset({"max_bytes", "versions", "exclude_before"}),
 }
 PRODUCER_CLASS = {
     "array_element_reference": "cross_row",
+    "acceptance_closable": "temporary",
     "acceptance_lint": "repository_state",
     "glossary_lint": "repository_state",
 }

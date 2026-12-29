@@ -14,6 +14,7 @@ from scripts.checks.ops_governance.validate_acceptance_literals import (
     validate_acceptance_literals,
 )
 from tests.fixtures.declared_testpaths import declare_source_roots
+from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 
 
 @pytest.fixture(autouse=True)
@@ -64,6 +65,22 @@ class TestValidateAcceptanceLiterals:
             failed: list[str] = []
             validate_acceptance_literals(failed)
         assert failed == []
+
+    def test_a_literal_beside_its_source_must_be_closable(self, fixture_project: Path) -> None:
+        """With a literal source in the same dict the portal's own rule applies; without one the plain lint does."""
+        registry = fixture_project / "config" / "agent" / "data_quality" / "source_registry.yaml"
+        registry.parent.mkdir(parents=True, exist_ok=True)
+        registry.write_text("entries:\n  - {canonical_id: planning}\n", encoding="utf-8")
+        path = fixture_project / "filer.py"
+        grep = "grep -q a scripts/x.py && grep -q b scripts/x.py"
+        for source, value, expected in (
+            ('"source": "planning", ', grep, 1),
+            ('"source": "planning", ', "bin/venv-python -m pytest tests/test_x.py::test_y -q", 0),
+            ("", grep, 0),
+            ('"source": SOURCE, ', grep, 0),
+        ):
+            path.write_text(f'FIELDS = {{{source}"acceptance": "{value}"}}\n', encoding="utf-8")
+            assert len(_scan_file(path)[0]) == expected, (source, value)
 
     def test_dynamic_value_is_skipped_not_guessed(self, tmp_path: Path, capsys) -> None:
         """A non-statically-resolvable acceptance (a variable/call) is skipped, not flagged."""
