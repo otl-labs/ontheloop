@@ -53,6 +53,7 @@ def test_post_merge_proof_wakes_on_the_author_rule_files():
         "scripts/personas/resolve_pr.py",
         "scripts/personas/execute.py",
         "scripts/personas/override.py",
+        "scripts/personas/shown_text.py",
         "scripts/session/merge_checks.py",
         "scripts/ci/push_scope.py",
     ):
