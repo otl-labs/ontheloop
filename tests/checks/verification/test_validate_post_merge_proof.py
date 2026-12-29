@@ -77,7 +77,7 @@ def test_registered_with_contract_evaluator_and_examined(tmp_path, monkeypatch, 
     pr.commit(repo, "proof\n\nResolves: rec-1")
     assert _run(repo, [pr.PROOF]) == []
     assert "PASS: 1 proof file(s)" in capsys.readouterr().out
-    assert _mod("registry")._CURRENT_DECLARATION.count == 2
+    assert _mod("registry").pop_declaration().count == 2
 
 
 def test_proof_file_deletion_and_off_grammar_paths_refused(tmp_path, monkeypatch):
@@ -248,7 +248,7 @@ def test_push_context_range_with_build_and_proof_merges_passes(tmp_path, monkeyp
     pr.commit(repo, "proof 2 and another file")
     failed = _run(repo, [pr.PROOF, "other.txt", pr.PLAN, "src.py"], base="HEAD~3", push_base="HEAD~3")
     assert failed == []
-    declaration = _mod("registry")._CURRENT_DECLARATION
+    declaration = _mod("registry").pop_declaration()
     assert declaration.kind == "examined" and declaration.count >= 1
 
 

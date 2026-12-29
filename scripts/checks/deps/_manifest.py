@@ -6,7 +6,7 @@ by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 
 from __future__ import annotations
 
-from scripts.checks._schema import CHECKS_TREE_GLOBS, COMMON_GLOBS, Entry
+from scripts.checks._schema import CHECKS_TREE_GLOBS, COMMON_GLOBS, REGISTRY_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -93,7 +93,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/_scaffolding.py",
             "scripts/checks/_precommit_scope.py",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
             "scripts/checks/_range_legs.py",
             "scripts/checks/verification/_graduation_git.py",
             "scripts/checks/_budget_recs.py",
@@ -132,7 +132,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/deps/validate_hermetic_fast_tier_collectability.py",
             "scripts/checks/_pytest_diff.py",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -147,7 +147,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/deps/selection_budget.py",
             "scripts/checks/deps/validate_fast_tier.py",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),

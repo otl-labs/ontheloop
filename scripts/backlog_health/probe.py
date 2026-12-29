@@ -29,7 +29,6 @@ never present as a real (and falsely reassuring) result.
 
 from __future__ import annotations
 
-import os
 import re
 import shlex
 import subprocess
@@ -38,6 +37,8 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Any, Callable, Optional
+
+from scripts.checks._source_roots import tree_env
 
 PASS = "pass"
 FAIL = "fail"
@@ -118,8 +119,8 @@ def _remove_scratch(td: tempfile.TemporaryDirectory[str], *, sleep: Optional[Cal
             pause(_RM_PAUSE_S)
 
 
-def _probe_env(scratch: Path) -> dict[str, str]:
-    env = dict(os.environ)
+def _probe_env(scratch: Path, repo_root: Path) -> dict[str, str]:
+    env = tree_env(repo_root)
     env["PYTHONPYCACHEPREFIX"] = str(scratch / "pyc")
     env["PYTEST_ADDOPTS"] = f"-o cache_dir={scratch / 'pytest_cache'}"
     return env
@@ -152,7 +153,7 @@ def run_one(
                 timeout=eff_timeout,
                 encoding="utf-8",
                 errors="replace",
-                env=_probe_env(scratch),
+                env=_probe_env(scratch, repo_root),
             )
         except subprocess.TimeoutExpired:
             return TIMEOUT

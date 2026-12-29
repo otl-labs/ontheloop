@@ -6,7 +6,7 @@ by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 
 from __future__ import annotations
 
-from scripts.checks._schema import COMMON_GLOBS, Entry
+from scripts.checks._schema import COMMON_GLOBS, REGISTRY_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -105,7 +105,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/iam_tf/validate_secret_parameter_grants.py",
             "scripts/checks/iam_tf/validate_invoke_implies_resolve.py",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -123,7 +123,7 @@ ENTRIES: tuple[Entry, ...] = (
             "terraform/**/*.tf",
             "scripts/checks/iam_tf/validate_terraform_tag_charset.py",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -138,7 +138,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/_terraform.py",
             "scripts/checks/iam_tf/validate_terraform_try.py",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -152,7 +152,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/iam_tf/validate_terraform_no_build_artifact_reads.py",
             "scripts/checks/iam_tf/validate_terraform_try.py",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -167,7 +167,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/iam_tf/validate_account_portable_names.py",
             "scripts/checks/iam_tf/_account_names.py",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -182,7 +182,7 @@ ENTRIES: tuple[Entry, ...] = (
             "docs/contracts/project-configuration.yaml",
             "scripts/checks/iam_tf/validate_github_settings_coverage.py",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),

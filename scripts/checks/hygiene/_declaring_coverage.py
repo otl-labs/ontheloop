@@ -47,7 +47,7 @@ STATED CFG-LITE LIMITS (each errs toward reporting MORE undeclared, never toward
 
 Declaration-name resolution follows the module's OWN import aliases (see
 resolve_declaration_names) -- never a bare-identifier match, so a module defining its own local
-`examined` without importing scripts.checks.registry is not credited with a declaration.
+`examined` without importing scripts.checks.registry or ontheloop.checks is not credited with a declaration.
 
 UNDECIDABLE constructs are reported in their own category (UNDECIDABLE_REASONS) with zero
 exits, never counted as declared. Such a row sits OUTSIDE the bound entirely: its `declared`
@@ -68,9 +68,8 @@ UNDECIDABLE_REASONS: frozenset[str] = frozenset(
     {"opaque_decorator", "dynamic_declaration", "function_not_found", "source_unavailable"}
 )
 
-_REGISTRY_MODULE = "scripts.checks.registry"
-_REGISTRY_PACKAGE = "scripts.checks"
-_REGISTRY_ATTR = "registry"
+# Where the accounting names are imported from: this repository's registry, or the package engine it hands on.
+_ACCOUNTING_MODULES = ("scripts.checks.registry", "ontheloop.checks")
 _REGISTER_ATTR = "register"
 _GETATTR_NAME = "getattr"
 _DECLARING_ATTRS: frozenset[str] = frozenset({"examined", "skipped"})
@@ -134,21 +133,19 @@ def _dotted(node: ast.expr) -> str | None:
 
 def _collect_import(node: ast.Import, aliases: set[str]) -> None:
     for alias in node.names:
-        if alias.name == _REGISTRY_MODULE:
+        if alias.name in _ACCOUNTING_MODULES:
             aliases.add(alias.asname or alias.name)
 
 
 def _collect_import_from(node: ast.ImportFrom, aliases: set[str], direct: set[str], registers: set[str]) -> None:
-    if node.module == _REGISTRY_PACKAGE:
-        for alias in node.names:
-            if alias.name == _REGISTRY_ATTR:
-                aliases.add(alias.asname or alias.name)
-    elif node.module == _REGISTRY_MODULE:
-        for alias in node.names:
-            if alias.name in _DECLARING_ATTRS:
-                direct.add(alias.asname or alias.name)
-            elif alias.name == _REGISTER_ATTR:
-                registers.add(alias.asname or alias.name)
+    for alias in node.names:
+        bound = alias.asname or alias.name
+        if f"{node.module}.{alias.name}" in _ACCOUNTING_MODULES:
+            aliases.add(bound)
+        elif node.module in _ACCOUNTING_MODULES and alias.name in _DECLARING_ATTRS:
+            direct.add(bound)
+        elif node.module in _ACCOUNTING_MODULES and alias.name == _REGISTER_ATTR:
+            registers.add(bound)
 
 
 def resolve_declaration_names(tree: ast.Module) -> DeclarationNames:
@@ -156,8 +153,9 @@ def resolve_declaration_names(tree: ast.Module) -> DeclarationNames:
 
     Recognised forms: `from scripts.checks import registry` (with or without an alias),
     `from scripts.checks.registry import examined, skipped, register` (with or without
-    aliases), and `import scripts.checks.registry` (with or without an alias). A module that
-    imports none of these binds no declaration name at all, so a bare local `examined(...)`
+    aliases), and `import scripts.checks.registry` (with or without an alias); the same three
+    forms of ontheloop.checks, whose names the registry hands on. A module that imports none of
+    these binds no declaration name at all, so a bare local `examined(...)`
     call in it is NOT a declaration.
     """
     aliases: set[str] = set()

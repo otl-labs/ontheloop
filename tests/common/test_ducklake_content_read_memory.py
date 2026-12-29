@@ -75,9 +75,8 @@ def busy_day(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return path
 
 
-@pytest.fixture
-def reader_con(busy_day: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
-    """A connection opened by the content reader's own opener settings over the busy day."""
+def _reader(day: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A connection opened by the content reader's own opener settings over *day*."""
 
     def open_connection(**_: Any) -> Any:
         con = duckdb_connect.connect()
@@ -85,7 +84,7 @@ def reader_con(busy_day: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         con.execute("SET TimeZone='UTC'")
         con.execute(f"ATTACH ':memory:' AS {rt.TELEMETRY_CATALOG_ALIAS}")
         alias = rt.TELEMETRY_CATALOG_ALIAS
-        con.execute(f"CREATE VIEW {alias}.telemetry_transcripts AS SELECT * FROM read_parquet('{busy_day}')")
+        con.execute(f"CREATE VIEW {alias}.telemetry_transcripts AS SELECT * FROM read_parquet('{day}')")
         for table in db.TABLES:
             if table != "telemetry_transcripts":
                 columns = ", ".join(f"{name} {sql_type}" for name, sql_type in db.table_columns(table).items())
@@ -95,7 +94,12 @@ def reader_con(busy_day: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(rt, "open_connection", open_connection)
     monkeypatch.setattr(rt, "fetch_dsn", lambda *a, **k: {})
     monkeypatch.setattr(ev, "TELEMETRY_TEMP_DIRECTORY", str(tmp_path / "spill"))
-    con = ev._telemetry_opener("m", "p", "/e", memory_limit=cv.CONTENT_MEMORY_LIMIT, settings=cv.CONTENT_READER_SETTINGS)()
+    return ev._telemetry_opener("m", "p", "/e", memory_limit=cv.CONTENT_MEMORY_LIMIT, settings=cv.CONTENT_READER_SETTINGS)()
+
+
+@pytest.fixture
+def reader_con(busy_day: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    con = _reader(busy_day, tmp_path, monkeypatch)
     yield con
     con.close()
 
@@ -128,3 +132,69 @@ def test_a_single_row_read_of_a_busy_day_fits(reader_con: Any) -> None:
     for _ in range(2):
         rows = _read(reader_con, "transcript_row_masked", **row)
         assert len(rows) == 1 and len(rows[0]["content"]) == _TEXT_BYTES
+
+
+_LARGE_ROWS, _LARGE_BYTES, _LARGE_EVERY = 9_000, 45_000, 30  # one row group, about 390 MB of file
+
+
+def _write_large_rows(path: Path) -> None:
+    """Rows of base64 of hash bytes, which barely compress; every 30th row is the root session's."""
+    con = duckdb_connect.connect()
+    con.execute("SET TimeZone='UTC'")
+    con.execute("SET threads=1")
+    con.execute(
+        "CREATE TABLE pool AS SELECT p, (SELECT string_agg(to_base64(unhex(md5((p * 100000 + j)::VARCHAR))), '') "
+        "FROM range(2700) x(j)) AS t FROM range(300) q(p)"
+    )
+    ids = [(i, _assemble_ulid(_START_MS, i.to_bytes(10, "big"))) for i in range(_SESSIONS)]
+    con.execute("CREATE TABLE ids (i BIGINT, sid VARCHAR)")
+    con.executemany("INSERT INTO ids VALUES (?, ?)", ids)
+    start = f"make_timestamptz({_START_MS}000)"
+    values = {
+        "producer": "'claude_code'",
+        "parser_version": "1",
+        "tenant_id": "'01ARZ3NDEKTSV4RRFFQ69G5FAV'",
+        "project_id": "'01BRZ3NDEKTSV4RRFFQ69G5FBW'",
+        "event_id": "lpad(CAST(n AS VARCHAR), 26, '0')",
+        "session_id": "sid",
+        "session_started_at": f"{start} + to_seconds(CAST(i AS BIGINT))",
+        "event_timestamp": f"{start} + to_seconds(n)",
+        "created_timestamp": start,
+        "source_ordinal": "n",
+        "observation_id": f"'o' || CAST(n // {_LARGE_EVERY * 4} AS VARCHAR)",
+        "purpose": f"['thinking', 'response', 'tool_input', 'tool_result'][1 + (n // {_LARGE_EVERY}) % 4]",
+        "origin": "'agent'",
+        "content": "body",
+        "content_sha256": "md5(CAST(n AS VARCHAR)) || md5(CAST(n AS VARCHAR))",
+        "content_bytes": "strlen(body)",
+    }
+    columns = ", ".join(
+        f"CAST({values.get(name, 'NULL')} AS {sql_type}) AS {name}"
+        for name, sql_type in db.table_columns("telemetry_transcripts").items()
+    )
+    con.execute(
+        f"COPY (SELECT {columns} FROM (SELECT n, "
+        f"CASE WHEN n % {_LARGE_EVERY} = 0 THEN 0 ELSE 1 + n % {_SESSIONS - 1} END AS i, "
+        f"md5(CAST(n AS VARCHAR)) || (SELECT substr(t, 1 + CAST(n % 997 AS INTEGER), {_LARGE_BYTES}) FROM pool "
+        f"WHERE p = n % 300) AS body FROM range({_LARGE_ROWS}) t(n)) JOIN ids USING (i) ORDER BY n) "
+        f"TO '{path}' (FORMAT PARQUET)"
+    )
+    groups = con.execute(f"SELECT count(DISTINCT row_group_id) FROM parquet_metadata('{path}')").fetchone()
+    con.close()
+    assert groups == (1,)
+
+
+def test_reads_of_a_day_of_large_rows_fit_the_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    day = tmp_path / "large.parquet"
+    _write_large_rows(day)
+    reads = (
+        ("transcript_slice_masked", {"last_steps": 1, "purposes": list(cv.DEFAULT_PURPOSES)}),
+        ("transcript_search_masked", {"purposes": list(cv.DEFAULT_PURPOSES), "from_row": 0, "pattern": "abc"}),
+        ("session_transcript_masked", {"offset": 0, "max_rows": 200}),
+    )
+    for verb, params in reads:
+        con = _reader(day, tmp_path, monkeypatch)
+        try:
+            assert _read(con, verb, **params), verb
+        finally:
+            con.close()

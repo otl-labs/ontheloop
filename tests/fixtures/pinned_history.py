@@ -7,7 +7,8 @@ Judged: each commit id of 7 to 40 hex digits in the arguments of a git call in t
 commit of <commit>:<path>. Left alone: HEAD, its parents, origin/main, the merge base, a commit the environment handed the run
 when it started (its diff base; a test that sets the variable itself does not extend this), and an id that names no commit held
 here. Out of reach, and passed: HEAD~N, --all and other revisions that name no id; an id under 7 digits, or one given on stdin
-or in a file; a shell string; Popen, and a git call made by a program the test starts.
+or in a file; a shell string; Popen, and a git call made by a program the test starts; a repository named by GIT_DIR or
+GIT_WORK_TREE.
 """
 
 from __future__ import annotations
