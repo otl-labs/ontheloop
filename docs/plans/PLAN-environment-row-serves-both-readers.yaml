@@ -1,0 +1,193 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: environment-row-serves-both-readers
+intent: >-
+  validate_environment_reads stops refusing two legitimate shapes of docs/contracts/environment-reads.yaml, each a loosening the operator approved on
+  2026-12-29: a github_gating or workflow_pending row is also the home of a Python read of its name (rec-7133), and the contract mapping takes every
+  key of the shared envelope, ContractMeta, in place of a hand-written eight (rec-7320). Nothing else is accepted that is refused today.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-environment-row-serves-both-readers.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7133 (Medium), a code-review finding on the build of rec-6727, with rec-7320 (Medium) and rec-7349 (Low), review findings on later builds of the same check. No criterion is claimed.
+closes_criteria: []
+cites: [dec:224, dec:235]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/contracts/validate_environment_reads.py
+    action: Modify
+    purpose: >-
+      _check_names counts the names of github_gating and workflow_pending among the homes of a Python read; it adds no name to the rows that must be
+      read and changes no other finding. The _Envelope literal goes: a field validator on Contract.contract refuses a key that is no field of
+      scripts.contracts_schema.ContractMeta, by alias. The module docstring says both, and that a basis is also refused when it cites a Decision whose
+      own text the check cannot find (rec-7349); the check function's docstring names workflow reads too (rec-7133).
+    new_imports: [scripts.contracts_schema]
+  - file: docs/contracts/environment-reads.yaml
+    action: Modify
+    purpose: >-
+      The semantics of github_gating and of workflow_pending each gain one sentence: the row is also the home of a Python read of the same name. One
+      amendment_log entry in terse form. No row of a class changes and the contract mapping keeps its eight keys.
+  - file: tests/checks/contracts/test_validate_environment_reads.py
+    action: Modify
+    purpose: >-
+      Two new tests, test_name_read_by_python_and_gating_workflow_has_one_home and test_envelope_keys_follow_contract_meta. No assertion or test is
+      removed or renamed. The file goes from 467 to about 486 of its 500 lines.
+bundled_recommendations: [rec-7133, rec-7320, rec-7349]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One existing check accepts two more shapes of its contract; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A name that the Python under trees reads and a workflow reads, held by one github_gating row or one workflow_pending row, passes, and is counted once.
+  - The same Python read with no row is refused with today's finding; the same row with no workflow read is refused as listed and unread; the same row with a second home is refused as having more than one.
+  - Every key of ContractMeta, by its alias, is accepted in the contract mapping; a key that ContractMeta lacks is refused, and the finding names it.
+  - On every finding other than a Python read of a name that a github_gating or workflow_pending row holds, the check answers as on main.
+  - The module docstring says that a basis citing a Decision whose own text the check cannot find is refused.
+  - This repository's own list passes with no class row changed.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: One workflow row serves a name both read, and the envelope keys follow ContractMeta; with the test that exists already these are the acceptance tests of rec-7133 and rec-7320.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/contracts/test_validate_environment_reads.py::test_name_read_by_python_and_gating_workflow_has_one_home
+      tests/checks/contracts/test_validate_environment_reads.py::test_envelope_keys_follow_contract_meta
+      tests/checks/contracts/test_validate_environment_reads.py::test_dot_slash_github_setter_path_fails
+    expected: >-
+      exit 0. The first test runs once for each of the two workflow sections and asserts the pass with its count of six names, then the three refusals that stay.
+      The second runs once for each of ContractMeta's 14 keys. Red before (neither new test exists, and with them the unchanged check fails both cases of the first and six of the second).
+    fix_if: a row of either section does not cover the Python read, a refusal that should stay is gone, or a ContractMeta key is refused
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: environment-workflow-row-covers-python-read
+  - step: 2
+    phase: pre-deploy
+    action: Against main's copy of the check, on 4,000 random contracts, the only findings that go are Python reads of a name a workflow row holds, and the only envelope keys newly accepted are ContractMeta's.
+    command: |-
+      set -e; git fetch -q origin main; d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+      git show origin/main:scripts/checks/contracts/validate_environment_reads.py > "$d/old_check.py"
+      PYTHONPATH="$d:." bin/venv-python - <<'EOF'
+      import random
+      import re
+      from pathlib import Path
+
+      import old_check as old
+      import yaml
+
+      from scripts.checks.contracts import validate_environment_reads as new
+      from scripts.contracts_schema import ContractMeta
+
+      live = yaml.safe_load(Path(new.CONTRACT_REL).read_text(encoding="utf-8"))
+      shared = {field.alias or name for name, field in ContractMeta.model_fields.items()}
+      assert len(shared) >= 14 and "class" in shared
+      for key in sorted(shared | {"owner", "notes", "class_"}):
+          raw = {**live, "contract": {**live["contract"], key: live["contract"].get(key, "x")}}
+          took = []
+          for module in (old, new):
+              try:
+                  module.Contract.model_validate(raw)
+                  took.append(True)
+              except ValueError:
+                  took.append(False)
+          assert took[1] == (key in shared) and (took[1] or not took[0]), (key, took)
+
+      sections = ["supplied_fact", "process_handoff", "pending", "one_run_override", "deploy_output", "github_gating", "workflow_pending"]
+      rows = [old.SettingsRow(id="a.b", kind="secret", variable="V1"), old.SettingsRow(id="a.c", kind="project", variable="V2")]
+      rng, spared, cases = random.Random(7133), 0, 4000
+      for _ in range(cases):
+          names = ["N1", "N2", "N3", "N4", "V1", "V2", "GITHUB_X"]
+          raw = {**live, **{s: {n: "x" for n in names if rng.random() < 0.2} for s in sections}, "vendor_inputs": {}}
+          was, now = old.Contract.model_validate(raw), new.Contract.model_validate(raw)
+          read = {n: f"src/a.py:{i}" for i, n in enumerate(names) if rng.random() < 0.5}
+          seen = {(rng.choice(["secrets", "vars"]), n): f".github/w.yml:{i}" for i, n in enumerate(names) if rng.random() < 0.5}
+          variables, elsewhere = {"V1", "V2"}, {n for _, n in seen}
+          assert old._check_workflow_names(was, seen, rows) == new._check_workflow_names(now, seen, rows)
+          before, after = old._check_names(was, read, variables, elsewhere), new._check_names(now, read, variables, elsewhere)
+          workflow_rows = now.github_gating.keys() | now.workflow_pending.keys()
+          kept = [f for f in before if not ((m := re.search(r"reads (\S+), which has no home", f)) and m[1] in workflow_rows)]
+          assert after == kept, (raw, read, before, after)
+          spared += len(before) - len(after)
+      assert spared > 100
+      print(f"{cases} contracts: the two differ in {spared} findings, each a Python read of a name a workflow row holds")
+      EOF
+    expected: exit 0 and one line with the two counts (4000 and 939 when the plan was written); run it before the merge, while main still has the old check.
+    fix_if: a finding of another kind differs, a key outside ContractMeta is accepted, or a key the old check took is refused
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: It compares this change with the code it replaces, which main no longer holds once it merges.
+  - step: 3
+    phase: pre-deploy
+    action: Both test files pass, this repository's own list among them, the check is fully covered, no assertion is removed, no class row changes, and the docstring carries rec-7349's sentence.
+    command: |-
+      set -e; git fetch -q origin main
+      bin/venv-python -m pytest tests/checks/contracts/test_validate_environment_reads.py tests/checks/contracts/test__environment_read_scan.py -q --cov=scripts.checks.contracts.validate_environment_reads --cov-report=term-missing --cov-fail-under=100
+      ! git diff origin/main...HEAD -- tests/checks/contracts/ | grep -E '^-.*(assert|def test_)'
+      ! git diff origin/main...HEAD -- docs/contracts/environment-reads.yaml | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' | grep -vE '^[+-]  (- \{date|github_gating: "|workflow_pending: ")'
+      test $(sed -n '1,/^from __future__/p' scripts/checks/contracts/validate_environment_reads.py | grep -c 'cannot find') -ge 1
+    expected: exit 0 and the module reads 100%; run it on the committed build.
+    fix_if: a test fails, a line is uncovered, an assertion was removed, a contract line outside the amendment log and the two semantics entries changed, or the sentence is missing
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A suite every full tier already runs, plus claims about this branch's own diff.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
+test_obligations:
+  - source: scripts/checks/contracts/validate_environment_reads.py
+    behavior: a github_gating or workflow_pending row covers a Python read of its name, and an undeclared, unread or twice-homed name is still refused
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_environment_reads.py::test_name_read_by_python_and_gating_workflow_has_one_home
+    red_green_expectation: red before (the Python read has no home), green after
+  - source: scripts/checks/contracts/validate_environment_reads.py
+    behavior: the contract mapping takes each key of ContractMeta and refuses any other
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_validate_environment_reads.py::test_envelope_keys_follow_contract_meta
+    red_green_expectation: red before for the six keys outside the hand-written eight, green after
+  - source: docs/contracts/environment-reads.yaml
+    behavior: this repository's own contract still passes the check that reads it, with every key described
+    verification_step: 3
+    test_selector: tests/checks/contracts/test_validate_environment_reads.py::test_this_repository_passes_in_both_tiers
+    waiver_reason: Two sentences of semantics text and a log entry; the check reads semantics only for its keys, which do not change, so no test can be red before.
+constraints:
+  - "The loosening is exactly the two the operator approved (Decision 235 cl.1): a workflow row as the home of a Python read, and ContractMeta's keys in the contract mapping. Any further acceptance found during the build is a plan defect, not a build choice."
+  - A name with no row, a workflow row no workflow reads, and a name with two homes are refused as today; a github_gating row still covers no secret.
+  - No assertion, test, class row or exemption is removed; scripts/contracts_schema.py is imported, not edited.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator approval of the loosening (Decision 235 cl.1): Benjamin answered two decision cards in the project thread on 2026-12-29 at 16:06Z. To 'Let one declaration cover a variable that both a workflow and Python read?' the answer was 'Yes, one declaration is enough'; the card said an entry on github_gating or workflow_pending also counts for a Python read and an undeclared name is still refused. To 'Let the environment variable check accept six more header fields?' the answer was 'Yes, use the shared list'; the card said unknown fields stay refused."
+  - "Why one plan: both parts lift a refusal of a legitimate contract shape in the same check, were approved together, and edit the same two files; rec-7349 is one sentence of the docstring this plan rewrites anyway."
+  - "rec-7133 item by item: the Python-and-workflow name here; the ./.github/ setter path was closed by the build of rec-7150 (test_dot_slash_github_setter_path_fails is on main and stays); the check function's docstring here; the terraform/ half of the setter rule is tested since the build of rec-7150 (test_an_override_name_set_in_a_lambda_deploy_config_is_refused)."
+  - "Design of the first part: the workflow row needs no second condition for the Python read, because _check_workflow_names already refuses a github_gating or workflow_pending row that no workflow reads, and counts its other homes. No live name is read by both today, so the repository's own result does not change."
+  - "Design of the second part: only the keys follow ContractMeta. The values stay unjudged here, as today; the contracts loader validates every contract's envelope against ContractMeta itself."
+  - "Measured on a619df7e with the prototype: the two test files pass (212 tests), the module reads 100%, nine of nine ways of breaking the new lines fail a test, step 2 prints 4000 and 939, and the fast tier passes (8,058 tests; its one red is the scratch tree's link to the virtual environment)."
+  - "Size: the test file is NEAR_CAP (about 486 of 500 SLOC after). Count it on the final tree; past 500, move _contract, READS and SETTINGS to tests/fixtures/environment_reads_decisions.py by a plan amendment, never raise the budget (Decision 128)."
+  - "Selection: breadth_waived expected, declared here (test half 200 to 758 s). red_overlap: blocked on rec-7630 by overlap; deferral: rec-7630 is a known failure this plan neither causes nor repairs, tracked by rec-7548, and the plan shares none of its files beyond the selection's reach."
+  - "rec-7133's acceptance field is prose (two named tests pass); its verification field is the command, and step 1 runs it."
+  - "Overlap: open PR 3909 (another workspace, PLAN-ducklake-layers-side-by-side, unbuilt on main) moves one row of environment-reads.yaml and adds a log entry; whichever lands second merges main in. No unbuilt plan edits the check or its test file. rec-7031, 7061, 7077 and 7151 are about the same check and stay open."
+  - "Kept as they are: the graduated shards that name this test file (ontheloop/verification_registry/entries): environment-bad-roadmap-hides-no-row, environment-computed-names-occur-in-file, environment-computed-read-count-pinned, environment-overrides-set-in-no-deploy-config, environment-reads-undeclared-read-rejected, environment-refusal-names-its-cause, environment-setter-file-spelled-as-tracked, environment-settings-duplicate-key-refused, environment-unreadable-input-named, environment-vendor-basis-clause-exists, workflow-names-undeclared-read-rejected. Every test they name stays, with its assertions."
+  - "Prototype: /mnt/project-files/project-config/rec-7133/PROTOTYPE.diff, to apply on a619df7e (outside the repo; the steps above prove its claims). The full tier was not run on it."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Add the two tests; see them fail on the unchanged check.
+  - validate_environment_reads.py, then the two semantics sentences and the amendment_log entry of environment-reads.yaml, then the graduation shard of step 1.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7133, rec-7320 and rec-7349; read all three back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
