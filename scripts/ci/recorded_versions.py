@@ -25,7 +25,7 @@ from scripts.checks.deps.package_install import PACKAGE
 
 # `before` holds the options written between pip and install; they are judged with the rest.
 _INSTALL_RE = re.compile(
-    r"(?:\b|(?<=-m))pip(?:3(?:\.\d+)?)?[\"']?(?P<before>(?:\s+(?:--python\s+[^\s;&|]+|-[^\s;&|]+))*)"
+    r"(?:\b|(?<=-m))pip(?:3(?:\.\d+)?)?[\"']?(?P<before>(?:\s+(?:--python\s+[^\s;&|-][^\s;&|]*|-[^\s;&|]+))*)"
     r"\s+install\b(?P<args>(?:[^\n;&|<>)]|\"[^\"\n]*\")*)"
 )
 # A redirect and its target are not arguments of the command; quoted text is kept as written.

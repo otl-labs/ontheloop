@@ -151,3 +151,11 @@ def test_every_live_install_takes_a_recorded_version() -> None:
     found, installs = guard.unrecorded_installs(current().project_root)
     assert found == []
     assert installs > 50
+
+
+@pytest.mark.timeout(10)
+def test_a_line_of_repeated_options_is_read_quickly(root: Path) -> None:
+    (root / "scripts/ci").mkdir(parents=True)
+    (root / "scripts/ci/x.sh").write_text("pip " + "--python -! " * 40 + "\n", encoding="utf-8")
+
+    assert guard.unrecorded_installs(root) == ([], 0)
