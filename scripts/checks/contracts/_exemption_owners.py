@@ -79,6 +79,16 @@ def owned_intents(table: str, intents: Mapping[str, dict[str, Any]], owners: Map
 
 
 def stray_tables(root: Path, tables: list[str]) -> list[str]:
-    """One error for each table the file names that is not one of *tables*, whose contracts the caller checks."""
+    """One error for each table the file names that is not one of *tables*, whose contracts the caller checks, or the one
+    error of a file that cannot be read."""
     rel = role_rel(ROLE)
-    return [f"{rel}: owners.{t} names no table with rules to own" for t in sorted(set(load_owners(root)) - set(tables))]
+    try:
+        named = set(load_owners(root))
+    except ExemptionOwnersError as exc:
+        return [str(exc)]
+    return [f"{rel}: owners.{t} names no table with rules to own" for t in sorted(named - set(tables))]
+
+
+def finding(error: Exception) -> str:
+    """What went wrong reading one table: an owners file error under its own name, anything else as the contract's."""
+    return str(error) if isinstance(error, ExemptionOwnersError) else f"contract unreadable: {error}"

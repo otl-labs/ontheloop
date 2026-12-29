@@ -146,6 +146,12 @@ def test_the_rule_check_refuses_a_bad_row(tmp_path: Path) -> None:
     assert any("must hold one mapping" in f for f in _rule_source(root))
 
 
+def test_a_file_that_cannot_be_read_is_reported_under_its_own_name(tmp_path: Path) -> None:
+    failed = _rule_source(_tree(tmp_path, "owners: [a]"))
+    assert any("must hold one mapping, owners" in f for f in failed)
+    assert not any("contract unreadable" in f for f in failed)
+
+
 def test_a_later_date_in_the_file_alone_still_needs_its_entry(tmp_path: Path) -> None:
     root = _committed(_tree(tmp_path, _ROWS))
     assert _rule_source(root) == []

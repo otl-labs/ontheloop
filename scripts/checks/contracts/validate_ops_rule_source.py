@@ -93,18 +93,12 @@ def _declaration_errors(root: Path) -> tuple[list[str], int, int, dict[str, Any]
     examined = 0
     recs: dict[str, Any] = {}
     tables = _rule_ratchet.in_scope_tables(root)
-    try:
-        errors.extend(_exemption_owners.stray_tables(root, tables))
-    except ValueError as exc:
-        errors.append(str(exc))
+    errors.extend(_exemption_owners.stray_tables(root, tables))
     for table in tables:
         try:
             fields, intents, table_class = _rule_grammar.read_table(table, root / CONTRACTS_REL, root)
-        except _exemption_owners.ExemptionOwnersError as exc:
-            errors.append(f"{table}: {exc}")
-            continue
         except (ValueError, OSError) as exc:
-            errors.append(f"{table}: contract unreadable: {exc}")
+            errors.append(f"{table}: {_exemption_owners.finding(exc)}")
             continue
         errors.extend(_rule_grammar.grammar_errors(table, table_class, fields, intents, root))
         examined += sum(len(i) for i in intents.values())
