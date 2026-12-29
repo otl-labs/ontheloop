@@ -88,7 +88,7 @@ def input_schema() -> dict[str, Any]:
             "preventive_action": _text("100-800 characters; optional"),
             "prior_art_citation": _text("a rec or Decision id"),
             "rca_confidence": _text("high, medium, low or undetermined"),
-            "escape_mode": _text("mirror of the bundle's value"),
+            "escape_mode": _text("accepted because the guidance lists it; the record keeps only detection_gap's escape_mode"),
             "unobserved_steps": {"type": "array", "items": pair},
         },
         [

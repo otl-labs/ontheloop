@@ -194,7 +194,8 @@ Requirements for each field:
   any resource identifiers. Autonomous executors read only this field.
 - **acceptance**: A single inline command that returns a non-zero exit or an explicit
   string confirming the fix. No prose after the command.
-- **rca**: The object composed in Step 4, passed as an object, not as a string.
+- **rca**: The `context_v2_json` object composed in Step 4, passed as an object, not as a string. Its `escape_mode` goes
+  inside `detection_gap`.
 
 One rec per failed check (one evidence bundle = one filing). When multiple checks failed
 (multiple bundles in `/tmp/ci-rca-bundles/`), diagnose and file ONE rec per bundle -- never

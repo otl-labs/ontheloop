@@ -176,6 +176,7 @@ def test_rca_fields_are_the_context_models() -> None:
     model = ci_rca_schema.CiRcaContext.model_json_schema()
     assert set(rca["properties"]) - {"escape_mode"} == set(model["properties"]) - set_by_code
     assert set(model["required"]) <= set(rca["required"])
+    assert "detection_gap" in rca["properties"]["escape_mode"]["description"]
     gap, model_gap = rca["properties"]["detection_gap"], model["$defs"]["_DetectionGap"]
     assert set(gap["properties"]) == set(model_gap["properties"])
     assert set(gap["required"]) == set(model_gap["required"])

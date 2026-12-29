@@ -31,6 +31,7 @@ class TestRequiredTokensPresent:
         """Agent reads the prepared guidance file to load the schema."""
         assert "open `/tmp/ci-rca-guidance.yaml` with the `Read` tool" in agent_text
         assert "`context_v2_json.schema_fields`" in agent_text
+        assert "**rca**: The `context_v2_json` object composed in Step 4" in agent_text
 
     def test_structured_context_argument_present(self, agent_text: str) -> None:
         """Agent passes the Step 4 object as the filing tool's rca argument."""
