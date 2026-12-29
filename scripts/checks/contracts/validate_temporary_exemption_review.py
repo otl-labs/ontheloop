@@ -4,7 +4,8 @@ A `class: temporary` exemption carries a review_by date and an owner rec. When t
 this check fails the FULL tier only (no --pre membership), so no PR's own merge gate depends on the calendar. A lapsed date
 is meant to be loud -- it reddens main's post-merge full tier (ci-rca files a critical rec) and every implementing session's
 pre-handoff full tier until the owner acts. The remedy is one small PR: delete the exemption with its rule work done, or
-renew review_by with a field amendment entry (governance_note_add) naming the new date and why.
+renew review_by with a field amendment entry (governance_note_add) naming the new date and why. The date and the owner
+are the contract's or its row's in the exemption owners file (_exemption_owners).
 """
 
 from __future__ import annotations
@@ -15,17 +16,19 @@ from typing import Any
 
 from scripts import contract_rules
 from scripts.checks import registry
-from scripts.checks.contracts import _rule_ratchet
+from scripts.checks.contracts import _exemption_owners, _rule_ratchet
 from scripts.paths import CONTRACTS_REL, current
 
 
 def temporary_exemptions(root: Path) -> list[tuple[str, str, str, dict[str, Any]]]:
     contracts = root / CONTRACTS_REL
+    owners = _exemption_owners.load_owners(root)
     found: list[tuple[str, str, str, dict[str, Any]]] = []
     for table in _rule_ratchet.in_scope_tables(root):
         intents = contract_rules.read_intents(
             table, {}, contracts_dir=contracts, repo_root=root, registry_key_ref=contract_rules.REGISTRY_KEY_REF
         )
+        intents = _exemption_owners.owned_intents(table, intents, owners)
         for column, intent in intents.items():
             for kind, why in (intent.get("write_time_exemptions") or {}).items():
                 if isinstance(why, dict) and why.get("class") == "temporary":
