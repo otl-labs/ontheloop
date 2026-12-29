@@ -117,13 +117,6 @@ def test_reference_patch_covers_the_failing_range() -> None:
     assert "reference=${{ steps.reference.outcome }}" in outcomes.split(" rca_agent=")[0]
 
 
-def test_new_files_are_in_the_executor_boundary() -> None:
-    caps = yaml.safe_load((ROOT / "config/agent/executor/capabilities.yaml").read_text(encoding="utf-8"))
-    names = {"scripts/ci/ci_rca_accept.sh", "scripts/ci_rca/filing_tool.py", "scripts/ci_rca/filing_mcp.json"}
-    assert names <= set(caps["boundary_patterns"])
-    assert all((ROOT / name).is_file() for name in names)
-
-
 def test_smoke_agent_gets_a_range_file_and_the_real_note() -> None:
     assert RANGE_JSON in smoke._STAGE_TARGETS
     source = (ROOT / "scripts" / "ci_rca" / "range_context.py").read_text(encoding="utf-8")

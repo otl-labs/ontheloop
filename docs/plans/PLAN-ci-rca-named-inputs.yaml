@@ -24,21 +24,31 @@ scope:
 - file: .github/workflows/ci-rca.yml
   action: Modify
   purpose: >-
-    An accept step, a step that writes the agent's reference files, values passed through env, and the agent's tool list.
+    An accept step, a step that writes the agent's reference files, values passed through env, checkout options, and the
+    agent step's env and tool list. The accept step comes after the first checkout, which now fetches main's full history,
+    and before the checkout at the failing commit; it is part of the same outcome, as the inputs are written from that commit.
 - file: .github/workflows/ci-rca-smoke.yml
   action: Modify
   purpose: The same agent command and reference step, with a range file from the fixtures.
 - file: scripts/ci/ci_rca_accept.sh
   action: Create
-  purpose: Accepts a run of this repository on main whose commit is in main's history.
+  purpose: >-
+    Accepts a run of this repository on main whose commit is in main's history. An automatic start reads the event's fields;
+    a manual start, on main only, reads the run by its id (digits), with three tries. Accepted means all of: repository and
+    head repository are this one; the event is push, schedule, workflow_dispatch or workflow_run; the branch is main; the
+    commit is a full id and an ancestor of the checked-out main commit. A field that is empty, malformed, different or
+    unreadable, or a commit the clone lacks, ends the step red (exit 1).
 - file: scripts/ci/ci_rca_steps.sh
   action: Modify
-  purpose: A reference subcommand writes the field guidance, the recent commit list and the patch of the failing range.
+  purpose: >-
+    A reference subcommand writes the field guidance (through scripts.ops_data_portal, which stays a smoke input), the recent
+    commit list and the patch of the failing range.
 - file: scripts/ci_rca/filing_tool.py
   action: Create
   purpose: >-
     An MCP stdio server with one tool, file_ci_rca_rec, over the portal's file_rec_with_outcome. One record per evidence
-    bundle, or one when the run has no bundle.
+    bundle, keyed on the bundle's sha256, or one when the run has no bundle; the key and the record's id are kept in a file
+    for the job, so a repeat call returns the first id. A portal duplicate returns that record's id with inserted false.
 - file: scripts/ci_rca/filing_mcp.json
   action: Create
   purpose: The MCP config that launches the filing tool.
@@ -50,13 +60,12 @@ scope:
   purpose: Names the inputs, the filing tool and its fields.
 - file: ontheloop/ci_rca/coverage.yaml
   action: Modify
-  purpose: Rows for the two new steps, and the filing config among the followed files.
+  purpose: >-
+    Rows for the two new steps, and the filing config in known_top_level, so the filing tool is followed from it. The agent
+    row's declared_inputs stay as they are, which tests/test_ci_rca_smoke.py checks.
 - file: config/composite_action_body_baseline.yaml
   action: Modify
   purpose: One-line entries for the new steps.
-- file: config/agent/executor/capabilities.yaml
-  action: Modify
-  purpose: The new files join the boundary list.
 - file: tests/ci_rca/test_accept.py
   action: Create
   purpose: One table of accept decisions on throwaway git repositories.
@@ -112,7 +121,6 @@ verification_plan:
     tests/ci_rca/test_workflow_step_inputs.py::test_smoke_agent_gets_a_range_file_and_the_real_note
     tests/test_ci_rca_coverage.py::test_real_tree_checks_clean
     tests/checks/ci_guards/test__workflow_shell_bodies.py::TestWorkflowRatchetLiveSurface::test_seeded_ceiling_equals_measured
-    tests/ci_rca/test_workflow_step_inputs.py::test_new_files_are_in_the_executor_boundary
     tests/ci_rca/test_workflow_step_inputs.py::test_the_run_is_accepted_before_its_commit_is_used
     tests/ci_rca/test_filing_tool.py::test_each_bundle_takes_one_record
     tests/ci_rca/test_agent_permissions_untrusted_workspace.py::test_ci_rca_step_declares_its_own_mcp_and_read_verbs
@@ -126,7 +134,10 @@ verification_plan:
   after_merge: false
   after_merge_reason: null
   graduation: waive
-  graduation_waiver_reason: The nodes run in the suite, and several are already pinned by registry entries.
+  graduation_waiver_reason: >-
+    Registry entries ci-rca-prompt-allowlist-agree, ci-rca-coverage-derive and workflow-body-roster-covers-live-tree already
+    hold the lasting rules (prompt and tool list agree, every step has a row, step bodies stay thin). The other nodes run in
+    the pull request's selected tests and in every full tier, so a registry row would duplicate them.
 - step: 2
   phase: pre-deploy
   action: Every step of ci-rca.yml has a coverage row whose smoke partner has the same inputs.
@@ -181,7 +192,7 @@ test_obligations:
   test_selector: tests/ci_rca/test_filing_tool.py::test_launched_from_its_config_it_files_to_the_sink_once
   red_green_expectation: red before (no config), green after
 - source: scripts/ci_rca/smoke.py
-  behavior: the range fixture is staged with the other inputs
+  behavior: the range file the agent step is told of is among the files the smoke stage writes
   verification_step: 1
   test_selector: tests/ci_rca/test_workflow_step_inputs.py::test_smoke_agent_gets_a_range_file_and_the_real_note
   red_green_expectation: red before (no range fixture), green after
@@ -195,34 +206,37 @@ test_obligations:
   verification_step: 1
   test_selector: tests/checks/ci_guards/test__workflow_shell_bodies.py::TestWorkflowRatchetLiveSurface::test_seeded_ceiling_equals_measured
   red_green_expectation: red with the step bodies changed and the old sizes, green after
-- source: config/agent/executor/capabilities.yaml
-  behavior: the boundary list names the new files
+- source: .claude/agents/scheduled/ci-rca.md
+  behavior: the prompt names the filing tool and exactly its declared fields
   verification_step: 1
-  test_selector: tests/ci_rca/test_workflow_step_inputs.py::test_new_files_are_in_the_executor_boundary
-  red_green_expectation: red before (the new files are not in the list), green after
+  test_selector: tests/test_ci_rca_prompt_contract.py::TestRequiredTokensPresent::test_filing_tool_used_with_its_declared_fields
+  red_green_expectation: red before (the prompt names no filing tool), green after
 item_outcomes:
   pipeline: false
   not_pipeline_reason: >-
-    The triggers stay as they are, and each failing run of main still ends in a record, or in a red job that the watchdog
-    reports. The edits change how a step gets its values and which tool writes the record. A run now also ends red at the
-    accept step when it is not a run of main.
+    No item source, trigger or skip changes, so no failing run of main is taken, skipped or filed differently: the dedup,
+    designed-refusal, rejected-deployment and persona-gate skips stay as they are, and every other failing run still ends in
+    a record or in a red job that the watchdog reports. The edits change how a step gets its values and which tool writes
+    the record. The one new ending is a red accept step, for a run that is not a run of main (dec:298).
 constraints:
 - The model, effort, turn cap, time limits, runner and FILED markers do not change.
 - No job is added, and nothing under terraform/ changes.
+- The rca job's own condition (ci-rca-lifecycle.yaml trigger_scope) does not change; the accept step runs inside that job.
 - No rescue agents or workaround loops (Decision 55)
 context:
 - "The smoke workflow runs by itself on the merge push, because a file one of its steps names changed; it files to its dry-run sink."
 - "A red on a commit older than this change gets the fallback step's record, because that commit has no filing tool."
 - "The operator approved the plan for this change, with its test replacements, before the build."
 - >-
-  Decision-scout verdict: FLAGS_FOUND, 0 BLOCK. Decisions triaged: 269 of 269. Roadmap items intersected: 9; CONFLICT: 0;
-  RELATED: 8. Serves: NS.5 4/5. No plan-critique round ran on this file.
+  Decision-scout verdict, round 2: FLAGS_FOUND, 0 BLOCK. Decisions triaged: 271 of 271. Roadmap items intersected: 6;
+  CONFLICT: 0; RELATED: 6. Serves: NS.5 4/5.
 - >-
-  Flags, deferred with a note. dec:298: the ledger reason above now names the accept step's ending. dec:74: a manual start
+  Flags, deferred with a note. dec:298: the reason above names the skips and the accept step's ending. dec:74: a manual start
   covers runs of main, which is what ci-rca is scoped to by dec:72's 2026-08-31 update. dec:143: the filing tool is a
   separate server for one job and one function, not the write leg of the shared read server that T4.10a:c7 holds back, and
-  the job's role does not change. dec:301: a test holds the tool's rca fields equal to CiRcaContext's. dec:269: a glossary
-  finding stays in the server's stderr.
+  the job's role does not change. dec:301: a test holds the names of the tool's rca fields equal to CiRcaContext's; the
+  portal checks lengths and values. dec:269: a glossary finding stays in the server's stderr. dec:117: the three new files
+  are not in the executor's boundary list yet, because that list is gated wording and waits for the operator's approval.
 - >-
   Graduated shards kept, with their nodes and commands unchanged: ci-claude-p-no-project-settings kept,
   ci-rca-authority-anchor kept, ci-rca-bounded-retrieval-envelope kept, ci-rca-coverage-derive kept,
@@ -257,6 +271,23 @@ weakening_dispositions:
   cite: tests/test_ci_rca_prompt_contract.py::TestRequiredTokensPresent::test_guidance_file_is_read
 gate_rounds:
 - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:804f00361f642c29a2d2f9e20ebb2da72912646540973c9f810f758d68258238'}  # pragma: allowlist secret
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/162535029828
+  blocking: 3
+  nits: 6
+  findings:
+  - {id: 5c, severity: blocking, origin: mechanical, anchor: "scope[scripts/ci/ci_rca_accept.sh]", subject: "the accept step and the boundary list had no input forms or outcomes; the forms are in the purpose, and the list is out of scope", disposition: fixed}
+  - {id: 12c-1a, severity: blocking, origin: mechanical, anchor: "scope[.claude/agents/scheduled/ci-rca.md]", subject: "the prompt had no test_obligations row", disposition: fixed}
+  - {id: 12o, severity: blocking, origin: judgement, anchor: "verification_plan[1]", subject: "step 1's waiver reason was thin; it now names the registry entries", disposition: fixed}
+  - {id: 5d-a, severity: nit, origin: judgement, anchor: "context", subject: "tests/test_ci_rca_smoke.py binds two build details; both are in the scope purposes", disposition: applied-wording}
+  - {id: 5d-b, severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "the filing tool's key and repeat-call rule were not stated", disposition: applied-wording}
+  - {id: "6", severity: nit, origin: judgement, anchor: "scope[.github/workflows/ci-rca.yml]", subject: "say whether the job's own condition changes; a constraint says it does not", disposition: applied-wording}
+  - {id: 12c-1b, severity: nit, origin: judgement, anchor: "test_obligations[7]", subject: "the smoke.py row's behavior now says what its test checks", disposition: applied-wording}
+  - {id: 12n, severity: nit, origin: mechanical, anchor: "scope[.github/workflows/ci-rca.yml]", subject: "the workflow stays under 500 effective lines; validate_structural_size_limits measures it", disposition: build-note}
+  - {id: "8", severity: nit, origin: judgement, anchor: "scope[.github/workflows/ci-rca.yml]", subject: "say how the accept step belongs to the outcome", disposition: applied-wording}
+- {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:0aa6b680fa02cd4e6982584d587174d5ae0e8c2e62c0cc4a5c0bc269b8867191'}  # pragma: allowlist secret
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
