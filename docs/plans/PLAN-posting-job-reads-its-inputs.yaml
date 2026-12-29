@@ -1,0 +1,308 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: posting-job-reads-its-inputs
+intent: >-
+  The job that posts the reviewers' checks reads the pull request, its commits and the reviewers that apply from GitHub and
+  from main's own checkout. Files from earlier jobs carry only what each reviewer run returned (rec-7617).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-posting-job-reads-its-inputs.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7617 (High, ws-agents-in-github), work on the T4.32 verdict chain. Closes no
+  criterion.
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/verdict_inputs.py
+    action: Create
+    purpose: >-
+      The posting job's inputs. work_out(root, repo, token) makes prepared/ (it must not exist yet), resolves this run's event
+      with resolve_pr.resolve, writes resolution.json, and calls route.work_out with ran(), the names of the result files that
+      came back. For a trusted plan run it also builds the reviewer's input again with materialise.materialise and an empty
+      snapshot folder, and tries up to 3 times when the hand-over or that input cannot be read. refused() says whether it still
+      cannot be. with_binding and BINDING_PREFIX move here from post_verdict.py; image_digest is now main's own pin
+      (image_pin.load_pin).
+    new_imports: [scripts.personas.execute, scripts.personas.materialise, scripts.personas.rescout, scripts.personas.resolve_pr, scripts.personas.route, src.persona_hosts.image_pin]
+  - file: scripts/personas/route.py
+    action: Modify
+    purpose: >-
+      The body of main becomes work_out(resolution, repo, token, ran=frozenset()), which writes routes.json, gate.json and
+      plan_inputs.json as today; main reads resolution.json and calls it, so the prepare job is unchanged. A persona named in
+      ran stays routed: _gate_routes keeps it when the head already has its verdict, and _judged_by_result keeps it, and drops
+      its carried entry, after rescout.decide and after plan_critic_carry.decide.
+  - file: scripts/personas/post_verdict.py
+    action: Modify
+    purpose: >-
+      main calls verdict_inputs.work_out before post_all. plan_all posts no result for a successful review whose hand-over
+      verdict_inputs.refused reports, and uses verdict_inputs.with_binding. The missing-inputs error text says so.
+    new_imports: [scripts.personas.verdict_inputs]
+  - file: scripts/personas/resolve_pr.py
+    action: Modify
+    purpose: >-
+      request tries a GET up to READ_TRIES = 3 times when GitHub answers 5xx or the connection fails, with 1 s and 2 s between
+      tries. Any other method is sent once, and any other answer is final. Every caller gains it.
+  - file: .github/workflows/persona-verdict.yml
+    action: Modify
+    purpose: >-
+      The post job drops its step "Download prepared inputs" and gains the permission pull-requests read. The wake job keeps its
+      own download. Nothing else changes.
+  - file: scripts/checks/ci_guards/_persona_verdict_post.py
+    action: Modify
+    purpose: >-
+      The post job's pinned shape follows: SEQUENCE without "prepared", PERMISSIONS with pull-requests read, and
+      persona-verdict-prepared out of ARTIFACTS and OPTIONAL, so a step that downloads it is refused.
+  - file: scripts/checks/ci_guards/validate_persona_verdict_chain.py
+    action: Modify
+    purpose: JOB_PERMISSIONS' post row gains pull-requests read.
+  - file: tests/personas/test_verdict_inputs.py
+    action: Create
+    purpose: >-
+      Runs post_verdict.main over a fake GitHub. Nodes are test_the_posting_job_reads_its_inputs_from_github and those that
+      test_obligations and the prototype name.
+  - file: tests/personas/test_resolve_pr.py
+    action: Modify
+    purpose: New nodes test_a_read_that_github_drops_is_tried_again and test_a_read_that_never_connects_raises.
+  - file: tests/personas/test_post_verdict_app_token.py
+    action: Modify
+    purpose: >-
+      The two nodes that call main over a seeded prepared/ replace verdict_inputs.work_out with a no-op. No assertion changes.
+  - file: tests/personas/test_route_terraform_plan_review.py
+    action: Modify
+    purpose: >-
+      test_the_check_names_the_plan_code_and_purpose_it_judged reads BINDING_PREFIX from verdict_inputs and expects main's pinned
+      image digest.
+  - file: tests/checks/ci_guards/test__persona_verdict_post.py
+    action: Modify
+    purpose: >-
+      download-of-another-artifact edits the results download. New red cases download-of-the-prepared-inputs and
+      no-pull-request-read.
+bundled_recommendations: [rec-7617]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    rec-7617's acceptance holds: bin/venv-python -m pytest
+    tests/personas/test_verdict_inputs.py::test_the_posting_job_reads_its_inputs_from_github -q
+  - The post job downloads the wheels and the two results artifacts and no other, and the chain check refuses any other.
+  - >-
+    For the same pull request and results, the posted checks equal the ones posted from the prepare job's files: names, heads,
+    conclusions, titles and text.
+  - >-
+    A persona that ran has its own result posted. One that applies and has no result gets "no result". A result for one that
+    does not apply is not read.
+  - >-
+    A pull request that closed or moved, or an override that is not proven, posts nothing and the job passes. A read that still
+    fails after its tries posts nothing and the job fails.
+  - >-
+    A trusted plan verdict names the hand-over, the input the post job built and main's pinned image. When either cannot be read
+    after 3 tries, a passing review posts "no result".
+  - >-
+    Live, after merge: an ordinary run and a trusted plan run post their checks, and a re-run of post alone posts them again.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The posting job works its inputs out over a fake GitHub.
+    command: >-
+      bin/venv-python -m pytest
+      tests/personas/test_verdict_inputs.py::test_the_posting_job_reads_its_inputs_from_github
+      tests/personas/test_verdict_inputs.py::test_the_checks_match_the_ones_the_first_jobs_files_give
+      tests/personas/test_verdict_inputs.py::test_a_pull_request_that_closed_or_moved_gets_nothing
+      tests/personas/test_verdict_inputs.py::test_a_failed_read_posts_nothing_and_fails_the_job
+      tests/personas/test_verdict_inputs.py::test_an_override_is_proved_when_the_job_reads_its_inputs
+      tests/personas/test_verdict_inputs.py::test_a_hand_over_that_cannot_be_read_again_is_retried_then_no_result -q
+    expected: exit 0, ten passed
+    fix_if: a node fails; fix the source, never the fake's answers
+    hermetic: true
+    expected_literals: ["10 passed"]
+    graduation: graduate
+    graduation_check_id: posting-job-reads-its-inputs-units
+  - step: 2
+    phase: pre-deploy
+    action: The whole new file and the edited files pass.
+    command: >-
+      bin/venv-python -m pytest tests/personas/test_verdict_inputs.py tests/personas/test_resolve_pr.py
+      tests/personas/test_post_verdict_app_token.py tests/personas/test_route_terraform_plan_review.py
+      tests/checks/ci_guards/test__persona_verdict_post.py -q
+    expected: exit 0, no failures
+    fix_if: a node fails; fix the source, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a whole-file run of files in scope, already in the affected set of both tiers
+  - step: 3
+    phase: pre-deploy
+    action: The chain check accepts the live workflow, and every other verdict chain suite passes.
+    command: >-
+      bin/venv-python -m pytest tests/personas tests/checks/ci_guards/test_validate_persona_verdict_chain.py
+      tests/checks/ci_guards/test__persona_verdict_wake.py tests/ci/test_persona_verdict_isolation.py
+      tests/ci/test_persona_verdict_results_attempt.py -q -n 4
+    expected: exit 0, no failures
+    fix_if: an existing node outside scope fails; fix the source, never the assertion
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: a regression sweep over existing suites, already run by CI's own selection
+  - step: 4
+    phase: pre-deploy
+    action: The full tier passes on the committed tree (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0 and a verified head
+    fix_if: a failure; fix forward on the branch, never skip a check
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: post-deploy
+    action: >-
+      One ordinary run from main. RUN is the first persona-verdict run whose head_sha is the merge or later, whose title starts
+      persona-verdict pull_request, and whose run job succeeded.
+    command: >-
+      : "${RUN:?set RUN}" && P=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RUN/jobs" --jq
+      '.jobs[] | select(.name == "post") | .id') && L=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$P/logs") &&
+      printf '%s\n' "$L" | grep -oE -- '- persona-verdict-[a-z0-9-]+ \(ID' && printf '%s\n' "$L" | grep -E 'PERSONA-VERDICT
+      posted=[1-9]' && ! printf '%s\n' "$L" | grep -qF -- '- persona-verdict-prepared'
+    expected: >-
+      Exit 0. The listed downloads are the wheels and one results artifact, and posted is at least 1. Read the posted checks on
+      the head by eye against RUN's results artifact and record both.
+    fix_if: posted=0 or a FAIL line on an open, unmoved pull request; follow rollback and report to this plan's owner
+    hermetic: false
+    after_merge: true
+    after_merge_reason: persona-verdict.yml is a workflow_run workflow, so only main's copy ever runs
+    after_merge_due_days: 2
+  - step: 6
+    phase: post-deploy
+    action: >-
+      A re-run of post alone, while RUN's pull request is still open on the same head (POST
+      repos/otl-labs/ontheloop/actions/jobs/<post job id>/rerun). Wait for attempt 2, then run the command.
+    command: >-
+      : "${RUN:?set RUN}" && for A in 1 2; do P=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RUN/attempts/$A/jobs" --jq
+      '.jobs[] | select(.name == "post") | .id'); gh api "repos/otl-labs/ontheloop/actions/jobs/$P/logs" | grep -oE
+      'PERSONA-VERDICT posted=[1-9][0-9]*' || exit 1; done | sort -u | wc -l | grep -qx 1
+    expected: Exit 0, so both attempts posted the same number of checks. Compare the verdicts on the head by eye.
+    fix_if: >-
+      attempt 2 posted fewer checks; follow rollback and report. If the pull request closed or moved first, posted=0 is right:
+      take another RUN
+    hermetic: false
+    after_merge: true
+    after_merge_reason: it re-runs a job of main's own workflow
+    after_merge_due_days: 5
+  - step: 7
+    phase: post-deploy
+    action: >-
+      One trusted plan run from main. RUN is the first persona-verdict run after the merge whose title starts persona-verdict
+      pull_request_target and whose posted= is at least 1. HEAD is the pull request head it names.
+    command: >-
+      : "${RUN:?set RUN}" "${HEAD:?set HEAD}" && PIN=$(bin/venv-python -c "from pathlib import Path; from src.persona_hosts import
+      image_pin; print(image_pin.load_pin(Path('.')).digest)") && gh api
+      "repos/otl-labs/ontheloop/commits/$HEAD/check-runs?per_page=100" --jq '.check_runs[] | .output.text // ""' | grep -F
+      'persona-verdict-binding v1' | grep -F "$PIN"
+    expected: >-
+      Exit 0 and one binding line with main's pinned image digest. Its input hashes are of the input the post job built. Record
+      the check run.
+    fix_if: the title is "no result" while the hand-over artifact exists; report to this plan's owner
+    hermetic: false
+    after_merge: true
+    after_merge_reason: only main's workflow reads a trusted plan run, and one runs only for a Terraform pull request
+    after_merge_due_days: 14
+test_obligations:
+  - source: scripts/personas/verdict_inputs.py
+    behavior: the posting job resolves and routes from GitHub and main's checkout
+    verification_step: 1
+    test_selector: tests/personas/test_verdict_inputs.py::test_the_posting_job_reads_its_inputs_from_github
+    red_green_expectation: red before (the test is new), green after
+  - source: scripts/personas/post_verdict.py
+    behavior: the posted checks equal the ones the prepare job's files give
+    verification_step: 1
+    test_selector: tests/personas/test_verdict_inputs.py::test_the_checks_match_the_ones_the_first_jobs_files_give
+    red_green_expectation: red before (the test is new), green after
+  - source: scripts/personas/route.py
+    behavior: a persona that ran stays routed, and its carried entry is dropped
+    verification_step: 2
+    test_selector: tests/personas/test_verdict_inputs.py::test_a_new_result_wins_over_a_verdict_that_could_be_carried
+    red_green_expectation: red before (the test is new), green after
+  - source: scripts/personas/resolve_pr.py
+    behavior: a dropped read is tried again, and a write is sent once
+    verification_step: 2
+    test_selector: tests/personas/test_resolve_pr.py::test_a_read_that_github_drops_is_tried_again
+    red_green_expectation: red before (the test is new), green after
+  - source: .github/workflows/persona-verdict.yml
+    behavior: the post job's steps, downloads and permissions are the pinned ones
+    verification_step: 3
+    test_selector: tests/checks/ci_guards/test_validate_persona_verdict_chain.py::test_green_on_an_unedited_copy
+    red_green_expectation: red with the guard changed and the workflow not, green after
+  - source: scripts/checks/ci_guards/_persona_verdict_post.py
+    behavior: a post job that downloads persona-verdict-prepared, or lacks pull-requests read, is refused
+    verification_step: 2
+    test_selector: tests/checks/ci_guards/test__persona_verdict_post.py
+    red_green_expectation: red before (the two cases are new), green after
+  - source: scripts/checks/ci_guards/validate_persona_verdict_chain.py
+    behavior: the post job's permissions row matches the workflow
+    verification_step: 3
+    test_selector: tests/checks/ci_guards/test_validate_persona_verdict_chain.py::test_green_on_an_unedited_copy
+    red_green_expectation: red with the workflow changed and the row not, green after
+constraints:
+  - "No persona image input changes (config/persona_image.yaml build.files and build.copy list none of these files): no re-pin."
+  - >-
+    No edit to rescout.py, gate_check.py, plan_critic_carry.py or scripts/personas/terraform_review/, so no calibration window
+    and no Terraform reviewer trial file changes.
+  - One new permission, pull-requests read on the post job. No new job, secret, Environment, egress host or IAM grant.
+  - The post job still needs prepare, run, run-fallback and keyprep, and still posts nothing when prepare or keyprep fails.
+  - post_verdict.py stays under 500 SLOC (485 with the change); new code goes in verdict_inputs.py.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - >-
+    The prepare job still resolves and routes, because the run jobs need its answer to start. The post job runs the same code
+    once more, so both read one implementation.
+  - >-
+    Why ran exists: route drops a persona whose verdict the head already has, and carries one it need not repeat. After a run
+    its own result must be posted, so those two rules skip a persona that ran.
+  - >-
+    A result's file name says only that a persona ran. Route tests its own personas against the names and never adds one from
+    them.
+  - >-
+    Behaviour that changes: a pull request that merges, closes or moves during a run now gets no late check on its old head. The
+    wake job may then say the run ended without posting every check, which is true.
+  - >-
+    An override needs no live step: none ran in the last 300 persona-verdict runs. Step 1's override node covers it, and
+    plan_override checks the approval again as today.
+  - >-
+    GitHub reads: the post job adds the resolve and route calls (about ten) for each run, under the job's own token.
+  - >-
+    rec-7486 (binding line when the input file is unreadable) reads differently after this: the post job builds that file
+    itself. Its owner re-reads it; nothing here closes it.
+  - >-
+    Build order: after the change that escapes reviewer text in post_verdict.py, which its own thread owns, and before rec-7618.
+    Re-make the post_verdict.py hunks on the tree the first leaves.
+  - >-
+    Open pull requests near scope: 3918 edits the same workflow (action pins), 3943 may move the guard modules.
+  - >-
+    Graduated shards kept, their nodes and commands unchanged: agent-login-author-allowlisted,
+    author-role-read-tells-no-from-unreadable, persona-verdict-fallback-run-guards, persona-verdict-fixture-run-units,
+    terraform-review-route.
+  - >-
+    Unbuilt plans on the same files: PLAN-declared-folder-move-listing (route.py) and PLAN-persona-chain-onto-resolver
+    (route.py, post_verdict.py); whichever builds second takes main in.
+  - "red_overlap: clear."
+  - "Prototype: 12 files, on main c13eacf5; the planner's hand-off names its folder. 3,391 tests of these suites ran on it."
+  - "selection_budget: breadth_waived (94 modules, 174 to 609 s)."
+gate_rounds: []
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/personas/test_route_terraform_plan_review.py::test_the_check_names_the_plan_code_and_purpose_it_judged"
+    disposition: planned-change
+    cite: "acceptance_criteria[5]"
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Confirm the escaping change is on main. Apply the prototype patch, or re-make it by hand where main has moved, and read every hunk against the scope rows.
+  - Measure post_verdict.py and persona-verdict.yml against their limits before the first push.
+  - Run steps 1 to 4. Commit without a Resolves trailer, since steps 5 to 7 are still owed.
+  - Merge on green. Run step 5 the same day, step 6 within 5 days and step 7 on the first Terraform pull request, then close rec-7617 with a proof PR.
+  - Tell the coordinator on merge, so rec-7618's build can start.
+rollback: >-
+  Revert the merge. The prepare job still uploads persona-verdict-prepared for the wake job, so the earlier post job works again
+  at once.
