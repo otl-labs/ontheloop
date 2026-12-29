@@ -17,10 +17,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
-sys.path.append(str(Path(__file__).resolve().parents[2]))
-
-CONTRACT_PATH = "docs/contracts/protected-actions.yaml"
 _BASH = ("Bash", "Monitor")
+
+
+def _project_dir() -> Path | None:
+    value = os.environ.get("CLAUDE_PROJECT_DIR", "")
+    return Path(value) if value and os.path.isabs(value) else None
 
 
 def _err(message: str) -> None:
@@ -42,8 +44,10 @@ def _git(repo: str, *args: str, timeout: int = 5) -> subprocess.CompletedProcess
 def _load_contract(repo: str) -> tuple[dict[str, Any] | None, str]:
     import yaml
 
+    from scripts.paths import contract_rel
+
     try:
-        shown = _git(repo, "show", f"origin/main:{CONTRACT_PATH}")
+        shown = _git(repo, "show", f"origin/main:{contract_rel('protected-actions.yaml')}")
         if shown.returncode != 0:
             if _git(repo, "cat-file", "-e", "origin/main").returncode == 0:
                 return None, (
@@ -102,7 +106,7 @@ def _bash_command(payload: dict[str, Any]) -> str:
     return command if isinstance(command, str) else ""
 
 
-def _decide(payload: dict[str, Any]) -> int:
+def _decide(payload: dict[str, Any], root: Path) -> int:
     from scripts.session import protected_action_approvals as approvals
     from scripts.session import protected_action_match as match
 
@@ -124,8 +128,7 @@ def _decide(payload: dict[str, Any]) -> int:
     ambient = os.environ.get("AWS_PROFILE", "")
     if match.fast_path_ok(command, ambient):
         return 0
-    repo: str = os.environ.get("CLAUDE_PROJECT_DIR") or input_cwd
-    contract, failure = _load_contract(repo)
+    contract, failure = _load_contract(str(root))
     if contract is None:
         _err(f"protected-action-gate: {failure}.")
         return 2
@@ -177,13 +180,20 @@ def main() -> int:
         return 0
     if not isinstance(payload, dict):
         return 0
+    root = _project_dir()
+    if root is None:
+        _err("protected-action-gate: unavailable: CLAUDE_PROJECT_DIR is unset or not an absolute path")
+        return 1
+    if str(root) not in sys.path:
+        sys.path.append(str(root))
     try:
-        return _decide(payload)
+        return _decide(payload, root)
     except Exception as exc:  # noqa: BLE001 - an unexpected failure denies exactly what the fast path would not have passed
         try:
             coarse = _coarse(payload)
-        except Exception:  # noqa: BLE001
-            coarse = False
+        except Exception as broken:  # noqa: BLE001 - no keyword list to judge by, so the shim's own list decides
+            _err(f"protected-action-gate: unavailable: its modules do not load ({type(broken).__name__})")
+            return 1
         if coarse:
             _err(f"protected-action-gate: internal error ({type(exc).__name__}); protected-looking command refused.")
             return 2

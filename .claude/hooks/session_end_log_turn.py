@@ -17,12 +17,16 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
 RUNNER_MODULE = "scripts.telemetry_capture"
 DEADLINE_S = 50.0
 LOCK_WAIT_S = 5.0
 DETACH_BELOW_S = 20.0
 FINAL_LOCK_WAIT_S = 600.0
+
+
+def _project_dir() -> Path | None:
+    value = os.environ.get("CLAUDE_PROJECT_DIR", "")
+    return Path(value) if value and os.path.isabs(value) else None
 
 
 def _hook_fields(stdin_text: str) -> tuple[str, str] | None:
@@ -39,7 +43,7 @@ def main(
     stdin_text: str | None = None,
     *,
     env: Mapping[str, str] | None = None,
-    repo_root: Path = REPO_ROOT,
+    repo_root: Path | None = None,
     deadline_s: float = DEADLINE_S,
     lock_wait_s: float = LOCK_WAIT_S,
     detach_below_s: float = DETACH_BELOW_S,
@@ -53,8 +57,13 @@ def main(
         if fields is None:
             return 0
         environ = os.environ if env is None else env
-        if str(REPO_ROOT) not in sys.path:
-            sys.path.insert(0, str(REPO_ROOT))
+        engine = _project_dir()
+        repo_root = engine if repo_root is None else repo_root
+        if repo_root is None:
+            sys.stderr.write("[session_end_log_turn] capture skipped: CLAUDE_PROJECT_DIR is unset or not an absolute path\n")
+            return 0
+        if engine is not None and str(engine) not in sys.path:
+            sys.path.insert(0, str(engine))
         from scripts.telemetry_capture import switch  # noqa: PLC0415
 
         if not switch.capture_allowed(environ, repo_root):

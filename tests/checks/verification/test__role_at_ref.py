@@ -9,6 +9,7 @@ from unittest.mock import patch
 from scripts.checks.verification import _role_at_ref
 from scripts.checks.verification._role_at_ref import role_rel_at_ref
 from scripts.paths import role_rel
+from scripts.paths.at_ref import FORMER_TABLE
 from scripts.paths.roles import ROLES_REL
 from scripts.paths.roots import resolve
 from tests.fixtures.project_root import make_fixture_project
@@ -44,6 +45,13 @@ def test_ref_table_row_resolves_the_old_folder(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     sha = _commit(root, {ROLES_REL: _OLD_TABLE, _FORMER + "entries/a.yaml": "x\n"})
     assert role_rel_at_ref(root, sha, "verification_registry") == _FORMER
+
+
+def test_ref_from_before_the_table_moved_reads_its_contract_table(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    rows = _OLD_TABLE.replace(_FORMER, "only/in/this/table/")
+    sha = _commit(root, {FORMER_TABLE: rows, "only/in/this/table/a.yaml": "x\n"})
+    assert role_rel_at_ref(root, sha, "verification_registry") == "only/in/this/table/"
 
 
 def test_no_table_and_files_at_head_path_resolves_head(tmp_path: Path) -> None:

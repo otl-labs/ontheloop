@@ -45,7 +45,7 @@ class TestGatedEntryInputClosures:
 
     @staticmethod
     def _globs(name: str) -> set[str]:
-        return set(next(e for e in _manifest.ENTRIES if e.name == name).pre_globs or ())
+        return set(registry.entry_globs(next(e for e in _manifest.ENTRIES if e.name == name)) or ())
 
     def test_ops_portal_patch_targets_is_gated_on_its_full_closure(self) -> None:
         """It AST-scans tests/**/*.py against the _MOVED_CALLERS roster hardcoded in its own
@@ -212,7 +212,7 @@ class TestContentReaderLockEntry:
     def test_entry_is_fast_tier_and_pins_every_input(self) -> None:
         entry = next(e for e in _manifest.ENTRIES if e.name == "validate_content_reader_lock")
         assert entry.pre is True and entry.full_segment == "full_after_lint"
-        globs = set(entry.pre_globs or ())
+        globs = set(registry.entry_globs(entry) or ())
         assert {
             ".github/workflows/**",
             "src/lambdas/ducklake_telemetry_content_reader/**",

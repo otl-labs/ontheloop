@@ -16,6 +16,7 @@ from typing import Any
 import yaml
 
 from scripts import contract_rules
+from scripts.checks.contracts import _exemption_owners
 from scripts.field_semantics_event_projection import KNOWN_DQ_KEYS as EVENT_DQ_KEYS
 from src.common.ducklake_write_rules import json_object_spec
 from src.row_rules.rules import (
@@ -292,4 +293,5 @@ def read_table(table: str, contracts_dir: Path, repo_root: Path) -> tuple[dict[s
     intents = contract_rules.read_intents(
         table, {}, contracts_dir=contracts_dir, repo_root=repo_root, registry_key_ref=contract_rules.REGISTRY_KEY_REF
     )
-    return raw.get("fields") or {}, intents, table_class_of(raw)
+    owned = _exemption_owners.owned_intents(table, intents, _exemption_owners.load_owners(repo_root))
+    return raw.get("fields") or {}, owned, table_class_of(raw)

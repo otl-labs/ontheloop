@@ -86,13 +86,12 @@ def read_manifests(patterns: list[str], diag: Counter[str]) -> list[Attempt]:
 def project_ref_home(repo_root: Path) -> str | None:
     """Decision 224: project.ref's one home is files.project_file; any validation failure turns the ref off."""
     try:
-        release = roots.release_root()
-        rel = Path(roots._files(release).project_file)
+        rel = Path(roots.files().project_file)
         text, _ = switch.read_repo_file(repo_root, rel)
         if text is None:
             return None
         data, findings = schema.parse_text(text, rel.as_posix())
-        if findings or schema.validate_document(data, "project_file", schema.load_schema(release))[0]:
+        if findings or schema.validate_document(data, "project_file", schema.load_schema(roots.release_root()))[0]:
             return None
         ref = data["project"]["ref"]
     except (roots.ProjectRootNotFound, schema.SettingsError, KeyError, TypeError):

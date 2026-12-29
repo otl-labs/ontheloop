@@ -25,6 +25,7 @@ _DISPATCHER_TF = (
 _COUPLED_STRAY_TF = 'resource "aws_lambda_function" "stray" {\n  function_name = "agent-platform-stray"\n}\n'
 _BUILD_LAMBDA = (
     "lambda_runtime: python3.12\ndeploy_targets:\n  prod_functions:\n    - " + _DISP + "\n"
+    "  prod_awaiting_wiring: {}\n"
     "  ducklake_function_zip_keys:\n    agent-platform-ducklake-writer: lambda-packages/ducklake-writer.zip\n"
     "  ducklake_awaiting_wiring: {}\n"
     "deploy_channels:\n  ducklake_functions:\n    root: terraform/personal\n"
@@ -258,3 +259,93 @@ def test_manifest_that_is_no_mapping_is_reported(fixture_project: Path) -> None:
     path = _tree(fixture_project) / "src/lambdas/data-pipeline/manifest.yaml"
     path.write_text("- a\n", encoding="utf-8")
     assert any("manifest.yaml functions" in failure for failure in _run(fixture_project))
+
+
+_STRAY = "agent-platform-stray"
+_WAITS = {"rec": "rec-1", "declared": "2026-12-27"}
+_BAD_PROD_ENTRY = f"prod_awaiting_wiring {_STRAY} (new.tf) must hold exactly rec"
+_NOT_IN_PROD_TF = "is in prod_awaiting_wiring but declared in no terraform/personal file outside ducklake*.tf."
+
+
+@pytest.mark.parametrize(
+    ("file_name", "targets", "expected"),
+    [
+        ("new.tf", {"prod_awaiting_wiring": {_STRAY: _WAITS}}, []),
+        ("new.tf", {"prod_awaiting_wiring": {}}, [_DIFFER]),
+        ("new.tf", {"prod_awaiting_wiring": {_STRAY: {"rec": "rec-1"}}}, [_BAD_PROD_ENTRY]),
+        ("new.tf", {"prod_awaiting_wiring": {_STRAY: _WAITS | {"declared": "soon"}}}, [_BAD_PROD_ENTRY]),
+        ("new.tf", {"prod_awaiting_wiring": {_STRAY: _WAITS | {"rec": "later"}}}, [_BAD_PROD_ENTRY]),
+        ("new.tf", {"prod_awaiting_wiring": {_STRAY: _WAITS, "x": _WAITS}}, [f"prod function x {_NOT_IN_PROD_TF}"]),
+        (
+            "ducklake_new.tf",
+            {"prod_awaiting_wiring": {_STRAY: _WAITS}},
+            [f"prod function {_STRAY} {_NOT_IN_PROD_TF}", f"ducklake function {_STRAY} (ducklake_new.tf) is declared"],
+        ),
+        (
+            "new.tf",
+            {"prod_awaiting_wiring": {_STRAY: _WAITS, _DISP: _WAITS}},
+            [f"{_DISP} (scheduled_workflow_dispatch.tf) is"],
+        ),
+        ("new.tf", {"ducklake_awaiting_wiring": {_STRAY: _WAITS}}, [_DIFFER, f"{_STRAY} is in ducklake_awaiting_wiring but"]),
+        ("new.tf", {"prod_awaiting_wiring": None}, ["prod_awaiting_wiring is not a mapping"]),
+        ("new.tf", {"prod_awaiting_wiring": [_STRAY]}, ["prod_awaiting_wiring is not a mapping"]),
+    ],
+    ids=[
+        "declared",
+        "undeclared",
+        "no-date",
+        "bad-date",
+        "bad-rec",
+        "not-in-terraform",
+        "in-a-ducklake-file",
+        "already-listed",
+        "in-the-other-list",
+        "null",
+        "a-list",
+    ],
+)
+def test_prod_function_awaiting_its_apply_must_be_declared(
+    fixture_project: Path, file_name: str, targets: dict, expected: list[str]
+) -> None:
+    """Terraform may add a prod function first, if prod_awaiting_wiring names it with a rec and a date (rec-6963)."""
+    root = _tree(fixture_project)
+    (root / "terraform" / "personal" / file_name).write_text(_STRAY_TF, encoding="utf-8")
+    path = root / "docs/contracts/build-lambda.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["deploy_targets"] |= targets
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    failed = _run(root)
+    assert len(failed) == len(expected), failed
+    assert all(text in failure for text, failure in zip(expected, failed, strict=True)), failed
+
+
+@pytest.mark.parametrize(
+    ("name", "old", "new", "expected"),
+    [
+        (
+            "src/lambdas/data-pipeline/manifest.yaml",
+            f"  - {_DISP}\n",
+            f"  - {_DISP}\n  - {_STRAY}\n",
+            "manifest.yaml functions",
+        ),
+        (".github/workflows/deploy-prod-lambdas.yml", f"S {_DISP}", f"S {_DISP} {_STRAY}", "freshness names"),
+        (
+            ".github/workflows/deploy-prod-lambdas.yml",
+            f"--function-name {_DISP}",
+            f"--function-name {_STRAY}",
+            "--function-name",
+        ),
+    ],
+    ids=["manifest", "freshness", "function-name"],
+)
+def test_awaiting_prod_function_is_not_deployed(fixture_project: Path, name: str, old: str, new: str, expected: str) -> None:
+    """The manifest and the deploy workflow never name a function that awaits its wiring (rec-6963)."""
+    root = _tree(fixture_project)
+    (root / "terraform" / "personal" / "new.tf").write_text(_STRAY_TF, encoding="utf-8")
+    contract, copy = root / "docs/contracts/build-lambda.yaml", root / name
+    entry = f'  prod_awaiting_wiring:\n    {_STRAY}: {{rec: rec-1, declared: "2026-12-27"}}\n'
+    contract.write_text(_BUILD_LAMBDA.replace("  prod_awaiting_wiring: {}\n", entry), encoding="utf-8")
+    copy.write_text(copy.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+    failed = _run(root)
+    assert len(failed) == 1, failed
+    assert expected in failed[0]

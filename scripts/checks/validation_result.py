@@ -158,9 +158,11 @@ def dispatch_recording(name: str, failed: list[str], fn: Callable[[list[str]], N
 
     Brackets the call with registry.outcome_scope() (Decision 170) so the check's own
     examined()/skipped() declaration -- or lack of one -- is harvested into _OUTCOMES alongside
-    the existing failed-label attribution.
+    the existing failed-label attribution. A failing check's declared why is printed with the
+    decisions it enforces.
     """
     before = len(failed)
+    edges = getattr(fn, "__decision_edges__", None)
     if _RANGE_WRAP is not None:
         fn = _RANGE_WRAP(name, fn)
     with registry.outcome_scope(name, kind="check"):
@@ -168,6 +170,8 @@ def dispatch_recording(name: str, failed: list[str], fn: Callable[[list[str]], N
     appended = failed[before:]
     for label in appended:
         _ATTRIBUTIONS.append({"check": name, "label": label})
+    if appended and edges is not None:
+        print(edges.why_line(name))
     detail = registry.pop_failure_detail()
     if detail is not None:
         _FAILURE_DETAILS[name] = detail

@@ -11,6 +11,7 @@ import yaml
 
 from scripts.checks import _common, registry
 from scripts.checks._schema import Entry
+from scripts.paths import PathRoleError, ProjectRootNotFound
 from scripts.roadmap import plan_lint, plan_obligations
 from scripts.roadmap.plan_lint import acceptance
 from tests.fixtures import plan_lint_fixtures as fx
@@ -35,40 +36,6 @@ def _write(tmp_path: Path, data: dict, name: str = "PLAN-fixture-probe.yaml") ->
     path = tmp_path / name
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
     return path
-
-
-class TestLoadObligationMap:
-    def test_real_contract_loads(self) -> None:
-        rules, error = plan_obligations.load_obligation_map()
-        assert error is None
-        assert rules
-        assert any(rule.get("trigger") for rule in rules)
-
-    def test_missing_contract_reports_error_never_raises(self, tmp_path: Path) -> None:
-        rules, error = plan_obligations.load_obligation_map(tmp_path / "absent.yaml")
-        assert rules == []
-        assert error is not None and "could not read" in error
-
-    def test_malformed_yaml_reports_error(self, tmp_path: Path) -> None:
-        bad = tmp_path / "bad.yaml"
-        bad.write_text("key: [unterminated", encoding="utf-8")
-        rules, error = plan_obligations.load_obligation_map(bad)
-        assert rules == []
-        assert error is not None and "could not parse" in error
-
-    def test_non_mapping_top_level_reports_error(self, tmp_path: Path) -> None:
-        bad = tmp_path / "bad.yaml"
-        bad.write_text("- 1\n- 2\n", encoding="utf-8")
-        rules, error = plan_obligations.load_obligation_map(bad)
-        assert rules == []
-        assert error is not None and "not a YAML mapping" in error
-
-    def test_missing_registration_surfaces_key_reports_error(self, tmp_path: Path) -> None:
-        bad = tmp_path / "bad.yaml"
-        bad.write_text("contract:\n  id: x\n", encoding="utf-8")
-        rules, error = plan_obligations.load_obligation_map(bad)
-        assert rules == []
-        assert error is not None and "registration_surfaces" in error
 
 
 class TestEvaluatePlan:
@@ -129,9 +96,23 @@ class TestEvaluatePlan:
 
     def test_malformed_contract_surfaces_as_finding_never_raises(self, tmp_path: Path) -> None:
         path = _write(tmp_path, _base_scope())
-        with patch.object(plan_obligations, "_CONTRACT_PATH", tmp_path / "absent-contract.yaml"):
+        with patch.object(plan_obligations, "_RULES_PATH", tmp_path / "absent-contract.yaml"):
             findings = plan_obligations.evaluate_plan(path)
         assert findings and "could not read" in findings[0]
+
+    def test_unresolved_role_and_unreadable_contract_are_findings_never_raises(self, tmp_path: Path) -> None:
+        path = _write(tmp_path, _base_scope())
+        for broken in (PathRoleError("no table"), ProjectRootNotFound("no root")):
+            with (
+                patch.object(plan_obligations, "role", side_effect=broken),
+                patch.object(plan_obligations, "_CONTRACT_PATH", tmp_path / "absent.yaml"),
+            ):
+                contract_finding, rules_finding = plan_obligations.validate_obligation_grammar()
+                plan_finding = plan_obligations.evaluate_plan(path, data_root=tmp_path)[0]
+            assert "could not read" in contract_finding
+            assert f"no path for the file of path role plan_obligation_rows: {broken}" in rules_finding
+            assert str(broken) in plan_finding
+        assert plan_obligations.evaluate_plan(path, data_root=tmp_path) == []
 
     def test_action_gate_ignores_modify_of_check_module_pattern(self, tmp_path: Path) -> None:
         """A Modify (not Create) row matching the trigger pattern never obligates companions."""
@@ -273,7 +254,7 @@ class TestEnforcedElsewherePointerEdgeCases:
         plan_data = _base_scope()
         plan_data["scope"] = [{"file": "x/thing.py", "action": "Create", "purpose": "p"}]
         plan_path = _write(tmp_path, plan_data)
-        with patch.object(plan_obligations, "_CONTRACT_PATH", contract_path):
+        with patch.object(plan_obligations, "_RULES_PATH", contract_path):
             report = plan_obligations.build_report(plan_path)
         assert "good enforcer" in report
         assert "good_rule" in report
@@ -282,7 +263,7 @@ class TestEnforcedElsewherePointerEdgeCases:
         bad_contract = tmp_path / "bad-contract.yaml"
         bad_contract.write_text("key: [unterminated", encoding="utf-8")
         plan_path = _write(tmp_path, _base_scope())
-        with patch.object(plan_obligations, "_CONTRACT_PATH", bad_contract):
+        with patch.object(plan_obligations, "_RULES_PATH", bad_contract):
             report = plan_obligations.build_report(plan_path)
         assert "enforced elsewhere" not in report
 

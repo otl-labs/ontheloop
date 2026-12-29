@@ -2,29 +2,37 @@
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-import yaml
 
 from scripts.paths import use_project
-from scripts.paths.roots import CONTRACT_REL
+from scripts.paths.roles import PROJECT_ROLES
+from scripts.paths.roots import files
 
-_REAL_CONTRACT = Path(__file__).resolve().parents[2] / CONTRACT_REL
+_REPO = Path(__file__).resolve().parents[2]
 
 
 def project_file_rel() -> str:
-    body = yaml.safe_load(_REAL_CONTRACT.read_text(encoding="utf-8"))
-    return str(body["files"]["project_file"])
+    return files().project_file
 
 
 def make_fixture_project(tmp_path: Path) -> Path:
-    """Write the settings file at the real contract's files.project_file under tmp_path and return the project root."""
+    """Write the settings file at the resolver's files.project_file under tmp_path and return the project root."""
     root = tmp_path / "project"
     settings = root / project_file_rel()
     settings.parent.mkdir(parents=True, exist_ok=True)
     settings.write_text("schema_version: 1\n", encoding="utf-8")
+    return root
+
+
+def with_own_roles(root: Path) -> Path:
+    """Give a fixture project this repository's own role table, for a check that only this repository runs."""
+    table = (root / project_file_rel()).parent / PROJECT_ROLES
+    table.parent.mkdir(exist_ok=True)
+    shutil.copyfile(_REPO / Path(project_file_rel()).parent / PROJECT_ROLES, table)
     return root
 
 

@@ -1,10 +1,11 @@
 """env_git-surface tests: check_venv, get_git_status, check_main_freshness, worktree detection,
-run_log_sync, activate-hint printing, recent-main-commits parsing (rec-2709 Wave 4).
+activate-hint printing, recent-main-commits parsing (rec-2709 Wave 4), and that preflight commits nothing.
 """
 
 from __future__ import annotations
 
 import inspect
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -273,78 +274,6 @@ class TestCheckVenvWorktree:
             assert _preflight.is_worktree() is False
 
 
-class TestLogSync:
-    """Tests for run_log_sync() in session_preflight."""
-
-    def _make_run(
-        self,
-        branch: str = "main",
-        porcelain: str = "",
-        add_rc: int = 0,
-        commit_rc: int = 0,
-        push_rc: int = 0,
-        push_stderr: str = "",
-    ) -> object:
-        """Helper to build a mock subprocess.run side_effect for run_log_sync."""
-
-        def mock_run(cmd: list, **kwargs: object) -> MagicMock:
-            result = MagicMock()
-            result.returncode = 0
-            result.stdout = ""
-            result.stderr = ""
-            if "--show-current" in cmd:
-                result.stdout = branch + "\n"
-            elif "--porcelain" in cmd:
-                result.stdout = porcelain
-            elif "add" in cmd:
-                result.returncode = add_rc
-                result.stderr = "add error" if add_rc != 0 else ""
-            elif "commit" in cmd:
-                result.returncode = commit_rc
-                result.stderr = "commit error" if commit_rc != 0 else ""
-            elif "push" in cmd:
-                result.returncode = push_rc
-                result.stderr = push_stderr
-            return result
-
-        return mock_run
-
-    def test_log_sync_skipped_on_feature_branch(self) -> None:
-        mock_run = self._make_run(branch="agent/foo")
-        with patch("session_preflight.subprocess.run", side_effect=mock_run):
-            result = _preflight.run_log_sync()
-        assert result["status"] == "skipped"
-
-    def test_log_sync_committed_when_only_logs_dirty(self) -> None:
-        porcelain = " M logs/.retro-lite-log.jsonl\n"
-        mock_run = self._make_run(branch="main", porcelain=porcelain)
-        with patch("session_preflight.subprocess.run", side_effect=mock_run):
-            result = _preflight.run_log_sync()
-        assert result["status"] == "committed"
-        assert "logs/.retro-lite-log.jsonl" in result["files"]
-
-    def test_log_sync_skipped_when_non_log_dirty(self) -> None:
-        porcelain = " M src/main.py\n"
-        mock_run = self._make_run(branch="main", porcelain=porcelain)
-        with patch("session_preflight.subprocess.run", side_effect=mock_run):
-            result = _preflight.run_log_sync()
-        assert result["status"] == "skipped"
-
-    def test_log_sync_conflict_on_push_fail(self) -> None:
-        porcelain = " M logs/.retro-lite-log.jsonl\n"
-        mock_run = self._make_run(branch="main", porcelain=porcelain, push_rc=1, push_stderr="push failed")
-        with patch("session_preflight.subprocess.run", side_effect=mock_run):
-            result = _preflight.run_log_sync()
-        assert result["status"] == "conflict"
-        assert "error" in result
-
-    def test_log_sync_clean_when_no_dirty_files(self) -> None:
-        mock_run = self._make_run(branch="main", porcelain="")
-        with patch("session_preflight.subprocess.run", side_effect=mock_run):
-            result = _preflight.run_log_sync()
-        assert result["status"] == "clean"
-
-
 class TestActivateHint:
     """Verify _print_activate_hint() emits the correct activate line per platform."""
 
@@ -452,3 +381,47 @@ class TestRecentMainCommitsCorrelationWindow:
         assert len(result) == window
         assert len(result) > self._RETIRED_DEFAULT
         assert result[-1]["files"] == [f"scripts/synthetic_{window - 1}.py"]
+
+
+def test_preflight_never_commits_log_files() -> None:
+    """On main with only a tracked log file changed, preflight makes no commit and reports the tree as dirty."""
+    root = paths.current().project_root
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, encoding="utf-8", check=True).stdout
+
+    git("init", "-q", "-b", "main")
+    git("config", "user.name", "t")
+    git("config", "user.email", "t@example.com")
+    git("config", "commit.gpgsign", "false")
+    (root / ".gitignore").write_text("/ontheloop/.local/\n", encoding="utf-8")
+    log = root / "logs" / ".session-metrics-log.jsonl"
+    log.parent.mkdir()
+    log.write_text("", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-q", "-m", "base")
+    head = git("rev-parse", "HEAD")
+    log.write_text("{}\n", encoding="utf-8")
+    dirty = git("status", "--porcelain")
+    assert dirty == " M logs/.session-metrics-log.jsonl\n"
+
+    with (
+        patch("scripts.preflight.env_git.check_venv", return_value=True),
+        patch("scripts.preflight.env_git._get_recent_main_commits", return_value=[]),
+        patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+        patch("scripts.preflight.aws_infra.check_credentials", return_value="unavailable"),
+        patch(
+            "scripts.preflight.session_history.read_session_history",
+            return_value={"status": "empty", "window_days": 2, "recent_sessions": [], "last_session": ""},
+        ),
+        patch("scripts.preflight.context_docs.read_context_files", return_value={}),
+        patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
+        patch("scripts.preflight.ci_rca_signals._check_convergence_sensor_liveness", return_value=None),
+        patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
+        patch("builtins.print"),
+    ):
+        _preflight.main()
+
+    assert git("rev-parse", "HEAD") == head
+    assert git("status", "--porcelain") == dirty
+    assert json.loads(_preflight.report_path().read_text(encoding="utf-8"))["uncommitted_changes"] is True

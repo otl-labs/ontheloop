@@ -110,6 +110,11 @@ def parse_plan_text(text: str) -> Any:
     return contract_rules.parse_yaml(text)
 
 
+def load_plan_file(path: Path) -> Any:
+    """parse_plan_text over one plan file, for a command that reads every plan."""
+    return parse_plan_text(path.read_text(encoding="utf-8"))
+
+
 def plan_logs(plan_rels: list[str], root: Path, ref: str) -> dict[str, list[str]] | None:
     """Each plan's first-parent commits (newest first) from one git log; None when git rejects the call."""
     if not plan_rels:

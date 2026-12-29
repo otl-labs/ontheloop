@@ -55,7 +55,7 @@ def _re_derive_pre_sequence() -> list[registry.Step]:
     for domain in registry._PRE_DOMAIN_ORDER:
         for entry in by_domain.get(domain, []):
             if entry.pre:
-                steps.append(registry._c(entry.name, pre_globs=entry.pre_globs))
+                steps.append(registry._c(entry.name, pre_globs=registry.entry_globs(entry)))
     steps.extend(registry._s(name) for name in registry._PRE_TIER_TRAILING_SCAFFOLDS)
     return steps
 

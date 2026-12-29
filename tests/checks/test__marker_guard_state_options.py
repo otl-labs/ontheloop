@@ -313,6 +313,11 @@ def test_kind_rule_through_authorization_failure(tmp_path: Path, monkeypatch: py
     assert fails("dec-250", "docs/x.py", {250: stub, 301: _entry(301, "direction")}) is True
 
 
+_SHIPPED, _OWN = "scripts/paths/roles.yaml", "ontheloop/paths/roles.yaml"
+_FORMER = "docs/contracts/path-roles.yaml"
+_HEAD_REL = "config/sloc_budgets.yaml"
+
+
 def _role_table(rows: str, roots: str = "{project: project_root, instance: instance_root}") -> str:
     return f"roots: {roots}\nroles:\n{rows}"
 
@@ -328,35 +333,44 @@ def test_registry_rel_resolves_each_locator() -> None:
 
 
 @pytest.mark.parametrize(
-    ("table", "expected"),
+    ("table", "expected", "tables"),
     [
-        (_role_table("  sloc_budgets: {root: project, path: old/sloc.yaml, required: true}\n"), "old/sloc.yaml"),
-        (_role_table("  sloc_budgets: {root: instance, path: old/sloc.yaml, required: true}\n"), "config/sloc_budgets.yaml"),
-        (_role_table("  plans: {root: project, path: docs/plans/, required: true}\n"), "config/sloc_budgets.yaml"),
-        ("roots: [unterminated\n", "config/sloc_budgets.yaml"),
-        ("? [a, b]\n: 1\n", "config/sloc_budgets.yaml"),
-        ("", "config/sloc_budgets.yaml"),
-        (None, "config/sloc_budgets.yaml"),
+        (_role_table("  sloc_budgets: {root: project, path: old/sloc.yaml, required: true}\n"), "old/sloc.yaml", [_OWN]),
+        (_role_table("  sloc_budgets: {root: instance, path: old/sloc.yaml, required: true}\n"), _HEAD_REL, [_OWN]),
+        (_role_table("  plans: {root: project, path: docs/plans/, required: true}\n"), _HEAD_REL, [_OWN]),
+        ("roots: [unterminated\n", _HEAD_REL, []),
+        ("? [a, b]\n: 1\n", _HEAD_REL, []),
+        ("", _HEAD_REL, [_FORMER]),
+        (None, _HEAD_REL, [_FORMER]),
     ],
 )
 def test_base_read_follows_base_role_table(
     fixture_project: Path,  # noqa: F811
     table: str | None,
     expected: str,
+    tables: list[str],
 ) -> None:
     spec = _spec(rel_path="", role="sloc_budgets")
     asked: list[str] = []
 
     def reader(rel: str) -> str | None:
         asked.append(rel)
-        return table if rel == "docs/contracts/path-roles.yaml" else "a=strong\n"
+        return table if rel == _SHIPPED else None if rel in (_OWN, _FORMER) else "a=strong\n"
 
     head = fixture_project / "config" / "sloc_budgets.yaml"
     head.parent.mkdir()
     head.write_text("a=strong\n", encoding="utf-8")
     assert check_state_diff(spec, base_reader=reader) == []
-    assert asked == ["docs/contracts/path-roles.yaml", expected]
+    assert asked == [_SHIPPED, *tables, expected]
     assert _marker_guard.base_registry_rel(_spec(), reader) == "config/opt_state.yaml"
+
+
+@pytest.mark.parametrize("place", ["own", "former"])
+def test_base_read_finds_a_row_in_the_projects_own_and_in_the_former_table(place: str) -> None:
+    row = "  sloc_budgets: {root: project, path: old/sloc.yaml, required: true}\n"
+    own = {_SHIPPED: _role_table("  plans: {root: project, path: docs/plans/, required: true}\n"), _OWN: f"roles:\n{row}"}
+    files = own if place == "own" else {_FORMER: _role_table(row)}
+    assert _marker_guard.base_registry_rel(_spec(rel_path="", role="sloc_budgets"), files.get) == "old/sloc.yaml"
 
 
 def test_base_corpus_reads_base_decision_roles(capsys: pytest.CaptureFixture[str]) -> None:

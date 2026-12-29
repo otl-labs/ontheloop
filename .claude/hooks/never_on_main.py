@@ -43,8 +43,9 @@ set this env var in your shell rc.
 
 ## Tool set
 The file-editing tool names come from scripts.session.protected_action_match.EDIT_TOOLS (the one home), imported at
-module load with the project root (CLAUDE_PROJECT_DIR, else the cwd) appended to sys.path. This hook therefore depends
-on that module and its stdlib-only closure in the working tree. If the import fails for any reason, the hook degrades
+call time with the project root (CLAUDE_PROJECT_DIR) appended to sys.path. This hook therefore depends
+on that module and its stdlib-only closure in the working tree. If the variable is
+missing or the import fails for any reason, the hook degrades
 to treating every tool except Bash as mutating, a superset of the registered matcher, so it never blocks less.
 
 Rule HB-1: every block message ends with its own versioned marker line; src/turn_capture/markers.py holds the grammar.
@@ -57,18 +58,32 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
-sys.path.append(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
-try:
-    from scripts.session.protected_action_match import EDIT_TOOLS
-except Exception:
-    EDIT_TOOLS = None
+
+def _project_dir() -> Path | None:
+    value = os.environ.get("CLAUDE_PROJECT_DIR", "")
+    return Path(value) if value and os.path.isabs(value) else None
+
+
+def _edit_tools() -> frozenset[str] | None:
+    root = _project_dir()
+    if root is None:
+        return None
+    if str(root) not in sys.path:
+        sys.path.append(str(root))
+    try:
+        from scripts.session.protected_action_match import EDIT_TOOLS
+    except Exception:
+        return None
+    return EDIT_TOOLS
 
 
 def _is_mutating(tool_name: str) -> bool:
-    if EDIT_TOOLS is None:
+    edit_tools = _edit_tools()
+    if edit_tools is None:
         return tool_name != "Bash"
-    return tool_name in EDIT_TOOLS
+    return tool_name in edit_tools
 
 
 # Split a Bash command on shell sequencing separators. Single '|' (pipe)

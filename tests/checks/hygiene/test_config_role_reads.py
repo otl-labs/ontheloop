@@ -8,16 +8,16 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
-import yaml
 
 from scripts.checks.contracts import release_table
 from scripts.paths import release_root, role, role_rel, role_table
+from scripts.paths.roots import files
 from scripts.settings.current_homes import load_current_homes
 
 leg = importlib.import_module("scripts.checks.hygiene._config_role_reads")
 host = importlib.import_module("scripts.checks.hygiene.validate_file_location_roots")
 _REPO = Path(__file__).resolve().parents[3]
-ROLES_PATH = "docs/contracts/path-roles.yaml"
+ROLES_PATH = "scripts/paths/roles.yaml"
 CLS_PATH = "docs/contracts/release-classification.yaml"
 CLS = """directories:
   scripts/: repository_only
@@ -216,7 +216,7 @@ REPLACED = {
     "read_sets": "ontheloop/roadmap/read_sets.yaml",
     "roadmap_liveness_baseline": "config/roadmap_liveness_baseline.yaml",
     "schedules": "config/lambda/scheduled_workflow_dispatcher/schedules.yaml",
-    "source_registry": "config/agent/data_quality/source_registry.yaml",
+    "source_registry_instance": "ontheloop/agents/source_registry.yaml",
     "status_sources": "ontheloop/telemetry/status_sources.yaml",
     "structural_size_budgets": "config/structural_size_budgets.yaml",
 }
@@ -230,13 +230,15 @@ def test_roles_resolve_to_replaced_literals() -> None:
     taxonomy = role("ci_rca_taxonomy").relative_to(release_root()).as_posix()
     assert taxonomy == "config/ci_rca/taxonomy.yaml"
     assert role_table()["ci_rca_taxonomy"].root == "release"
+    registry = role("source_registry").relative_to(release_root()).as_posix()
+    assert registry == "config/agents/source_registry.yaml"
+    assert role_table()["source_registry"].root == "release"
 
 
 def test_current_homes_name_roles() -> None:
-    body = yaml.safe_load((_REPO / "docs/contracts/project-configuration.yaml").read_text(encoding="utf-8"))
-    settings = body["files"]["project_file"]
+    settings = files().project_file
     instance = settings.rsplit("/", 1)[0] + "/"
-    clone = body["files"]["local_root"].rstrip("/") + "/config.yaml"
+    clone = files().local_root.rstrip("/") + "/config.yaml"
     held = {str(e["current_home"]) for e in load_current_homes().values() if e and e["current_home"]}
     homes = sorted(h for h in held - {settings, clone} if h.startswith(("config/", instance)))
     rels = {role_rel(r.name).rstrip("/") for r in role_table().values() if r.root in ("project", "instance")}

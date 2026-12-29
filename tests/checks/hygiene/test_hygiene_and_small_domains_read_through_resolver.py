@@ -1,7 +1,7 @@
 """The small check domains and the shared check helpers read through the path resolver (rec-6026).
 
-Plan: PLAN-small-check-domains-onto-resolver. The pin below quotes "docs/contracts/path-roles.yaml" so the data-edge
-channel selects this file on every path-roles.yaml diff.
+Plan: PLAN-small-check-domains-onto-resolver. The two pins below quote the role tables' paths, so the data-edge channel
+selects this file on every diff of either table.
 """
 
 from __future__ import annotations
@@ -26,7 +26,8 @@ from scripts.checks.structural import _byte_raises, budget_raises
 from scripts.paths import contract_rel, role_rel
 
 REPO = Path(__file__).resolve().parents[3]
-PATH_ROLES = "docs/contracts/path-roles.yaml"
+PATH_ROLES = "scripts/paths/roles.yaml"
+OWN_ROLES = "ontheloop/paths/roles.yaml"
 DOMAINS = tuple(f"scripts/checks/{d}/" for d in ("hygiene", "structural", "sloc", "prose", "typing"))
 
 
@@ -120,6 +121,8 @@ def test_raise_guards_read_base_at_base_role_path(role: str, head: str, guard: C
         asked.append(rel)
         if rel == PATH_ROLES:
             return _role_table(role)
+        if rel == OWN_ROLES:
+            return None
         return text if rel == f"old/{role}.yaml" else (REPO / rel).read_text(encoding="utf-8")
 
     failed: list[str] = []

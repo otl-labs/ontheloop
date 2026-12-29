@@ -11,7 +11,6 @@ Modes:
     --push               Push, create PR, poll CI, auto-merge; output JSON
     --metrics            Run session/metrics.py + roadmap/plan_audit.py; return combined output
     --close              Pre-commit sanity and diff summary; output JSON
-    --log-housekeeping   Commit and push uncommitted JSONL log files
     --auto "message"     Full session close in one command: close -> evidence -> metrics ->
                           commit -> rebase -> validate -> verify-head -> push -> portal sync
                           (PLAN-handoff-validates-committed-tree: the full tier now runs on the
@@ -24,7 +23,6 @@ Usage:
     bin/venv-python -m scripts.session.postflight --push
     bin/venv-python -m scripts.session.postflight --metrics
     bin/venv-python -m scripts.session.postflight --close
-    bin/venv-python -m scripts.session.postflight --log-housekeeping
     bin/venv-python -m scripts.session.postflight --auto "feat: implement something" --steps-total 10 --steps-friction 2
 """
 
@@ -46,7 +44,6 @@ from scripts.postflight import _common, housekeeping, remote
 # (tests/CLAUDE.md -- ruff format silently drops symbols from a second block of the same module's
 # imports).
 from scripts.postflight._common import (  # noqa: F401
-    _PRUNE_SKIP_NAMES,
     CI_POLL_INTERVAL_SECONDS,
     CI_POLL_TIMEOUT_SECONDS,
     DEFAULT_MAX_AGE_DAYS,
@@ -62,7 +59,6 @@ from scripts.postflight.housekeeping import (  # noqa: F401
     _load_max_age_days,
     _stage_document_derived_tables,
     prune_telemetry_logs,
-    run_log_housekeeping,
     run_metrics,
 )
 from scripts.postflight.remote import run_push  # noqa: F401
@@ -391,11 +387,6 @@ def run_auto(commit_message: str, steps_total: int = 0, steps_friction: int = 0)
     except (json.JSONDecodeError, ValueError):
         results["status"] = "push_failed" if rc != 0 else "unknown"
 
-    # (retired) The post-push log-housekeeping leg is gone (Decision 84 I-4): nothing under logs/
-    # is tracked, so it was already a no-op, and pushing it here would have committed a tree the
-    # full tier above never validated. housekeeping.run_log_housekeeping() and the standalone
-    # --log-housekeeping CLI stay for a caller that wants them directly.
-
     # 7b. (retired) The pending-outbox drain was removed with the outbox itself (Decision 84 I-4):
     # file_rec/file_decision now fail loudly at the call site instead of queueing.
 
@@ -440,12 +431,6 @@ def main() -> int:
     group.add_argument("--evidence", metavar="JSON_FILE", help="Write and render structured implementation evidence")
     group.add_argument("--close", action="store_true", help="Pre-commit sanity and diff summary")
     group.add_argument(
-        "--log-housekeeping",
-        action="store_true",
-        dest="log_housekeeping",
-        help="Commit uncommitted JSONL logs",
-    )
-    group.add_argument(
         "--auto",
         metavar="MESSAGE",
         help="Full session close: close->evidence->metrics->commit->rebase->validate->verify-head->push->portal sync",
@@ -481,8 +466,6 @@ def main() -> int:
         return run_evidence(args.evidence)
     if args.close:
         return run_close()
-    if args.log_housekeeping:
-        return housekeeping.run_log_housekeeping()
     if args.auto:
         return run_auto(args.auto, args.steps_total, args.steps_friction)
 

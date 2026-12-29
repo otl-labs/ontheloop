@@ -98,7 +98,7 @@ def _class_c_doc() -> dict:
             "description": "Canonical source lineage key contract.",
         },
         "governance": {
-            "registry_path": "config/agent/data_quality/source_registry.yaml",
+            "registry_path": "scripts/ops_portal/source_registry.py",
             "validation_path": "scripts/ops_data_portal.py",
             "human_initiated_value": "manual",
         },

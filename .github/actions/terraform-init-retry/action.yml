@@ -6,7 +6,8 @@ description: >-
   signature list and exponential backoff verbatim. A second step runs the Neon API key preflight
   (scripts/ci/neon_api_key.sh check), so a missing secret grant surfaces inside tf_init; it runs on
   every trusted job, including pull_request_target, and skips only plain pull_request. The optional
-  plugin-dir input makes init hermetic (provider mirror directory, no registry access, lockfile read-only).
+  plugin-dir input makes init hermetic (provider mirror directory, no registry access). Every init runs with
+  -lockfile=readonly, so it installs only providers the committed lock file records and never rewrites that file.
 
 inputs:
   working-directory:
@@ -19,8 +20,8 @@ inputs:
     default: "backend-sandbox.hcl"
   plugin-dir:
     description: >-
-      Provider mirror directory. When set, init runs with -plugin-dir, -get=false and -lockfile=readonly
-      (hermetic: nothing is fetched from a registry). Empty keeps the registry-based init.
+      Provider mirror directory. When set, init runs with -plugin-dir and -get=false (hermetic:
+      nothing is fetched from a registry). Empty keeps the registry-based init.
     required: false
     default: ""
 
@@ -32,7 +33,7 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         BACKEND_CONFIG: ${{ inputs.backend-config }}
-        TF_CLI_ARGS_init: ${{ inputs.plugin-dir != '' && format('-plugin-dir={0} -get=false -lockfile=readonly', inputs.plugin-dir) || '' }}
+        TF_CLI_ARGS_init: ${{ inputs.plugin-dir != '' && format('-plugin-dir={0} -get=false', inputs.plugin-dir) || '' }}
       run: |
         # Bounded retry for transient registry.terraform.io 5xx (rec-2237) and provider-download
         # network transients (rec-2481).
@@ -43,7 +44,7 @@ runs:
         set +e
         attempt=1
         while [ "$attempt" -le 3 ]; do
-          out=$(terraform init -input=false -backend-config="$BACKEND_CONFIG" 2>&1)
+          out=$(terraform init -input=false -lockfile=readonly -backend-config="$BACKEND_CONFIG" 2>&1)
           rc=$?
           if [ "$rc" -eq 0 ]; then
             echo "$out"

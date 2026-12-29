@@ -599,3 +599,10 @@ def test_persona_accepts_canonical_id_and_filters_by_pr() -> None:
     assert [c[0] for c in lister.calls] == ["plan-critique"]
     with pytest.raises(SystemExit):
         cli.main(["persona", "all", "--pr", "7"], reader=Fake([]), lister=lister)
+
+
+def test_search_days_command_calls_content_days(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list = []
+    monkeypatch.setattr(cli.content_days, "run_search_days", lambda a, r, o, f: seen.append((a.from_day, a.pattern, f)) or 0)
+    code, _ = _run(["search-days", "--from", "2026-12-01", "--to", "2026-12-02", "--", "-x y"], Fake([]))
+    assert code == 0 and seen == [("2026-12-01", "-x y", cli._framed)]

@@ -16,6 +16,7 @@ from typing import Any, Callable, Optional
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.checks._enforces import enforces
 from scripts.checks.decisions import consolidation, entry_measure
 from scripts.checks.decisions._baseline import BaselineReaderFn, base_file_text, baseline_decision_numbers, decision_rels
 from scripts.checks.decisions.envelope_rules import amended_numbers, dotted_value, split_delegated_key
@@ -148,6 +149,16 @@ def _changed_key_problems(number: int, item: dict, split: tuple[str, str], head_
 
 
 @registry.register("validate_delegated_key_changes", owner="platform")
+@enforces(
+    "otl-276#c1",
+    "otl-276#c3",
+    "otl-278#c1",
+    "otl-278#c3",
+    "otl-278#c4",
+    "otl-278#c6",
+    why="A value a decision hands to a file changes only inside the bounds that decision set, and merging old "
+    "decisions into one accounts for every ruling they held.",
+)
 def validate_delegated_key_changes(
     failed: list[str],
     root: Path | None = None,

@@ -4,6 +4,7 @@ arm fails closed naming the table, plus manifest registration, accounting and th
 from __future__ import annotations
 
 import copy
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any, Callable
 
@@ -13,6 +14,7 @@ import yaml
 from scripts.checks import registry
 from scripts.checks.contracts import validate_write_time_enforcement_conformance as check
 from scripts.checks.contracts._manifest import ENTRIES
+from scripts.ops_portal import source_registry
 from scripts.paths import role_rel
 
 _ROADMAP = (
@@ -301,13 +303,13 @@ def test_registered_in_the_contracts_manifest() -> None:
         True,
         "full_after_lint",
     )
-    globs = set(entry.pre_globs or ())
+    globs = set(registry.entry_globs(entry) or ())
     for required in (
         "docs/contracts/*.yaml",
         role_rel("field_semantics"),
         role_rel("field_semantics_static"),
         "config/agent/data_quality/ops.yaml",
-        "config/agent/data_quality/source_registry.yaml",
+        "*/agents/source_registry.yaml",
         "docs/ROADMAP-PLATFORM.yaml",
         "scripts/contract_rules.py",
         "src/row_rules/**",
@@ -315,6 +317,7 @@ def test_registered_in_the_contracts_manifest() -> None:
         "scripts/checks/contracts/**",
     ):
         assert required in globs, required
+    assert all(fnmatch(rel, "*/agents/source_registry.yaml") for rel in source_registry.part_rels())
 
 
 def test_the_registered_check_passes_on_the_real_tree(capsys: pytest.CaptureFixture[str]) -> None:
@@ -375,3 +378,16 @@ def test_json_object_mismatch_fails(tmp_path: Path) -> None:
     _scd2(world)["columns"]["j"] = _col(json_object=_JSON_LEG)
     errors, _ = _run(tmp_path, world)
     assert any("demo_scd2.j: json_object enforced but not declared" in e for e in errors), errors
+
+
+def test_an_owner_kept_in_the_owners_file_is_compared(tmp_path: Path) -> None:
+    world = copy.deepcopy(_world())
+    staged = world["contracts"]["demo_scd2"]["fields"]["staged"]["dq_intent"]["write_time_exemptions"]
+    staged["min_length"] = {"class": "temporary", "reason": "staged"}
+    row = {"owner": "rec-1", "review_by": "2027-01-31"}
+    path = tmp_path / role_rel("exemption_owners")
+    path.parent.mkdir(parents=True)
+    path.write_text(yaml.safe_dump({"owners": {"demo_scd2": {"staged": {"min_length": row}}}}), encoding="utf-8")
+    assert _run(tmp_path, world)[0] == []
+    path.write_text(yaml.safe_dump({"owners": {"demo_scd2": {"staged": {"min_length": {**row, "owner": "rec-2"}}}}}), "utf-8")
+    assert any("demo_scd2" in e and "waived exemption" in e for e in _run(tmp_path, world)[0])

@@ -2,6 +2,403 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 322: The path resolver's tables ship as package data beside its code -- the settings file's paths keep their operator gate at the new place, and a project's own path roles sit in its own table (amends Decision 295 clause 4 and Decision 301 clause 5) (Decided)
+
+```yaml
+number: 322
+status: Decided
+decided_date: "2026-12-28"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 1 moves an operator-gated key (Decision 276 cl.1 allows that only by a direction entry) and clause 2
+    decides which roles every adopter gets; undone, the resolver finds no project outside this repository.
+amends: [295, 301]
+plan: resolver-tables-ship
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: it retargets a delegation and changes Decision 301 cl.5, which names the one file a role row sits in; dated
+    notes (amendment_forms, considered) cannot move a delegated key, and path-roles.yaml (considered) carries the
+    field meanings, never the rule.
+delegates:
+  - key: scripts/paths/files.yaml#files
+    change_rule: operator_approval
+    bounds: {text: "project_file is one tracked YAML file in the tracked project folder and marks the project root; local_root is one ignored folder inside it holding every per-clone file; after a release ships, a changed path is also read at its old place with a warning until the next major release."}
+```
+
+**Status:** Decided
+**Date:** 2026-12-28
+**Warehouse ID:** dec-322 (per Decision 84 backfill)
+
+**Problem:** The path resolver reads where a project keeps its settings file from project-configuration.yaml and its
+role list from path-roles.yaml. Neither contract ships, so an installed package could not find a project at all, and
+Decision 292 cl.5 wants the resolver changed in an earlier merge than its move. The role list also mixes roles that
+shipping code asks for with roles that only this repository's own code uses.
+
+**Intent:** The resolver works the same from an installed package as from this checkout, each value still has one
+home, and nothing the operator gates today becomes editable without them.
+
+**Decision:**
+1. **Files table (amends Decision 295 cl.4).** The settings file's path, the per-clone folder and the retired paths
+   sit under `files` in `scripts/paths/files.yaml`, package data of the resolver (Decision 292 cl.7). The values do
+   not change. This entry's delegation replaces Decision 295's, with the same change rule and bounds, and
+   approval-routing.yaml gates the key at its new place. The old key in project-configuration.yaml stays as a copy
+   that no code reads as the source and validate_project_configuration holds equal to the table, until rec-6742
+   deletes it without a further approval. The copy is an exception to Decision 301 cl.4 for that time only.
+2. **Role tables (amends Decision 301 cl.5).** The row that clause asks for sits in one of two tables.
+   `scripts/paths/roles.yaml`, package data too, holds each role a shipping module asks for and each role of a
+   shipped file. A project's own table, `paths/roles.yaml` in its On The Loop folder (here
+   `ontheloop/paths/roles.yaml`, Decision 301 cl.1), holds the roles only its own code asks for; without the file a
+   project has the shipped roles. The resolver reads both as one list and refuses a project table that redefines a
+   shipped role, names a target a shipped role names, or points at a shipped file: changing a shipped role's path is
+   a setting (rec-5581). path-roles.yaml keeps the field meanings and names both files.
+3. **Later moves.** The change that moves the resolver into the package (rec-6818) carries both tables with it and
+   retargets the delegated key and its gate, with the operator's approval.
+4. **Coverage (Decision 181 cl.2).** Clause 1: validate_project_configuration (the values and the copy),
+   validate_approval_routing (the gate), validate_delegated_key_changes (the delegation) and
+   tests/test_paths_package_data.py (the read without a checkout). Clause 2: validate_file_location_roots (which
+   table a row belongs in), scripts.paths (the refusals) and validate_project_configuration (the rest). A shipping
+   module that asks for a project role through a variable is not caught. Clause 3 is rec-6818's.
+
+**Options considered:** keep the contract as the home, with a checked copy beside the resolver for good (rejected:
+Decision 301 cl.4, since the reader can read one home); ship the whole role list (rejected: a quarter of its rows
+name files only this repository's own code reads); leave the role list mixed until every split contract is finished
+(rejected: the resolver's move would wait on unrelated settings work); let a project table override a shipped role
+(rejected: that is the settings row Decision 224 already plans).
+
+```yaml reversal-conditions
+decision: 322
+review_by: 2027-06-23
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: override-needed-early
+    kind: manual
+    description: "An adopter has to change a shipped role's path before rec-5581's settings row exists: re-decide clause 2's refusal."
+  - id: tables-diverge
+    kind: manual
+    description: "Rows move between the two tables more than five times in a quarter because shipping code changes what it asks for: re-decide clause 2's split."
+```
+
+**Related:** Decisions 181, 211, 224, 276, 279, 292, 295 (amended), 301 (amended); rec-6813, rec-6818, rec-6742,
+rec-5581, rec-5593.
+
+---
+
+
+## Decision 321: Agents may search masked transcripts across sessions for up to seven days in one call -- rows are pruned before they are masked, and the answer equals masking every row first (amends Decision 239 clauses 1, 2 and 4) (Decided)
+
+```yaml
+number: 321
+status: Decided
+decided_date: "2026-12-26"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 1 widens what transcript text one call serves to agents, from one row or one session tree to matches
+    from every session of up to seven days; undone, that data stops being served.
+amends: [239]
+serves: [NS.5]
+plan: cross-day-transcript-search
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: it changes three ratified clauses of Decision 239. A dated note on 239 (amendment_forms, considered) cannot
+    widen a ratified clause, and ducklake_telemetry_content_reader.yaml (considered) holds the verb's fields and caps,
+    not which transcript text agents may be served.
+```
+
+**Status:** Decided
+**Date:** 2026-12-26
+**Warehouse ID:** dec-321 (per Decision 84 backfill)
+
+**Problem:** To learn which agent runs show the same mistake, an agent must search transcripts one session at a time.
+Decision 239 cl.1 allows one row or one session tree per read, and masking every row of a week does not fit in one call.
+
+**Intent:** The feedback loop can see where an agent mistake recurs, without anyone being served, or able to work out, a
+value the mask hides.
+
+**Decision:**
+1. **Window search (amends 239 cl.1).** The content reader also serves a search for one literal phrase across the
+   sessions started on up to seven UTC days, all inside cl.4's 90 days. It returns matching sessions with short masked
+   snippets, never whole rows. It stays a closed verb: no caller SQL, no pattern language.
+2. **Same answer as masking everything.** The result is what masking every searched row and then matching would give. A
+   row may be matched unmasked inside the function only when a detector derived from the mask's own class rows shows that
+   masking would leave it unchanged. Every other row is masked first, whatever the phrase, so neither the answer nor the
+   masking work depends on whether a phrase matches a hidden value. Every served snippet still comes from masked text
+   (239 cl.2 stands): each served row is masked whole, and the call fails if masking changes a row the detector cleared.
+   Cleared rows that are not served are not masked again; the tests that hold the detector to the mask cover those.
+3. **Hashes (amends 239 cl.2).** A window search result carries the masked text's hash and never the raw content_sha256:
+   beside masked text, a raw hash lets a caller confirm a guessed short value (rec-6482 owns the other verbs).
+4. **Access log (amends 239 cl.4).** A window search logs its first and last day in place of a session, never the phrase.
+5. **Incomplete says so.** Text stored as a separate object is not searched. A search that skipped such a row, stopped
+   early or cut its results never reports itself complete.
+6. **No second copy.** The search keeps no masked or raw copy of transcript text (operator, 2026-12-22).
+
+**Options considered:** A stored pre-masked copy: rejected by the operator, a second store of the same text to govern.
+Finding the phrase in raw text first and masking only those rows: rejected, the time taken would show whether a guess
+matches a hidden value. Masking every row: rejected, a week does not fit in one call.
+
+**Coverage (Decision 181 cl.2):** cl.1 -- test_window_search_values_defaults_and_refusals
+and test_day_outside_the_read_window_is_404_before_any_connection; cl.2 --
+test_window_search_equals_mask_everything_then_match, test_gate_never_misses_a_text_the_mask_changes,
+test_mask_calls_are_the_same_for_a_planted_secret_and_a_random_phrase and test_changed_unflagged_row_fails_the_call_closed;
+cl.3 -- test_response_and_log_carry_no_pre_mask_signal_phrase_or_raw_hash; cl.4 --
+test_window_read_logs_its_days_and_no_session; cl.5 -- test_skipped_object_rows_make_the_answer_incomplete,
+test_day_budget_stops_before_a_new_day_and_names_the_next and test_three_hits_per_session_and_max_sessions_truncate;
+cl.6 -- none, held by review.
+
+```yaml reversal-conditions
+decision: 321
+review_by: 2027-06-24
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: detector-miss
+    kind: manual
+    description: "The detector clears a row the mask would change, in a test or a live call: stop serving the search and re-decide clause 2."
+  - id: day-too-slow
+    kind: manual
+    description: "One day of transcripts cannot be searched inside one call: re-decide clauses 2 and 6."
+```
+
+**Related:** Decisions 84, 181, 239 (amended), 255, 270, 272, 279; rec-6276, rec-6272, rec-6482.
+
+---
+
+## Decision 320: A release ships a decision when a shipped mechanism declares a typed enforces edge to it or a reviewed include row names it -- a citation in prose is never an edge (amends Decision 196 clause 5) (Decided)
+
+```yaml
+number: 320
+status: Decided
+decided_date: "2026-12-27"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 1 sets which of On The Loop's decisions a release ships to adopters; undone, nearly all of them ship or
+    the ones an adopter needs to read the rest do not.
+amends: [196]
+plan: tier-b-membership-rule
+significance:
+  value: numbered_decision
+  justification: >-
+    It replaces the test in Decision 196 cl.5, a clause older than Decision 276 that changes only by Decision (cl.7); a
+    key in release-classification.yaml (considered) can hold rows but cannot amend that clause, and a dated note on 196
+    (amendment_forms, considered) cannot change a clause's meaning.
+delegates:
+  - key: config/release/tier_b_include.yaml#include
+    change_rule: operator_approval
+    bounds: {text: "Each row is one live otl id and its reason, and meets clause 4's test."}
+```
+
+**Status:** Decided
+**Date:** 2026-12-27
+**Warehouse ID:** dec-320 (per Decision 84 backfill)
+
+**Problem:** Decision 196 cl.5 ships a decision when a shipped mechanism cites it. Shipped files cite decisions for
+their history as often as for their rules, so the literal test kept 215 of 228 live decisions (audit RB-05, #2407): that
+entry's reversal condition b-too-large. The same clause bars a decision that nothing enforces, even the one that tells
+an adopter how to override the rest. The operator held the fix on 2026-11-24 because consolidation (Decision 278) and
+the per-file split (Decision 217 cl.5) might change the answer.
+
+**Intent:** An adopter receives the decisions that act on it and the few it needs to read them, each with its reason,
+and that list stays right however this repository reorganises its own decisions (rec-6869).
+
+**Decision:** Amends Decision 196 cl.5: clauses 1-4 replace its test, and the rest of cl.5 is read by clause 1.
+1. **The test.** A release's Tier B holds a decision when a mechanism in a shipping bucket of release-classification.yaml
+   (a check, contract, skill, command or hook) declares an `enforces` edge to it, or an include row names it (clause 4).
+   Nothing else puts one there: a citation in prose, a comment, a marker or a Coverage line is never an edge. A decision
+   that arrives by an edge ships with its enforcer, never without it.
+2. **What earns an edge.** A mechanism declares an edge only when superseding that decision should switch the mechanism
+   off or change what it requires. A decision that explains how the mechanism is built, where it lives or who first asked
+   for it earns none. The edge names, by `otl` id (Decision 294), the live entry that states the ruling today; it may
+   name a clause, but the whole decision ships.
+3. **Every shipped mechanism answers.** Each declares its edges and a `why`: one sentence an adopter can act on without
+   opening this repository, printed when the mechanism fails or refuses. One that enforces no decision says so and stands
+   on its why. Declaring nothing is a defect, never read as enforcing nothing.
+4. **Include rows.** A decision an adopter must read to use or override what ships, and that no mechanism can enforce,
+   ships through a row in config/release/tier_b_include.yaml giving the reason. The row goes when an edge reaches
+   its decision. No list excludes: a decision leaves when its last edge or row goes.
+5. **Reorganising changes nothing silently.** Edges and rows hold ids only, never a path, a heading or a position. The
+   per-file split renames no id (Decision 217 cl.5, Decision 294 cl.2), so it changes no edge. An edge or row whose
+   target is superseded fails here and is never followed to the successor: the change that supersedes it, a
+   consolidation included, re-points each edge to the entry that now states the ruling.
+6. **Generated.** The list is generated from the edges and rows into config/release/ beside the include list, outside
+   ontheloop/ because no adopter cuts a Tier B (Decision 301 cl.1). It is committed so that each change to it
+   reaches the operator's digest, and a check fails when it differs from what the generator writes. Each row says what
+   brought the decision in and whether only an optional profile's mechanisms did: such a decision still ships, and an
+   adopter that declines the profile switches it off (Decision 211 cl.2).
+
+**Options considered:** the literal citation test (rejected: it ships nearly everything); a hand-kept list (rejected: it
+drifts from the mechanisms, and nobody re-reads 260 decisions per release); every direction decision ships (rejected:
+most direct this repository or On The Loop Labs, and entries before Decision 240 have no kind); edges that follow a
+supersession on their own (rejected: a successor may drop or change the ruling, so the edge would claim an enforcement
+nobody checked); waiting for the per-file split (rejected: ids survive it, so it cannot change an edge).
+
+**Coverage (Decision 181 cl.2):** cl.1's rule and cl.4's rows -- tests/checks/decisions/test_tier_b_membership_rule.py;
+residuals: cl.1-2, 5, 6 and the retirement of a row in cl.4 rec-6870; cl.3 rec-6870 to rec-6873 for checks and hooks,
+rec-6874 for contracts, skills and commands, none of which ships yet. Whether an edge meets cl.2's test stays a judgement at
+plan critique and review.
+
+```yaml reversal-conditions
+decision: 320
+review_by: 2027-07-15
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: list-too-long
+    kind: manual
+    description: "The first complete list holds more than 120 decisions: clause 2's test is too loose for an adopter to read what ships."
+  - id: include-grows
+    kind: manual
+    description: "Include rows pass 15: the list is hand-kept again; re-decide clause 4."
+  - id: edge-by-habit
+    kind: manual
+    description: "A review of 20 edges finds three whose decision could be superseded with no change to the mechanism: clause 2 is not being applied."
+```
+
+**Related:** Decisions 181, 196 (amended), 211, 217, 276, 278, 279, 292, 294, 296, 301; T4.40 c21; rec-5578, rec-5580, rec-5584, rec-4142.
+
+---
+
+## Decision 319: Who approves the list of decisions a release ships -- the operator approves every include row, the first complete list and the loss of a decision a release has shipped, and reads other changes as notice (amends Decision 279 clause 1) (Decided)
+
+```yaml
+number: 319
+status: Decided
+decided_date: "2026-12-27"
+kind:
+  value: direction
+  justification: >-
+    Yes: clauses 1-3 create human gates on what a release ships to adopters; undone, an agent's merge alone could add an
+    include row or drop a decision an adopter has overridden.
+amends: [279]
+plan: tier-b-membership-rule
+significance:
+  value: numbered_decision
+  justification: >-
+    It adds approvals the gated map alone cannot state (a list's first complete version, a loss after a release); a row
+    in approval-routing.yaml (considered) carries only clause 1, and Decision 279 cl.2 puts a gate clause in its own
+    entry, not in the entry that sets the membership test.
+```
+
+**Status:** Decided
+**Date:** 2026-12-27
+**Warehouse ID:** dec-319 (per Decision 84 backfill)
+
+**Problem:** The list of decisions a release ships is generated from edges written in code, and Decision 279 leaves code
+ungated, so an ordinary merge could change what adopters receive. Gating every edge instead would put an approval run on
+each new check, and a gate that nearly always approves tells the operator nothing.
+
+**Intent:** The operator decides what adopters are given to read and never loses sight of the list, without approving
+each check that joins it (rec-6869).
+
+**Decision:** Amends Decision 279 cl.1.
+1. **Include rows.** config/release/tier_b_include.yaml joins the gated set: every change to it needs the
+   operator's approval.
+2. **First complete list.** When every shipping check and hook has declared its edges, the operator reads the generated
+   list whole and approves it before any release carries it.
+3. **Losing a shipped decision.** Once a release has shipped a decision, a change that takes it off the list needs the
+   operator's approval, because each adopter's override of it is reported at upgrade (Decision 294 cl.5). Re-pointing an
+   edge to the entry that supersedes its target, when the operator approved that entry, needs no second one.
+4. **Everything else is notice.** An edge that adds a decision, and before the first release one that drops a decision,
+   merges as its code does; the generated list sits under config/ as a notice-class file, so each change to it reaches
+   the operator's digest.
+
+**Options considered:** approval for every change to the list (rejected: each new check would need a run); no approval
+after the first list (rejected: an adopter's override could lose its target with nobody asked); a gate sentence in the
+membership entry (rejected: Decision 279 cl.2).
+
+**Coverage (Decision 181 cl.2):** cl.1 -- validate_approval_routing; cl.2 -- residual owned by rec-6872, which completes
+the list for checks, and rec-6873 for hooks; cl.3 -- residual owned by rec-5580, which records what each release shipped;
+cl.4 -- the notice digest, once rec-6870 creates the list.
+
+```yaml reversal-conditions
+decision: 319
+review_by: 2027-07-15
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: gate-rubber-stamp
+    kind: manual
+    description: "In a quarter with at least five approvals under clauses 1 and 3, every one is approved unrevised."
+  - id: unseen-growth
+    kind: manual
+    description: "The operator finds a decision on a shipped list that they did not expect: move added decisions into clause 3."
+```
+
+**Related:** Decisions 181, 196, 232, 246, 279 (amended), 294, 310; rec-5578, rec-5580.
+
+---
+
+## Decision 318: monitor_cleared accepts only a check that a monitor closes by itself (amends Decision 316 clause 1) (Decided)
+
+```yaml
+number: 318
+status: Decided
+decided_date: "2026-12-27"
+kind:
+  value: direction
+  justification: >-
+    Clause 1 narrows what counts as a monitor's record, so closing a rec whose check no monitor closes needs a passing
+    acceptance or a citation of the operator's approval; undone, an agent closes one again by naming the monitor basis.
+amends: [316]
+plan: monitor-cleared-needs-a-closer
+significance:
+  value: numbered_decision
+  justification: >-
+    It narrows Decision 316 cl.1, a ratified clause that changes only by an entry; a dated note under that Decision and
+    the source registry's header (both considered) cannot change what the clause accepts.
+```
+
+**Status:** Decided
+**Date:** 2026-12-27
+**Warehouse ID:** dec-318 (per Decision 84 backfill)
+
+**Problem:** monitor_cleared says that a monitor saw its signal clear. The gate accepts it for any stored acceptance that
+starts with a check registered for the rec's source, but the registry also lists checks that no monitor closes: they
+only let a filer write an acceptance that can be decided. So a rec from a source with no closing monitor, such as a
+stale security detector, or one of the three workflow dispatch findings that Decision 267 leaves to a person, can be
+closed with a record that says a monitor cleared it.
+
+**Intent:** a monitor_cleared record can only stand on a rec whose check some monitor does close by itself.
+
+**Decision:**
+1. **Only checks a monitor closes (amends Decision 316 cl.1).** monitor_cleared needs a stored acceptance that starts
+   with a check the source registry lists as one a monitor closes for the stored source. Where a monitor closes only
+   some of a check's findings, the listed item carries the argument that marks them: for workflow_dispatch_integrity,
+   only integrity_blind. A source=ci_rca row still names scripts/ci_rca/dedup.py as its file. The rest of clause 1
+   stands, and so does its limit: the basis does not show that the monitor's reading was right.
+2. **The list is the monitors' own.** It sits in config/agent/data_quality/source_registry.yaml as monitor_closes,
+   beside the source's checks. It records what the monitors do and decides nothing of its own, so it changes by an
+   ordinary pull request with the monitor it describes. A test compares it with the closer census and with the recs the
+   monitors' own code files: it fails when a source is listed without a closer, when a source is closed without being
+   listed, and when a listed check is one that no monitor files.
+3. **Everything else needs another record.** A rec whose check no monitor closes is closed by a passing acceptance
+   (Decision 201), by another basis where one fits, or by an attested operator approval (Decision 316 cl.2). Recs already
+   closed on monitor_cleared are not reopened.
+4. **Coverage (Decision 181 cl.2).** Clauses 1 and 2: tests/ops_portal/test_closure_basis.py::test_monitor_cleared_breadth_is_decided.
+   That every monitor's own filing still passes: test_each_monitor_filing_passes_monitor_cleared, same file. Clause 3
+   needs no guard of its own: it is Decision 316 cl.3's refusal.
+
+**Options considered:** Accept a source rather than a check: rejected, ci_rca registers one check that a monitor closes
+and one that only a passing CI run settles. Keep the list in the test that already names the monitors: rejected, the
+gate cannot read a test, so the list would live twice. Drop the unlisted checks from the registry: rejected, filers need
+them to write a decidable acceptance. Leave the clause as it is: rejected, the record would go on claiming a monitor that
+does not exist.
+
+```yaml reversal-conditions
+decision: 318
+review_by: 2027-06-24
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: monitor-close-refused
+    kind: manual
+    description: "A monitor's own close is refused because its check or argument is not listed, twice in a quarter: read the closable set from the monitors themselves instead of a list (clause 2)."
+```
+
+**Related:** Decisions 181, 189, 201, 267, 308, 316 (amended); rec-6944, rec-7014, rec-6403, rec-6311.
+
+---
+
+
 ## Decision 317: The Terraform plan reviewer reviews on the pull request, from the trusted plan run's digest, the code change and the approved plan's purpose, as advice until a later Decision makes an apply read it (amends Decisions 173, 205 and 238) (Decided)
 
 ```yaml
@@ -170,6 +567,8 @@ conditions:
 
 **Related:** Decisions 103, 142, 163, 181, 186, 189, 201 (amended), 210, 254, 308 (amended), 310; rec-6736,
 rec-6403, rec-6732, rec-6733, rec-6347, rec-6402.
+
+> **Amended by Decision 318 (2026-12-27):** Clause 1's monitor_cleared needs a check that the source registry lists under monitor_closes, not any check registered for the source; a rec whose check no monitor closes needs a holds verdict, another basis or an attested approval.
 
 ---
 
@@ -1330,6 +1729,8 @@ conditions:
 **Related:** Decisions 117, 177, 185, 197, 211, 212, 224, 290, 292, 295, 296, 297; T4.40, T4.24;
 audits/release-boundary-79f93f087.yaml K22.
 
+> **Amended by Decision 322 (2026-12-28):** A path-roles.yaml row (clauses 5 and 6) is a row of `scripts/paths/roles.yaml` when shipping code asks for the role or the file ships, else of `ontheloop/paths/roles.yaml` (Decision 322 cl.2).
+
 ---
 
 ## Decision 300: Session capture is a port -- each agent runtime's session evidence becomes telemetry rows through a registered adapter, held to one conformance suite whose scenarios, not any adapter, are the oracle (amends Decision 184 clause 4, Decision 212 clauses 2, 6 and 8 and Decision 224 clause 4) (Decided)
@@ -1839,6 +2240,8 @@ conditions:
 
 **Related:** Decisions 211, 212 and 224 (amended), 177, 240, 276, 279, 292; NS.3; rec-4673, rec-5793, rec-5564,
 rec-5579.
+
+> **Amended by Decision 322 (2026-12-28):** Clause 4's values move, unchanged, to `scripts/paths/files.yaml` `files`, the resolver's package data; Decision 322 carries the delegation with the same change rule and bounds, and `docs/contracts/project-configuration.yaml` `files` is an equal copy until rec-6742 deletes it.
 
 ---
 
@@ -3222,6 +3625,8 @@ conditions:
 **Related:** Decisions 117, 127, 167, 177, 181, 185, 196, 221, 226, 232, 233, 235, 247; T4.29, T4.33, T4.36, T4.38;
 rec-2827, rec-4080, rec-5137.
 
+> **Amended by Decision 319 (2026-12-27):** Clause 1's gated set gains config/release/tier_b_include.yaml, and two changes outside the map also need the operator's approval: the first complete list of decisions a release ships, and taking off that list a decision a release has shipped (Decision 319 cl.1-3).
+
 ---
 
 ## Decision 278: A long amendment chain retires through one consolidating entry that states the subject's rulings, delegates its values and supersedes the chain's whole victims, and a chain at the threshold is nominated, never forced (amends Decision 149) (Decided)
@@ -3449,6 +3854,8 @@ conditions:
 
 **Related:** Decisions 92, 94, 154 and 190 (superseded), 144, 238, 257 and 265 (parts restated), 55, 77, 83, 84,
 126, 142, 149, 158, 175, 181, 183, 205, 243, 276; rec-5265, rec-5373.
+
+> **Update (2026-12-28, PLAN-ci-role-trust-as-code, rec-7543):** Clause 1's apply role trusts the approval-gated environment subject only. The operator ruled on 2026-12-27 that every terraform/personal apply waits for that Environment's approval. One later entry carries that ruling together with the workflows' change: it ends clause 3's unattended apply and updates Decisions 77, 158 and 249, which stand as written until then.
 
 ---
 
@@ -3762,6 +4169,8 @@ conditions:
 **Related:** Decisions 92, 143, 144, 202, 223, 224, 230, 237, 239, 248, 252, 257, 258, 263, 267, 270, 271; T4.2, T4.32; rec-2827, rec-4624, rec-5271, rec-5363.
 
 > **Update (2026-11-20, PLAN-persona-verdict-app-grant, rec-5394):** Clause 4's by-path half moves to a sibling boundary statement, DenyParameterByPathRead, which refuses ssm:GetParametersByPath on every resource to every carrier, that role included; DenyVerdictAppKeyRead keeps the key's value reads. The IAM simulator matched no policy resource, "*" included, to the by-path request for "/", so no ancestor ARN could be shown to cover it. Clause 6's size becomes the boundary's minified PROD rendering with this split, as the build landing it measures it; SIT's fires on the same growth. The secret-scp condition moves DenyVerdictAppKeyRead only; the sibling stays in the boundary.
+
+> **Update (2026-12-28, PLAN-ci-role-trust-as-code, rec-7543):** The operator re-decided under Decision 258 clause 3: the boundary's IAM-write Denies reach every role outside agent-platform-*, the organization security roles and the apply role, and stay in the boundary. Clause 6's size becomes 5,962 bytes.
 
 ---
 
@@ -5011,6 +5420,8 @@ conditions:
 
 > **Update (2026-11-21):** Cl.9's cl.4 row is split. rec-5106 (build plans 2a and 2b: PLAN-last-green-range-consumers, PLAN-trailer-range-closure) built cl.2's resolver, ci-rca's range diff and cross-workflow dedup, and the trailer census and junit binding over a range. Three cl.4 legs stay dormant until rec-5107 and are rec-5107's: push_context_base anchoring on prev in main-validate; ci-rca's anchor, pull-request lookup and selection manifest on the recorded range and culprit; and a workflow_dispatch re-diagnosis diffing prev..<run head>. The trailer binding's missed-rec residual (docs/contracts/full-tier-range.yaml trailer_census.missed) is also rec-5107's until it serialises main-validate.
 
+> **Update (2026-12-08):** Cl.9's cl.1 and cl.3 row is split (rec-5107). rec-5501 (PLAN-batched-main-validate-vehicle) builds cl.1's group, prev step, recorded range and alarms and cl.4's push_context_base leg, after rec-5987 makes the diff-aware full-tier checks range-correct; its serialised main-validate narrows the trailer binding's missed-rec residual to a re-run attempt, run in its own group, that aborts after a covering run's census read it as started. Main Canary's head skip is rec-5969, after the canary red rec-5936. rec-5502 builds cl.3's culprit job, ci-rca's anchor, pull-request lookup and selection manifest on the recorded range, ci.yml's workflow_dispatch trigger and the dispatch re-diagnosis; rec-5503 builds cl.3's revert-PR opener. Until rec-5502 lands, a multi-commit red's file is ci-rca's pick among the range's commits, and its failing nodes' files still feed cl.6's overlap test.
+
 ---
 
 ## Decision 253: The DuckLake catalog moves to RDS PostgreSQL -- SIT is born on it, PROD follows once SIT's reset has rehearsed the restore, and SIT's instance runs only while a pipeline uses it (amends Decisions 107 and 214) (Decided)
@@ -6184,6 +6595,8 @@ conditions:
 **Related:** Decisions 236, 230, 126, 81, 91 (amended), 143, 154, 181, 199, 213, 235, 238, 101.
 
 > **Amended by Decision 270 (2026-11-17):** Clause 1's reader is reached on the DuckLake API's telemetry/content route by agent-platform-session, with no Function URL; clause 4's line names the caller from the delivering path; clause 5's lock is DenyTelemetryContentChange with a boundary-free deploy role; clause 7's fence exception is the execution role telemetry-content-reader.
+
+> **Amended by Decision 321 (2026-12-26):** Clause 1 also allows a masked search for one phrase across the sessions of up to seven days; clause 2's raw content_sha256 is left out of that search's results; clause 4's line names that search's first and last day in place of a session.
 ---
 
 ## Decision 238: No agent-controlled identity reads Terraform state or saved plans -- the speculative plan runs from main's workflow on pull_request_target under a dedicated environment- and workflow-bound role and shows names only (amends Decisions 92 and 144) (Decided)
@@ -8202,6 +8615,12 @@ new exemptions ratchet. Detail: data-modeling-standard.yaml.]
 > write-time rule source", and both paragraphs' Detail pointer is data-modeling-standard.yaml rule write-time-enforcement.
 > The append-only census acknowledges the merge (config/agent/decision_census.yaml). No clause changes.
 
+> **Update (2026-12-29, rec-7512):** clause 3's exemption and its reason stay beside the rule. Its owning rec, with any
+> review date, stands there too, or in the deployment's exemption owners file, never in both: a contract that ships may
+> name no rec. One reader joins the two for every check of an owner or a date, so an exemption with an owner in neither
+> place still fails. A repository_state exemption's producer stays in the contract. Coverage: validate_ops_rule_source.
+> Detail: data-modeling-standard.yaml rule write-time-enforcement.
+
 ---
 
 ## Decision 209: Open-core paywall on organisational scale, never capability -- a multi-tenant, metadata-only control plane over a customer-owned data plane, and three monorepos placed by platform-vs-product and visibility (amends Decision 184 clause 1, Decision 178 and Decision 101 point (f)) (Decided)
@@ -9244,6 +9663,8 @@ conditions:
 > **Amended by Decision 294 (2026-12-01):** Clause 6's prefixes name the issuer, not the tier: `otl-NNN` for On The Loop's decisions, which a release's Tier B lists, and `dec-NNN` for a project's own, its Tier C. Ids are never reused or renamed when a decision starts or stops shipping (Decision 294 cl.1-3).
 
 > **Amended by Decision 296 (2026-12-01):** Clause 8's sequencing changes: Tier B's id prefixes, membership edges, snapshot and the otl init specification are MVP work on the live release item (rec-5562); the per-file decision split and otl init itself stay post-MVP on T4.24 (Decision 296 cl.8).
+
+> **Amended by Decision 320 (2026-12-27):** Clause 5's test is replaced: a decision ships in Tier B when a shipped mechanism declares a typed `enforces` edge to it, or a reviewed include row names it with a reason. A prose citation is never an edge, and an edge to a superseded decision fails until it is re-pointed (Decision 320 cl.1-5).
 
 ---
 
