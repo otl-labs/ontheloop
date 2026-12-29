@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import shutil
 import sys
 from pathlib import Path, PurePosixPath
 
@@ -10,10 +11,24 @@ import pytest
 import yaml
 
 from scripts.paths import PathRoleError, UnknownRole, resolve, role, role_rel, role_table
-from scripts.paths.roles import DIRECTORY_ROOTS, ROLES_REL, load_roles, parse_roles, reset_cache
+from scripts.paths.roles import (
+    DIRECTORY_ROOTS,
+    FORMER_TABLE,
+    PROJECT_ROLES,
+    ROLES_REL,
+    load_roles,
+    parse_project_roles,
+    parse_roles,
+    project_roles_rel,
+    reset_cache,
+    shipped_roles,
+    table_from,
+)
+from scripts.paths.roots import FILES_REL
 from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 from tests.fixtures.project_root import make_fixture_project
 
+_REPO = Path(__file__).resolve().parents[1]
 _VALID = "roots: {project: project_root}\nroles:\n  a: {root: project, path: docs/a.md, required: true}\n"
 
 
@@ -31,18 +46,17 @@ def test_unknown_role_fails_loudly(fixture_project: Path) -> None:
 
 
 def test_each_root_joins_its_path(tmp_path: Path) -> None:
-    release = tmp_path / "release"
-    (release / "docs/contracts").mkdir(parents=True)
-    real = Path(__file__).resolve().parents[1] / "docs/contracts/project-configuration.yaml"
-    (release / "docs/contracts/project-configuration.yaml").write_text(real.read_text(encoding="utf-8"), encoding="utf-8")
-    (release / ROLES_REL).write_text(
+    tables = tmp_path / "tables"
+    tables.mkdir()
+    shutil.copy(_REPO / FILES_REL, tables / "files.yaml")
+    (tables / "roles.yaml").write_text(
         "roots: {p: project_root, i: instance_root, r: runtime_root, rel: release_root}\nroles:\n"
         "  r_i: {root: i, path: x/i.md, required: false}\n  r_p: {root: p, path: x/p.md, required: false}\n"
         "  r_r: {root: r, path: x/r.md, required: false}\n  r_rel: {root: rel, path: x/rel.md, required: false}\n",
         encoding="utf-8",
     )
     project = make_fixture_project(tmp_path)
-    paths = resolve(project, release_root=release)
+    paths = resolve(project, release_root=tmp_path / "release", tables=tables)
     assert role("r_p", paths) == paths.project_root / "x/p.md"
     assert role("r_i", paths) == paths.instance_root / "x/i.md"
     assert role("r_r", paths) == paths.runtime_root / "x/r.md"
@@ -132,7 +146,7 @@ def test_roots_not_a_mapping_refused() -> None:
 
 def test_unreadable_table_fails_loudly(tmp_path: Path) -> None:
     with pytest.raises(PathRoleError, match="cannot read the role table"):
-        load_roles(tmp_path)
+        shipped_roles(tmp_path)
 
 
 _TWO = "  a: {root: %s, path: %s, required: true}\n  b: {root: %s, path: %s, required: true}\n"
@@ -159,15 +173,14 @@ def test_distinct_roots_may_share_a_path() -> None:
 
 
 def test_cache_reset_rereads_table(tmp_path: Path) -> None:
-    release = tmp_path / "release"
-    (release / ROLES_REL).parent.mkdir(parents=True)
-    (release / ROLES_REL).write_text(_VALID, encoding="utf-8")
+    table = tmp_path / "roles.yaml"
+    table.write_text(_VALID, encoding="utf-8")
     try:
-        assert set(load_roles(release).roles) == {"a"}
-        (release / ROLES_REL).write_text(_VALID + "  b: {root: project, path: docs/b.md, required: true}\n", encoding="utf-8")
-        assert set(load_roles(release).roles) == {"a"}
+        assert set(load_roles(tmp_path, tmp_path / "instance").roles) == {"a"}
+        table.write_text(_VALID + "  b: {root: project, path: docs/b.md, required: true}\n", encoding="utf-8")
+        assert set(load_roles(tmp_path, tmp_path / "instance").roles) == {"a"}
         reset_cache()
-        assert set(load_roles(release).roles) == {"a", "b"}
+        assert set(load_roles(tmp_path, tmp_path / "instance").roles) == {"a", "b"}
     finally:
         reset_cache()
 
@@ -179,10 +192,9 @@ def test_drive_letter_path_refused(path: str) -> None:
 
 
 def test_roles_rel_unchanged() -> None:
-    assert ROLES_REL == "docs/contracts/path-roles.yaml"
+    assert ROLES_REL == "scripts/paths/roles.yaml" and PROJECT_ROLES == "paths/roles.yaml"
 
 
-_REPO = Path(__file__).resolve().parents[1]
 _REL_TABLE = (
     "roots: {p: project_root, i: instance_root, r: runtime_root, rel: release_root}\nroles:\n"
     "  p_file: {root: p, path: docs/a.md, required: false}\n  p_dir: {root: p, path: docs/d/, required: false}\n"
@@ -191,21 +203,21 @@ _REL_TABLE = (
 )
 
 
-def _release(tmp_path: Path, project_file: str | None = None) -> Path:
-    release = tmp_path / "release"
-    (release / "docs/contracts").mkdir(parents=True)
-    body = yaml.safe_load((_REPO / "docs/contracts/project-configuration.yaml").read_text(encoding="utf-8"))
+def _tables(tmp_path: Path, project_file: str | None = None) -> Path:
+    tables = tmp_path / "tables"
+    tables.mkdir()
+    body = yaml.safe_load((_REPO / FILES_REL).read_text(encoding="utf-8"))
     if project_file is not None:
         body["files"]["project_file"] = project_file
-    (release / "docs/contracts/project-configuration.yaml").write_text(yaml.safe_dump(body), encoding="utf-8")
-    (release / ROLES_REL).write_text(_REL_TABLE, encoding="utf-8")
-    return release
+    (tables / "files.yaml").write_text(yaml.safe_dump(body), encoding="utf-8")
+    (tables / "roles.yaml").write_text(_REL_TABLE, encoding="utf-8")
+    return tables
 
 
 @pytest.fixture
 def rel_paths(tmp_path: Path):  # type: ignore[no-untyped-def]
     reset_cache()
-    yield resolve(make_fixture_project(tmp_path), env={}, release_root=_release(tmp_path))
+    yield resolve(make_fixture_project(tmp_path), env={}, tables=_tables(tmp_path))
     reset_cache()
 
 
@@ -234,12 +246,12 @@ def test_role_rel_refuses_roles_outside_project_root(rel_paths, name: str, root:
 def test_role_rel_refuses_instance_root_outside_project(tmp_path: Path) -> None:
     reset_cache()
     try:
-        release = _release(tmp_path, project_file="../outside/settings.yaml")
+        tables = _tables(tmp_path, project_file="../outside/settings.yaml")
         project = tmp_path / "project"
         (tmp_path / "outside").mkdir()
         (tmp_path / "outside/settings.yaml").write_text("schema_version: 1\n", encoding="utf-8")
         project.mkdir()
-        paths = resolve(project, env={}, release_root=release)
+        paths = resolve(project, env={}, tables=tables)
         with pytest.raises(PathRoleError, match="i_file.*instance_root"):
             role_rel("i_file", paths)
         assert role_rel("p_file", paths) == "docs/a.md"
@@ -264,3 +276,64 @@ def test_sa19_ties_the_relative_accessors() -> None:
     assert found[0]["owning_item"] == "T4.40:c31"
     assert "role_rel" in found[0]["assumption"] and "contract_rel" in found[0]["assumption"]
     assert "SA-19" in (role_rel.__doc__ or "")
+
+
+def _own(tmp_path: Path, rows: str) -> Path:
+    path = tmp_path / PROJECT_ROLES
+    path.parent.mkdir(parents=True)
+    path.write_text(f"roles:\n{rows}", encoding="utf-8")
+    return path
+
+
+def test_project_table_adds_roles_to_the_shipped_ones(fixture_project: Path) -> None:
+    reset_cache()
+    try:
+        _own(fixture_project / "ontheloop", "  widgets: {root: instance, path: widgets/, required: false}\n")
+        assert role("widgets") == fixture_project / "ontheloop/widgets"
+        assert role_rel("widgets") == "ontheloop/widgets/" and role("plans") == fixture_project / "docs/plans"
+    finally:
+        reset_cache()
+
+
+def test_project_table_path_follows_the_instance_root() -> None:
+    assert project_roles_rel("ontheloop") == "ontheloop/paths/roles.yaml" and project_roles_rel("") == PROJECT_ROLES
+
+
+def test_absent_project_table_leaves_the_shipped_roles(fixture_project: Path) -> None:
+    assert role_table() == shipped_roles().roles
+
+
+_SHIPPED = parse_roles("roots: {project: project_root, rel: release_root}\nroles:\n" + _ROW, "shipped")
+
+
+@pytest.mark.parametrize(
+    "text, message",
+    [
+        ("roles:\n  a: {root: project, path: docs/other.md, required: true}\n", "redefines the shipped roles a"),
+        ("roles:\n  b: {root: rel, path: x.yaml, required: true}\n", "root 'rel' is not a key of roots"),
+        ("roles:\n  b: {root: project, path: docs/a.md, required: true}\n", "name one target"),
+        ("roots: {project: project_root}\nroles: {}\n", "holds only roles, not roots"),
+        ("other: {}\n", "missing key roles"),
+    ],
+)
+def test_project_table_refusals(text: str, message: str) -> None:
+    with pytest.raises(PathRoleError, match=message):
+        parse_project_roles(text, "own", _SHIPPED)
+
+
+def test_unreadable_project_table_fails_loudly(tmp_path: Path) -> None:
+    (tmp_path / PROJECT_ROLES).mkdir(parents=True)
+    with pytest.raises(PathRoleError, match="cannot read the project role table"):
+        load_roles(None, tmp_path)
+
+
+def test_table_from_reads_the_split_tables_the_former_one_or_none() -> None:
+    own = "roles:\n  b: {root: project, path: docs/b.md, required: true}\n"
+    texts = {ROLES_REL: _VALID, "ontheloop/paths/roles.yaml": own}
+    merged = table_from(texts.get, "ontheloop", "r")
+    assert merged is not None and set(merged.roles) == {"a", "b"}
+    shipped_only = table_from({ROLES_REL: _VALID}.get, "ontheloop", "r")
+    assert shipped_only is not None and set(shipped_only.roles) == {"a"}
+    former = table_from({FORMER_TABLE: _VALID}.get, "ontheloop", "r")
+    assert former is not None and set(former.roles) == {"a"}
+    assert table_from({}.get, "ontheloop", "r") is None

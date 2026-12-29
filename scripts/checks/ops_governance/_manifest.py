@@ -1,6 +1,6 @@
 """Entry literals for the ops_governance domain's registered checks (Decision 169, amends Decision 104).
 
-Bare string-literal module=/attr= pairs only -- see docs/contracts/check-manifest.yaml. Aggregated
+Bare string-literal name=/module= pairs only -- see docs/contracts/check-manifest.yaml. Aggregated
 by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 
 Every gated Entry's pre_globs must cover the check's whole transitive first-party import closure --
@@ -25,7 +25,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_recommendations_schema",
         module="scripts.checks.ops_governance.validate_recommendations_schema",
-        attr="validate_recommendations_schema",
         pre=True,
         pre_globs=(
             "scripts/history_scrub/commit_map.py",
@@ -53,7 +52,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_rec_write_paths",
         module="scripts.checks.ops_governance.validate_rec_write_paths",
-        attr="validate_rec_write_paths",
         pre=True,
         pre_globs=("scripts/**", *PACKAGE_GLOBS),
         full_segment="full_after_lint",
@@ -61,7 +59,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_decisions_local_writes",
         module="scripts.checks.ops_governance.validate_decisions_local_writes",
-        attr="validate_decisions_local_writes",
         pre=True,
         pre_globs=("scripts/**", *PACKAGE_GLOBS),
         full_segment="full_after_lint",
@@ -69,7 +66,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_warehouse_write_sources",
         module="scripts.checks.ops_governance.validate_warehouse_write_sources",
-        attr="validate_warehouse_write_sources",
         pre=True,
         pre_globs=("scripts/**", *PACKAGE_GLOBS, "src/**"),
         full_segment="full_after_lint",
@@ -77,7 +73,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_recs_read_topology",
         module="scripts.checks.ops_governance.validate_recs_read_topology",
-        attr="validate_recs_read_topology",
         pre=True,
         pre_globs=None,
         full_segment="full_after_lint",
@@ -85,35 +80,33 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="check_source_registry",
         module="scripts.checks.ops_governance.check_source_registry",
-        attr="check_source_registry",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_pydantic_yaml_drift",
         module="scripts.checks.ops_governance.validate_pydantic_yaml_drift",
-        attr="validate_pydantic_yaml_drift",
         # Promoted into --pre; the module docstring's "full presubmit only (not --pre)" line is
         # stale and THIS ENTRY is the authority. Left alone because the module is in the
         # check-accounting grandfather baseline, whose touch-it-fix-it rule turns any edit to it
         # into an examined()/skipped() adoption -- a separate change.
         pre=True,
         pre_globs=(
-            "config/agent/data_quality/ops.yaml",
+            "role:data_quality_ops",
             "src/schemas/**",
             "scripts/checks/ops_governance/**",
             *COMMON_GLOBS,
             "scripts/checks/registry.py",
+            "src/decision_id.py",
         ),
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_dq_manifest_gate",
         module="scripts.checks.ops_governance.validate_dq_manifest_gate",
-        attr="validate_dq_manifest_gate",
         pre=True,
         pre_globs=(
-            "config/agent/data_quality/**",
+            "role:data_quality/**",
             "scripts/checks/ops_governance/**",
             *COMMON_GLOBS,
             "scripts/checks/registry.py",
@@ -123,7 +116,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_rec_relevance_contract",
         module="scripts.checks.ops_governance.validate_rec_relevance_contract",
-        attr="validate_rec_relevance_contract",
         pre=True,
         pre_globs=(
             "docs/contracts/recommendation-relevance.yaml",
@@ -137,20 +129,18 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_field_semantics_drift",
         module="scripts.checks.ops_governance.validate_field_semantics_drift",
-        attr="validate_field_semantics_drift",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_reconcile_pending_gate",
         module="scripts.checks.ops_governance.validate_reconcile_pending_gate",
-        attr="validate_reconcile_pending_gate",
         pre=True,
         pre_globs=(
             "src/row_rules/**",
             "scripts/field_semantics_rule_projection.py",
             "docs/contracts/**",
-            "config/ops_verbs/field_semantics.static.yaml",
+            "role:field_semantics_static",
             "src/schemas/**",
             "scripts/schema_to_field_semantics.py",
             "scripts/field_semantics_event_projection.py",
@@ -168,21 +158,18 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_deploy_channel_conformance",
         module="scripts.checks.ops_governance.validate_deploy_channel_conformance",
-        attr="validate_deploy_channel_conformance",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_reversal_stanzas",
         module="scripts.checks.ops_governance.validate_reversal_stanzas",
-        attr="validate_reversal_stanzas",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_acceptance_literals",
         module="scripts.checks.ops_governance.validate_acceptance_literals",
-        attr="validate_acceptance_literals",
         pre=True,
         pre_globs=("scripts/**", *PACKAGE_GLOBS, "src/common/**", "src/row_rules/**", "src/turn_capture/markers.py"),
         full_segment="full_after_lint",

@@ -242,6 +242,7 @@ def _child(tmp_path: Path, mode: str) -> subprocess.CompletedProcess[str]:
         "PERSONA_AWS_REGION": REGION,
         "GITHUB_REPOSITORY": REPO,
         "RUNNER_TEMP": str(tmp_path),
+        "OTL_PROJECT_ROOT": str(ROOT),  # run.py main() pins it before it calls the verb
         "LITELLM_LOCAL_MODEL_COST_MAP": "True",
         "LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS": "True",
     }

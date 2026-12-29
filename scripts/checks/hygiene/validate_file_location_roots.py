@@ -24,9 +24,13 @@ sys.modules lookups, patch.multiple and patch.dict do not count; a file that doe
 resolver's own contract test (PATCH_EXEMPT) is exempt.
 
 Third counter (rec-5573, scripts/checks/hygiene/_repo_paths.py): repository-path literals in shipping modules, gated
-unless the target ships as code, never rising across the diff and zero inside the ontheloop package. Blind spots, owned
-by rec-5928: paths passed through variables or built by f-strings or format, constants concatenated with +, a literal in
-a message sink, a target reclassified without a .py change, a module reclassified to non-shipping in the same diff
+unless the target ships as code, plus reads by name (a string that names a file below docs/contracts, sub-folder
+included, as contract() takes it) of a contract that does not ship (rec-7289). Their sum never rises across the diff and is
+zero inside the ontheloop package; the zero lock below holds the paths alone. Blind spots, owned by rec-5928: paths passed
+through variables or built by f-strings or format, constants concatenated with +, a literal or a read in a message (raise,
+assert, or a positional argument of a call named print, warning, error, info, debug, exception or critical; keyword
+arguments count), an import name bound twice in one module, a join from a star import of os.path or through a name
+assigned to it, a target reclassified without a .py change, a module reclassified to non-shipping in the same diff
 dropping out of both totals, a non-code file inside a directory that also holds shipping .py (gated as a file literal,
 reported as a directory join), split module rows such as scripts/validate.py never scanned, a wildcard spelling of a
 single file reported as a glob, and a tracked-set-only change (a new docs file matching an existing literal) not
@@ -35,22 +39,27 @@ selecting the check under --pre, so the package and stale-row findings can first
 Zero lock (rec-5941, scripts/checks/hygiene/_zero_lock.py): a directory (the parent of a core-tree .py file, non-recursive)
 whose modules hold zero module-location roots (or zero gated repository paths) at the base must hold zero of that kind at
 head, and so must a new subdirectory under it, so a move that nets out across the diff cannot regress a migrated package.
-Each counter is locked on its own. Blind spots: a module unparseable on either side drops from its directory's totals; a
+Each counter is locked on its own. A module that does not parse drops from its directory's totals, and the lock adds no
+finding of its own: at head the per-file loop already fails it, and scripts/paths/roots.py, which that loop leaves out, is
+imported by this check; at the base it is not compared, so a repair of a broken module stays mergeable. Blind spots: a
 directory with no ancestor holding a .py at the base is not locked; a diff whose only file in a directory is EXEMPT does not
 select that directory, since the pairs drop EXEMPT paths; a module moved into a new subpackage under any directory that was
 zero at the base fails until its sites are mediated, with no marker route. Intended policy: the scripts/ root row is
 repository_only, so scripts/ is gated-zero by construction and every new shipping package directly under scripts/ is
 gated-locked from creation, not only migrated packages.
 
-Fourth counter (rec-6110, scripts/checks/hygiene/_config_role_reads.py): per changed module, literal reads of roled config
-files (path-roles.yaml project roles under config/, instance and release roles) and folder-role joins landing on a file
-with its own role never rise against the base, both sides counted under head's role table. Blind spots: those of
-_repo_paths (f-strings, + concatenation, variable indirection, raise/assert literals and the print, warning, error, info,
-debug, exception and critical sinks); folder-role joins written as f-strings, with + over role_rel, through a join
-_repo_paths._operands does not flatten (a chained joinpath whose receiver is itself a join), a role result bound to a
-variable and then joined, .parent or .with_name navigation from a per-file role, the role(name=...) keyword form and a
-role name passed as a variable; Lambda-packaged modules; a role removed in the same diff (its readers reverted to
-literals count zero on both sides; test_roles_resolve_to_replaced_literals catches it on the full tier).
+Fourth counter (rec-6110, scripts/checks/hygiene/_config_role_reads.py): per changed module, literal reads of roled
+config files (project roles under config/, instance and release roles) and folder-role joins landing on
+a file with its own role never rise against the base, both sides counted under head's role table. Blind spots: those of
+_repo_paths (f-strings, + concatenation, variable indirection, messages); folder-role joins written as f-strings, with +
+over role_rel, through a join _repo_paths._operands does not flatten (a chained joinpath whose receiver is itself a
+join), a role result bound to a variable and then joined, .parent or .with_name navigation from a per-file role, the
+role(name=...) keyword form and a role name passed as a variable; Lambda-packaged modules; a role removed in the same
+diff (its readers reverted to literals count zero on both sides; test_roles_resolve_to_replaced_literals catches it on
+the full tier).
+
+A file that is there and cannot be read stops the check with one finding that names the file (rec-6024); the zero lock names
+it and goes on.
 """
 
 from __future__ import annotations
@@ -63,7 +72,7 @@ from collections import Counter
 from pathlib import Path
 
 from scripts.checks import _common, registry
-from scripts.checks.hygiene import _config_role_reads, _repo_paths, _zero_lock
+from scripts.checks.hygiene import _config_role_reads, _repo_paths, _role_homes, _zero_lock
 
 TREES = _repo_paths.TREES
 GLOBS = tuple(f"{tree}/*.py" for tree in TREES)
@@ -350,6 +359,14 @@ def _check_patch_sites(root: Path, base: str, changes: list[tuple[str | None, st
 @registry.register("validate_file_location_roots", owner="platform")
 def validate_file_location_roots(failed: list[str], root: Path | None = None) -> None:
     """Fail when a changed core file's module-location roots, or the diff's test ROOT patch targets, rise over the base."""
+    try:
+        _scan(failed, root)
+    except OSError as exc:
+        failed.append(f"file-location roots: the check stopped at a file it cannot read: {exc}")
+        registry.examined(0, unit="source_files")
+
+
+def _scan(failed: list[str], root: Path | None) -> None:
     tree = Path(root) if root is not None else _common.ROOT
     base: str | None = None
     unusable = False
@@ -384,17 +401,23 @@ def validate_file_location_roots(failed: list[str], root: Path | None = None) ->
         if head > base_count:
             lines = ", ".join(str(n) for n in root_sites(_decode((tree / new).read_bytes()))[0])
             failed.append(f"{new}: module-location roots rose from {base_count} to {head} (lines {lines}); {_fix(new)}")
+    try:
+        gated_of = _repo_paths.gated_counter(tree, base)
+    except _repo_paths.LOAD_ERRORS as exc:
+        failed.append(f"zero lock: gated repository paths cannot be counted, so no directory is held to zero of them: {exc}")
+        gated_of = _repo_paths.none_gated
     _zero_lock.check_zero_dirs(
         tree,
         base,
         pairs,
         failed,
         roots_of=lambda text: root_sites(text)[0],
-        gated_of=_repo_paths.gated_counter(tree, base),
+        gated_of=gated_of,
         trees=TREES,
         exempt=EXEMPT,
     )
     scanned += _config_role_reads.check_config_role_reads(tree, base, failed)
+    _role_homes.check_role_homes(tree, failed)
     changes = _test_changes(tree, base, failed)
     if changes is None:
         registry.examined(scanned, unit="source_files")

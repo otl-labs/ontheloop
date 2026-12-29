@@ -4,6 +4,7 @@ arm fails closed naming the table, plus manifest registration, accounting and th
 from __future__ import annotations
 
 import copy
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any, Callable
 
@@ -13,6 +14,7 @@ import yaml
 from scripts.checks import registry
 from scripts.checks.contracts import validate_write_time_enforcement_conformance as check
 from scripts.checks.contracts._manifest import ENTRIES
+from scripts.ops_portal import source_registry
 from scripts.paths import role_rel
 
 _ROADMAP = (
@@ -301,13 +303,13 @@ def test_registered_in_the_contracts_manifest() -> None:
         True,
         "full_after_lint",
     )
-    globs = set(entry.pre_globs or ())
+    globs = set(registry.entry_globs(entry) or ())
     for required in (
         "docs/contracts/*.yaml",
         role_rel("field_semantics"),
         role_rel("field_semantics_static"),
         "config/agent/data_quality/ops.yaml",
-        "config/agent/data_quality/source_registry.yaml",
+        "*/agents/source_registry.yaml",
         "docs/ROADMAP-PLATFORM.yaml",
         "scripts/contract_rules.py",
         "src/row_rules/**",
@@ -315,6 +317,7 @@ def test_registered_in_the_contracts_manifest() -> None:
         "scripts/checks/contracts/**",
     ):
         assert required in globs, required
+    assert all(fnmatch(rel, "*/agents/source_registry.yaml") for rel in source_registry.part_rels())
 
 
 def test_the_registered_check_passes_on_the_real_tree(capsys: pytest.CaptureFixture[str]) -> None:

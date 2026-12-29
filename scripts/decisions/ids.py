@@ -3,7 +3,9 @@
 parse_decision_id reads an id and is legal in every repository. authored_decision_id is for a field in which a project
 writes its own decision's id: it refuses an otl id unless the caller states it runs upstream (otl-294#c3).
 legacy=True also reads the older dec forms this repository carries (otl-294#c4); an otl id has none.
-Nothing here reads a file at import. Stdlib, PyYAML and scripts.paths only.
+A reader that finds an id inside its own grammar builds that grammar from DEC_ID_TEXT and reads the number with
+dec_number, so no other shipping module spells the form (validate_decision_id_patterns).
+Nothing here reads a file at import.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from pathlib import Path
 import yaml
 
 from scripts.paths import contract_schema
+from src.decision_id import DEC_ID_TEXT as DEC_ID_TEXT
 
 GRAMMAR_CONTRACT = "decision-entry.yaml"
 _GROUPS = frozenset({"issuer", "number", "clause"})
@@ -66,13 +69,19 @@ def parse_decision_id(raw: str, *, grammar: re.Pattern[str] | None = None, legac
     raise BadDecisionId(f"{raw!r} does not match id_grammar.pattern")
 
 
-def decision_number(ref: str) -> int | None:
-    """The number of a whole decision's id, or None when ref is not one."""
+def decision_number(ref: str, *, grammar: re.Pattern[str] | None = None) -> int | None:
+    """The number of a whole decision's id, or None when ref is not one; a caller with many refs loads grammar once."""
     try:
-        found = parse_decision_id(ref)
+        found = parse_decision_id(ref, grammar=grammar)
     except BadDecisionId:
         return None
     return found.number if found.clause is None else None
+
+
+def dec_number(text: str) -> int | None:
+    """The number of a dec id in any form this repository carries, or None; reads no grammar file and never raises."""
+    match = _LEGACY.fullmatch(text)
+    return int(match["number"]) if match else None
 
 
 def authored_decision_id(

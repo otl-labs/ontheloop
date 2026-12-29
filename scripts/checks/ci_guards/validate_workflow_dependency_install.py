@@ -57,8 +57,8 @@ from pathlib import Path
 from scripts import dependency_graph
 from scripts.checks import registry
 from scripts.checks._source_roots import require_source_roots, resolve_module
-from scripts.checks.ci_guards import _workflow_shell_bodies
-from scripts.paths import release_root
+from scripts.checks.ci_guards import _package_install, _workflow_shell_bodies
+from scripts.paths import current
 
 _INVOCATION_MARKERS: tuple[str, ...] = (
     "python -m scripts.",
@@ -161,7 +161,7 @@ def _install_positions(text: str) -> list[int]:
 
 
 def _module_to_path(module: str, root: Path) -> Path | None:
-    return resolve_module(module, root, require_source_roots(release_root()))
+    return resolve_module(module, root, require_source_roots(current().project_root))
 
 
 def _top_level_third_party_roots(path: Path) -> frozenset[str]:
@@ -178,7 +178,7 @@ def _top_level_third_party_roots(path: Path) -> frozenset[str]:
                 continue
             if node.module:
                 found.add(node.module.split(".", 1)[0])
-    return frozenset(found) - _STDLIB - {"tests", *(r.name for r in require_source_roots(release_root()))}
+    return frozenset(found) - _STDLIB - {"tests", *(r.name for r in require_source_roots(current().project_root))}
 
 
 @functools.lru_cache(maxsize=None)
@@ -191,7 +191,7 @@ def _module_needs_third_party(module: str) -> bool:
     code_only = dependency_graph.import_subgraph(graph)
     members = [module, *dependency_graph.forward_closure(code_only, module)]
     for member in members:
-        path = _module_to_path(member, release_root())
+        path = _module_to_path(member, current().project_root)
         if path is not None and _top_level_third_party_roots(path):
             return True
     return False
@@ -209,8 +209,8 @@ def _iter_job_steps() -> list[tuple[str, str, list[tuple[str, str]]]]:
         except Exception:
             continue
         # Relative to the workflow's OWN repo root (two parents up from .github/workflows/<file>),
-        # never release_root(): _iter_workflows() resolves under _common.ROOT, which a caller (test
-        # fixtures) may point at a tmp_path distinct from the real repo release_root() anchors NEED
+        # never current().project_root: _iter_workflows() resolves under _common.ROOT, which a caller (test
+        # fixtures) may point at a tmp_path distinct from the real repo current().project_root anchors NEED
         # resolution against.
         rel_path = str(path.relative_to(path.parents[2])).replace("\\", "/")
         raw_jobs = data.get("jobs") if isinstance(data, dict) else None
@@ -269,14 +269,16 @@ def validate_workflow_dependency_install(failed: list[str]) -> None:
     the same job. See module docstring."""
     print("\n=== workflow dependency-install guard ===")
     violations, examined_jobs = check_workflow_dependency_installs()
-    for violation in violations:
+    package_violations, package_jobs = _package_install.check_package_installs(_blank_shell_comments)
+    for violation in [*violations, *package_violations]:
         print(f"  FAIL: {violation}")
         failed.append(violation)
     if examined_jobs == 0:
         print("  dependency-install guard: no script-invoking job found in .github/workflows/")
         registry.examined(0, unit="jobs")
         return
-    if not violations:
+    if not violations and not package_violations:
         print(f"  PASS: every third-party-needing invocation has a preceding same-job install ({examined_jobs} job(s))")
     print(f"  dependency-install guard: enforced over {examined_jobs} job(s)")
+    print(f"  ontheloop package install: enforced over {package_jobs} job(s)")
     registry.examined(examined_jobs, unit="jobs")

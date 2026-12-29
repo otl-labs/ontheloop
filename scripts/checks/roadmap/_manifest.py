@@ -1,6 +1,6 @@
 """Entry literals for the roadmap domain's registered checks (Decision 169, amends Decision 104).
 
-Bare string-literal module=/attr= pairs only -- see docs/contracts/check-manifest.yaml. Aggregated
+Bare string-literal name=/module= pairs only -- see docs/contracts/check-manifest.yaml. Aggregated
 by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 
 Every gated Entry's pre_globs must cover the check's whole transitive first-party import closure.
@@ -23,13 +23,12 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_platform_roadmap",
         module="scripts.checks.roadmap.validate_platform_roadmap",
-        attr="validate_platform_roadmap",
         pre=True,
         pre_globs=(
             "scripts/checks/_decision_chain.py",
-            "docs/plans/**",
+            "role:plans/**",
             "docs/ROADMAP-*",
-            "docs/DECISIONS.md",
+            "role:decisions",
             "scripts/decisions_md.py",
             "scripts/platform_roadmap_models.py",
             "scripts/platform_roadmap_state.py",
@@ -47,7 +46,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="check_roadmap_regrowth",
         module="scripts.checks.roadmap.check_roadmap_regrowth",
-        attr="check_roadmap_regrowth",
         pre=True,
         pre_globs=(
             "docs/ROADMAP-*",
@@ -60,12 +58,11 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_candidate_decision_ratification",
         module="scripts.checks.roadmap.validate_candidate_decision_ratification",
-        attr="validate_candidate_decision_ratification",
         pre=True,
         pre_globs=(
             "docs/ROADMAP-*",
-            "docs/DECISIONS.md",
-            "docs/DECISIONS_ARCHIVE.md",
+            "role:decisions",
+            "role:decisions_archive",
             "scripts/decisions_md.py",
             "scripts/platform_roadmap_models.py",
             "scripts/platform_roadmap_state.py",
@@ -81,18 +78,16 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_candidate_decision_supersession",
         module="scripts.checks.roadmap.validate_candidate_decision_supersession",
-        attr="validate_candidate_decision_supersession",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_plan_item_outcomes",
         module="scripts.checks.roadmap.validate_plan_item_outcomes",
-        attr="validate_plan_item_outcomes",
         pre=True,
         pre_globs=(
             "scripts/contract_rules.py",
-            "docs/plans/**",
+            "role:plans/**",
             ".github/workflows/**",
             "docs/contracts/item-outcomes.yaml",
             "scripts/roadmap/**",
@@ -105,14 +100,13 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_plan_documents",
         module="scripts.checks.roadmap.validate_plan_documents",
-        attr="validate_plan_documents",
         pre=True,
         pre_globs=(
             "scripts/history_scrub/commit_map.py",
             "scripts/checks/_decision_chain.py",
-            "docs/plans/**",
+            "role:plans/**",
             "docs/ROADMAP-*",
-            "docs/DECISIONS.md",
+            "role:decisions",
             "scripts/contract_rules.py",
             "scripts/roadmap/**",
             "scripts/repo_identity.py",
@@ -126,17 +120,16 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/decisions/entry_measure.py",
             "scripts/checks/decisions/decisions_size_measure.py",
             "scripts/north_star_models.py",
-            "docs/DECISIONS_ARCHIVE.md",
+            "role:decisions_archive",
         ),
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_plan_fork_lines",
         module="scripts.checks.roadmap.validate_plan_fork_lines",
-        attr="validate_plan_fork_lines",
         pre=True,
         pre_globs=(
-            "docs/plans/**",
+            "role:plans/**",
             "docs/contracts/overseer-dispatch.yaml",
             "scripts/roadmap/plan_fork_lines.py",
             "scripts/checks/roadmap/validate_plan_fork_lines.py",
@@ -146,12 +139,17 @@ ENTRIES: tuple[Entry, ...] = (
         full_segment="full_after_lint",
     ),
     Entry(
+        name="validate_plan_amendment_provenance",
+        module="scripts.checks.roadmap.validate_plan_amendment_provenance",
+        pre=True,
+        full_segment="full_after_lint",
+    ),
+    Entry(
         name="validate_fallback_reevaluation",
         module="scripts.checks.roadmap.validate_fallback_reevaluation",
-        attr="validate_fallback_reevaluation",
         pre=True,
         pre_globs=(
-            "docs/plans/**",
+            "role:plans/**",
             "docs/ROADMAP-*",
             "scripts/platform_roadmap_models.py",
             "scripts/platform_roadmap_state.py",
@@ -167,12 +165,11 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_tier_floor",
         module="scripts.checks.roadmap.validate_tier_floor",
-        attr="validate_tier_floor",
         pre=True,
         pre_globs=(
-            "docs/plans/**",
+            "role:plans/**",
             "docs/ROADMAP-*",
-            "docs/DECISIONS.md",
+            "role:decisions",
             "src/lambdas/**",
             "scripts/lambda_manifest.py",
             "scripts/contract_rules.py",
@@ -186,15 +183,16 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_plan_scope_closure",
         module="scripts.checks.roadmap.validate_plan_scope_closure",
-        attr="validate_plan_scope_closure",
         pre=True,
         pre_globs=(
             "scripts/test_coverage_checker.py",
             "scripts/checks/misc/coverage_baseline.py",
             "scripts/checks/_process_group.py",
             "scripts/checks/_decision_chain.py",
-            "docs/plans/**",
+            "role:plans/**",
             "docs/contracts/plan-obligations.yaml",
+            "docs/contracts/path-roles.yaml",
+            "role:plan_obligation_rows",
             "scripts/contract_rules.py",
             "scripts/roadmap/**",
             "scripts/checks/roadmap/**",
@@ -218,19 +216,20 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/dependency_graph.py",
             "scripts/extract_imports.py",
             "scripts/lambda_manifest.py",
+            "scripts/decisions/ids.py",
+            "src/decision_id.py",
         ),
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_roadmap_liveness",
         module="scripts.checks.roadmap.validate_roadmap_liveness",
-        attr="validate_roadmap_liveness",
         pre=True,
         pre_globs=(
             "scripts/checks/_decision_chain.py",
             "docs/ROADMAP-*",
-            "docs/DECISIONS.md",
-            "docs/DECISIONS_ARCHIVE.md",
+            "role:decisions",
+            "role:decisions_archive",
             "scripts/decisions_md.py",
             "scripts/platform_roadmap_models.py",
             "scripts/platform_roadmap_state.py",
@@ -251,21 +250,18 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_work_item_pilot",
         module="scripts.checks.roadmap.validate_work_item_pilot",
-        attr="validate_work_item_pilot",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_approval_routing",
         module="scripts.checks.roadmap.validate_approval_routing",
-        attr="validate_approval_routing",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="_check_graduation_guard",
         module="scripts.checks.roadmap.check_graduation_guard",
-        attr="_check_graduation_guard",
         full_segment="full_after_lint",
     ),
 )

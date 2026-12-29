@@ -14,11 +14,14 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 from scripts.contracts import load_contract, load_contract_meta, resolve_refs
+from tests.fixtures.contract_comments import comment_above
 
-_CONTRACTS_DIR = Path(__file__).resolve().parents[3] / "docs" / "contracts"
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_CONTRACTS_DIR = _REPO_ROOT / "docs" / "contracts"
 
 
 def _norm(text: str) -> str:
@@ -405,6 +408,15 @@ class TestObservationsPersonaBackend:
 
 
 class TestTokenClassesDisjoint:
+    @pytest.mark.parametrize("name", ["usage_final", "cache_creation_1h_tokens", "cache_creation_5m_tokens"])
+    def test_a_usage_residual_names_the_pinned_producers_and_its_owner(self, name: str) -> None:
+        text = (_CONTRACTS_DIR / "telemetry-model-usage.yaml").read_text("utf-8")
+        registry = yaml.safe_load((_REPO_ROOT / "config/session_capture/parser_versions.yaml").read_text("utf-8"))
+        names = ", ".join(registry["producers"])
+        pinned = f"the registered producers ({names}) are pinned by their tests; any other producer is an unenforced residual"
+        assert _norm(pinned) in _norm(yaml.safe_load(text)["fields"][name]["semantics"])
+        assert comment_above(text, "fields", name, "semantics").startswith("rec-4408 owns the residual")
+
     def test_tokens_input_is_uncached_and_rollup_covers_four_classes(self) -> None:
         obs = yaml.safe_load((_CONTRACTS_DIR / "telemetry-model-usage.yaml").read_text("utf-8"))["fields"]
         agents_doc = yaml.safe_load((_CONTRACTS_DIR / "telemetry_agents.yaml").read_text("utf-8"))
@@ -428,8 +440,8 @@ class TestTokenClassesDisjoint:
                 "the cached tokens it reports."
             ),
             (
-                "Coverage (Decision 181 cl.2): the claude_code producer's one-to-one mapping is enforced by "
-                "its tests; every other producer is an unenforced residual; "
+                "Coverage (Decision 181 cl.2): the capture port's conformance suite holds every adapter's token sums per "
+                "class, and golden vectors hold the litellm mapping from the provider's own usage; "
                 "the writer cannot decide disjointness from one row (Decision 210 cl.1)."
             ),
         ):

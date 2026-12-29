@@ -4,7 +4,9 @@ validate_file_location_roots.
 A shipping module is a tracked .py file under TREES whose own release-classification row is a core_engine or
 optional_profile bucket (or a candidate row naming either). Its quoted repository paths are classified by target and
 gated unless the target ships as code; a structural-assumptions row's ``paths`` may excuse a literal at a location an
-adopter cannot reconfigure (EXTERNAL_PATHS). Pure AST: no regex over source text.
+adopter cannot reconfigure (EXTERNAL_PATHS). A string that is a contract's bare file name, as contract() and its
+siblings take it, is a site of its own form; one of a contract that does not ship counts with the gated paths, so a
+module may turn a quoted path into a name but not gain a read. Pure AST: no regex over source text.
 """
 
 from __future__ import annotations
@@ -19,11 +21,14 @@ import yaml
 
 from scripts.checks import _common
 from scripts.checks.contracts import _structural_assumptions, release_table
+from scripts.paths import CONTRACTS_REL
 
 TREES = ("scripts", "src", ".claude/hooks", "packages/ontheloop-py/src")
 GLOBS = tuple(f"{tree}/*.py" for tree in TREES)
 PACKAGE_DIR = "packages/ontheloop-py/src/ontheloop/"
 SHIP = frozenset({"core_engine", "optional_profile"})
+UNSHIPPED_CONTRACT = "unshipped-contract"
+_CONTRACT_SHIPS = SHIP | {"release_schema_defaults"}
 EXTERNAL_PATHS = (
     ".github/",
     ".claude/",
@@ -36,12 +41,14 @@ EXTERNAL_PATHS = (
 )
 _SINKS = frozenset({"print", "warning", "error", "info", "debug", "exception", "critical"})
 _CTORS = frozenset({"Path", "PurePath"})
-_LOAD_ERRORS = (ValueError, OSError, KeyError, TypeError, yaml.YAMLError)
+_PLAIN = {**{f"pathlib.{name}": name for name in _CTORS}, "os.path.join": "os.path.join", "posixpath.join": "posixpath.join"}
+LOAD_ERRORS = (ValueError, OSError, KeyError, TypeError, yaml.YAMLError)
 REMEDY = (
-    "name it through scripts.paths.role and add the role to docs/contracts/path-roles.yaml; for a location an adopter "
-    "cannot reconfigure, a structural-assumptions.yaml row whose paths names it; a release_schema_defaults target is a "
-    "release role; a core_engine or optional_profile non-code target is package data read through importlib.resources "
-    "(Decision 292 cl.7)"
+    "name it through scripts.paths.role and add the role to scripts/paths/roles.yaml (ontheloop/paths/roles.yaml when no "
+    "shipping code asks for it); for a location an adopter cannot reconfigure, a structural-assumptions.yaml row whose "
+    "paths names it; a release_schema_defaults target is a release role; a core_engine or optional_profile non-code "
+    "target is package data read through importlib.resources (Decision 292 cl.7); "
+    "a contract that does not ship is not read by code that does"
 )
 
 
@@ -112,10 +119,18 @@ class Index:
             return None
         return s, False
 
+    def _contract(self, line: int, name: str, manifest: bool) -> Site | None:
+        path = f"{CONTRACTS_REL}/{name}"
+        if path not in self.files:
+            return None
+        row = self.table.resolve(path)
+        ships = row is not None and bool({row.bucket, *row.parts} & _CONTRACT_SHIPS)
+        return Site(line, path, "manifest" if manifest else "contract" if ships else UNSHIPPED_CONTRACT, _bucket(row), False)
+
     def site(self, line: int, literal: str, chained: bool, manifest: bool) -> Site | None:
         found = self.admit(literal, chained)
         if found is None:
-            return None
+            return self._contract(line, literal, manifest)
         s, glob = found
         if glob:
             wild = min(i for i, c in enumerate(s) if c in "*?[")
@@ -125,6 +140,33 @@ class Index:
         row = self.table.resolve(s if is_file else s + "/")
         ships = (s.endswith(".py") and _ships(row)) if is_file else s in self.code_dirs
         return Site(line, s, "manifest" if manifest else "path", _bucket(row), not manifest and not ships)
+
+
+def _dotted(node: ast.expr) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    return f"{_dotted(node.value)}.{node.attr}" if isinstance(node, ast.Attribute) else ""
+
+
+def parse(text: str) -> ast.Module | None:
+    """A module's tree, each path constructor and os.path join under its plain name however imported; None when unparseable."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    bound: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            bound |= {a.asname: a.name for a in node.names if a.asname}
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            bound |= {a.asname or a.name: f"{node.module}.{a.name}" for a in node.names}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            head, dot, rest = _dotted(node.func).partition(".")
+            plain = _PLAIN.get(bound.get(head, head) + dot + rest)
+            if plain is not None:
+                node.func = ast.parse(plain, mode="eval").body
+    return tree
 
 
 def _call_name(node: ast.Call) -> str:
@@ -165,9 +207,8 @@ def _docstring_ids(tree: ast.AST) -> set[int]:
 def path_sites(text: str, tracked: Index | Iterable[str], table: release_table.Table) -> list[Site] | None:
     """Every repository-path literal in one module's source; None when the text does not parse."""
     index = tracked if isinstance(tracked, Index) else Index(tracked, table)
-    try:
-        tree = ast.parse(text)
-    except (SyntaxError, ValueError, RecursionError):
+    tree = parse(text)
+    if tree is None:
         return None
     docs = _docstring_ids(tree)
     sites: list[Site] = []
@@ -181,6 +222,8 @@ def path_sites(text: str, tracked: Index | Iterable[str], table: release_table.T
         if isinstance(node, (ast.Raise, ast.Assert, ast.JoinedStr)):
             return
         if isinstance(node, ast.Call) and _call_name(node) in _SINKS:
+            for kw in node.keywords:
+                visit(kw.value, manifest)
             return
         if isinstance(node, ast.Constant):
             if isinstance(node.value, str) and id(node) not in docs:
@@ -237,10 +280,21 @@ def _load_rows(root: Path) -> list[AssumptionRow]:
 
 
 def _load(root: Path) -> tuple[release_table.Table, list[AssumptionRow], Index] | None:
+    """The head table, rows and Index; a deletion that is not committed yet is out of the Index, as it is once committed."""
     if not (root / release_table.CONTRACT_REL).is_file():
         return None
     table = release_table.load(root / release_table.CONTRACT_REL)
-    return table, _load_rows(root), Index(release_table.tracked_paths(root), table)
+    gone = _git(root, "ls-files", "-z", "--deleted")
+    if gone.returncode != 0:
+        raise ValueError(f"git ls-files --deleted failed: {_text(gone.stderr).strip()}")
+    deleted = set(_text(gone.stdout).split("\0"))
+    return table, _load_rows(root), Index((p for p in release_table.tracked_paths(root) if p not in deleted), table)
+
+
+def _modules(root: Path, index: Index) -> list[str]:
+    """Shipping modules to read, less links that lead to no file. One a sparse checkout left out stays and fails to read."""
+    shipping = (m for m in sorted(index.files) if _shipping_module(index.table, m))
+    return [m for m in shipping if (root / m).is_file() or not (root / m).is_symlink()]
 
 
 def _read(root: Path, rel: str) -> str:
@@ -249,6 +303,11 @@ def _read(root: Path, rel: str) -> str:
 
 def _gated(module: str, sites: list[Site], rows: Sequence[AssumptionRow]) -> list[Site]:
     return [s for s in sites if s.gated and not excused(module, s, rows)]
+
+
+def _counted(module: str, sites: list[Site], rows: Sequence[AssumptionRow]) -> list[Site]:
+    """What the diff total holds: the gated paths, and the reads by name of a contract that does not ship."""
+    return _gated(module, sites, rows) + [s for s in sites if s.form == UNSHIPPED_CONTRACT]
 
 
 def _shown(module: str, sites: Iterable[Site]) -> list[str]:
@@ -269,10 +328,11 @@ def _row_shape_findings(rows: Sequence[AssumptionRow], index: Index, failed: lis
 
 
 def _stale_findings(root: Path, index: Index, rows: Sequence[AssumptionRow], failed: list[str]) -> None:
+    modules = _modules(root, index)
     for row in rows:
         seen: list[Site] = []
-        for module in sorted(index.files):
-            if _shipping_module(index.table, module) and _covers(row, module):
+        for module in modules:
+            if _covers(row, module):
                 seen += path_sites(_read(root, module), index, index.table) or []
         for entry in row.paths:
             if not any(_entry_excuses(entry, s.literal) for s in seen):
@@ -283,18 +343,15 @@ def _stale_findings(root: Path, index: Index, rows: Sequence[AssumptionRow], fai
 
 
 def _package_findings(root: Path, index: Index, rows: Sequence[AssumptionRow], failed: list[str]) -> int:
-    scanned = 0
-    for module in sorted(f for f in index.files if f.startswith(PACKAGE_DIR)):
-        if not _shipping_module(index.table, module):
-            continue
-        scanned += 1
-        found = _gated(module, path_sites(_read(root, module), index, index.table) or [], rows)
+    modules = [m for m in _modules(root, index) if m.startswith(PACKAGE_DIR)]
+    for module in modules:
+        found = _counted(module, path_sites(_read(root, module), index, index.table) or [], rows)
         if found:
             failed.append(
-                "repository paths: the ontheloop package must hold no gated repository path: "
-                f"{'; '.join(_shown(module, found))}; {REMEDY}"
+                "repository paths: the ontheloop package must hold no gated repository path, and no read by name of a "
+                f"contract that does not ship: {'; '.join(_shown(module, found))}; {REMEDY}"
             )
-    return scanned
+    return len(modules)
 
 
 def _git(root: Path, *args: str):  # type: ignore[no-untyped-def]
@@ -349,7 +406,7 @@ def _ratchet(root: Path, base: str, head: Index, rows: Sequence[AssumptionRow], 
             parsed = path_sites(_read(root, new), head, head.table)
             if parsed is None:
                 continue
-            head_sites = _gated(new, parsed, rows)
+            head_sites = _counted(new, parsed, rows)
             scanned += 1
         if old is not None and _shipping_module(head.table, old):
             shown = _git(root, "show", f"{base}:{old}")
@@ -359,31 +416,35 @@ def _ratchet(root: Path, base: str, head: Index, rows: Sequence[AssumptionRow], 
             parsed = path_sites(_text(shown.stdout), old_index, head.table)
             if parsed is None:
                 continue
-            base_sites = _gated(old, parsed, rows)
+            base_sites = _counted(old, parsed, rows)
         head_total += len(head_sites)
         base_total += len(base_sites)
         where += _shown(new or "", head_sites)
     if head_total > base_total:
         failed.append(
-            f"repository paths: the diff's gated repository-path literals in shipping modules rose from {base_total} to "
-            f"{head_total} ({'; '.join(where)}); {REMEDY}"
+            f"repository paths: the diff's gated repository paths, and reads by name of a contract that does not ship, in "
+            f"shipping modules rose from {base_total} to {head_total} ({'; '.join(where)}); {REMEDY}"
         )
     return scanned
 
 
+def none_gated(_module: str, _text: str, _side: str) -> list[tuple[int, str]]:
+    return []
+
+
 def gated_counter(root: Path, base: str) -> Callable[[str, str, str], list[tuple[int, str]] | None]:
-    """The per-module gated count the diff total uses: gated_of(module, text, side) -> [(line, literal)].
+    """The per-module gated path count, which the zero lock holds: gated_of(module, text, side) -> [(line, literal)].
 
     side is "base" or "head" (each with its own tracked set; head's table and rows); [] for a module that does not ship
-    or when nothing classifies; None when the text does not parse.
+    or when nothing classifies; None when the text does not parse. Raises one of LOAD_ERRORS when the count cannot be made,
+    never a count of zero.
     """
-    try:
-        loaded = _load(root)
-    except _LOAD_ERRORS:
-        loaded = None
-    tree = _git(root, "ls-tree", "-r", "--name-only", "-z", base) if loaded is not None else None
-    if loaded is None or tree is None or tree.returncode != 0:
-        return lambda _module, _text, _side: []
+    loaded = _load(root)
+    if loaded is None:
+        return none_gated
+    tree = _git(root, "ls-tree", "-r", "--name-only", "-z", base)
+    if tree.returncode != 0:
+        raise ValueError(f"git ls-tree {base} failed: {_text(tree.stderr).strip()}")
     table, rows, head = loaded
     old = Index((p for p in _text(tree.stdout).split("\0") if p), table)
 
@@ -400,7 +461,7 @@ def check_repo_paths(root: Path, base: str | None, failed: list[str]) -> int:
     """Add the third counter's findings; return the shipping modules scanned (the diff's and the package's)."""
     try:
         loaded = _load(root)
-    except _LOAD_ERRORS as exc:
+    except LOAD_ERRORS as exc:
         failed.append(f"repository paths: {exc}")
         return 0
     if loaded is None:
@@ -420,10 +481,9 @@ def _all_sites(root: Path) -> list[tuple[str, Site, bool]]:
         return []
     table, rows, index = loaded
     out: list[tuple[str, Site, bool]] = []
-    for module in sorted(index.files):
-        if _shipping_module(table, module):
-            for site in path_sites(_read(root, module), index, table) or []:
-                out.append((module, site, excused(module, site, rows)))
+    for module in _modules(root, index):
+        for site in path_sites(_read(root, module), index, table) or []:
+            out.append((module, site, excused(module, site, rows)))
     return out
 
 
@@ -435,7 +495,7 @@ def census(root: Path) -> dict[tuple[str, str], int]:
 def census_lines(root: Path) -> list[str]:
     try:
         sites = _all_sites(root)
-    except _LOAD_ERRORS as exc:
+    except LOAD_ERRORS as exc:
         return [f"repository paths: unavailable: {exc}"]
     counts = Counter((s.form, s.bucket) for _m, s, _e in sites)
     lines = [f"repository paths {form} {bucket}: {n}" for (form, bucket), n in sorted(counts.items())]

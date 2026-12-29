@@ -19,8 +19,10 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path  # noqa: F401  (kept for back-compat test patch targets, e.g. session_preflight.Path.cwd)
+from typing import Any, Callable
 
 from scripts import paths
+from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused, AwaitingProofRefused
 from scripts.preflight import (
     alerts,
     awaiting_proof,
@@ -130,7 +132,6 @@ from scripts.preflight.env_git import (  # noqa: F401
     check_venv,
     get_git_status,
     is_worktree,
-    run_log_sync,
 )
 from scripts.preflight.priority_queue import (  # noqa: F401
     _read_priority_queue_cache,
@@ -152,6 +153,19 @@ from scripts.session.preflight_report import report_path, write_report  # noqa: 
 from scripts.sync.ops import _rebuild_local_cache as _sync_ops_pull  # noqa: F401  (kept for back-compat test patch targets)
 
 
+def _past_refused_close(escalate: Callable[..., dict[str, Any] | None], *args: Any) -> dict[str, Any] | None:
+    """escalate(*args), with a close the gate refuses named and returned as action "refused"; main then exits 1. A close
+    held for a post-merge proof is returned as "held", which leaves the exit code alone."""
+    try:
+        return escalate(*args)
+    except AwaitingProofRefused as exc:
+        print(f"held: {exc}", file=sys.stderr)
+        return {"action": "held", "reason": str(exc)}
+    except AcceptanceVerdictRefused as exc:
+        print(f"REFUSED CLOSE {exc}", file=sys.stderr)
+        return {"action": "refused", "reason": str(exc)}
+
+
 def main(roadmap_detail: str = "slim") -> int:
     session_start = datetime.now(timezone.utc).isoformat()
 
@@ -166,14 +180,7 @@ def main(roadmap_detail: str = "slim") -> int:
         print(f"Expected the venv at '{paths.current().project_root / '.venv'}'.")
         env_git._print_activate_hint()
 
-    # Run log sync before git_status so a successful sync clears the dirty tree
-    log_sync_result = env_git.run_log_sync()
-
     branch, uncommitted, stash_entries = env_git.get_git_status()
-
-    # If log sync committed and pushed, the working tree is now clean
-    if log_sync_result.get("status") == "committed":
-        uncommitted = False
 
     # Phase A: run credential check, git freshness, and terraform check concurrently.
     # creds_status and main_freshness must be resolved before Phase B starts.
@@ -296,8 +303,8 @@ def main(roadmap_detail: str = "slim") -> int:
         print("\n--- CI-RCA signals UNAVAILABLE (reader unreachable) -- hard block at plan commitment ---\n")
 
     ci_rca_abstention_gauge = ci_rca_gauges._compute_ci_rca_abstention(recs_rows_cache)
-    ci_rca_probe_health_escalation = ci_rca_gauges._escalate_ci_rca_probe_health(
-        creds_status, recs_rows_cache, ci_rca_abstention_gauge
+    ci_rca_probe_health_escalation = _past_refused_close(
+        ci_rca_gauges._escalate_ci_rca_probe_health, creds_status, recs_rows_cache, ci_rca_abstention_gauge
     )
     ci_rca_gauges.print_ci_rca_abstention_gauge(ci_rca_abstention_gauge)
 
@@ -310,8 +317,8 @@ def main(roadmap_detail: str = "slim") -> int:
     ci_rca_gauges.print_ci_rca_back_validation(ci_rca_back_validation)
 
     dedup_effectiveness_gauge = ci_rca_gauges._compute_dedup_effectiveness(recs_rows_cache)
-    dedup_effectiveness_escalation = ci_rca_gauges._escalate_dedup_effectiveness(
-        creds_status, recs_rows_cache, dedup_effectiveness_gauge
+    dedup_effectiveness_escalation = _past_refused_close(
+        ci_rca_gauges._escalate_dedup_effectiveness, creds_status, recs_rows_cache, dedup_effectiveness_gauge
     )
     ci_rca_gauges.print_dedup_effectiveness_gauge(dedup_effectiveness_gauge)
 
@@ -382,7 +389,6 @@ def main(roadmap_detail: str = "slim") -> int:
         "telemetry_health": telemetry_gauge,
         "recent_main_commits": recent_main_commits,
         "friction_patterns": [],
-        "log_sync_result": log_sync_result,
         "recommendation_sync": recommendation_sync,
         "data_quality": context_docs.check_data_quality_coverage(),
         "context": context,
@@ -427,7 +433,7 @@ def main(roadmap_detail: str = "slim") -> int:
 
     print(summary._format_preflight_summary(report, report_file))
 
-    return 0 if venv_ok else 1
+    return 0 if venv_ok and not summary.refused_closes(report) else 1
 
 
 def _slim_roadmap_state(state: dict, full: bool = False) -> dict:

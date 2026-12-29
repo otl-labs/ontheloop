@@ -13,6 +13,7 @@ are _ops_rule_bindings -- the portal row-rule gate plan retires that last leg. W
 from __future__ import annotations
 
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,7 @@ import yaml
 from scripts import contract_rules
 from scripts.checks import _common, registry
 from scripts.checks.contracts import _ops_rule_bindings, _rule_grammar, _rule_ratchet
+from scripts.checks.verification import _graduation_git
 from scripts.paths import CONTRACTS_REL, current
 
 CHECK_REL = "scripts/checks/contracts/validate_ops_rule_source.py"
@@ -38,27 +40,40 @@ def resolve_base(root: Path) -> tuple[str | None, str]:
     return sha, ""
 
 
-def _write_base(root: Path, base: str, rel: str, dest: Path) -> str | None:
-    shown = _git(root, "show", f"{base}:{rel}")
-    if shown.returncode != 0:
-        return None
-    (dest / rel).parent.mkdir(parents=True, exist_ok=True)
-    (dest / rel).write_text(shown.stdout, encoding="utf-8")
-    return shown.stdout
+def _write_base(root: Path, base: str, rels: Iterable[str], dest: Path) -> dict[str, str]:
+    """Copy every path that exists at the merge-base into dest through one git process; an absent path is left out."""
+    try:
+        blobs = _graduation_git.read_blobs_at_ref(base, list(dict.fromkeys(rels)), root)
+    except _graduation_git.GraduationError as exc:
+        raise ValueError(f"merge-base snapshot unreadable: {exc}") from exc
+    for rel, text in blobs.items():
+        (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+        (dest / rel).write_text(text, encoding="utf-8")
+    return blobs
 
 
 def _base_snapshot(root: Path, base: str, dest: Path) -> None:
-    """Materialise the merge-base's field_semantics, source registry, every in-scope contract and its $ref targets."""
-    _write_base(root, base, _rule_ratchet.registry_rel(), dest)
-    text = _write_base(root, base, _rule_ratchet.field_semantics_rel(), dest)
+    """Materialise the merge-base's field_semantics, source registry, every in-scope contract and its $ref targets.
+
+    Three git processes whatever the table count: the scope file and source-lineage, the registry files and contracts
+    those name, the targets the contracts name."""
+    semantics = _rule_ratchet.field_semantics_rel()
+    first = _write_base(root, base, (_rule_ratchet.LINEAGE_REL, semantics), dest)
+    lineage, text = first.get(_rule_ratchet.LINEAGE_REL), first.get(semantics)
+    registry_files = contract_rules.registry_rels(contract_rules.parse_yaml(lineage) or {}) if lineage else []
     doc = contract_rules.parse_yaml(text) if text else None
-    for table in ((doc or {}).get("ops_tables") or {}) if isinstance(doc, dict) else ():
-        body = _write_base(root, base, f"{CONTRACTS_REL}/{table}.yaml", dest)
-        contract = contract_rules.parse_yaml(body) if body else None
+    tables = ((doc or {}).get("ops_tables") or {}) if isinstance(doc, dict) else {}
+    contracts = [f"{CONTRACTS_REL}/{table}.yaml" for table in tables]
+    named = _write_base(root, base, (*registry_files, *contracts), dest)
+    bodies = [named[rel] for rel in contracts if rel in named]
+    refs: list[str] = []
+    for body in bodies:
+        contract = contract_rules.parse_yaml(body)
         for spec in ((contract or {}).get("fields") or {}).values() if isinstance(contract, dict) else ():
             ref = spec.get("$ref") if isinstance(spec, dict) else None
             if ref:
-                _write_base(root, base, f"{CONTRACTS_REL}/{ref.partition('#')[0]}", dest)
+                refs.append(f"{CONTRACTS_REL}/{contract_rules.split_ref(ref)[0]}")
+    _write_base(root, base, refs, dest)
 
 
 def _base_has_check(root: Path, base: str) -> bool:

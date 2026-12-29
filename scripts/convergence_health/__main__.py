@@ -2,14 +2,14 @@
 
 Preserves `python -m scripts.convergence_health [--ducklake-drift|--prod-drift|--budget-ingest
 [--dry-run]|--sensor-liveness|--liveness-probe [workflow]|--dispatch-integrity-probe [check]|--assert-converged|
---assert-no-drift <ducklake|prod>]`. Part of the
+--assert-record <state>|--assert-no-drift <ducklake|prod>]`. Part of the
 scripts.convergence_health package -- see scripts/convergence_health/__init__.py for the full
 public surface.
 """
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Callable, Optional
 
 from scripts.convergence_health import dispatch_integrity
 from scripts.convergence_health.approvals import (
@@ -181,23 +181,29 @@ _LIVENESS_FLAGS = ("--liveness-probe", "--assert-liveness")
 _DISPATCH_FLAGS = ("--dispatch-integrity-probe", "--assert-dispatch-integrity")
 
 
-def _route_assert_converged(profile: Optional[str] = None) -> int:
-    from scripts.convergence_health import assert_probes  # noqa: PLC0415
-
+def _route_record_probe(probe: Callable[..., int], *args: Any) -> int:
+    """Run a probe that reads the convergence record, handing it the S3 client; no client reads UNMEASURABLE (2)."""
     try:
         import boto3  # noqa: PLC0415
 
-        client = boto3.Session(profile_name=profile).client("s3")
+        client = boto3.Session(profile_name=None).client("s3")
     except Exception as exc:  # noqa: BLE001
         print(f"[convergence_health] UNMEASURABLE: {type(exc).__name__}: {exc}")
         return 2
-    return assert_probes.main_assert_converged(s3_client=client)
+    return probe(*args, s3_client=client)
 
 
 def _dispatch(argv: list[str]) -> int:
     """Route a bare argv (flags only, no argparse) to the matching sensor entry point."""
     if "--assert-converged" in argv:
-        return _route_assert_converged()
+        from scripts.convergence_health import assert_probes  # noqa: PLC0415
+
+        return _route_record_probe(assert_probes.main_assert_converged)
+    if "--assert-record" in argv:
+        from scripts.convergence_health import assert_probes  # noqa: PLC0415
+
+        rest = argv[argv.index("--assert-record") + 1 :]
+        return _route_record_probe(assert_probes.main_assert_record, rest[0] if len(rest) == 1 else None)
     if "--assert-no-drift" in argv:
         from scripts.convergence_health import assert_probes  # noqa: PLC0415
 

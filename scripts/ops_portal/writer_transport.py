@@ -23,7 +23,7 @@ import subprocess
 from typing import Any, Optional
 
 from scripts.aws_profile import resolve_aws_profile
-from scripts.ops_portal._common import _AWS_REGION, _SSO_PROFILE
+from scripts.ops_portal._common import _AWS_REGION
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +64,7 @@ def _resolve_writer_url(profile: Optional[str] = None) -> str:
         return url.rstrip("/")
     if api_transport():
         return api_route_url("ops/writer", profile, _AWS_REGION).rstrip("/")
+    profile = resolve_aws_profile(profile)
     ssm_url = _ssm_resolver(_DUCKLAKE_WRITER_SSM_PATH, profile=profile, region=_AWS_REGION)
     if ssm_url:
         return ssm_url
@@ -171,7 +172,7 @@ def _ducklake_write(
         payload["idempotency_ulid"] = idempotency_ulid
     body = json.dumps(payload)
     headers = {"Content-Type": "application/json", "X-Amz-Content-Sha256": hashlib.sha256(body.encode("utf-8")).hexdigest()}
-    session = boto3.Session(profile_name=resolve_aws_profile(profile, default=_SSO_PROFILE))
+    session = boto3.Session(profile_name=resolve_aws_profile(profile))
     creds = session.get_credentials().get_frozen_credentials()
     explain = api_explainer(service, region, session)
     started, request_ids = _time.time(), []

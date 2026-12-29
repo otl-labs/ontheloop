@@ -14,6 +14,7 @@ import yaml
 import scripts.field_semantics_event_projection as proj_mod
 import scripts.schema_to_field_semantics as schema_mod
 from scripts.contracts import load_contract, resolve_refs
+from scripts.ops_portal import source_registry
 from scripts.paths import role
 from scripts.schema_to_field_semantics import _map_iceberg_type, generate
 from src.telemetry.identity import KeyPlan
@@ -359,8 +360,7 @@ def test_amended_telemetry_rules_project() -> None:
 
 
 def test_agent_type_accepted_values_come_from_source_registry() -> None:
-    registry = yaml.safe_load((_ROOT / "config/agent/data_quality/source_registry.yaml").read_text(encoding="utf-8"))
-    expected = [entry["canonical_id"] for entry in registry["entries"]]
+    expected = sorted(entry["canonical_id"] for entry in source_registry.load_entries(_ROOT))
     assert _real_entry("telemetry_agents")["columns"]["agent_type"]["accepted_values"] == expected
     assert "claude-code-subagent" in expected
 
@@ -536,7 +536,7 @@ def test_registry_sourced_values_fail_closed(tmp_path: Path) -> None:
         with pytest.raises(ValueError, match="declares no accepted_values of its own"):
             _intents(own)
         bare = _fixture_copy(tmp_path / "n", lambda d: point_at_registry(d, {}))
-        with pytest.raises(ValueError, match="must name a registry and a key"):
+        with pytest.raises(ValueError, match="must name its registry_roles and a key"):
             _intents(bare)
         empty = _fixture_copy(
             tmp_path / "e",

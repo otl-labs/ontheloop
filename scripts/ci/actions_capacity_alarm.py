@@ -14,7 +14,7 @@ from typing import Any, Callable, Optional
 from scripts.ci import actions_capacity_contract
 from scripts.ci.actions_capacity_contract import Contract
 from scripts.ci.actions_capacity_gauge import HourRow, Reading, breaching_hours, class_clear, trailing
-from scripts.rec_episode import find_recs, run_episode
+from scripts.rec_episode import find_recs, past_refused_closes, run_episode
 
 ALARM_SOURCE = "actions_capacity"
 GAUGE_FILE = "scripts/ci/actions_capacity_gauge.py"
@@ -67,7 +67,7 @@ def _context(cls: str, hours: list[str], table: list[HourRow], contract: Contrac
 
 def _fields(cls: str, context: str) -> dict[str, Any]:
     title = {
-        "capacity_breach": "Actions capacity trigger fired: slot demand or main-validate queue over the contract threshold",
+        "capacity_breach": "Actions capacity trigger fired: slot demand or queue p90 over the contract threshold",
         "gauge_blind": "Actions capacity gauge cannot see enough hours: too few evaluated hours in the trailing 24",
     }[cls]
     return {
@@ -149,7 +149,9 @@ def act(
     if diagnose:
         print(f"[actions_capacity] diagnose: capacity_breach over={breach_over} hours={breach_hours} gauge_blind over={blind}")
         return "diagnose"
-    if breach_over is not None:
-        breach_action = _episode("capacity_breach", breach_over, breach_hours, table, contract, run_url, portal, rows)
-    blind_action = _episode("gauge_blind", blind, [], table, contract, run_url, portal, rows)
+    with past_refused_closes() as step:
+        if breach_over is not None:
+            with step("capacity_breach"):
+                breach_action = _episode("capacity_breach", breach_over, breach_hours, table, contract, run_url, portal, rows)
+        blind_action = _episode("gauge_blind", blind, [], table, contract, run_url, portal, rows)
     return f"{breach_action}/{blind_action}"

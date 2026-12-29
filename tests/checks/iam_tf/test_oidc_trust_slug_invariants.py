@@ -4,11 +4,9 @@ carried forward by PLAN-oidc-trust-contraction-closure's contraction to the immu
 THREE durable invariants -- the first two survive any future contraction or rename; the third is
 the contraction's own durable successor, replacing what used to be a time-boxed dual-slug window:
 
-  1. Decision 94 both-sub-forms: the bootstrap apply role's trust carries BOTH the
-     ref:refs/heads/main form (routine auto-apply) and the environment:tf-gated-apply form
-     (the gated-apply job, where GitHub OVERRIDES sub to the environment claim). Dropping the
-     environment form silently ungates every gated apply -- the VP9 regression Decision 94 was
-     written to prevent, and the exact failure class a rename window makes easy to hit.
+  1. Decision 277 cl.1 as updated: the bootstrap apply role's trust carries the environment:tf-gated-apply form
+     alone, for every declared slug (GitHub OVERRIDES sub to the environment claim for a job that declares the
+     Environment). A branch, tag or pull request subject beside it would admit a job no reviewer approved.
 
   2. Cross-root slug-list agreement: terraform/personal and terraform/bootstrap each declare
      their own local.github_repos (no cross-root resource reference is possible). The two lists
@@ -36,13 +34,17 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
+from tests.checks.iam_tf._platform_security_hcl import _block_body, _strip_comments
+
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _PERSONAL_LOCALS = _REPO_ROOT / "terraform" / "personal" / "oidc.tf"
 _BOOTSTRAP_APPLY = _REPO_ROOT / "terraform" / "bootstrap" / "github_ci_apply.tf"
-# Decision 172 (immutable-subject entry): three of the five expected sub suffixes are declared
-# by sub sites that live OUTSIDE oidc.tf / github_ci_apply.tf -- :ref:refs/heads/agent/* and
-# :pull_request/:ref:refs/pull/* are rendered only in oidc_ci_roles.tf and oidc_pipeline_roles.tf.
-# TestImmutableSubjectEntry reads these two files as well to cover all five sub sites.
+# Decision 172 (immutable-subject entry): two of the four expected sub suffixes are declared
+# by sub sites that live OUTSIDE oidc.tf / github_ci_apply.tf -- :pull_request and
+# :ref:refs/pull/* are rendered only in oidc_ci_roles.tf and oidc_pipeline_roles.tf.
+# TestImmutableSubjectEntry reads these two files as well to cover all four sub suffixes.
 _BRANCH_AND_PR_ROLES = _REPO_ROOT / "terraform" / "personal" / "oidc_ci_roles.tf"
 _PIPELINE_ROLES = _REPO_ROOT / "terraform" / "personal" / "oidc_pipeline_roles.tf"
 
@@ -58,12 +60,11 @@ _EXPECTED_REPO_ID = "1252427466"
 _TARGET_OWNER = "otl-labs"
 _TARGET_REPO = "ontheloop"
 _IMMUTABLE_SEGMENT = f"{_EXPECTED_OWNER}@{_EXPECTED_OWNER_ID}/{_EXPECTED_REPO}@{_EXPECTED_REPO_ID}"
-# The five sub-site suffix TEMPLATES (with the un-substituted `${repo}` token) each expected sub
+# The four sub-site suffix TEMPLATES (with the un-substituted `${repo}` token) each expected sub
 # site must declare, and the fully-expanded literal each one yields once `${repo}` resolves to
 # the immutable segment above.
 _EXPECTED_SUFFIXES = (
     ":ref:refs/heads/main",
-    ":ref:refs/heads/agent/*",
     ":pull_request",
     ":ref:refs/pull/*",
     ":environment:tf-gated-apply",
@@ -77,38 +78,90 @@ def _declared_slugs(path: Path) -> list[str]:
     return _SLUG_RE.findall(match.group("body"))
 
 
-def _apply_role_trust_block() -> str:
-    """Return the github_ci_apply assume_role_policy block text."""
-    text = _BOOTSTRAP_APPLY.read_text(encoding="utf-8")
-    start = text.index('resource "aws_iam_role" "github_ci_apply"')
-    policy_start = text.index("assume_role_policy", start)
-    return text[policy_start:]
+def _apply_role_subjects(text: str) -> list[str]:
+    """Every subject template in the github_ci_apply trust policy, comments left out."""
+    start = text.index("assume_role_policy", text.index('resource "aws_iam_role" "github_ci_apply"'))
+    code = re.sub(r"^\s*#.*$", "", text[start:], flags=re.M)
+    return re.findall(r'"(repo:[^"]*)"', code)
 
 
-class TestDecision94BothSubForms:
-    def test_apply_role_trusts_the_ref_sub_form(self) -> None:
-        assert ":ref:refs/heads/main" in _apply_role_trust_block(), (
-            "github_ci_apply lost the ref:refs/heads/main sub form -- the routine auto-apply path can no longer authenticate."
-        )
+def _every_segment_gets_the_subject(text: str) -> bool:
+    """The subject list is one comprehension over local.github_repos, with nothing filtered out."""
+    start = text.index("assume_role_policy", text.index('resource "aws_iam_role" "github_ci_apply"'))
+    code = re.sub(r"\s+", "", re.sub(r"^\s*#.*$", "", text[start:], flags=re.M))
+    return ':sub"=flatten([forrepoinlocal.github_repos:["repo:${repo}:environment:tf-gated-apply"]])' in code
 
-    def test_apply_role_trusts_the_environment_sub_form(self) -> None:
-        assert ":environment:tf-gated-apply" in _apply_role_trust_block(), (
-            "github_ci_apply lost the environment:tf-gated-apply sub form -- GitHub overrides "
-            "sub to the environment claim for a job declaring environment:, so every gated "
-            "apply now fails to authenticate (Decision 94 VP9 regression)."
-        )
 
-    def test_both_sub_forms_are_trusted_for_every_declared_slug(self) -> None:
-        """Each trusted slug must carry both forms, not one form each."""
-        block = _apply_role_trust_block()
-        for form in (":ref:refs/heads/main", ":environment:tf-gated-apply"):
-            assert block.count(form) >= 1, f"apply role does not trust the {form} sub form"
-        # The forms are emitted per-slug inside one comprehension body, so both appear
-        # exactly once in the template regardless of how many slugs are trusted.
-        assert block.index(":ref:refs/heads/main") < block.index(":environment:tf-gated-apply"), (
-            "Decision 94 sub forms are no longer emitted from a single per-slug body -- "
-            "verify both forms are still expanded for every slug."
-        )
+_APPLY_TRUST = (
+    'jsonencode({Version="2012-10-17"Statement=[{Effect="Allow"'
+    'Principal={Federated="arn:aws:iam::${var.account_id}:oidc-provider/token.actions.githubusercontent.com"}'
+    'Action="sts:AssumeRoleWithWebIdentity"Condition={StringEquals={'
+    '"token.actions.githubusercontent.com:aud"="sts.amazonaws.com"'
+    '"token.actions.githubusercontent.com:sub"=flatten([forrepoinlocal.github_repos:["repo:${repo}:environment:tf-gated-apply"]])'
+    "}}}]})"
+)
+
+
+def _apply_role_trust(text: str) -> str:
+    """The whole github_ci_apply trust policy, comments and whitespace left out."""
+    code = _strip_comments(text)
+    start = code.index("assume_role_policy", code.index('resource "aws_iam_role" "github_ci_apply"'))
+    opening = code.index("{", start)
+    body = _block_body(code, opening)
+    return re.sub(r"\s+", "", "jsonencode({" + body + "})")
+
+
+class TestApplyRoleSubject:
+    @pytest.mark.parametrize(
+        ("old", "new"),
+        [
+            (
+                "Statement = [",
+                'Statement = [\n      { Effect = "Allow", Principal = { AWS = "*" }, Action = "sts:AssumeRole" },',
+            ),
+            ("Principal = {", 'Principal = { AWS = "*", '),
+            ("StringEquals = {", "StringEqualsIfExists = {"),
+            (
+                "StringEquals = {",
+                'StringLike = { "token.actions.githubusercontent.com:sub" = "*" }\n          StringEquals = {',
+            ),
+            ('"token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"', ""),
+        ],
+        ids=["second_statement", "principal_widened", "operator_loosened", "any_subject", "audience_dropped"],
+    )
+    def test_a_changed_trust_is_red(self, old: str, new: str) -> None:
+        text = _BOOTSTRAP_APPLY.read_text(encoding="utf-8")
+        start = text.index('resource "aws_iam_role" "github_ci_apply"')
+        changed = text[:start] + text[start:].replace(old, new, 1)
+        assert changed != text
+        assert _apply_role_trust(changed) != _APPLY_TRUST
+
+    def test_apply_role_trusts_the_environment_subject_alone(self) -> None:
+        """Decision 277 cl.1 as updated: one subject per declared segment, the approval-gated Environment's."""
+        text = _BOOTSTRAP_APPLY.read_text(encoding="utf-8")
+        assert _apply_role_subjects(text) == ["repo:${repo}:environment:tf-gated-apply"]
+        assert _apply_role_trust(text) == _APPLY_TRUST
+
+    @pytest.mark.parametrize(
+        ("old", "new"),
+        [
+            ("for repo in local.github_repos : [", "for repo in slice(local.github_repos, 0, 1) : ["),
+            ('tf-gated-apply"\n              ]\n', 'tf-gated-apply"\n              ] if repo != ""\n'),
+        ],
+    )
+    def test_every_declared_segment_gets_the_subject(self, old: str, new: str) -> None:
+        text = _BOOTSTRAP_APPLY.read_text(encoding="utf-8")
+        assert _every_segment_gets_the_subject(text)
+        assert text.count(old) == 1
+        assert not _every_segment_gets_the_subject(text.replace(old, new))
+
+    @pytest.mark.parametrize("subject", ["ref:refs/heads/main", "ref:refs/heads/*", "pull_request", "*"])
+    def test_a_second_subject_is_seen(self, subject: str) -> None:
+        text = _BOOTSTRAP_APPLY.read_text(encoding="utf-8")
+        gated = '"repo:${repo}:environment:tf-gated-apply"'
+        assert text.count(gated) == 1
+        widened = text.replace(gated, f'"repo:${{repo}}:{subject}",\n{gated}')
+        assert _apply_role_subjects(widened) == [f"repo:${{repo}}:{subject}", "repo:${repo}:environment:tf-gated-apply"]
 
 
 class TestCrossRootSlugAgreement:
@@ -197,11 +250,11 @@ class TestImmutableSubjectEntry:
                     '"repo:repo:..." and match nothing.'
                 )
 
-    def test_flattened_expansion_yields_all_five_immutable_subs(self) -> None:
+    def test_flattened_expansion_yields_all_four_immutable_subs(self) -> None:
         """Each expected suffix must be declared, as the "repo:${repo}:<suffix>" template, by a
         sub site that iterates local.github_repos -- proving (with the entry-membership
         assertion above) that the flattened expansion yields
-        repo:benjamin-blake@217728084/theseus@1252427466 suffixed by each of the five forms."""
+        repo:benjamin-blake@217728084/theseus@1252427466 suffixed by each of the four forms."""
         combined = "\n".join(p.read_text(encoding="utf-8") for p in (_BRANCH_AND_PR_ROLES, _PIPELINE_ROLES, _BOOTSTRAP_APPLY))
         for suffix in _EXPECTED_SUFFIXES:
             template = f"repo:${{repo}}{suffix}"

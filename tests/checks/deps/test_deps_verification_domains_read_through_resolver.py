@@ -1,7 +1,7 @@
 """The deps, verification and ci_guards checks read through the path resolver (rec-6025).
 
-Plan: PLAN-deps-verification-checks-onto-resolver. The pin below quotes "docs/contracts/path-roles.yaml" so the
-data-edge channel selects this file on every path-roles.yaml diff.
+Plan: PLAN-deps-verification-checks-onto-resolver. The pin below quotes both role tables so the data-edge channel
+selects this file on every diff of either.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from scripts.checks.hygiene.validate_file_location_roots import root_sites
 from scripts.checks.verification import _implementation_merge as im
 from scripts.checks.verification import validate_graduated_rerun as gr
 from scripts.checks.verification import validate_known_red_shrinks as kr
-from scripts.paths import ENV_VAR, PathRoleError, ProjectRootNotFound, release_root
+from scripts.paths import ENV_VAR, PathRoleError, ProjectRootNotFound
 from tests.fixtures.declared_testpaths import declare_source_roots, declare_testpaths
 from tests.fixtures.project_root import fixture_project  # noqa: F401
 
@@ -33,7 +33,7 @@ REPO = Path(__file__).resolve().parents[3]
 DOMAINS = ("scripts/checks/deps/", "scripts/checks/verification/", "scripts/checks/ci_guards/")
 SHIPPING_DOMAINS = ("scripts/checks/deps/", "scripts/checks/verification/")
 NAMED_HEAD = {"scripts/checks/verification/validate_graduated_rerun.py": {"bin/venv-python"}}
-PATH_ROLES = "docs/contracts/path-roles.yaml"
+ROLE_TABLES = ("scripts/paths/roles.yaml", "ontheloop/paths/roles.yaml")
 
 
 def _modules(domain: str) -> list[str]:
@@ -167,7 +167,7 @@ def test_edited_test_re_matches_todays_pattern_on_every_tracked_path() -> None:
         assert dotted == _file_to_module(REPO / path, REPO), path
 
 
-def test_reexec_runs_from_the_release_root_with_the_project_pinned(
+def test_reexec_runs_from_the_project_root_with_the_project_pinned(
     fixture_project: Path,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -177,9 +177,9 @@ def test_reexec_runs_from_the_release_root_with_the_project_pinned(
     monkeypatch.setattr(fte, "flush_and_exec", calls)
     fte.reexec_pre_if_needed(["validate", "--pre"], {"PATH": "/usr/bin"})
     _command, env, cwd = calls.call_args.args
-    assert cwd == release_root()
+    assert cwd == fixture_project
     assert env[ENV_VAR] == str(fixture_project)
-    assert gr.HEAD_ROOT == release_root()
+    assert gr.head_root() == fixture_project
     seen: dict[str, object] = {}
 
     def fake_popen(cmd: list[str], **kwargs: object) -> MagicMock:
@@ -191,7 +191,7 @@ def test_reexec_runs_from_the_release_root_with_the_project_pinned(
 
     monkeypatch.setattr(gr.subprocess, "Popen", fake_popen)
     gr._run_child_with_stub({"check_id": "x"}, fixture_project, str(tmp_path))
-    assert seen["cwd"] == str(release_root())
+    assert seen["cwd"] == str(fixture_project)
     assert seen["env"][ENV_VAR] == str(fixture_project)  # type: ignore[index]
 
 
@@ -229,7 +229,8 @@ def test_census_without_a_reachable_project_is_zero(tmp_path: Path, monkeypatch:
     assert sb.count_test_modules() == 0
 
 
-def test_path_roles_edit_selects_this_file() -> None:
-    result = at.derive_affected_tests([("M", PATH_ROLES)], repo_root=REPO)
+@pytest.mark.parametrize("table", ROLE_TABLES)
+def test_path_roles_edit_selects_this_file(table: str) -> None:
+    result = at.derive_affected_tests([("M", table)], repo_root=REPO)
     assert "tests/checks/deps/test_deps_verification_domains_read_through_resolver.py" in result["selected"]
     assert _testpaths.declared_test_roots(REPO).state == "declared"

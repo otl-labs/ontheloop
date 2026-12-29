@@ -13,6 +13,7 @@ from scripts.ci import actions_capacity_gauge as g
 from scripts.ci import actions_capacity_github as gh
 from scripts.ci.actions_capacity_contract import load_contract
 from scripts.ops_portal.acceptance_lint import lint_acceptance_command
+from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused
 
 CONTRACT = load_contract()
 NOW = datetime(2026, 11, 11, 12, 30, tzinfo=timezone.utc)
@@ -96,6 +97,23 @@ def test_breach_rec_closes_when_enough_hours_and_no_breach() -> None:
     portal2 = Portal()
     run_act(projected, portal2, [open_rec("capacity_breach", ctx)])
     assert [v for v, _ in portal2.calls] == ["close"]
+
+
+def test_refused_breach_close_does_not_skip_the_blind_class() -> None:
+    seen: list[tuple[str, str]] = []
+
+    def portal(verb: str, payload: dict[str, Any]) -> None:
+        seen.append((verb, payload["id"]))
+        if payload["id"] == "rec-9001":
+            raise AcceptanceVerdictRefused("rec-9001: acceptance is no registered probe")
+
+    rows = [
+        open_rec("capacity_breach", "class=capacity_breach breaching_hours=x values=[] run=u"),
+        {**open_rec("gauge_blind", "class=gauge_blind run=u"), "id": "rec-9002"},
+    ]
+    with pytest.raises(AcceptanceVerdictRefused, match="1 refused close.*capacity_breach: rec-9001"):
+        run_act(full_rows(30, waits=[9]), portal, rows)  # type: ignore[arg-type]
+    assert seen == [("close", "rec-9001"), ("close", "rec-9002")]
 
 
 def test_insufficient_data_keeps_open_breach_rec() -> None:
@@ -191,3 +209,9 @@ def test_build_fields_pass_the_portal_write_gate() -> None:
         fields = alarm._fields(cls, ctx)
         assert fields["automatable"] is False and len(fields["title"]) >= 10
         assert_portal_gate_clean("ops_recommendations", fields, insert=True)
+
+
+def test_breach_title_names_no_job() -> None:
+    title = alarm._fields("capacity_breach", "class=capacity_breach")["title"]
+    assert "main-validate" not in title
+    assert CONTRACT.trigger.queue_p90.job.job not in title

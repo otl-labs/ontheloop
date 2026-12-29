@@ -59,7 +59,7 @@ def test_no_marker_fails_loudly(tmp_path: Path) -> None:
     start = tmp_path / "empty"
     start.mkdir()
     with pytest.raises(ProjectRootNotFound) as err:
-        resolve(env={}, cwd=start, release_root=REPO)
+        resolve(env={}, cwd=start)
     text = str(err.value)
     assert str(start.resolve()) in text and project_file_rel() in text and ENV_VAR in text
 
@@ -77,9 +77,9 @@ def test_source_contract_alone_is_not_a_project(tmp_path: Path) -> None:
     contract.parent.mkdir(parents=True)
     contract.write_text("x: 1\n", encoding="utf-8")
     with pytest.raises(ProjectRootNotFound):
-        resolve(env={}, cwd=only, release_root=REPO)
+        resolve(env={}, cwd=only)
     with pytest.raises(ProjectRootNotFound):
-        resolve(only, env={}, release_root=REPO)
+        resolve(only, env={})
 
 
 def test_nearest_settings_file_wins(tmp_path: Path) -> None:
@@ -93,35 +93,32 @@ def test_marker_inside_python_package_is_skipped(tmp_path: Path) -> None:
     root = make_fixture_project(tmp_path / "pkg")
     (root / project_file_rel()).parent.joinpath("__init__.py").write_text("", encoding="utf-8")
     with pytest.raises(ProjectRootNotFound):
-        resolve(env={}, cwd=root, release_root=REPO)
+        resolve(env={}, cwd=root)
 
 
 def test_malformed_files_key_fails_at_call_time(tmp_path: Path) -> None:
-    release = tmp_path / "rel"
-    contract = release / roots.CONTRACT_REL
-    contract.parent.mkdir(parents=True)
-    contract.write_text("files: {project_file: 3}\n", encoding="utf-8")
+    tables = tmp_path / "tables"
+    tables.mkdir()
+    (tables / "files.yaml").write_text("files: {project_file: 3}\n", encoding="utf-8")
     with pytest.raises(ProjectRootNotFound, match="files.project_file"):
-        resolve(env={}, cwd=tmp_path, release_root=release)
-    empty = tmp_path / "rel2"
+        resolve(env={}, cwd=tmp_path, tables=tables)
     with pytest.raises(ProjectRootNotFound, match="cannot read"):
-        resolve(env={}, cwd=tmp_path, release_root=empty)
+        resolve(env={}, cwd=tmp_path, tables=tmp_path / "absent")
 
 
 def test_runtime_root_follows_files_local_root(tmp_path: Path) -> None:
-    release = tmp_path / "rel"
-    contract = release / roots.CONTRACT_REL
-    contract.parent.mkdir(parents=True)
-    contract.write_text("files: {project_file: proj/settings.yaml, local_root: .state/}\n", encoding="utf-8")
+    tables = tmp_path / "tables"
+    tables.mkdir()
+    (tables / "files.yaml").write_text("files: {project_file: proj/settings.yaml, local_root: .state/}\n", encoding="utf-8")
     project = tmp_path / "p"
     (project / "proj").mkdir(parents=True)
     (project / "proj" / "settings.yaml").write_text("a: 1\n", encoding="utf-8")
-    got = resolve(project, env={}, release_root=release)
-    assert got.runtime_root == project.resolve() / ".state" and got.release_root == release
+    got = resolve(project, env={}, release_root=tmp_path / "rel", tables=tables)
+    assert got.runtime_root == project.resolve() / ".state" and got.release_root == tmp_path / "rel"
 
 
 def test_project_accessor_reads_tracked_ontheloop_root() -> None:
-    files = roots._files(REPO)
+    files = roots.files()
     top = resolve(env={}, cwd=REPO)
     assert top.project_root == REPO and top.source == "marker"
     assert top.project_file == REPO / files.project_file and top.project_file.is_file()
@@ -131,14 +128,13 @@ def test_project_accessor_reads_tracked_ontheloop_root() -> None:
 
 
 def test_instance_root_follows_files_project_file(tmp_path: Path) -> None:
-    release = tmp_path / "rel"
-    contract = release / roots.CONTRACT_REL
-    contract.parent.mkdir(parents=True)
-    contract.write_text("files: {project_file: proj/settings.yaml, local_root: .state/}\n", encoding="utf-8")
+    tables = tmp_path / "tables"
+    tables.mkdir()
+    (tables / "files.yaml").write_text("files: {project_file: proj/settings.yaml, local_root: .state/}\n", encoding="utf-8")
     project = tmp_path / "p"
     (project / "proj").mkdir(parents=True)
     (project / "proj" / "settings.yaml").write_text("a: 1\n", encoding="utf-8")
-    got = resolve(project, env={}, release_root=release)
+    got = resolve(project, env={}, release_root=tmp_path / "rel", tables=tables)
     assert got.project_file == project.resolve() / "proj" / "settings.yaml"
     assert got.instance_root == project.resolve() / "proj"
 
@@ -153,6 +149,14 @@ def test_use_project_nests_and_restores(tmp_path: Path) -> None:
             assert current().project_root == two.resolve()
         assert current().project_root == one.resolve()
     assert current().project_root == before
+
+
+def test_current_reads_the_given_environment_and_use_project_wins(tmp_path: Path) -> None:
+    one, two = make_fixture_project(tmp_path / "one"), make_fixture_project(tmp_path / "two")
+    env = {ENV_VAR: str(two)}
+    assert current(env=env).project_root == two.resolve()
+    with use_project(one):
+        assert current(env=env).project_root == one.resolve()
 
 
 def test_use_project_override_does_not_reach_new_threads(tmp_path: Path) -> None:
@@ -202,6 +206,7 @@ def test_imports_nothing_first_party() -> None:
 def test_contract_rel_unchanged() -> None:
     assert roots.CONTRACT_REL == "docs/contracts/project-configuration.yaml"
     assert roots.CONTRACTS_REL == "docs/contracts"
+    assert roots.FILES_REL == "scripts/paths/files.yaml" and (REPO / roots.FILES_REL).is_file()
 
 
 def test_release_root_needs_no_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -212,5 +217,5 @@ def test_release_root_needs_no_project(tmp_path: Path, monkeypatch: pytest.Monke
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(roots, "resolve", refuse)
-    monkeypatch.setattr(roots, "_files", refuse)
+    monkeypatch.setattr(roots, "files", refuse)
     assert paths_pkg.release_root() == expected

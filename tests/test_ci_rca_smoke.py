@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
+from scripts.checks import _source_roots
 from scripts.ci_rca import coverage, smoke
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "ci_rca" / "smoke"
@@ -81,6 +82,15 @@ class TestSelect:
         monkeypatch.setattr(coverage, "load", boom)
         assert smoke.select("b", "a", ["docs/x.md"]) == "run=true"
         assert "input derivation failed" in capsys.readouterr().err
+
+    def test_undeclared_source_roots_run_with_a_warning(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        undeclared = _source_roots.SourceRoots("undeclared", (), "nothing is declared")
+        monkeypatch.setattr(_source_roots, "declared_source_roots", lambda _root: undeclared)
+        monkeypatch.setattr(coverage, "declared_source_roots", lambda _root: undeclared)
+        assert smoke.select("b", "a", ["docs/x.md"]) == "run=true"
+        assert "input derivation failed (SourceRootsError: nothing is declared)" in capsys.readouterr().err
 
     @pytest.mark.parametrize(
         ("path", "expected"),
@@ -335,9 +345,12 @@ def test_guidance_sources_are_declared_or_left_out_by_name() -> None:
             opened.add(path.relative_to(root).as_posix())
     left_out = {
         "docs/contracts/glossary.yaml",
-        "config/agent/data_quality/source_registry.yaml",
-        "docs/contracts/path-roles.yaml",
+        "config/agents/source_registry.yaml",
+        "ontheloop/agents/source_registry.yaml",
         "docs/contracts/project-configuration.yaml",
+        "scripts/paths/files.yaml",
+        "scripts/paths/roles.yaml",
+        "ontheloop/paths/roles.yaml",
     }
     declared = coverage.load().declared("rca::rca_agent")
     assert declared <= opened

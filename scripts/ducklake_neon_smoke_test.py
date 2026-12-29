@@ -300,9 +300,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         help="[post-deploy] S3 versioning recovery rehearsal as the dev profile (rec-5023)",
     )
     parser.add_argument("--evidence-out", default=None, dest="evidence_out", help="[--restore-rehearsal*] evidence file path")
-    parser.add_argument(
-        "--dev-profile", default="agent_platform", dest="dev_profile", help="[--restore-rehearsal*] non-admin profile"
-    )
+    parser.add_argument("--dev-profile", default=None, dest="dev_profile", help="[--restore-rehearsal*] non-admin profile")
     parser.add_argument(
         "--dry-run", action="store_true", dest="dry_run", help="[--restore-rehearsal] list the admin mutations, call nothing"
     )
@@ -369,10 +367,11 @@ def _restore_rehearsal_dispatch(args: argparse.Namespace) -> int:
     """Hand the restore-rehearsal flags to scripts.ducklake_smoke.restore_rehearsal (rec-5023)."""
     from scripts.ducklake_smoke import restore_rehearsal  # noqa: PLC0415
 
-    argv = ["version-recovery" if args.restore_rehearsal_version_recovery else "run", "--dev-profile", args.dev_profile]
+    argv = ["version-recovery" if args.restore_rehearsal_version_recovery else "run"]
     argv += ["--region", args.region]
     for flag, value in (
         ("--profile", args.profile),
+        ("--dev-profile", args.dev_profile),
         ("--run-id", args.run_id),
         ("--evidence-out", args.evidence_out),
         ("--project-id", args.project_id),

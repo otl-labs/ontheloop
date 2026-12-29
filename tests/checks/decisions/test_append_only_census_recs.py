@@ -19,7 +19,9 @@ from scripts.backlog_health import census as bh_census
 from scripts.checks.decisions import append_only_census as census_mod
 from scripts.checks.decisions import append_only_census_recs as recs
 from scripts.ci_rca.taxonomy import load_taxonomy
+from scripts.ops_portal import source_registry
 from scripts.ops_portal.acceptance_lint import lint_acceptance_command
+from scripts.ops_portal.closure_gate import AwaitingProofRefused
 
 _ROOT = Path(__file__).resolve().parents[3]
 M1 = "a" * 40
@@ -443,8 +445,7 @@ class TestWorkflowJob:
 
 class TestRegistration:
     def test_decision_census_is_a_registered_source(self) -> None:
-        reg = yaml.safe_load((_ROOT / "config/agent/data_quality/source_registry.yaml").read_text(encoding="utf-8"))
-        ids = [r["canonical_id"] for r in reg["entries"]]
+        ids = [r["canonical_id"] for r in source_registry.load_entries(_ROOT)]
         assert "decision_census" in ids and len(ids) == len(set(ids))
 
     def test_taxonomy_rationale_names_its_own_recs(self) -> None:
@@ -462,3 +463,12 @@ class TestRegistration:
         source = (_ROOT / "scripts/checks/decisions/append_only_rule.py").read_text(encoding="utf-8")
         for kind in recs.KINDS:
             assert f'"{kind}"' in source
+
+
+def test_awaiting_proof_close_is_held(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    def portal(verb: str, payload: dict) -> Any:
+        raise AwaitingProofRefused("no")
+
+    assert _run(tmp_path, _result([], replayed=[M1]), rows=[_stored(_entry())], portal=portal) == 0
+    out = capsys.readouterr().out
+    assert f"held merge={M1} rec=rec-1" in out and "closed=0" in out and "held=1" in out and "FAILED" not in out

@@ -10,13 +10,10 @@ You are using this skill to augment the `/plan` workflow. Apply these deep instr
 
 ## Behavioural Invariants
 ```yaml
-# Machine-readable invariants verified by scripts/prompt_compliance.py
-preflight_run: true                # session_preflight.py must run at Step 1
-harness_branch: true               # work on the harness-assigned session branch; do NOT create agent/ branches
-decision_scout_gate: true          # @decision-scout must be invoked at Step 6 (Decision Scout) before sign-off
-critique_gate: true                # @plan-critique must be invoked before completion
-report_critique_gate: report-only  # REPORT-ONLY plans must run Step 10 multi-perspective deliverable critique
-never_on_main: true                # no file edits while on main branch
+# Each rule names what enforces it; validate_prompt_compliance fails a name that does not exist
+decision_scout_gate: validate_plan_documents  # a scout round is recorded for the plan as it stands
+critique_gate: validate_plan_documents  # the recorded critique ends in PROCEED
+never_on_main: .claude/hooks/never_on_main.py
 ```
 
 ## Preflight Constraints (Workflow Step 1)
@@ -24,9 +21,6 @@ When reading the preflight report, apply these conditionals:
 - **`venv_ok: false`** -- Verify `bin/venv-python -c "import sys; print(sys.executable)"` resolves to the venv interpreter and rerun preflight. If still false, STOP.
 - **`creds_status: "unavailable"`** -- **Static-key recovery (non-fatal, Decision 60):** the static-key assume-role chain has no interactive login. Verify it with `bin/venv-python -m scripts.aws_identity caller-arn --profile agent_platform`; if the `agent_static` key was rotated, update its network secret. Do NOT block (except the CI-RCA signal, next bullet) -- continue in degraded mode (credential-dependent verifiers are skipped, emitting SKIPPED). Autonomous executors never attempt recovery.
 - **`recs_read_status != "ok"` or `ci_rca_unresolved_recs` null** -- HARD BLOCK at commitment (fail-closed, Decision 215): every recs-derived field is null (never `[]` or 0) when the reader was unreachable, so the CI-RCA hard block cannot be evaluated. This supersedes the `creds_status` "Do NOT block" bullet for the CI-RCA signal. Surface it; proceed only if the human explicitly overrides.
-- **`log_sync_result.status == "committed"`** -- Print a one-line confirmation naming the file
-  count committed to main. Continue.
-- **`log_sync_result.status == "conflict"`** -- STOP. Print error and require human resolution.
 - **`uncommitted_changes` non-empty** -- Ask human: resume, stash, or discard? Wait.
 - **`main_freshness.status == "fetch_failed"`** -- Informational: surface the fetch error and note
   that Critique and Scope-overlap checks will use the stale local main ref. Continue.

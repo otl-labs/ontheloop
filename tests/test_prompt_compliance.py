@@ -1,7 +1,6 @@
 """Tests for scripts/prompt_compliance.py."""
 
 import importlib.util
-import json
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -15,9 +14,6 @@ _spec.loader.exec_module(_compliance)  # type: ignore[union-attr]
 sys.modules["prompt_compliance"] = _compliance
 
 parse_invariants = _compliance.parse_invariants
-parse_retro_lite_log = _compliance.parse_retro_lite_log
-parse_execution_state = _compliance.parse_execution_state
-check_retro_lite_compliance = _compliance.check_retro_lite_compliance
 _load_instruction_architecture = _compliance._load_instruction_architecture
 get_behavioural_invariant_sources = _compliance.get_behavioural_invariant_sources
 check_layer_compliance = _compliance.check_layer_compliance
@@ -286,124 +282,47 @@ class TestParseInvariants:
         assert result["foo"] is True
         assert result["bar"] is False
 
-
-class TestParseRetroLiteLog:
-    """Tests for parse_retro_lite_log()."""
-
-    def test_parses_valid_jsonl(self, tmp_path: Path) -> None:
-        """Valid JSONL entries are parsed and returned."""
-        log = tmp_path / ".retro-lite-log.jsonl"
-        log.write_text(
-            '{"timestamp": "2026-01-01T00:00:00Z", "session": "agent/foo", "friction": "none"}\n'
-            '{"timestamp": "2026-01-02T00:00:00Z", "session": "agent/bar", "friction": "retry"}\n',
-            encoding="utf-8",
-        )
-        result = parse_retro_lite_log(log)
-        assert len(result) == 2
-        assert result[0]["session"] == "agent/foo"
-
-    def test_session_filter(self, tmp_path: Path) -> None:
-        """session_filter returns only matching entries."""
-        log = tmp_path / ".retro-lite-log.jsonl"
-        log.write_text(
-            '{"session": "agent/foo", "friction": "none"}\n{"session": "agent/bar", "friction": "retry"}\n',
-            encoding="utf-8",
-        )
-        result = parse_retro_lite_log(log, session_filter="agent/foo")
-        assert len(result) == 1
-        assert result[0]["session"] == "agent/foo"
-
-    def test_skips_malformed_lines(self, tmp_path: Path) -> None:
-        """Malformed JSON lines are skipped without raising an exception."""
-        log = tmp_path / ".retro-lite-log.jsonl"
-        log.write_text(
-            '{"session": "agent/foo", "friction": "none"}\nthis is not json\n{"session": "agent/bar", "friction": "retry"}\n',
-            encoding="utf-8",
-        )
-        result = parse_retro_lite_log(log)
-        assert len(result) == 2
-
-    def test_returns_empty_for_missing_file(self, tmp_path: Path) -> None:
-        """Missing log file returns empty list (no exception)."""
-        result = parse_retro_lite_log(tmp_path / "nonexistent.jsonl")
-        assert result == []
+    def test_a_file_that_is_not_a_mapping_returns_empty_dict(self, tmp_path: Path) -> None:
+        """A block that parses to a list yields no rule."""
+        prompt = tmp_path / "list.prompt.md"
+        prompt.write_text("## Behavioural Invariants\n\n```yaml\n- a\n```\n", encoding="utf-8")
+        assert parse_invariants(prompt) == {}
 
 
-class TestParseExecutionState:
-    """Tests for parse_execution_state()."""
+class TestReaderFallbacks:
+    """Tests for the reader's fallbacks on unusable inputs."""
 
-    def test_parses_valid_json(self, tmp_path: Path) -> None:
-        """Valid execution state JSON is parsed and returned as dict."""
-        state = tmp_path / ".execution-state.json"
-        state.write_text(
-            json.dumps({"branch": "agent/foo", "current_step": 3, "total_steps": 5}),
-            encoding="utf-8",
-        )
-        result = parse_execution_state(state)
-        assert result is not None
-        assert result["current_step"] == 3
-        assert result["total_steps"] == 5
+    def test_a_contract_that_is_not_a_mapping_returns_fallback(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        contract = tmp_path / "list.yaml"
+        contract.write_text("- a\n", encoding="utf-8")
+        monkeypatch.setattr(_compliance, "_INSTRUCTION_ARCH_PATH", contract)
+        assert _load_instruction_architecture() == {
+            "behavioural_invariant_sources": [".claude/skills/*/SKILL.md"],
+            "layers": [],
+        }
 
-    def test_returns_none_for_missing_file(self, tmp_path: Path) -> None:
-        """Missing state file returns None (no exception)."""
-        result = parse_execution_state(tmp_path / "nonexistent.json")
-        assert result is None
-
-    def test_returns_none_for_invalid_json(self, tmp_path: Path) -> None:
-        """Invalid JSON in state file returns None."""
-        state = tmp_path / ".execution-state.json"
-        state.write_text("not json", encoding="utf-8")
-        result = parse_execution_state(state)
-        assert result is None
+    def test_without_pyyaml_the_stand_in_says_what_to_install(self) -> None:
+        with patch.dict(sys.modules, {"yaml": None}):
+            spec = importlib.util.spec_from_file_location("prompt_compliance_no_yaml", _SCRIPT_PATH)
+            module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+            spec.loader.exec_module(module)  # type: ignore[union-attr]
+        with pytest.raises(ImportError, match="pip install pyyaml"):
+            module.yaml.safe_load("a: 1")
 
 
-class TestCheckRetroLiteCompliance:
-    """Tests for check_retro_lite_compliance()."""
+class TestHasInvariantsBlock:
+    """Tests for has_invariants_block()."""
 
-    def test_passes_when_entry_count_matches_steps(self) -> None:
-        """No violations when retro-lite entry count equals total_steps."""
-        invariants = {"retro_lite_per_step": True}
-        entries = [
-            {"session": "agent/foo"},
-            {"session": "agent/foo"},
-            {"session": "agent/foo"},
-        ]
-        state = {"total_steps": 3, "current_step": 3, "status": "COMPLETE"}
-        violations = check_retro_lite_compliance(invariants, entries, state)
-        assert violations == []
-
-    def test_fails_when_entries_less_than_steps(self) -> None:
-        """Violation raised when fewer retro entries than total_steps."""
-        invariants = {"retro_lite_per_step": True}
-        entries = [{"session": "agent/foo"}]
-        state = {"total_steps": 3, "current_step": 1, "status": "IN_PROGRESS"}
-        violations = check_retro_lite_compliance(invariants, entries, state)
-        assert len(violations) == 1
-        assert "retro_lite_per_step" in violations[0]
-
-    def test_passes_when_invariant_not_set(self) -> None:
-        """No violations when retro_lite_per_step is not in invariants."""
-        invariants: dict = {}
-        violations = check_retro_lite_compliance(invariants, [], None)
-        assert violations == []
-
-    def test_no_violations_when_state_is_none(self) -> None:
-        """No violations when execution state is None (cannot check)."""
-        invariants = {"retro_lite_per_step": True}
-        violations = check_retro_lite_compliance(invariants, [], None)
-        assert violations == []
-
-
-class TestMainPromptMode:
-    def test_main_prompt_mode_reports_no_violations(self, tmp_path: Path, monkeypatch, capsys) -> None:
-        skill = tmp_path / "SKILL.md"
-        skill.write_text(
-            "# Skill\n\n## Behavioural Invariants\n\n```yaml\npreflight_run: true\n```\n",
-            encoding="utf-8",
-        )
-        monkeypatch.setattr(_compliance, "ROOT", tmp_path)
-        monkeypatch.setattr(sys, "argv", ["prompt_compliance", "--prompt", str(skill)])
-        with pytest.raises(SystemExit) as exc:
-            _compliance.main()
-        assert exc.value.code == 0
-        assert "no violations" in capsys.readouterr().out
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("## Behavioural Invariants\n\n```yaml\nfoo: true\n```\n", True),
+            ("## Behavioural Invariants\n\n```yaml\n: : bad yaml\n```\n", True),
+            ("## Behavioural Invariants\n\nProse only.\n", False),
+            ("## Intent\n\nNo block.\n", False),
+        ],
+    )
+    def test_tells_a_fenced_block_from_none(self, tmp_path: Path, text: str, expected: bool) -> None:
+        prompt = tmp_path / "skill.md"
+        prompt.write_text(text, encoding="utf-8")
+        assert _compliance.has_invariants_block(prompt) is expected

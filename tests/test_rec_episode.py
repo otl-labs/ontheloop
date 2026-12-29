@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused
+from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused, AwaitingProofRefused
 from scripts.rec_episode import decide, find_rec, find_recs, main, run_episode
 
 
@@ -280,3 +280,98 @@ class TestMain:
 
         assert not hasattr(mod, "confirm")
         assert not hasattr(mod, "select_keeper")
+
+
+def test_awaiting_proof_close_is_held(capsys: pytest.CaptureFixture) -> None:
+    existing = {"id": "rec-1", "source": "x", "status": "open"}
+    kwargs: dict[str, Any] = {
+        "source": "x",
+        "over_threshold": False,
+        "build_fields": dict,
+        "build_update": lambda e: None,
+        "build_close": lambda e: {"status": "closed", "resolution": "r"},
+        "rows": [existing],
+    }
+
+    def refuse(action: str, fields: dict[str, Any]) -> None:
+        raise AwaitingProofRefused("no")
+
+    assert run_episode(**kwargs, portal_caller=refuse) == {"action": "held", "rec_id": "rec-1"}
+    assert "rec-1" in capsys.readouterr().err
+    with patch("scripts.ops_data_portal.update_rec", side_effect=AwaitingProofRefused("no")):
+        assert run_episode(**kwargs) == {"action": "held", "rec_id": "rec-1"}
+
+    def other(action: str, fields: dict[str, Any]) -> None:
+        raise AcceptanceVerdictRefused("other")
+
+    with pytest.raises(AcceptanceVerdictRefused):
+        run_episode(**kwargs, portal_caller=other)
+
+
+def test_refused_close_does_not_skip_later_classes(capsys: pytest.CaptureFixture[str]) -> None:
+    from scripts.backlog_health import escalate
+
+    ids = {source: f"rec-{n}" for n, source in enumerate(escalate.ALL_SOURCES, start=1)}
+    refused = {ids[escalate.ALL_SOURCES[0]], ids[escalate.ALL_SOURCES[2]]}
+    rows = [{"id": rec_id, "source": source, "status": "open"} for source, rec_id in ids.items()]
+    asked: list[str] = []
+
+    def update_rec(rec_id: str, fields: dict[str, Any], **kwargs: Any) -> bool:
+        asked.append(rec_id)
+        if rec_id in refused:
+            raise AcceptanceVerdictRefused(f"{rec_id}: acceptance is no registered probe")
+        return True
+
+    with (
+        patch("scripts.backlog_health.escalate.build_findings", return_value={s: [] for s in ids}),
+        patch("scripts.ops_data_portal.update_rec", side_effect=update_rec),
+        pytest.raises(AcceptanceVerdictRefused) as raised,
+    ):
+        escalate.run_all_episodes({}, {}, rows)
+    assert asked == list(ids.values())
+    err = capsys.readouterr().err
+    for source, rec_id in ids.items():
+        named = f"{source}: {rec_id}: acceptance is no registered probe"
+        assert (named in str(raised.value)) == (rec_id in refused)
+        assert (f"REFUSED CLOSE {named}" in err) == (rec_id in refused)
+
+
+def test_past_refused_closes_passes_only_a_refused_close() -> None:
+    from scripts.ops_portal.closure_gate import ClosureArtifactRequired
+    from scripts.rec_episode import past_refused_closes
+
+    ran: list[str] = []
+    with past_refused_closes() as step:
+        with step("a"):
+            ran.append("a")
+    assert ran == ["a"]
+    for error in (RuntimeError("reader down"), ValueError("bad field"), ClosureArtifactRequired("no artifact")):
+        after: list[str] = []
+        with pytest.raises(type(error), match=str(error)):
+            with past_refused_closes() as step:
+                with step("a"):
+                    raise error
+                after.append("b")
+        assert after == []
+
+
+def test_past_refused_closes_does_not_collect_a_held_close(capsys: pytest.CaptureFixture[str]) -> None:
+    from scripts.rec_episode import past_refused_closes
+
+    ran: list[str] = []
+    with past_refused_closes() as step:
+        with step("a"):
+            raise AwaitingProofRefused("rec-1: PROOF-GATED")
+        with step("b"):
+            ran.append("b")
+    err = capsys.readouterr().err
+    assert ran == ["b"]
+    assert "held: a: rec-1: PROOF-GATED" in err and "REFUSED CLOSE" not in err
+
+    with pytest.raises(AcceptanceVerdictRefused) as raised:
+        with past_refused_closes() as step:
+            with step("a"):
+                raise AwaitingProofRefused("rec-1: PROOF-GATED")
+            with step("b"):
+                raise AcceptanceVerdictRefused("rec-2: no record")
+    assert str(raised.value) == "1 refused close(s): b: rec-2: no record"

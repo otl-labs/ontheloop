@@ -1,0 +1,157 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: github-interaction-limit-row
+intent: >-
+  GitHub's repository interaction limit, set by hand because integrations/github cannot set it, gets its by_hand row in
+  config/change_surface/github/settings_coverage.yaml, with its Settings page, its proving check and the reminder that
+  renews it before GitHub ends it (rec-7476). The fork_pr_approval row takes the labels GitHub's page shows today, so
+  its check can be followed word for word.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-github-interaction-limit-row.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7476 (Low, ws-release-prep), asked for by the operator 2026-12-27; the
+  fork_pr_approval label correction rides with it, from the operator's reading of the page that day.
+cites:
+- dec:283
+closes_criteria: []
+amends: []
+introduces: []
+scope:
+- file: config/change_surface/github/settings_coverage.yaml
+  action: Modify
+  purpose: >-
+    One new last row, id interaction_limit: scope repository, setting "repository interaction limit", state by_hand,
+    reason_class provider_gap. reason: the provider has no resource or argument for it; keep "Limit to repository
+    collaborators" (only accounts with write access comment, open issues or open pull requests); GitHub ends it after
+    at most six months, so renew it before the end date the page shows; the open rec tagged interaction-limit-renewal
+    is the reminder. ui_path "Repo Settings -> Moderation -> Interaction limits". verify: read on the page that "Limit
+    to repository collaborators" is on, with an end date later than the reminder's review date. And the
+    fork_pr_approval row: value "Require approval for all external contributors" in reason and verify (reason keeps
+    the earlier label, "all outside collaborators", in brackets, since terraform/github/CLAUDE.md still uses it),
+    ui_path section "Approval for running fork pull request workflows from contributors", and "last read 2026-12-27"
+    in verify.
+- file: tests/checks/iam_tf/test_moderation_coverage_rows.py
+  action: Create
+  purpose: >-
+    Two test functions on the live list. test_row_names_the_value_and_the_page, one case per row: exactly one row has
+    the id, by_hand and provider_gap, both reason and verify name the value to keep, and ui_path starts with its
+    Settings page. test_interaction_limit_row_names_its_renewal_reminder: the reason names the six-month end and the
+    tag interaction-limit-renewal.
+bundled_recommendations:
+- rec-7476
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+- settings_coverage.yaml has one by_hand row for the interaction limit naming the value to keep, its Settings page, its
+  check, its six-month end and its renewal reminder, and validate_github_settings_coverage reports no finding.
+- The fork_pr_approval row names the value "Require approval for all external contributors" and the page section
+  "Approval for running fork pull request workflows from contributors", from the operator's reading of 2026-12-27.
+- One open, paused rec tagged interaction-limit-renewal exists before the row merges.
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: Both rows name the value to keep and the page, and the interaction limit row names its end and its reminder.
+  command: bin/venv-python -m pytest "tests/checks/iam_tf/test_moderation_coverage_rows.py::test_row_names_the_value_and_the_page" "tests/checks/iam_tf/test_moderation_coverage_rows.py::test_interaction_limit_row_names_its_renewal_reminder" -q
+  expected: exit 0; red before (the test file does not exist, and with it alone all three cases fail)
+  expected_literals:
+  - 3 passed
+  fix_if: a case fails; correct the row, never the assertion
+  hermetic: true
+  after_merge: false
+  after_merge_reason: null
+  graduation: waive
+  graduation_waiver_reason: Moment claim. The labels are GitHub's and the rows change when it renames them or the provider gains the settings; until then both nodes are fast-tier, selected when the list or the test changes.
+- step: 2
+  phase: pre-deploy
+  action: The coverage check has no finding and the lookup prints the new row with its page.
+  command: >-
+    bin/venv-python -m scripts.checks.iam_tf.validate_github_settings_coverage
+    && bin/venv-python -m scripts.checks.iam_tf.validate_github_settings_coverage --lookup "interaction limit"
+  expected: exit 0; the lookup prints the row with its ui_path
+  expected_literals:
+  - "ui_path: Repo Settings -> Moderation -> Interaction limits"
+  fix_if: the check names a finding, or the lookup prints no row; fix the row
+  hermetic: true
+  after_merge: false
+  after_merge_reason: null
+  graduation: waive
+  graduation_waiver_reason: validate_github_settings_coverage already runs as a registered check; the lookup only shows what an agent would read.
+- step: 3
+  phase: pre-deploy
+  action: >-
+    The reminder the row names exists. The planning session files it when the operator reports the six-month limit; this
+    reads the warehouse and writes nothing.
+  command: >-
+    set -o pipefail; bin/venv-python -m scripts.roadmap.priority_blockers --paused | grep -A2 "interaction limit"
+  expected: exit 0; one paused rec about renewing the interaction limit, with a review date not yet due
+  fix_if: no line; the limit is not on yet or the reminder was not filed. Hold the merge and tell the coordinator
+  hermetic: false
+  after_merge: false
+  after_merge_reason: null
+  graduation: not-applicable
+- step: 4
+  phase: pre-deploy
+  action: Full presubmit tier on the committed clean tree, backgrounded with a 2 h limit.
+  command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+  expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+  fix_if: fix the named check's finding in the changed files only; never loosen a check
+  hermetic: false
+  after_merge: false
+  after_merge_reason: null
+  graduation: waive
+  graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+- source: config/change_surface/github/settings_coverage.yaml
+  behavior: the hand-set interaction limit and fork approval are recorded with the value to keep and the page
+  verification_step: 1
+  test_selector: tests/checks/iam_tf/test_moderation_coverage_rows.py::test_row_names_the_value_and_the_page
+  red_green_expectation: red before (no interaction_limit row, old fork label), green after
+constraints:
+- terraform/github is unchanged, its gated CLAUDE.md included; no scripted API call or local-exec stands in for the provider.
+- No session changes the live setting; the operator does (Decision 283), and a difference between a row and Settings goes to them.
+- Merge only after the coordinator says the operator has set the six-month limit, so that the row is true when it lands.
+- No rescue agents or workaround loops (Decision 55)
+context:
+- "Terraform route checked 2026-12-27: integrations/github v6.13.0 (locked and latest) and its main branch have no resource or argument for the limit; github_rest_api is a read-only data source. PUT /repos/{owner}/{repo}/interaction-limits needs Administration write; a session's read gets 403 (X-Accepted-GitHub-Permissions: administration=read)."
+- "Operator chose the by-hand route 2026-12-27 18:06 UTC over a scripted call in terraform-github-apply.yml."
+- "Fork label: the operator's own reading of Repo Settings -> Actions -> General on 2026-12-27; the selected option is Require approval for all external contributors."
+- "Expiry: GitHub's docs give 24 hours, 3 days, 1 week, 1 month or 6 months, then the limit ends by itself. The reminder is a rec paused through scripts/ops_portal/rec_pause.py (90 days at most), so it comes back before a six-month limit ends; no new check."
+- "Residual: the test holds the rows to their wording, not to Settings, which no session can read."
+- "terraform/github/CLAUDE.md and AGENTS.md (line 68 of each) keep the earlier fork label (gated wording); their next approved change can take the new one."
+- "Not bundled: rec-7132 (same file, the actions_variable row): it also edits project-configuration.yaml and its acceptance is not a command."
+- "red_overlap 2026-12-27: clear (no open reds)."
+- "Decision-scout r1 NO_FLAGS, CITE 283. Decisions triaged: 266 of 266. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.9 2/5."
+- "RELATED 171: CONTRIBUTING.md says issues are welcome, which the limit makes untrue for outside accounts; gated wording, owned by rec-7478, not this plan."
+- "Prototype proven on main 3b4934a3 (3 passed with the rows, 3 failed without them)."
+gate_rounds:
+- {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:15d237076a10d14bba19c074d6c507adee0f08d5558e7b3297bb5a9d33158d6f"}
+- gate: plan-critique
+  round: 1
+  verdict: PROCEED
+  blocking: 0
+  nits: 8
+  gate_run_id: "https://github.com/otl-labs/ontheloop/runs/161267252314"
+  category_consistency: []
+  findings:
+  - {id: "5d:verification_plan[step 3]", severity: nit, origin: judgement, anchor: "verification_plan[step 3]", subject: "the planning session files and pauses the renewal rec, the build does not; when step 3 prints no line, ask the coordinator for it and hold the merge", disposition: build-note}
+  - {id: "5d:verification_plan[step 3].command", severity: nit, origin: judgement, anchor: "verification_plan[step 3].command", subject: "the renewal rec's title is filed with the lowercase words interaction limit, which step 3 greps", disposition: build-note}
+  - {id: "5d:context[11]", severity: nit, origin: judgement, anchor: "context[11]", subject: "the prototype diff comes with the handoff note; step 1 re-proves it, red without the rows and green with them", disposition: build-note}
+  - {id: "5d:context[6]", severity: nit, origin: judgement, anchor: "context[6]", subject: "the context names both files that keep the earlier fork label", disposition: applied-wording}
+  - {id: "11:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "the fork row criterion quotes its two strings and the operator's reading", disposition: applied-wording}
+  - {id: "12c-1:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "the obligation's behaviour says only what its selector asserts", disposition: applied-wording}
+  - {id: "12o:verification_plan[step 1]", severity: nit, origin: judgement, anchor: "verification_plan[step 1]", subject: "step 1 stays waived: its nodes pin GitHub's own labels, which move whenever GitHub relabels the page, so no registry row is wanted", disposition: build-note}
+  - {id: "8:scope[0]", severity: nit, origin: judgement, anchor: "scope[0]", subject: "the phase says the fork label correction rides with rec-7476", disposition: applied-wording}
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- Create tests/checks/iam_tf/test_moderation_coverage_rows.py; run it and see all three cases fail.
+- Add the interaction_limit row and update the fork_pr_approval row in config/change_surface/github/settings_coverage.yaml; all three pass.
+- Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+- 'Report: what was implemented, verification results'

@@ -255,6 +255,17 @@ def test_ambient_admin_profile_rules(repo: Path) -> None:
         assert run(repo, command, **admin).returncode == 2, command
 
 
+def test_the_self_serve_hint_comes_from_the_contract(repo: Path) -> None:
+    path = repo / "docs/contracts/protected-actions.yaml"
+    contract = yaml.safe_load(path.read_text(encoding="utf-8"))
+    contract["gate"]["self_serve_profile"] = "from_contract"
+    path.write_text(yaml.safe_dump(contract, sort_keys=False), encoding="utf-8")
+    git(repo, "commit", "-am", "hint")
+    git(repo, "update-ref", "refs/remotes/origin/main", head(repo))
+    denied = run(repo, "aws s3 ls", profile="agent_platform_admin", transcript=transcript_of(repo))
+    assert denied.returncode == 2 and "AWS_PROFILE=from_contract" in denied.stderr
+
+
 def test_transcript_writes_are_denied_and_reads_pass(repo: Path) -> None:
     t = transcript_of(repo)
     for tool in ("Write", "Edit"):
@@ -326,15 +337,7 @@ def _fixture_gate(repo: Path, venv: str, *, with_hook: bool = True) -> None:
     (repo / "bin/venv-python").write_text(venv, encoding="utf-8")
     (repo / "bin/venv-python").chmod(0o755)
     if with_hook:
-        for rel in (
-            ".claude/hooks/protected_action_gate.py",
-            "scripts/__init__.py",
-            "scripts/session/__init__.py",
-            "scripts/session/handoff_push_parse.py",
-            "scripts/session/protected_action_match.py",
-            "scripts/session/protected_action_shell.py",
-            "scripts/session/protected_action_approvals.py",
-        ):
+        for rel in (".claude/hooks/protected_action_gate.py",):
             (repo / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(REAL_ROOT / rel, repo / rel)
 
@@ -353,6 +356,33 @@ def test_shim_maps_hook_failure_by_payload(repo: Path) -> None:
     (repo / ".claude/hooks/protected_action_gate.py").unlink()
     assert run(repo, "git status", script=shim).returncode == 0
     assert run(repo, SECRET, script=shim).returncode == 2
+
+
+@pytest.mark.parametrize("state", ["absent", "broken", "stale"])
+def test_coarse_payload_denied_when_engine_is_unimportable(repo: Path, state: str) -> None:
+    shim = repo / ".claude/hooks/protected_action_gate.sh"
+    shim.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(SHIM, shim)
+    _fixture_gate(repo, f'#!/bin/sh\nexec {sys.executable} "$@"\n')
+    (repo / "scripts").unlink()
+    if state != "absent":
+        (repo / "scripts/session").mkdir(parents=True)
+        body = "def broken(:\n" if state == "broken" else ""
+        (repo / "scripts/session/protected_action_match.py").write_text(body, encoding="utf-8")
+        (repo / "scripts/session/protected_action_approvals.py").write_text("", encoding="utf-8")
+    t = transcript_of(repo)
+    for tool in ("Bash", "Monitor"):
+        for command in (APPLY, SECRET, ADMIN_LS):
+            denied = run(repo, command, tool=tool, script=shim, transcript=t)
+            assert denied.returncode == 2 and "unavailable" in denied.stderr, (tool, command, denied.stderr)
+    assert run(repo, "aws s3 ls", script=shim, transcript=t, profile="agent_platform_admin").returncode == 2
+    for command in ("aws s3 ls", "git status"):
+        assert run(repo, command, script=shim, transcript=t).returncode == 0, command
+    for text, code in (("x = 1", 0), ("terraform", 0 if state == "stale" else 2)):
+        edit = {"file_path": str(repo / "a.py"), "old_string": "", "new_string": text}
+        assert run(repo, tool="Edit", tool_input=edit, script=shim, transcript=t).returncode == code, text
+    adapter = run(repo, APPLY, script=repo / ".claude/hooks/protected_action_gate.py", transcript=t)
+    assert adapter.returncode == 1 and "do not load" in adapter.stderr
 
 
 def test_planted_stdlib_names_do_not_load(repo: Path) -> None:

@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from scripts.checks import _common, registry
+from scripts.checks._enforces import enforces
 from scripts.checks.decisions import decisions_size_measure as measure
 from scripts.checks.decisions._baseline import (
     BaselineBodies,
@@ -213,6 +214,14 @@ def _measure_findings(
 
 
 @registry.register("validate_decisions_size", owner="platform")
+@enforces(
+    "otl-167#c3",
+    "otl-276#c4",
+    "otl-276#c5",
+    "otl-276#c6",
+    why="A decision entry that outgrows the cap stops being read whole; move specification to a contract and "
+    "keep the ruling and its reason.",
+)
 def validate_decisions_size(
     failed: list[str],
     root=None,

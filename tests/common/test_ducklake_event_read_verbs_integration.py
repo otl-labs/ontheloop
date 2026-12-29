@@ -19,6 +19,7 @@ from src.common import ducklake_event_reads as ev  # noqa: E402
 from src.common.ducklake_event_read_verbs import EVENT_READS  # noqa: E402
 from src.telemetry.identity import derive_entity_key  # noqa: E402
 from tests.fixtures import telemetry_read_db as db  # noqa: E402
+from tests.fixtures.duckdb_profile import ducklake_scans  # noqa: E402
 
 pytestmark = pytest.mark.integration
 
@@ -81,14 +82,6 @@ def _profile(con: Any, path: Path, sql: str, values: dict[str, Any]) -> dict[str
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _scans(node: dict[str, Any], acc: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    if node.get("operator_type") == "TABLE_SCAN":
-        acc.append(node["extra_info"])
-    for child in node.get("children") or []:
-        _scans(child, acc)
-    return acc
-
-
 def test_session_read_touches_only_its_day_files(tmp_path: Path) -> None:
     con = db.open_local_lake(tmp_path)
     _populate(con)
@@ -100,7 +93,7 @@ def test_session_read_touches_only_its_day_files(tmp_path: Path) -> None:
     entry = EVENT_READS["session_process_event_rollup"]
     values = ev.bind_values(entry, {"session_id": sid})
     sql = ev.render_sql(entry)
-    scans = _scans(_profile(con, tmp_path / "profile.json", sql, {n: v for n, v in values.items() if f"${n}" in sql}), [])
+    scans = ducklake_scans(_profile(con, tmp_path / "profile.json", sql, {n: v for n, v in values.items() if f"${n}" in sql}))
     by_table: dict[str, list[int]] = {}
     for scan in scans:
         by_table.setdefault(scan["Table"], []).append(int(scan["Total Files Read"]))
@@ -123,5 +116,5 @@ def test_health_count_matches_real_ducklake_metadata(tmp_path: Path) -> None:
     assert actual == expected and actual["telemetry_observations"] == len(_DAYS) * _SESSIONS_PER_DAY * _FLUSHES * _EVENTS
     entry = EVENT_READS["telemetry_health_count"]
     sql = ev.render_sql(entry)
-    scans = _scans(_profile(con, tmp_path / "profile.json", sql, {"meta_schema": ""}), [])
+    scans = ducklake_scans(_profile(con, tmp_path / "profile.json", sql, {"meta_schema": ""}))
     assert not [s for s in scans if str(s["Table"]).startswith("telemetry_")], "the health verb read a data table"

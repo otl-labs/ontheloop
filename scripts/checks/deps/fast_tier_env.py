@@ -22,8 +22,13 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from scripts.checks.deps.fast_tier_harness_support import HarnessError, environment_fingerprint, requirement_rels
-from scripts.paths import ENV_VAR, PathRoleError, ProjectRootNotFound, current, release_root
+from scripts.checks.deps.fast_tier_harness_support import (
+    HarnessError,
+    environment_fingerprint,
+    package_args,
+    requirement_rels,
+)
+from scripts.paths import ENV_VAR, PathRoleError, ProjectRootNotFound, current
 
 FULL_ENV_BANNER = "CI-parity: OFF (--full-env) -- this --pre result is not CI-predictive"
 READY_NAME = ".ready"
@@ -114,6 +119,8 @@ def _build(env_dir: Path, repo_root: Path, run: Runner) -> None:
     else:
         run([sys.executable, "-m", "venv", str(env_dir)], repo_root)
         installs = [[str(python), "-m", "pip", "install", "-r", str(repo_root / name)] for name in requirement_rels()]
+    if package := package_args(repo_root):
+        installs.append([*installs[-1][:-2], *package])
     for install in installs:
         run(install, repo_root)
 
@@ -221,7 +228,7 @@ def reexec_pre_if_needed(argv: Sequence[str], environ: Mapping[str, str]) -> Non
     flush_and_exec(
         [str(python), "-m", "scripts.validate", *argv[1:]],
         child_env(environ, python, fingerprint, project_root=project_root),
-        release_root(),
+        project_root,
     )
 
 

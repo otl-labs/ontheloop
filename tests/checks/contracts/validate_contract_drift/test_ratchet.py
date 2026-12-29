@@ -5,7 +5,11 @@ validate_ratchet_pins reports a missing-pin error for any pin absent from the ra
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from scripts.checks.contracts import _population, _ratchet
+from scripts.checks.verification import _role_at_ref
+from scripts.paths.roles import ROLES_REL
 
 from .conftest import validate_contract_drift
 
@@ -201,3 +205,69 @@ class TestRatchet:
         validate_contract_drift(failed, contracts_dir=tmp_path)
         assert not any("(ratchet)" in f or "(coverage)" in f for f in failed), failed
         assert "Ratchet: not examined" in capsys.readouterr().out
+
+
+def test_a_rows_file_change_needs_an_amendment_row(tmp_path, install_fake_git, write_contract, FakeGit) -> None:
+    def rows(log: str, *, exempt: str = "a.yaml", active: int = 0) -> str:
+        kept = f"amendment_log_retention: {{exempt_files: [{exempt}]}}\n"
+        return f"amendment_log:\n{log}{kept}{_rows_yaml(0, status_active_max=active)}"
+
+    def gate(head: str, base: dict[str, str]) -> list[str]:
+        (tmp_path / _OWN / _ROWS).write_text(head, encoding="utf-8")
+        install_fake_git(FakeGit(merge_base_rc=0, ls_tree=[], show_map=base))
+        failed: list[str] = []
+        validate_contract_drift(failed, contracts_dir=tmp_path, rows_path=tmp_path / _OWN / _ROWS)
+        return [f for f in failed if f.startswith(f"Contract drift (amendment): {_ROWS_REL}: ")]
+
+    old, new = '  - {date: "2026-12-25", summary: moved}\n', '  - {date: "2026-12-26", summary: b.yaml is exempt too}\n'
+    base = {_ROWS_REL: rows(old, active=1)}
+    _tree(tmp_path, write_contract, "")
+    assert gate(rows(old, active=1) + "# a comment\n", base) == []
+    for changed in (rows(old, exempt="b.yaml", active=1), rows(old)):
+        (error,) = gate(changed, base)
+        assert "no new amendment_log row" in error
+    assert gate(rows(new + old, exempt="b.yaml"), base) == []
+    assert gate(rows(old, exempt="b.yaml"), {}) == []
+
+
+def test_a_rows_file_moved_with_its_role_is_held_to_its_base(
+    tmp_path, install_fake_git, write_contract, FakeGit, monkeypatch
+) -> None:
+    old = "ontheloop/elsewhere/population.yaml"
+    log = 'amendment_log:\n  - {date: "2026-12-25", summary: moved}\n'
+    table = "roots: {instance: instance_root}\nroles:\n  contract_population_rows: "
+    base = {ROLES_REL: table + "{root: instance, path: elsewhere/population.yaml, required: true}\n", old: log + _rows_yaml(0)}
+
+    def gate() -> list[str]:
+        fake = install_fake_git(FakeGit(merge_base_rc=0, ls_tree=[], show_map=base))
+        monkeypatch.setattr(_role_at_ref, "_git", lambda root, *args: fake(["git", *args]))
+        failed: list[str] = []
+        validate_contract_drift(failed, contracts_dir=tmp_path, rows_path=tmp_path / _OWN / _ROWS)
+        return [f for f in failed if f.startswith(("Contract drift (ratchet)", "Contract drift (amendment)"))]
+
+    _tree(tmp_path, write_contract, log + _rows_yaml(5))
+    failed = gate()
+    assert any("grandfathered_max: unauthorized increase 0 -> 5" in f for f in failed), failed
+    assert any(f.startswith(f"Contract drift (amendment): {_ROWS_REL}: ") and "no new" in f for f in failed), failed
+    (tmp_path / _OWN / _ROWS).write_text(log + _rows_yaml(0), encoding="utf-8")
+    assert gate() == []
+    (tmp_path / _OWN / _ROWS).unlink()
+    assert len([f for f in gate() if "the base has this pin" in f]) == 2
+
+
+def test_an_unreadable_rows_file_is_a_finding(tmp_path, install_fake_git, write_contract, FakeGit, monkeypatch) -> None:
+    def gate() -> list[str]:
+        install_fake_git(FakeGit(merge_base_rc=0, ls_tree=[], show_map={}))
+        failed: list[str] = []
+        validate_contract_drift(failed, contracts_dir=tmp_path, rows_path=tmp_path / _OWN / _ROWS)
+        return failed
+
+    _tree(tmp_path, write_contract, "amendment_log:\n  - {date: 2026-13-45, summary: s}\n" + _rows_yaml(0))
+    assert any(f.startswith(f"Contract drift (coverage): coverage table unreadable: {_ROWS}: ") for f in gate())
+    (tmp_path / _OWN / _ROWS).write_text(_rows_yaml(0), encoding="utf-8")
+
+    def refuse(self: Path) -> bytes:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "read_bytes", refuse)
+    assert any(f.startswith(f"Contract drift (amendment): {_ROWS_REL}: ") and "Permission denied" in f for f in gate())

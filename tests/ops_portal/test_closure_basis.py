@@ -7,7 +7,8 @@ import json
 import re
 import subprocess  # noqa: S404 -- one read-only git ls-files
 from datetime import datetime, timedelta, timezone
-from unittest.mock import patch
+from typing import Callable
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -23,7 +24,7 @@ from scripts.ops_portal.closure_basis import (
     basis_refusal,
 )
 from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused
-from scripts.ops_portal.registered_probes import _registered_probes, registered_probe
+from scripts.ops_portal.registered_probes import _registered_probes, monitor_closes_prefix, registered_probe
 from scripts.paths import current, role_rel
 
 _REPO = current().project_root
@@ -107,8 +108,16 @@ def _census_monitor_sources() -> dict:
     raise AssertionError("the census names no MONITOR_SOURCES")
 
 
+def _monitor_closes() -> dict[str, list[str]]:
+    from scripts.ops_portal.rec_write_guidance import load_source_registry
+
+    return {e["canonical_id"]: e["monitor_closes"] for e in load_source_registry() if "monitor_closes" in e}
+
+
 _PROBE_ROWS = [
-    (source, f"{_registered_probes(source)[0]} x") for sources in _census_monitor_sources().values() for source in sources
+    (source, " ".join([*monitor_closes_prefix(_registered_probes(source), source, item), "x"]))
+    for source, items in _monitor_closes().items()
+    for item in items
 ]
 
 
@@ -116,6 +125,147 @@ _PROBE_ROWS = [
 def test_monitor_cleared_accepts_a_registered_probe_row(source: str, acceptance: str) -> None:
     row = {"source": source, "acceptance": acceptance, "file": CI_RCA_MONITOR_FILE}
     assert basis_refusal(MONITOR_CLEARED, row, {}) is None
+
+
+def _file_backlog() -> None:
+    from scripts.backlog_health import escalate as mod
+
+    with patch.object(mod, "build_findings", return_value={source: ["rec-1"] for source in mod.ALL_SOURCES}):
+        mod.run_all_episodes({}, {}, [])
+
+
+def _file_probe_health() -> None:
+    from scripts.ci_rca import probe_health as mod
+
+    mod.escalate(100, 100, 1.0, [])
+
+
+def _file_dedup_gauge() -> None:
+    from scripts.preflight import ci_rca_gauges as mod
+
+    with patch.object(mod, "_build_dedup_effectiveness_context", return_value="c"):
+        mod.escalate_dedup_effectiveness({"total_fingerprinted": 100, "effectiveness": 0.0}, [])
+
+
+def _file_capacity() -> None:
+    from scripts.ci import actions_capacity_alarm as mod
+
+    contract = MagicMock(trigger_response="r")
+    contract.validity.min_evaluated_hours_24h = 1
+    mod.act(MagicMock(verdict="red_measured"), [], contract, datetime.now(timezone.utc), "u", rows=[])
+
+
+def _file_batch() -> None:
+    from scripts.ci import batch_alarm as mod
+
+    record = {"head": "h", "alarm_fields": "readable", "range_status": "resolved", "aborted": ["a" * 40], "last_green": None}
+    mod.act(record, main_validate_result="failure", plans_only="false", run_attempt=1, run_url="u", rows=[])
+
+
+def _file_convergence() -> None:
+    from scripts.convergence_health.assess import HealthVerdict
+    from scripts.convergence_health.escalate import escalate
+
+    escalate(HealthVerdict(status="red", red_age_hours=0.0, unapplied_backlog=1, severity="high"), open_recs=[])
+
+
+def _file_code_drift() -> None:
+    from scripts.convergence_health import code_drift as mod
+
+    with (
+        patch.object(mod, "ducklake_stale_functions", return_value=(["f"], "sha", "")),
+        patch.object(mod, "prod_stale_functions", return_value=(["f"], "sha", "")),
+    ):
+        mod.detect_ducklake_code_drift(open_recs=[])
+        mod.detect_prod_code_drift(open_recs=[])
+
+
+def _file_dispatch() -> None:
+    from scripts.convergence_health import dispatch_integrity as mod
+
+    with patch.object(mod, "assess", return_value={cls: ("blind", []) for cls in mod.BREACH_CLASSES}):
+        mod.run_tick(MagicMock(), "u", rows=[])
+
+
+def _file_cost() -> None:
+    from scripts import cost_reconciliation as mod
+
+    with patch.object(mod, "find_open_cost_rec_for", return_value=None):
+        mod.reconcile(
+            str(_REPO / "tests/fixtures/cost_reconciliation/snapshot_tripped.json"),
+            "2026-06",
+            config_path=str(_REPO / mod.default_config_path()),
+        )
+
+
+def _file_decision_census() -> None:
+    from scripts.checks.decisions import append_only_census_recs as mod
+
+    entry = {"merge": "a" * 40, "pr": None, "decisions": []}
+    mod.run({"open": [entry], "replayed": [], "ledger_defects": ["d"]}, [])
+
+
+# One driver per monitor the census lists: it takes the monitor's own file path, so each row is the one the monitor files.
+_FILERS: dict[str, Callable[[], None]] = {
+    "scripts/backlog_health/escalate.py": _file_backlog,
+    "scripts/ci_rca/probe_health.py": _file_probe_health,
+    "scripts/preflight/ci_rca_gauges.py": _file_dedup_gauge,
+    "scripts/ci/actions_capacity_alarm.py": _file_capacity,
+    "scripts/ci/batch_alarm.py": _file_batch,
+    "scripts/convergence_health/escalate.py": _file_convergence,
+    "scripts/convergence_health/code_drift.py": _file_code_drift,
+    "scripts/convergence_health/dispatch_integrity.py": _file_dispatch,
+    "scripts/cost_reconciliation.py": _file_cost,
+    "scripts/checks/decisions/append_only_census_recs.py": _file_decision_census,
+}
+
+
+def _filed_by(module: str) -> list[dict]:
+    with patch("scripts.ops_data_portal.file_rec", return_value="rec-1") as filed:
+        _FILERS[module]()
+    return [call.args[0] for call in filed.call_args_list]
+
+
+def test_each_monitor_filing_passes_monitor_cleared() -> None:
+    census = _census_monitor_sources()
+    assert set(_FILERS) == set(census)
+    for module in _FILERS:
+        rows = _filed_by(module)
+        assert {row["source"] for row in rows} == set(census[module]), module
+        for row in rows:
+            assert basis_refusal(MONITOR_CLEARED, row, {}) is None, f"{module} files {row['acceptance']!r}"
+
+
+def test_monitor_cleared_breadth_is_decided() -> None:
+    from scripts.convergence_health.dispatch_integrity import BLIND, BREACH_CLASSES, acceptance_for
+    from scripts.ops_portal.rec_write_guidance import load_source_registry
+
+    closes = _monitor_closes()
+    assert set(closes) == {source for sources in _census_monitor_sources().values() for source in sources}
+    filed = [(row["source"], row["acceptance"].split()) for module in _FILERS for row in _filed_by(module)]
+    for source, items in closes.items():
+        for item in items:
+            prefix = monitor_closes_prefix(_registered_probes(source), source, item)
+            assert any(s == source and words[: len(prefix)] == prefix for s, words in filed), f"no monitor files {item!r}"
+    refused = set()
+    for source in (entry["canonical_id"] for entry in load_source_registry()):
+        for probe in _registered_probes(source):
+            row = {"source": source, "acceptance": f"{probe} x", "file": CI_RCA_MONITOR_FILE}
+            listed = any(item in probe.split() for item in closes.get(source, []))
+            assert (basis_refusal(MONITOR_CLEARED, row, {}) is None) == listed, probe
+            refused |= set() if listed else {source}
+    assert {"ci_rca", "telemetry_verify", "security_detector_stale", "budget_breach"} <= refused
+    for cls in (*BREACH_CLASSES, BLIND):
+        row = {"source": "workflow_dispatch_integrity", "acceptance": acceptance_for(cls)}
+        assert (basis_refusal(MONITOR_CLEARED, row, {}) is None) == (cls == BLIND), cls
+
+
+@pytest.mark.parametrize("closes", [None, "--assert-x", ["--assert-y"], [7]])
+def test_monitor_cleared_refuses_a_malformed_list(closes: object) -> None:
+    entry = {"canonical_id": "s", "acceptance_probes": ["bin/venv-python -m a --assert-x"], "monitor_closes": closes}
+    row = {"source": "s", "acceptance": "bin/venv-python -m a --assert-x"}
+    with patch("scripts.ops_portal.rec_write_guidance.load_source_registry", return_value=[entry]):
+        assert "monitor closes" in (basis_refusal(MONITOR_CLEARED, row, {}) or "")
 
 
 @pytest.mark.parametrize("acceptance", [None, "", "grep -q x y", "true && false"])

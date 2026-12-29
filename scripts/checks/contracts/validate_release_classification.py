@@ -6,7 +6,11 @@ new or changed split or candidate row names a rec that already owns a same-kind 
 repository_only row that overrides a shipping directory default carries one checked reason on the row (rec-6020), and (8)
 destinations: every tracked config/ file has exactly one home in the destinations ledger, whose home names are read
 from destinations.homes, and a setting's current_home under config/ sits in a home that holds settings (rec-6108), and (9)
-ships: every contract whose row is release_schema_defaults has a shipped form that names nothing of this repository's own.
+ships: every contract whose row is release_schema_defaults has a shipped form that names nothing of this repository's own,
+and (10) demoted: a base row of any other kind (a shipping bucket, a split or a candidate) does not leave a path to
+repository_only unless a new amendment_log row names that base row and the rec, plan or Decision behind it (rec-6029). Leg 10
+needs the diff base. It does not see a file that moves to another folder or a path that falls under an override row that states
+its reason, and it does not look the pointer up.
 The import leg is release_import_boundary.py; the wheel-contents leg is a later rec (rec-5593); the path-read leg is
 validate_file_location_roots' repository-path counter (scripts/checks/hygiene/_repo_paths.py), not this check. Against
 the diff base, the count of destinations entries outside `stays` never rises (rec-6331). Never raises.
@@ -21,7 +25,7 @@ from typing import Any
 import yaml
 
 from scripts.checks import _common, registry
-from scripts.checks.contracts import release_table
+from scripts.checks.contracts import _amendment_retention, release_table
 from scripts.checks.contracts.release_table import REASONED, Row, Table
 from scripts.paths import PathRoleError, role
 from scripts.release import shipped_contract
@@ -53,6 +57,10 @@ STAYS_HOME = "stays"
 COUNT_FIX = (
     "a new file, or the extra part of a split, takes its Decision 301 cl.1 home outside config/ in the same change; "
     f"only this repository's own deployment and development files join config/, under {STAYS_HOME}"
+)
+DEMOTED_FIX = (
+    "give the paths a row, or add an amendment_log row whose summary holds the old row's key and the rec, plan or Decision "
+    "that settles it"
 )
 DEST_FIX = "add it under one home in release-classification.yaml destinations.paths, Decision 301 cl.2"
 
@@ -403,6 +411,37 @@ def _pin_raises(table: Table, base: Table) -> list[str]:
     return sorted(out)
 
 
+def _row_key(table: Table, path: str) -> str:
+    return path if path in table.files else max((d for d in table.directories if path.startswith(d)), key=len, default="")
+
+
+def _ruled(key: str, rows: list[Any]) -> bool:
+    named = re.compile(rf"(?<![\w./-]){re.escape(key)}(?![\w/-]|\.\w)")
+    for row in rows:
+        anchored = any(t.startswith(("PLAN-", "rec-", "Decision ")) for t in _amendment_retention.row_pointers(row))
+        if anchored and isinstance(row, dict) and named.search(str(row.get("summary"))):
+            return True
+    return False
+
+
+def _demoted(table: Table, base: Table, listed: list[str]) -> list[str]:
+    """Base rows with a path that now falls to a bare repository_only row and that no new amendment_log row names."""
+    overrides = set(_overrides(table))
+    fallen: dict[str, list[str]] = {}
+    for path in listed:
+        was, now = base.resolve(path), table.resolve(path)
+        if was is None or was.bucket == REASONED:
+            continue
+        # an override row answers to the reasons leg, which asks for the reason on the row itself
+        if now is None or now.bucket != REASONED or _row_key(table, path) in overrides:
+            continue
+        fallen.setdefault(_row_key(base, path), []).append(path)
+    logs = [t.data.get("amendment_log") for t in (base, table)]
+    old, new = (log if isinstance(log, list) else [] for log in logs)
+    fresh = [new[i] for i in _amendment_retention.pair_rows(old, new, {})[2]] if fallen else []
+    return [f"{k} ({len(ps)} path(s), such as {ps[0]})" for k, ps in sorted(fallen.items()) if not _ruled(k, fresh)]
+
+
 @registry.register("validate_release_classification")
 def validate_release_classification(
     failed: list[str],
@@ -464,7 +503,7 @@ def validate_release_classification(
         detail.append("ships")
     base, why = _base_table(base_text)
     if base is None:
-        print(f"  NOTE: pin-raise half and destinations count leg skipped ({why})")
+        print(f"  NOTE: pin-raise half, destinations count leg and demoted leg skipped ({why})")
     else:
         rise = _count_rise(table, base)
         if rise:
@@ -477,6 +516,12 @@ def validate_release_classification(
                 f"base: {', '.join(raised)} (join an existing rec, e.g. rec-5589 or rec-5591)"
             )
             detail += raised
+        demoted = _demoted(table, base, listed)
+        if demoted:
+            failed.append(
+                f"{name}: demoted: row(s) whose paths now fall to repository_only: {', '.join(demoted)} ({DEMOTED_FIX})"
+            )
+            detail.append("demoted")
     if detail:
         registry.failure_detail(detail)
     registry.examined(len(listed), unit="paths")

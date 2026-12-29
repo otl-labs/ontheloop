@@ -61,12 +61,10 @@ FROZEN_EXPORTS = frozenset(
     {
         # _common
         "PYTHON",
-        "_SSO_PROFILE",
         "MAX_COMMIT_RETRIES",
         "CI_POLL_INTERVAL_SECONDS",
         "CI_POLL_TIMEOUT_SECONDS",
         "DEFAULT_MAX_AGE_DAYS",
-        "_PRUNE_SKIP_NAMES",
         "logger",
         "_run",
         "_current_branch",
@@ -77,7 +75,6 @@ FROZEN_EXPORTS = frozenset(
         "prune_telemetry_logs",
         "_stage_document_derived_tables",
         "run_metrics",
-        "run_log_housekeeping",
         # remote
         "run_push",
         # facade-resident
@@ -215,7 +212,6 @@ class TestArgparseFlagSurfaceFrozen:
             "--metrics",
             "--close",
             "--evidence",
-            "--log-housekeeping",
             "--auto",
             "--steps-total",
             "--steps-friction",

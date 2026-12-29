@@ -64,6 +64,7 @@ import contextlib
 import dataclasses
 import fnmatch
 import importlib
+import sys
 from typing import Callable, Iterator
 
 from scripts.checks import _common
@@ -84,6 +85,7 @@ from scripts.checks.sloc._manifest import ENTRIES as _SLOC_ENTRIES
 from scripts.checks.structural._manifest import ENTRIES as _STRUCTURAL_ENTRIES
 from scripts.checks.typing._manifest import ENTRIES as _TYPING_ENTRIES
 from scripts.checks.verification._manifest import ENTRIES as _VERIFICATION_ENTRIES
+from scripts.paths import PathRoleError, ProjectRootNotFound, role_rel
 
 _VALID_OWNERS = ("platform",)
 
@@ -457,6 +459,56 @@ def _pre_glob_match(path: str, glob: str) -> bool:
     return glob.startswith("**/") and fnmatch.fnmatch(path, glob[3:])
 
 
+ROLE_PREFIX = "role:"
+
+
+class BadRoleGlob(PathRoleError):
+    """A role: pattern has the wrong form for its role."""
+
+
+def role_name(glob: str) -> str | None:
+    """The role a pattern names, or None for a plain glob."""
+    return glob[len(ROLE_PREFIX) :].partition("/")[0] if glob.startswith(ROLE_PREFIX) else None
+
+
+def expand(glob: str, rel_of: Callable[[str], str]) -> str:
+    """The plain glob behind a pattern; PathRoleError when its role has no path or its form does not fit the role."""
+    name = role_name(glob)
+    if name is None:
+        if glob.lstrip().lower().startswith(ROLE_PREFIX):
+            raise BadRoleGlob(f"{glob!r}: the prefix is written {ROLE_PREFIX!r}, in lower case and with nothing before it")
+        return glob
+    rel = rel_of(name)
+    slash, tail = glob[len(ROLE_PREFIX) + len(name) :][:1], glob[len(ROLE_PREFIX) + len(name) + 1 :]
+    if rel.endswith("/"):
+        if not tail:
+            raise BadRoleGlob(f"{glob!r}: {name} is a directory role, so the pattern needs a tail ({ROLE_PREFIX}{name}/**)")
+        if {"", ".", ".."} & set(tail.removesuffix("/").split("/")):
+            raise BadRoleGlob(f"{glob!r}: an empty, . or .. segment matches no tracked file")
+        return rel + tail
+    if slash:
+        raise BadRoleGlob(f"{glob!r}: {name} is a file role, so the pattern takes no tail")
+    return rel
+
+
+def expander(rel_of: Callable[[str], str]) -> Callable[[str], str]:
+    """expand() over one reading of the roles: role_rel for the running project, scripts.paths.at_ref.tree_rel for one tree."""
+    return lambda glob: expand(glob, rel_of)
+
+
+def entry_globs(entry: Entry) -> tuple[str, ...] | None:
+    """An Entry's pre_globs as plain globs, a role: pattern resolved in the running project; the one way to read them for
+    matching. None, so the check always runs, when the Entry is ungated or a role has no path here: skipping the check
+    would hide what it guards, and validate_check_manifests refuses a pattern that can't resolve."""
+    if entry.pre_globs is None:
+        return None
+    try:
+        return tuple(map(expander(role_rel), entry.pre_globs))
+    except (PathRoleError, ProjectRootNotFound) as exc:
+        print(f"registry: {entry.name} runs on every change: {exc}", file=sys.stderr)
+        return None
+
+
 def _assert_pre_glob_closure_gate_intact(entries: dict[str, Entry]) -> None:
     """No-op when the auditor's Entry is absent or ungated (pre_globs=None already covers
     everything) -- this fixed point only governs a NARROWED glob tuple. A `git ls-files` failure
@@ -465,14 +517,14 @@ def _assert_pre_glob_closure_gate_intact(entries: dict[str, Entry]) -> None:
     declare a loud skip through -- the live gate itself (validate_pre_glob_closure, which shares
     this exact `git ls-files` dependency) is what surfaces a git-unavailable environment."""
     gate = entries.get(_PRE_GLOB_CLOSURE_GATE)
-    if gate is None or gate.pre_globs is None:
+    globs = entry_globs(gate) if gate is not None else None
+    if globs is None:
         return
     tracked = _common.run(
         ["git", "ls-files", "--", "*.py"], capture_output=True, text=True, encoding="utf-8", cwd=_common.ROOT
     )
     if tracked.returncode != 0:
         return
-    globs = gate.pre_globs
     # Filtered client-side to `.py`-suffixed paths, never trusting the pathspec alone -- an
     # unrelated caller's mocked `_common.run` (many exist across the suite, stubbing git for their
     # OWN unrelated purpose) can return arbitrary stdout regardless of the argv this call passed,
@@ -503,7 +555,7 @@ def pre_sequence() -> list[Step]:
     for domain in _PRE_DOMAIN_ORDER:
         for entry in by_domain.get(domain, []):
             if entry.pre:
-                steps.append(_c(entry.name, pre_globs=entry.pre_globs))
+                steps.append(_c(entry.name, pre_globs=entry_globs(entry)))
     steps.extend(_s(name) for name in _PRE_TIER_TRAILING_SCAFFOLDS)
     _assert_weakening_gate_intact(steps, pre_tier=True)
     _assert_pre_glob_closure_gate_intact(_ALL_ENTRIES)

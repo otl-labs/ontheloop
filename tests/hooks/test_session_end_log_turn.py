@@ -160,6 +160,7 @@ def test_the_default_detach_uses_the_runner_module_and_puts_the_repo_on_the_path
     monkeypatch.setattr(package, "detach_runner", lambda *a, **kw: seen.append((a, kw)))
     code_root = str(HOOK.parents[2])
     monkeypatch.setattr(sys, "path", [p for p in sys.path if p != code_root])
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", code_root)
     held = CaptureState(state_dir(root, SID)).acquire(0)
     try:
         assert load().main(stdin(root), env=ON, repo_root=repo_root, lock_wait_s=0.05) == 0
