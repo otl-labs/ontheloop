@@ -11,7 +11,8 @@ from typing import Any
 import pytest
 import yaml
 
-from scripts.personas import app_token, override, post_verdict, resolve_pr
+from scripts.personas import app_token, github_client, override, post_verdict, resolve_pr, verdict_poster
+from tests.personas import posting
 
 ROOT = Path(__file__).resolve().parents[2]
 SHA = "e" * 40
@@ -24,7 +25,7 @@ def _app_token(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     opened: list[str] = []
 
     @contextlib.contextmanager
-    def session(repo: str, env: Any = None) -> Iterator[str]:
+    def session(repo: str, app: int) -> Iterator[str]:
         opened.append(repo)
         yield "app-token"
 
@@ -110,7 +111,7 @@ def test_one_completed_check_per_route_on_the_resolved_head(tmp_path: Path, monk
         return 201, CREATED
 
     monkeypatch.setattr(resolve_pr, "request", fake)
-    posted = post_verdict.post_all(ROOT, work, "o/r", "t")
+    posted = posting.post_all(ROOT, work, "o/r", "t")
     assert posted == [f"persona-verdict/{r}" for r in routes]
     assert [c[1] for c in calls] == ["/repos/o/r/check-runs"] * 2
     first, second = (c[2] for c in calls)
@@ -124,7 +125,7 @@ def test_not_allowlisted_posts_a_failure_per_route(tmp_path: Path, monkeypatch: 
     work = _prepare(tmp_path, ["canary_persona"], allowlisted=False)
     bodies: list[Any] = []
     monkeypatch.setattr(resolve_pr, "request", lambda m, u, t, b=None, accept="": bodies.append(b) or (201, CREATED))
-    post_verdict.post_all(ROOT, work, "o/r", "t")
+    posting.post_all(ROOT, work, "o/r", "t")
     assert bodies[0]["conclusion"] == "failure" and bodies[0]["output"]["title"] == "author not on allowlist"
 
 
@@ -132,14 +133,15 @@ def test_unresolved_posts_nothing_and_a_missing_prepared_artifact_is_a_shell_fau
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _app_token: list[str]
 ) -> None:
     monkeypatch.setattr(resolve_pr, "request", lambda *a, **k: (_ for _ in ()).throw(AssertionError("post")))
-    assert post_verdict.post_all(ROOT, _prepare(tmp_path, ["x"], resolved=False), "o/r", "t") == []
-    assert post_verdict.post_all(ROOT, _prepare(tmp_path / "e", [], resolved=True), "o/r", "t") == []
+    assert posting.post_all(ROOT, _prepare(tmp_path, ["x"], resolved=False), "o/r", "t") == []
+    assert posting.post_all(ROOT, _prepare(tmp_path / "e", [], resolved=True), "o/r", "t") == []
     assert _app_token == []
     with pytest.raises(RuntimeError):
-        post_verdict.post_all(ROOT, tmp_path / "empty", "o/r", "t")
+        posting.post_all(ROOT, tmp_path / "empty", "o/r", "t")
 
 
 def test_post_retries_then_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    body = {"name": "n", "head_sha": SHA, "conclusion": "success", "title": "t", "summary": "s", "text": None}
     attempts: list[int] = []
     sleeps: list[float] = []
 
@@ -147,13 +149,13 @@ def test_post_retries_then_raises(monkeypatch: pytest.MonkeyPatch) -> None:
         attempts.append(1)
         return 500, b""
 
-    monkeypatch.setattr(resolve_pr, "request", fail)
+    monkeypatch.setattr(github_client, "request", fail)
     with pytest.raises(RuntimeError):
-        post_verdict.post_check("o/r", "t", SHA, "n", "success", "t", "s", sleep=sleeps.append)
+        verdict_poster.post_check("o/r", "t", body, sleep=sleeps.append)
     assert len(attempts) == 3 and len(sleeps) == 2
     seq = iter([500, 201])
-    monkeypatch.setattr(resolve_pr, "request", lambda *a, **k: (next(seq), b""))
-    post_verdict.post_check("o/r", "t", SHA, "n", "success", "t", "s", sleep=lambda s: None)
+    monkeypatch.setattr(github_client, "request", lambda *a, **k: (next(seq), b""))
+    verdict_poster.post_check("o/r", "t", body, sleep=lambda s: None)
 
 
 BLOCK = "canary_persona"
@@ -186,7 +188,7 @@ def test_record_line_on_block_revise_and_flags_for_an_overridable_route(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     work, bodies = _post_setup(tmp_path, monkeypatch, BLOCK, BLOCK_OUT)
-    post_verdict.post_all(ROOT, work, "o/r", "t")
+    posting.post_all(ROOT, work, "o/r", "t")
     body = bodies[0][1]
     first = body["output"]["text"].split("\n")[0]
     rec = post_verdict.override.parse_record(first)
@@ -198,14 +200,14 @@ def test_record_line_on_block_revise_and_flags_for_an_overridable_route(
 def test_no_record_for_proceed_or_a_failure_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for out in (_out("PROCEED"), json.dumps({"outcome": "failure", "failure": "input_unusable", "detail": "d"}), "junk {"):
         work, bodies = _post_setup(tmp_path / str(len(out)), monkeypatch, BLOCK, out)
-        post_verdict.post_all(ROOT, work, "o/r", "t")
+        posting.post_all(ROOT, work, "o/r", "t")
         assert "text" not in bodies[0][1]["output"]
 
 
 def test_a_route_with_no_extractor_gets_no_record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(post_verdict.override, "extractor_for", lambda route: None)
     work, bodies = _post_setup(tmp_path, monkeypatch, BLOCK, BLOCK_OUT)
-    post_verdict.post_all(ROOT, work, "o/r", "t")
+    posting.post_all(ROOT, work, "o/r", "t")
     assert "text" not in bodies[0][1]["output"]
 
 
@@ -215,7 +217,7 @@ APPROVED = {"run_id": 70, "approver": "op", "approved_at": "2026-11-17T15:00:00Z
 def test_an_approved_lookup_posts_the_override_form_on_a_fresh_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     work, bodies = _post_setup(tmp_path, monkeypatch, BLOCK, BLOCK_OUT)
     monkeypatch.setattr(post_verdict.override, "lookup", lambda *a: APPROVED)
-    post_verdict.post_all(ROOT, work, "o/r", "t")
+    posting.post_all(ROOT, work, "o/r", "t")
     body = bodies[0][1]
     assert body["conclusion"] == "success" and "overridden by op" in body["output"]["title"]
     assert "persona-verdict-override v1" in body["output"]["text"]
@@ -228,7 +230,7 @@ def test_a_lookup_error_posts_the_failure(tmp_path: Path, monkeypatch: pytest.Mo
         raise post_verdict.override.Refused("api")
 
     monkeypatch.setattr(post_verdict.override, "lookup", boom)
-    post_verdict.post_all(ROOT, work, "o/r", "t")
+    posting.post_all(ROOT, work, "o/r", "t")
     assert bodies[0][1]["conclusion"] == "failure"
 
 
@@ -257,7 +259,7 @@ def test_the_override_resolution_posts_one_new_success_run_and_never_patches(
     monkeypatch.setattr(post_verdict.override, "origin", lambda *a: (rec, ""))
     calls: list[Any] = []
     monkeypatch.setattr(resolve_pr, "request", lambda m, u, t, b=None, accept="": (calls.append((m, u, b)), (201, CREATED))[1])
-    assert post_verdict.post_all(ROOT, work, "o/r", "t") == [f"persona-verdict/{BLOCK}"]
+    assert posting.post_all(ROOT, work, "o/r", "t") == [f"persona-verdict/{BLOCK}"]
     assert [c[0] for c in calls] == ["POST"] and calls[0][1] == "/repos/o/r/check-runs"
     body = calls[0][2]
     assert body["conclusion"] == "success" and body["name"] == f"persona-verdict/{BLOCK}" and body["head_sha"] == SHA
@@ -273,17 +275,17 @@ def test_a_failed_recheck_posts_nothing_and_is_a_shell_fault(tmp_path: Path, mon
     monkeypatch.setattr(post_verdict.override, "origin", refuse)
     monkeypatch.setattr(resolve_pr, "request", lambda *a, **k: (_ for _ in ()).throw(AssertionError("post")))
     with pytest.raises(RuntimeError):
-        post_verdict.post_all(ROOT, work, "o/r", "t")
+        posting.post_all(ROOT, work, "o/r", "t")
     monkeypatch.setattr(
         post_verdict.override, "origin", lambda *a: ({"verdict": "BLOCK", "blocking_ids": ["other"], "run_id": "9"}, "")
     )
     with pytest.raises(RuntimeError):
-        post_verdict.post_all(ROOT, work, "o/r", "t")
+        posting.post_all(ROOT, work, "o/r", "t")
     monkeypatch.setattr(
         post_verdict.override, "origin", lambda *a: ({"verdict": "BLOCK", "blocking_ids": [], "run_id": "9"}, "")
     )
     with pytest.raises(RuntimeError):
-        post_verdict.post_all(ROOT, work, "o/r", "t")
+        posting.post_all(ROOT, work, "o/r", "t")
 
 
 def test_failure_detail_is_escaped() -> None:
@@ -321,13 +323,13 @@ def _fallback_setup(
 def test_fallback_result_wins_and_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PERSONA_FALLBACK_RESULT", "success")
     work, bodies = _fallback_setup(tmp_path, monkeypatch, _out("PROCEED"), BLOCK_OUT)
-    post_verdict.post_all(ROOT, work, "o/r", "t")
+    posting.post_all(ROOT, work, "o/r", "t")
     body = bodies[0][1]
     assert body["conclusion"] == "failure" and body["output"]["title"].endswith(" (fallback role)")
     assert post_verdict.override.parse_record(body["output"]["text"].split("\n")[0])
     work, bodies = _fallback_setup(tmp_path / "o", monkeypatch, _out("PROCEED"), BLOCK_OUT)
     monkeypatch.setattr(post_verdict.override, "lookup", lambda *a: APPROVED)
-    post_verdict.post_all(ROOT, work, "o/r", "t")
+    posting.post_all(ROOT, work, "o/r", "t")
     title = bodies[0][1]["output"]["title"]
     assert "overridden by op" in title and title.endswith(" (fallback role)")
 
@@ -340,7 +342,7 @@ def test_the_no_result_marker_follows_the_fallback_job_result(
 ) -> None:
     monkeypatch.setenv("PERSONA_FALLBACK_RESULT", status)
     work, bodies = _fallback_setup(tmp_path, monkeypatch, _out("PROCEED"), None)
-    post_verdict.post_all(ROOT, work, "o/r", "t")
+    posting.post_all(ROOT, work, "o/r", "t")
     title = bodies[0][1]["output"]["title"]
     assert title.endswith(" (fallback role: no result)") is marked
     assert bodies[0][1]["conclusion"] == "success"
@@ -349,7 +351,7 @@ def test_the_no_result_marker_follows_the_fallback_job_result(
 def test_without_a_fallback_result_the_primary_is_judged_as_today(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PERSONA_FALLBACK_RESULT", raising=False)
     work, bodies = _fallback_setup(tmp_path, monkeypatch, _out("PROCEED"), None)
-    post_verdict.post_all(ROOT, work, "o/r", "t")
+    posting.post_all(ROOT, work, "o/r", "t")
     assert "fallback" not in bodies[0][1]["output"]["title"]
 
 
@@ -400,13 +402,13 @@ def test_carried_block_stays_a_failure_and_reuses_no_prior_override(tmp_path: Pa
     bodies = _capture(monkeypatch)
     looked: list[Any] = []
     monkeypatch.setattr(post_verdict.override, "lookup", lambda *a: (looked.append(a), None)[1])
-    post_verdict.post_all(ROOT, _carried_work(tmp_path / "a", ENTRY), "o/r", "t")
+    posting.post_all(ROOT, _carried_work(tmp_path / "a", ENTRY), "o/r", "t")
     body = bodies[0]
     assert body["conclusion"] == "failure" and body["output"]["title"] == "verdict BLOCK (carried from aaaaaaa)"
     assert looked[0][3] == SHA and looked[0][1:3] == ("t", 7)
     assert "override v1" not in body["output"]["text"]
     monkeypatch.setattr(post_verdict.override, "lookup", lambda *a: APPROVED)
-    post_verdict.post_all(ROOT, _carried_work(tmp_path / "b", ENTRY), "o/r", "t")
+    posting.post_all(ROOT, _carried_work(tmp_path / "b", ENTRY), "o/r", "t")
     assert bodies[1]["conclusion"] == "success"
     assert post_verdict.rescout.parse_input(bodies[1]["output"]["text"])["carried_from"] == "a" * 40
 
@@ -414,7 +416,7 @@ def test_carried_block_stays_a_failure_and_reuses_no_prior_override(tmp_path: Pa
 def test_carried_check_rerenders_the_v1_record_for_the_new_head(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     bodies = _capture(monkeypatch)
     monkeypatch.setattr(post_verdict.override, "lookup", lambda *a: None)
-    post_verdict.post_all(ROOT, _carried_work(tmp_path, ENTRY), "o/r", "t")
+    posting.post_all(ROOT, _carried_work(tmp_path, ENTRY), "o/r", "t")
     lines = bodies[0]["output"]["text"].split("\n")
     rec = post_verdict.override.parse_record(lines[0])
     assert rec and rec["head_sha"] == SHA and rec["run_id"] == "901" and rec["blocking_ids"] == ["contradict:1"]
@@ -423,10 +425,10 @@ def test_carried_check_rerenders_the_v1_record_for_the_new_head(tmp_path: Path, 
     assert inp["head_sha"] == SHA and inp["run_id"] == "901" and inp["fingerprints"] == {PLAN_FILE: FP}
     assert lines[2] == "```text" and "&lt;!-- x" in lines[3]
     ok = {**ENTRY, "verdict": "NO_FLAGS", "blocking_ids": []}
-    post_verdict.post_all(ROOT, _carried_work(tmp_path / "ok", ok), "o/r", "t")
+    posting.post_all(ROOT, _carried_work(tmp_path / "ok", ok), "o/r", "t")
     assert bodies[1]["conclusion"] == "success" and bodies[1]["output"]["text"].count("\n") == 0
     off = _carried_work(tmp_path / "off", ENTRY, allowlisted=False)
-    post_verdict.post_all(ROOT, off, "o/r", "t")
+    posting.post_all(ROOT, off, "o/r", "t")
     assert bodies[2]["conclusion"] == "failure" and "allowlist" in bodies[2]["output"]["title"]
 
 
@@ -445,17 +447,17 @@ def _fresh_work(
 
 def test_fresh_covered_check_records_the_cite_merged_fingerprint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     work, bodies = _fresh_work(tmp_path / "a", monkeypatch, SCOUT_OUT)
-    post_verdict.post_all(ROOT, work, "o/r", "t")
+    posting.post_all(ROOT, work, "o/r", "t")
     rec = post_verdict.rescout.parse_input(bodies[0][1]["output"]["text"])
     assert rec and rec["cites"] == ["dec:205", "dec:55"] and rec["verdict"] == "NO_FLAGS" and rec["carried_from"] is None
     plan = (ROOT / PLAN_FILE).read_text(encoding="utf-8")
     want = post_verdict.rescout.fingerprints({PLAN_FILE: {"plan": plan, "sidecar": None}}, ROOT, rec["cites"])
     assert rec["fingerprints"] == want and rec["head_sha"] == SHA and rec["run_id"] == "900"
     work, bodies = _fresh_work(tmp_path / "b", monkeypatch, SCOUT_OUT, inputs=False)
-    post_verdict.post_all(ROOT, work, "o/r", "t")
+    posting.post_all(ROOT, work, "o/r", "t")
     assert "text" not in bodies[0][1]["output"]
     work, bodies = _fresh_work(tmp_path / "c", monkeypatch, {"outcome": "failure", "failure": "input_unusable", "detail": "d"})
-    post_verdict.post_all(ROOT, work, "o/r", "t")
+    posting.post_all(ROOT, work, "o/r", "t")
     assert "text" not in bodies[0][1]["output"]
     for name, out, inputs in (
         ("d", SCOUT_OUT, False),
@@ -464,7 +466,7 @@ def test_fresh_covered_check_records_the_cite_merged_fingerprint(tmp_path: Path,
         work, bodies = _fresh_work(tmp_path / name, monkeypatch, out, inputs=inputs)
         path = work / "results" / f"{SCOUT}.json"
         path.write_text(json.dumps({**json.loads(path.read_text()), "run_ref": "litellm:gha:900/1/run/1/run"}))
-        post_verdict.post_all(ROOT, work, "o/r", "t")
+        posting.post_all(ROOT, work, "o/r", "t")
         text = bodies[-1][1]["output"]["text"]
         assert post_verdict.rescout.input_line(text) is None
         assert post_verdict.findings_record.LINE_PREFIX in text
@@ -483,7 +485,7 @@ def test_override_form_keeps_the_input_line(tmp_path: Path, monkeypatch: pytest.
     rec = {"route": BLOCK, "head_sha": SHA, "verdict": "BLOCK", "blocking_ids": ["line:1", "line:2"], "run_id": "9"}
     monkeypatch.setattr(post_verdict.override, "origin", lambda *a: (rec, source))
     bodies = _capture(monkeypatch)
-    post_verdict.post_all(ROOT, work, "o/r", "t")
+    posting.post_all(ROOT, work, "o/r", "t")
     assert bodies[0]["output"]["text"].split("\n")[1] == line
 
 
@@ -500,7 +502,7 @@ def _reads_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, route: str, std
     monkeypatch.setattr(resolve_pr, "request", lambda m, u, t, b=None, accept="": (bodies.append(b), (201, CREATED))[1])
     monkeypatch.setenv("GITHUB_RUN_ID", "900")
     monkeypatch.setattr(post_verdict.override, "lookup", lambda *a: None)
-    post_verdict.post_all(ROOT, work, "o/r", "t")
+    posting.post_all(ROOT, work, "o/r", "t")
     return str(bodies[0]["output"].get("text") or "")
 
 

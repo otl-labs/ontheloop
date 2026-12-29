@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from scripts.personas import resolve_pr
+from scripts.personas import github_client, resolve_pr
 
 SHA = "b" * 40
 REPO = "o/r"
@@ -318,9 +318,9 @@ def test_a_read_that_github_drops_is_tried_again(
             raise urllib.error.HTTPError(req.full_url, answer, "", email.message.Message(), io.BytesIO(b"{}"))
         return _Reply(b"{}")
 
-    monkeypatch.setattr(resolve_pr.urllib.request, "urlopen", urlopen)
-    monkeypatch.setattr(resolve_pr.time, "sleep", lambda seconds: None)
-    assert resolve_pr.request(method, "/x", "t") == (status, b"{}") and len(seen) == asked
+    monkeypatch.setattr(github_client.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(github_client.time, "sleep", lambda seconds: None)
+    assert github_client.request(method, "/x", "t") == (status, b"{}") and len(seen) == asked
 
 
 @pytest.mark.parametrize(("seconds", "asked"), [(1.0, 3), (60.0, 1)], ids=["fast", "a-slow-read-is-not-tried-again"])
@@ -333,9 +333,9 @@ def test_a_read_that_never_connects_raises(monkeypatch: pytest.MonkeyPatch, seco
         clock[0] += seconds
         raise OSError("down")
 
-    monkeypatch.setattr(resolve_pr.urllib.request, "urlopen", urlopen)
-    monkeypatch.setattr(resolve_pr.time, "sleep", lambda seconds: None)
-    monkeypatch.setattr(resolve_pr.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(github_client.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(github_client.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(github_client.time, "monotonic", lambda: clock[0])
     with pytest.raises(OSError, match="down"):
-        resolve_pr.request("GET", "/x", "t")
+        github_client.request("GET", "/x", "t")
     assert len(seen) == asked
