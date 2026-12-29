@@ -67,7 +67,7 @@ def test_existing_hooks_keep_their_order_and_the_pin_group_is_appended() -> None
     groups = _hooks()["SessionStart"]
     assert [h["command"] for h in groups[-1]["hooks"]] == [PIN_CMD]
     earlier = [h["command"] for g in groups[:-1] for h in g["hooks"]]
-    assert earlier and earlier[0] == "bash .claude/hooks/session_start_aws.sh"
+    assert earlier and earlier[0] == 'bash "$CLAUDE_PROJECT_DIR/.claude/hooks/session_start_aws.sh"'
     assert not any(stem in c for c in earlier for stem in CAPTURE)
     assert list(_hooks())[:2] == ["SessionStart", "PreToolUse"]
 

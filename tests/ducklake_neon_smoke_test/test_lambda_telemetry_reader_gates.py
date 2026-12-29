@@ -284,13 +284,24 @@ def test_reader_gate_reads_the_usage_verbs(wired, capsys):
         wired["usage"][verb] = _j(200, EMPTY_OK)
 
 
+_RUN_IDS = {"tenant_id": "01TENANT", "project_id": "01PROJECT"}
+
+
+@pytest.mark.parametrize("name", sorted(_RUN_IDS))
+@pytest.mark.parametrize("value", [None, "", "  ", 7])
+def test_reader_gate_refuses_a_persona_run_without_its_ids(wired, capsys, name, value):
+    row = {**dict.fromkeys(VERB_FIELDS["persona_runs_window"]), **_RUN_IDS, name: value}
+    wired["persona"] = _j(200, {"ok": True, "rows": [row], "row_count": 1})
+    _gate_fails(wired, capsys, "lists a run without its tenant_id and project_id")
+
+
 def test_reader_gate_reads_persona_runs_window(wired, capsys):
     lambda_telemetry_reader_gates.lambda_telemetry_reader()
     capsys.readouterr()
     sent = [p["params"] for p, _ in wired["sent"] if p.get("verb") == "persona_runs_window"]
     assert [p["persona"] for p in sent] == ["all", "not-a-registered-persona"]
     assert all(p["day_from"] == p["day_to"] for p in sent)
-    columns = dict.fromkeys(VERB_FIELDS["persona_runs_window"])
+    columns = {**dict.fromkeys(VERB_FIELDS["persona_runs_window"]), **_RUN_IDS}
     saved = wired["persona"]
     wired["persona"] = _j(200, {"ok": True, "rows": [columns], "row_count": 1})
     lambda_telemetry_reader_gates.lambda_telemetry_reader()
@@ -308,7 +319,7 @@ def test_reader_gate_reads_persona_runs_window(wired, capsys):
 
 def test_reader_gate_reads_one_sessions_transcript_keys(wired, capsys):
     def run(rows):
-        listing = [{**dict.fromkeys(VERB_FIELDS["persona_runs_window"]), **row} for row in rows]
+        listing = [{**dict.fromkeys(VERB_FIELDS["persona_runs_window"]), **_RUN_IDS, **row} for row in rows]
         wired["persona"] = _j(200, {"ok": True, "rows": listing, "row_count": len(listing)})
         wired["sent"].clear()
         lambda_telemetry_reader_gates.lambda_telemetry_reader()

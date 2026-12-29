@@ -88,7 +88,7 @@ def test_real_contract_passes() -> None:
     failed: list[str] = []
     validate_ports_contract(failed)
     assert failed == []
-    declaration = registry._CURRENT_DECLARATION
+    declaration = registry.pop_declaration()
     ports = yaml.safe_load((_REPO / _PORTS).read_text(encoding="utf-8"))["ports"]
     assert declaration is not None and declaration.count == sum(1 for _ in ports)
 

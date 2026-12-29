@@ -119,7 +119,7 @@ def test_the_connection_opens_with_the_content_readers_own_limit(
     _script(monkeypatch)
     assert _read()[0] == 200
     assert opened[0].statements == [
-        "SET memory_limit='500MB'",
+        "SET memory_limit='800MB'",
         "SET temp_directory='/tmp/telemetry-spill'",
         "SET max_temp_directory_size='300MB'",
         "SET enable_external_file_cache=false",
