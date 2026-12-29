@@ -26,16 +26,19 @@ scope:
       read_in_session and read_in_session_subjects take an optional persona registry key (default every key of
       _registry_keys()). For each key and each UTC day they call persona_runs_window once (one persona and one day per call,
       the listing's own memory rule) and keep producer claude_code rows, each agent_run_id once. RunIdentity comes from the
-      listing row: entity_ref as run_ref, definition_sha256, model as served_model (NULL when closed_at is NULL: an unclosed
-      run's only model is the one its spawn asked for), tenant_id and project_id NULL. A row with
+      listing row: entity_ref as run_ref, definition_sha256, model as served_model whenever the listing has one, closed or
+      not (claude_code writes the model of the child stream's first assistant record on the open and the close row,
+      src/turn_capture/sessions.py first_model; NULL only when the listing's model is NULL), tenant_id and project_id as the listing answers them (rec-7647). A row with
       transcript_row_count 0 is projected with no text and no call. final_texts(content, session_ids) is the one public reader
       of runs' final answers: the ids grouped by their UTC day (the id's time prefix), at most 50 a call of
       transcript_last_rows_masked with last_rows MAX_FETCH, and the ids an answer lists as unserved go into the next call (each
-      call serves at least one, so it ends). Per session, the rows newest first, the first holding BLOCK_MARKER wins, else the
-      last one looked at (today's rule). A row with nothing elided is checked against its masked_sha256, and an elided row that
+      call serves at least one, so it ends). Per session, the verb's rows (its _SLICE_ORDER, which replaces today's source_ordinal order; the same last agent row
+      63 of 63 measured) reversed, the first holding BLOCK_MARKER wins, else the last one looked at. A row with
+      content_omitted_reason yields empty text, as fetch_row does today, so its run still reads block_absent. A row with nothing elided is checked against its masked_sha256, and an elided row that
       the rule looks at is read whole with telemetry_content.fetch_row, so a cut answer is never read as no answer. An id in
       not_found, or in no list at all, raises ReadError (the listing said it has rows). A busy reader is retried with waits, then ReadError reader_busy; it never
-      reads as an empty answer, and a 413 is never retried (Decision 215 cl.6). Runs whose
+      reads as an empty answer, and a 413 is never sent again as it was (Decision 215 cl.6): the call's ids are halved and each half asked, down to
+      one id, whose 413 is ReadError. Runs whose
       listing row is derivation_conflicted or whose answer names conflicts are still read, and their count goes to stderr as one
       line conflicted_runs=N, so no conflict is resolved silently (Decision 207). _final_text, _served_model and the tree import go. read_actions
       takes an optional set of heads to read checks for (default every listed head) and reads them through github_reads.each.
@@ -44,7 +47,7 @@ scope:
     action: Create
     purpose: >-
       read_once(get): the same GET callable, answering a repeated path from memory for one comparison (a non-200 answer is
-      never kept). each(fn, items, workers=4): results in input order from a small thread pool, the first error raised as is.
+      never kept); the memory is locked and single-flight, so two workers asking one path make one request. each(fn, items, workers=4): results in input order from a small thread pool, the first error raised as is.
       Four read-only GETs at a time stays under GitHub's published 900 points a minute. Standard library only.
   - file: scripts/personas/dual_run/__main__.py
     action: Modify
@@ -56,23 +59,24 @@ scope:
   - file: scripts/personas/disposition/packets.py
     action: Modify
     purpose: >-
-      InSessionTexts lists runs with persona_runs_window and reads text with findings_read.final_texts; its own tree walk,
+      InSessionTexts lists runs with persona_runs_window, and _build takes findings_read.final_texts once over the listed
+      session ids (by day, 50 a call); text(run_ref) answers from that result and makes no call. Its own tree walk,
       _final and _retrying_fetch_row go. _cached_in_session passes the persona through and names it in the day file, since a
       day's rows are no longer every persona's. A run that stays unreadable fails the phase typed (a restart resumes from
       the day files) instead of reading as no text.
   - file: docs/contracts/telemetry_persona_findings.yaml
     action: Modify
     purpose: >-
-      tenant_id and project_id: NULL also on in_session rows of the client read, whose agent_run_id is the key to the
-      telemetry_agents row that holds both: a dated deferral of Decision 200 cl.2 written in governance_notes' DEFERRAL
-      paragraph and in both fields' notes, naming lane in_session, that key and owner rec-5752. served_model on in_session is
-      persona_runs_window's model, NULL for an unclosed run; the sentence that rules telemetry_agents.model out and the
+      tenant_id and project_id on in_session stay the run's telemetry_agents ids, now read from persona_runs_window
+      (rec-7647); only their derivation wording changes, no deferral. served_model on in_session is
+      persona_runs_window's model, which claude_code writes on the open and the close row as the model of the child
+      stream's first assistant record, NULL when the listing has none; the sentence that rules telemetry_agents.model out and the
       derivation inputs are replaced, not added to. One changelog row, semantic_break true, no stored row to migrate.
   - file: tests/persona_contracts/test_findings_read.py
     action: Modify
     purpose: The in-session fixture serves the listing and the last-rows verb; the nodes named in test_obligations; the existing in-session nodes keep their assertions, except
-      test_in_session_rows_carry_the_served_model_of_their_model_calls, rewritten to the listing's model and NULL for an
-      unclosed run (the live step 2 proves the values equal the old rule's).
+      test_in_session_rows_carry_the_served_model_of_their_model_calls, rewritten to the listing's model, kept for an
+      unclosed run and NULL only when the listing has none (the live step 2 proves the values equal the old rule's).
   - file: tests/persona_contracts/test_github_reads.py
     action: Create
     purpose: The nodes named in test_obligations.
@@ -84,10 +88,10 @@ scope:
     purpose: The in-session stub takes the persona argument.
   - file: tests/personas/test_dual_run_plan.py
     action: Modify
-    purpose: The in-session stub takes the persona argument.
+    purpose: The in-session stub takes the persona argument. The nodes that leave tool._github_get real also stub the changed-files read, now made first in window_facts.
   - file: tests/personas/test_dual_run_plan_critic.py
     action: Modify
-    purpose: The in-session stubs take the persona argument.
+    purpose: The in-session stubs take the persona argument. The nodes that leave tool._github_get real also stub the changed-files read, now made first in window_facts.
   - file: tests/personas/test_dual_run_live_keys.py
     action: Modify
     purpose: The in-session stubs take the persona argument.
@@ -102,7 +106,10 @@ item_outcomes:
 infrastructure_dependencies: []
 acceptance_criteria:
   - One comparison lists each persona-day once, loads no session tree, and makes one content call per 50 runs of a day when no answer is cut or unserved.
-  - Rows and printed subjects are equal to the previous read's on the same closed days, tenant_id and project_id apart.
+  - >-
+    Rows and printed subjects are equal to the previous read's on the same closed days, every field;
+    served_model is the listing's model, the verb's row order picks the same final row, and an omitted row still reads
+    block_absent.
   - No GitHub path is requested twice in one comparison, and no per-head call is made for a pull request of the other kind.
   - The comparison's JSON is equal to the previous tool's on one closed window.
   - A busy reader or a cut answer never reads as a run with no answer.
@@ -120,7 +127,8 @@ verification_plan:
       tests/persona_contracts/test_findings_read.py::test_the_last_agent_row_with_a_result_wins_over_prompts_and_tool_results
       tests/persona_contracts/test_github_reads.py
       tests/personas/test_dual_run_reads.py::test_no_github_path_is_read_twice_and_other_kind_prs_get_no_head_reads
-      tests/personas/test_disposition.py::test_in_session_texts_use_the_listing_and_the_shared_final_answer -q
+      tests/personas/test_disposition.py::test_in_session_texts_use_the_listing_and_the_shared_final_answer
+      tests/personas/test_dual_run_plan.py tests/personas/test_dual_run_plan_critic.py -q
     expected: exit 0 with every test passing; red before (the nodes and github_reads are absent).
     fix_if: 50 runs of a day cost more than one call, a cut or unserved answer reads as none, or a wrong-kind pull request is still read per head
     hermetic: true
@@ -138,8 +146,8 @@ verification_plan:
       for day in 2026-12-16 2026-12-20; do
         read_day $day >"$d/new.$day" || ok=
         (cd "$d/old" && OTL_VENV_PYTHON="$r/.venv/bin/python" read_day $day) >"$d/old.$day" || ok=
-        for s in new old; do jq -cS 'del(.tenant_id,.project_id)' "$d/$s.$day" | sort >"$d/$s.$day.s"; done
-        test -s "$d/old.$day.s" && diff "$d/old.$day.s" "$d/new.$day.s" && echo "SAME_ROWS $day $(grep -c '"lane":"in_session"' "$d/new.$day.s")" || ok=
+        for s in new old; do jq -cS . "$d/$s.$day" | sort >"$d/$s.$day.s"; done
+        n=$(grep -c '"lane":"in_session"' "$d/new.$day.s"); test "$n" -ge 1 && diff "$d/old.$day.s" "$d/new.$day.s" && echo "SAME_ROWS $day $n" || ok=
       done
       git worktree remove --force "$d/old"; test -n "$ok"
     expected: SAME_ROWS for both days, each with at least 1 in_session row, exit 0. origin/main must not hold the build yet.
@@ -208,7 +216,7 @@ test_obligations:
     red_green_expectation: red before (node absent; a second tree walk), green after
 constraints:
   - Client scripts only; no reader, writer, masking, terraform or Decision change. src/ is not edited.
-  - Build after rec-7444's verb is deployed and its live step has passed (which itself waits for PRs 3537, 3539, 3567 and 3631).
+  - Build after rec-7444's verb and rec-7647's two listing fields are deployed and their live steps have passed.
   - On main before rec-5809 sets decision_scout to counting; findings_read.py and dual_run/ are reset sources, so later is a reset.
   - Content calls stay one at a time (the content reader's reserved concurrency of 1, terraform/bootstrap/telemetry_content_reader.tf); only GitHub GETs run four at a time.
   - Transcript text is untrusted data and is never printed (the read's existing rule).
@@ -216,7 +224,8 @@ constraints:
 context:
   - >-
     Decision-scout round 1 (first draft) and round 2 (head 18779afd) FLAGS_FOUND. CITE: 239, 200, 199, 236, 215, 207.
-    WARN 200 (cl.2, two present ids become NULL): folded as a dated deferral owned by rec-5752 and shown to the operator.
+    WARN 200 (cl.2, two present ids become NULL): the operator chose on 2026-12-29 17:24Z to add both ids to the listing
+    (rec-7647, built first), so no id becomes NULL and nothing is deferred.
     NOTE 239 (cl.1 allows the batch read only once rec-7444's Decision is on main): folded, the build waits for rec-7444's
     build and deploy, and cites its Decision once numbered. Decisions triaged: 271 of 271. Roadmap items intersected: 3;
     CONFLICT: 0; RELATED: 3. Serves: NS.8 3/5 -- A faster comparison with the same result makes the evidence for moving a
@@ -226,7 +235,7 @@ context:
   - "Estimate for four days of 90 to 140 scout runs each: about 12 content calls of 10 to 15 s (rec-7444's own estimate, proved by its live step), 1 to 2 min of listings and about 5 min of GitHub reads, so about 10 min."
   - "Operator 2026-12-27 15:10Z: chose the batch read over raising the reader's concurrency; its verb is PLAN-transcript-last-rows-read (rec-7444), and this plan is the client half."
   - "rec-6636's monitor half is not here: the day listing is 69 to 96 s of a 927 to 1,113 s run (runs 52068953451, 51910004421) and no verb says which days changed."
-  - "Consult 2026-12-27 (fable, blind): adopted the one shared final-answer read, following truncation and elision, purposes and origin filter, the no-marker rule, loud busy failure and leaving the monitor out. Adapted: the GitHub half stays here (same outcome, same files, same reset). Not taken: adding tenant_id and project_id to persona_runs_window, because nothing reads them, agent_run_id already keys to them, and it would add two Lambda deploys; rec-5752 owns it."
+  - "Consult 2026-12-27 (fable, blind): adopted the one shared final-answer read, following truncation and elision, purposes and origin filter, the no-marker rule, loud busy failure and leaving the monitor out. Adapted: the GitHub half stays here (same outcome, same files, same reset). Its advice against adding tenant_id and project_id to persona_runs_window is superseded by the operator's choice (rec-7647)."
   - "GitHub advises serial requests; its hard limits are 100 at once and 900 points a minute. Four at 0.4 s each is about 600."
   - >-
     Graduated shards whose test files change, all kept as they are: code-reviewer-dual-run-units, decision-scout-dual-run-units,
@@ -234,7 +243,7 @@ context:
     dual-run-read-bounds-units, dual-run-title-head-keying-units, persona-findings-actions-lane-units, plan-critic-dual-run-units,
     short-commit-id-matching-units, terraform-review-inputs.
   - "rec-6638 (faster masking) touches no file here (its planner, 2026-12-27)."
-  - "Unbuilt plans on the same files, other lines: PLAN-persona-chain-onto-resolver (rec-5960: findings_read.py roots) and PLAN-dual-run-repository-only (rec-5959: dual_run root); whichever builds second takes main in. PLAN-transcript-last-rows-read (rec-7444) is merged as e9b74616 and unbuilt."
+  - "Unbuilt plans on the same files, other lines: PLAN-persona-chain-onto-resolver (rec-5960: findings_read.py roots) PLAN-dual-run-repository-only (rec-5959: dual_run root), PLAN-scout-pairing-judged-head, PLAN-code-reviewer-calibration and PLAN-plan-critic-calibration; whichever builds second takes main in. PLAN-transcript-last-rows-read (rec-7444) is merged as e9b74616 and unbuilt."
 gate_rounds:
   - gate: decision-scout
     round: 1
@@ -244,9 +253,25 @@ gate_rounds:
     round: 2
     verdict: FLAGS_FOUND
     scout_input_fingerprint: "v1:7242529a52a8776bce42b94f10938bdef6f26e250469615962830cd0a79d6d8e"  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 6
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162652087015"
+    findings:
+      - {id: "5d:scope[scripts/persona_contracts/findings_read.py].purpose", severity: blocking, origin: judgement, anchor: "scope[scripts/persona_contracts/findings_read.py].purpose", subject: "served_model was set NULL for unclosed runs although claude_code writes a served model on the open row; now the listing's model whenever it has one.", disposition: fixed}
+      - {id: "6:scope[docs/contracts/telemetry_persona_findings.yaml].purpose", severity: blocking, origin: judgement, anchor: "scope[docs/contracts/telemetry_persona_findings.yaml].purpose", subject: "Decision 200 cl.2 relaxed by a contract note without the operator's decision; the operator chose to add both ids to the listing (rec-7647), no deferral.", disposition: fixed}
+      - {id: "5d:scope[scripts/personas/disposition/packets.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/packets.py].purpose", subject: "InSessionTexts: _build takes the final_texts batch once; text(run_ref) answers from it.", disposition: fixed}
+      - {id: "5d:scope[tests/personas/test_dual_run_plan.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/personas/test_dual_run_plan.py].purpose", subject: "Three tests would reach the real GitHub GET once changed files are read first; both scope rows cover the stub and step 1 runs both files.", disposition: fixed}
+      - {id: "5d:verification_plan[2].command", severity: nit, origin: mechanical, anchor: "verification_plan[2].command", subject: "Step 2 now tests that each day has at least one in_session row.", disposition: fixed}
+      - {id: "5d:scope[scripts/persona_contracts/findings_read.py].purpose#2", severity: nit, origin: judgement, anchor: "scope[scripts/persona_contracts/findings_read.py].purpose", subject: "The scope row names the verb's row order and what an omitted row yields; criterion 2 names both.", disposition: fixed}
+      - {id: "10:verification_plan[1].fix_if", severity: nit, origin: judgement, anchor: "verification_plan[1].fix_if", subject: "A 413 halves the call's ids instead of failing the read.", disposition: fixed}
+      - {id: "5d:scope[scripts/persona_contracts/github_reads.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/persona_contracts/github_reads.py].purpose", subject: "read_once's memory is locked and single-flight under each()'s threads.", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - rec-7444 is built and deployed, its Decision is in docs/DECISIONS.md and its live step has passed; otherwise stop
+  - rec-7647 is built and deployed (persona_runs_window answers tenant_id and project_id); otherwise stop
   - docs/PROJECT_CONTEXT.md read
   - only the plan-cited decision sections
   - All files in scope located and readable
