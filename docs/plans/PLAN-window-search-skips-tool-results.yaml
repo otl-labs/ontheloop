@@ -22,7 +22,7 @@ scope:
       the answer's session list holds fewer than max_sessions, the default purposes without tool_result once it is full.
       The envelope gains tool_results_skipped_days (an integer, 0 when the caller named purposes) and complete is false
       when it is above 0. The list of purposes without tool results is derived from DEFAULT_PURPOSES, never spelled out.
-      One statement per day, as today. The file is 239 lines; no decomposition is needed.
+      One statement per day, as today. No decomposition is needed (202 of 500 SLOC).
   - file: scripts/telemetry_capture/content_days.py
     action: Modify
     purpose: >-
@@ -41,7 +41,8 @@ scope:
       (it lives in src/common/ducklake_content_read_verbs.py, which constraints keep untouched as part of Decision 272
       cl.1's watched set; the qualification a caller needs is in this text and in the envelope's complete flag). The
       text says a default search stops reading tool results once its session list is full (the operator's 2026-12-29
-      choice), that sessions_matched is then a lower bound and that a caller needing the count names purposes; one anchored terse amendment_log row (keys date, semantic_break false, change_class field_add, summary of at most 160
+      choice), that sessions_matched is then a lower bound that unsearched_objects likewise counts only the purposes a day read (conflicts are not filtered), that a caller
+      needing the counts names purposes, and that the description describe serves is unchanged; one anchored terse amendment_log row (keys date, semantic_break false, change_class field_add, summary of at most 160
       characters naming this plan and rec-7625, the new key, complete false and the lower-bound sessions_matched).
   - file: tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py
     action: Modify
@@ -134,7 +135,9 @@ verification_plan:
     fix_if: >-
       a failed deploy is an RCA (Decision 55), never a manual deploy. An unapproved run waits, and so does a run whose
       deploy was skipped by the telemetry production hold (TELEMETRY_PRODUCTION_HOLD in its build job) -- neither is a
-      failure, and exit 1 on such a run means wait; take the next run after the approval or after the hold clears
+      failure, and exit 1 on such a run means wait. Re-read the waiting run's jobs JSON after the operator's approval
+      (or the first run after the hold clears); a later run whose deploy is skipped because this build is already
+      deployed is not the run to read
     hermetic: false
     graduation: not-applicable
     after_merge: true
@@ -145,7 +148,8 @@ verification_plan:
     action: >-
       The pre-registered figure. On the two closed UTC days that end two days before the run, time three default
       searches for the phrase Verdict: (review runs print it every day, in far fewer rows than a common word) with
-      max_sessions 1 and three with the default purposes named, turn about; the
+      max_sessions 1 and three with the default purposes named, turn about, after one search of the newer day alone
+      that proves it holds a match; the
       named search is today's behaviour on the same reader and days. Every read is agent-platform-session over the
       signed route; nothing it prints is transcript text. Run after step 4, in the background.
     command: |
@@ -161,6 +165,10 @@ verification_plan:
           start = time.monotonic()
           (env,) = text.named("transcript_window_search_masked", pattern="Verdict:", max_sessions=1, **span, **kw)
           return time.monotonic() - start, env
+      newer = {"day_from": span["day_to"], "day_to": span["day_to"]}
+      (probe,) = text.named("transcript_window_search_masked", pattern="Verdict:", max_sessions=1, **newer)
+      if not probe["sessions"]:
+          sys.exit("NO MATCH ON THE NEWER DAY, so no day can come after a full list: run on another pair of days, not a fault of the change")
       new, old = [], []
       for _ in range(3):
           t, a = timed(); new.append(t)
@@ -168,23 +176,22 @@ verification_plan:
       skipped = a.get("tool_results_skipped_days")
       ratio = statistics.median(new) / statistics.median(old)
       print(f"days {span['day_from']}..{span['day_to']} default_s {statistics.median(new):.1f} named_s {statistics.median(old):.1f} ratio {ratio:.2f} "
-            f"days_searched {a['days_searched']} skipped {skipped} named_skipped {b.get('tool_results_skipped_days')} listed {len(a['sessions'])} complete {a['complete']}")
+            f"days_searched {a['days_searched']} skipped {skipped} named_skipped {b.get('tool_results_skipped_days')} listed {len(a['sessions'])} complete {a['complete']} "
+            f"sessions_matched {a['sessions_matched']}/{b['sessions_matched']} truncated {a['truncated']}/{b['truncated']}")
       if a["days_searched"] != 2 or b["days_searched"] != 2:
           sys.exit("A DAY WAS NOT REACHED in time: run again, not a fault of the change")
-      if not a["sessions"]:
-          sys.exit("NO SESSION LISTED on either day: run on another pair of days, not a fault of the change")
-      if skipped == 0:
-          sys.exit("ONLY THE OLDER DAY MATCHED, so no day came after a full list: run on another pair of days, not a fault of the change")
       ok = skipped == 1 and b.get("tool_results_skipped_days") == 0 and len(a["sessions"]) == 1 and a["complete"] is False
       print("LATER_DAYS_SKIP_TOOL_RESULTS") if ok and ratio <= 0.9 else sys.exit(1)
       PY
     expected: >-
-      skipped is judged only once the newer day filled the list -- one line with days_searched 2, skipped 1, named_skipped 0, listed 1, complete False and a ratio of 0.90 or less,
-      then LATER_DAYS_SKIP_TOOL_RESULTS, exit 0. If the older day holds fewer than a tenth of the newer day's runs the
-      ratio says little -- run it a day later rather than judge it.
+      the probe proves the newer day holds a matching session, so the list is full before the older day -- one line
+      with days_searched 2, skipped 1, named_skipped 0, listed 1, complete False and a ratio of 0.90 or less, then
+      LATER_DAYS_SKIP_TOOL_RESULTS, exit 0. If the older day holds fewer than a tenth of the newer day's runs the ratio
+      says little -- run it a day later rather than judge it.
     fix_if: >-
-      a run that ends with a run-on-another-pair message is no fault. Otherwise skipped is neither 0 nor 1, the named
-      search skipped a day, or complete is not False with a skipped day -- a defect, RCA (Decision 55). A ratio above 0.90 with the
+      the only no-fault exits are the probe finding no match on the newer day and a day not reached in time. After
+      the probe matched, skipped other than 1 (0 included), a named search that skipped a day, or complete not False
+      -- a defect, RCA (Decision 55). A ratio above 0.90 with the
       right counts means the gain is not real live -- tell the planning thread and the operator, who was promised
       the one-statement search back in that case; revert through the reader's channel on his word.
     hermetic: false
@@ -229,7 +236,7 @@ context:
   - "Why only the seven-day search (live, 2026-12-29, day 2026-12-26; figures on rec-7494 and rec-7625): a one-session search takes 3.75 s of which 3.5 s does not depend on the text read, so two stages cannot help it and it stays one statement -- the fallback the operator was promised, told in the thread. One day of the seven-day search takes 18.0 s with tool results, 11.6 s without and 17.4 s for tool results alone, so a second statement per day costs about 11 s and is ruled out."
   - "Why before each day: the list fills across days, newest first, so whether a day needs tool results is known before its statement runs. Days after the list is full are searched only to count sessions_matched and set truncated."
   - "What a caller loses: on a skipped day a session that matches only in tool results is not counted in sessions_matched. The answer says so (tool_results_skipped_days above 0, complete false); a caller that needs the count names purposes."
-  - "Control runs of step 5 on 2026-12-29 before any change (one-off observations, never a pass condition; days 2026-12-26..2026-12-27, the reader has no such key yet, so each exits 1): with the word the, ratio 1.00 once and the older day unreached once, because a newest day over 40 s stops the search (DAY_BUDGET_S); hence the phrase Verdict:, which took 45.7 s by default and 27.2 s with tool results left out on both days, 2 days searched, 1 session listed."
+  - "Control runs of step 5 on 2026-12-29 before any change (one-off observations, never a pass condition; days 2026-12-26..2026-12-27, the reader has no such key yet, so each exits 1): with the word the, ratio 1.00 once and the older day unreached once, because a newest day over 40 s stops the search (DAY_BUDGET_S); hence the phrase Verdict:, which took 45.7 s by default and 27.2 s with tool results left out on both days, 2 days searched, 1 session listed. The step as it now stands, run whole: default_s 46.1 named_s 46.2 ratio 1.00 days_searched 2 skipped None named_skipped None listed 1 complete False sessions_matched 943/943 truncated True/True, exit 1."
   - "Kept, not in scope: tests/common/test_content_window_search.py and tests/common/test_ducklake_content_read_verbs.py (statements unchanged; step 2 runs the first), tests/telemetry_fact_index/test_verb_outputs.py (its window node compares the declaration with the live envelope and needs no edit), tests/test_telemetry_content.py (search-days is dispatched to content_days and its machine line is asserted in tests/telemetry_capture/test_content_days.py); the graduated shards transcript-window-search-streams and transcript-window-search-unit, whose nodes in test_window_search.py stay as they are. Unbuilt plans that edit the same files, whichever builds second rebases: PLAN-transcript-last-rows-read and PLAN-transcript-tool-text-column (paused)."
   - "Live-infrastructure assumptions: deploy-telemetry-content.yml wakes on a change under src/lambdas/ducklake_telemetry_content_reader (TELEMETRY_CONTENT_SOURCE_PATHSPECS in scripts/convergence_health/code_drift.py) and its job names deploy and record, as PLAN-transcript-tool-text-writer step 9 reads them. The timings above are one day's; step 5 is the check."
   - "red_overlap 2026-12-29: blocked by rec-7630 (rule slo_breached; no scope file is shared). Deferral: rec-7630 is a known failure in the apply-sandbox job that rec-7548 ends, and this plan neither repairs nor touches it; the build re-runs red_overlap before it starts."
@@ -287,6 +294,17 @@ gate_rounds:
       - {id: '5d:scope[docs/contracts/ducklake_telemetry_content_reader.yaml]', severity: nit, origin: judgement, anchor: 'scope[docs/contracts/ducklake_telemetry_content_reader.yaml]', subject: 'In the contract text, say unsearched_objects and sessions_matched count only the purposes a day read', disposition: build-note}
       - {id: '11:acceptance_criteria[4]', severity: nit, origin: judgement, anchor: 'acceptance_criteria[4]', subject: 'Record the dates, medians and ratio of step 5 in the proof row even when the ratio is above 0.90', disposition: build-note}
       - {id: '5d:scope[tests/telemetry_capture/test_content_days.py]', severity: nit, origin: judgement, anchor: 'scope[tests/telemetry_capture/test_content_days.py]', subject: 'In weakening_dispositions, name the test and say the machine line gains tool_results_skipped_days=0 before content_calls', disposition: build-note}
+  - gate: plan-critique
+    round: 5
+    verdict: REVISE
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/162879660120
+    blocking: 1
+    nits: 3
+    findings:
+      - {id: '5d:verification_plan[4].fix_if', severity: blocking, origin: judgement, anchor: 'verification_plan[4].fix_if', subject: 'skipped 0 could pass as no fault on a reader that never skips; a probe of the newer day now proves a match first, and skipped 0 after it is a defect', disposition: fixed}
+      - {id: '5d:scope[docs/contracts/ducklake_telemetry_content_reader.yaml]', severity: nit, origin: judgement, anchor: 'scope[docs/contracts/ducklake_telemetry_content_reader.yaml]', subject: 'the contract text says unsearched_objects counts only the purposes a day read and that the describe description is unchanged', disposition: fixed}
+      - {id: '5d:verification_plan[3].fix_if', severity: nit, origin: judgement, anchor: 'verification_plan[3].fix_if', subject: 'step 4 says to re-read the waiting run after approval, not a later skipped run', disposition: fixed}
+      - {id: '5d:scope[src/lambdas/ducklake_telemetry_content_reader/window_search.py]', severity: nit, origin: judgement, anchor: 'scope[src/lambdas/ducklake_telemetry_content_reader/window_search.py]', subject: 'the line count is dropped', disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
