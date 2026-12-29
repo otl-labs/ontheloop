@@ -15,7 +15,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre=True,
         pre_globs=(
             "logs/.recommendations-log.jsonl",
-            "config/agent/executor/capabilities.yaml",
+            "role:executor_capabilities",
             "scripts/checks/executor/**",
             *COMMON_GLOBS,
             "scripts/checks/registry.py",
