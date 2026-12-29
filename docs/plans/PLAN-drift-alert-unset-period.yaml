@@ -15,7 +15,7 @@ phase: >-
   ad_hoc_rec (rec-7508, Low, ws-agents-in-github; bundles rec-7264, Medium, same file). Names no tier_item, so the Tier Item
   Freshness Gate is skipped. No Terraform, IAM, workflow or Lambda-packaged file changes.
 closes_criteria: []
-cites: []
+cites: [dec:163, dec:235, dec:238, dec:277, dec:290, dec:298, dec:299, dec:55]
 scope:
   - file: scripts/ci/unexpected_drift.py
     action: Modify
@@ -36,8 +36,8 @@ bundled_recommendations: [rec-7508, rec-7264]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
-  - An alarm entry whose only difference is a query-level period of null against 0, null against empty members, or the order of its queries is counted as routine and sends nothing.
-  - "Covers: on aws_cloudwatch_metric_alarm, a metric_query entry's own period of 0 against null or absent, in any order of the queries. Not covered, so each still alerts: any other value in a query, a period inside a query's metric block, a query added, removed or repeated, any other attribute of the alarm, any other resource type, and null against 0 or false anywhere else."
+  - An alarm entry whose metric queries differ only in a query-level period of null against 0 (null and empty already count as equal) is counted as routine and sends nothing, whatever order the plan prints the queries in.
+  - "Covers: on aws_cloudwatch_metric_alarm, a metric_query entry's own period of 0 against null. Not covered, so each still alerts: any other value in a query, a period inside a query's metric block, a query added, removed or repeated, any other attribute of the alarm, any other resource type, and null against 0 or false anywhere else."
   - A role entry whose inline policies or prior state the check cannot read alerts as the role's address and inline_policy, and no value is printed.
   - The first drift run on main after the merge no longer lists metric_query on the two telemetry errors alarms.
 verification_plan:
@@ -61,6 +61,14 @@ verification_plan:
     graduation: waive
     graduation_waiver_reason: the nodes that guard this change graduate in step 1, and the older ones already have their own graduated records
   - step: 3
+    phase: pre-deploy
+    action: The full tier passes on the committed tree (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0 and a verified head
+    fix_if: a failure; fix forward on the branch, never skip a check
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
     phase: post-deploy
     action: >-
       Print the last drift run before the merge and the first one after it. The live plan JSON is readable only by that job, so
@@ -91,10 +99,17 @@ test_obligations:
     verification_step: 1
     test_selector: tests/test_unexpected_drift.py::test_an_unreadable_role_policy_keeps_its_address
     red_green_expectation: red before (an entry the check cannot read), green after
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    As PLAN-drift-check-reads-plan recorded for this module: the drift check reads one plan per run and owes a difference
+    nothing, because it stays in the next run's plan until it is fixed or saved by an apply. The new routine kind is counted in
+    each run's log line and sends nothing; rec-7508 and the operator's card accept that.
 constraints:
   - "What counts as harmless is the operator's: the 2026-12-24 ruling (a short code-owned list, an alert for any other difference) and the 2026-12-29 card, which approved this one alarm field and no other. The build adds nothing else to the list; noise found later goes to the plan owner."
   - "Why nothing hides behind it: CloudWatch's API minimum for a query's period is 1, so 0 is never a real setting. A general rule that null equals 0 or false is refused, because it could hide a protection switched to false."
-  - "Red to not red (Decisions 235, 299): one alert is removed on the operator's card. The record's red rule, the verdict matrix and every existing assertion stay as they are."
+  - "Red to not red (Decisions 235, 299): one alert is removed on the operator's card. The record's red rule, the verdict matrix and every existing assertion stay as they are. The alert never turned the record red, and the new kind is still counted in each run's routine number, with no bound on the count, as for the two kinds before it."
+  - "Query order is no second harmless difference: metric_query is a set in the provider's schema (terraform providers schema, 5.100.0), so its printed order carries nothing and moves only because a value in it did. The build PR says this in plain words for the operator's code-owner approval."
   - Attribute names and normalised addresses only in the log, never a value or a digest (Decisions 238 cl.4 and 290 cl.2).
   - Standard library only; the drift job runs the module with the runner's own python3.
   - No rescue agents or workaround loops (Decision 55)
@@ -102,14 +117,19 @@ context:
   - "Operator approval: 'Ignore this one difference' on the card cmsg_013uUnYHc1Muc8Nd9vFP7qXyC3CHY22QBuXqtGADD3Mrim, 2026-12-29 19:18Z; it named the one field and said any other difference still emails."
   - "Seen: run 52165704042 (2026-12-27 20:17Z) alerted on both alarms; PR 3537's apply (run 52159643819) had last changed them, and their live settings equalled terraform/personal (read 2026-12-27). Every run since lists them as Known."
   - "Cause, reproduced with Terraform 1.10.5 and AWS provider 5.100.0 (terraform/personal's lock) against a mock AWS: after an apply creates or edits a metric_query alarm, state holds period null and the next refresh reads 0, and the queries can change order. Five alarms in terraform/personal use metric_query; four releases since October touched one."
-  - "UNPROVEN until VP 3: that the live entries differ in nothing else. If they do, the alarms stay listed as today and nothing is hidden."
+  - "UNPROVEN until VP 4: that the live entries differ in nothing else. If they do, the alarms stay listed as today and nothing is hidden."
   - "Tested build (43 nodes pass, 12 of them red on main): /mnt/project-files/drift-alert-unset-period/prototype.patch."
   - "rec-7264: its list-comparison half is settled as no change (list members keep comparing strictly, which errs towards an alert); recorded on the rec 2026-12-29."
   - "Code-owned: both files are in .github/CODEOWNERS, so the build PR needs the operator's GitHub approval."
   - "Nothing under terraform/personal or terraform/bootstrap changes, so the merge starts no apply."
   - "Graduated shard drift-check-reads-plan-unexpected-drift kept unchanged: it reruns this file's six older nodes, and none loses an assertion."
   - "red_overlap 2026-12-29: clear; its one red, rec-7630, is disjoint and is a known deliberate failure the operator deferred (fix: rec-7548)."
-gate_rounds: []
+  - "Decision-scout r1 (head a7a58a57) FLAGS_FOUND; Decisions triaged: 271 of 271; Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1; Serves: NS.9 3/5. CITE: 55, 163, 235, 238, 277, 290, 298, 299. WARN 163 (no full-tier step): VP 3 added. WARN 235 (query order not on the card): answered in constraints. NOTES 298 and 299: folded in item_outcomes and constraints."
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: v1:5b92f20c740165ad235ce74a0078a8547a53cb7dc428fa083d11bda66d9ffad2
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
