@@ -19,10 +19,12 @@ REG_TEXT = (ROOT / registration.PATH).read_text(encoding="utf-8")
 RECORDS = "audits/dual-run/plan_critic_sample"
 START = "a" * 40
 MISS = {"ruling": "real", "nature": "intent", "cause_class": "plan_conformance", "self_consistency": False}
+FIRST_START = "c195511f68908d5e0dc33070b0609f0b0a1a6871"  # pragma: allowlist secret
+BREAK_STEP = "ce895937f0a9acb3f5719650df428e4a7a043bcb"  # pragma: allowlist secret
 GIT_ENV = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
 
 
-def rules_of(root: Path, **batch: int | float | str | None) -> None:
+def rules_of(root: Path, **batch: Any) -> None:
     doc = yaml.safe_load(REG_TEXT)
     doc["samples"]["plan_critic"]["batch"].update(batch)
     path = root / registration.PATH
@@ -77,12 +79,13 @@ def plan_text(rows: int = 1, tier: str = "V2", **over: Any) -> str:
     return yaml.safe_dump({"scope": [{"file": f"f{i}"} for i in range(rows)], "verification_tier": tier, **over})
 
 
-def new_repo(tmp_path: Path, **batch: int | None) -> tuple[Path, str]:
+def new_repo(tmp_path: Path, plans: str = "all", **batch: int | None) -> tuple[Path, str]:
     repo = tmp_path / "repo"
     repo.mkdir()
     git(repo, "init", "--quiet", "-b", "main")
-    rules_of(repo, **batch)
-    return repo, commit(repo, {"README.md": "base"}, "base")
+    base = commit(repo, {"README.md": "base", "docs/plans/PLAN-older.yaml": plan_text()}, "base")
+    rules_of(repo, starts=[{"sha": base, "plans": plans}], **batch)
+    return repo, base
 
 
 def run(capsys: pytest.CaptureFixture[str], root: Path, *argv: str) -> tuple[int, list[dict[str, Any]], str]:
@@ -104,10 +107,10 @@ def test_sample_has_warned_rule_review_and_stop_rules() -> None:
     ):
         assert phrase in row["selection"], phrase
     batch = row["batch"]
-    assert (batch["size"], batch["pause_at_misses"], batch["fallback_start"]) == (30, None, "2026-12-29")
-    assert "never when it is null" in batch["outcomes"]["paused"] and "was lifted" in batch["report"]
+    assert (batch["size"], batch["pause_at_misses"]) == (30, None)
+    assert "never when it is null" in batch["outcomes"]["paused"]
     assert "each miss routed" in batch["outcomes"]["owner_choice"]
-    assert "6d7262c9" in batch["start"] and "blocking finding the judge rules real" in batch["miss"]
+    assert "blocking finding the judge rules real" in batch["miss"]
     assert set(batch["outcomes"]) == {"running", "paused", "owner_choice"}
     assert "T4.29 c6" in batch["outcomes"]["owner_choice"] and "none before" in batch["report"]
     assert "critic_turn_warned" in row["turn_warning"] and "a warning alone picks no plan" in row["turn_warning"]
@@ -119,6 +122,50 @@ def test_sample_has_warned_rule_review_and_stop_rules() -> None:
     assert row["records"]["fields"] == list(sample.AuditRecord.model_fields)
     rules = sample.load_rules(ROOT)
     assert rules.records_dir == RECORDS and "cite_gap" in rules.cause_classes
+
+
+def test_second_batch_starts_after_the_break_step() -> None:
+    row = yaml.safe_load(REG_TEXT)["samples"]["plan_critic"]
+    assert sample.load_rules(ROOT).starts == {FIRST_START: "all", BREAK_STEP: "new"}
+    batch = row["batch"]
+    for phrase in ("older_plan", "whose first commit does not descend from the start"):
+        assert phrase in batch["new_plans"], phrase
+    for phrase in (
+        "5 misses or fewer in 30",
+        "6 or more as no difference shown",
+        "Neither reading credits or faults",
+        "shuffled and without batch or date",
+    ):
+        assert phrase in batch["report"], phrase
+    assert "keeps the first one's auditor and judge models" in row["run_protocol"]
+    first = [r for r in sample.load_records(ROOT, sample.load_rules(ROOT)) if r.batch_start == FIRST_START]
+    assert (len(first), sum(map(sample._is_miss, first))) == (30, 12)
+
+
+def test_new_only_start_skips_plans_already_on_main(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    repo, base = new_repo(tmp_path, plans="new")
+    doc = yaml.safe_load((repo / registration.PATH).read_text(encoding="utf-8"))
+    doc["samples"]["plan_critic"]["k"] = {"higher": 1, "small": 1}
+    (repo / registration.PATH).write_text(yaml.safe_dump(doc), encoding="utf-8")
+    older = commit(repo, {"docs/plans/PLAN-older.yaml": plan_text(2)}, "amend an older plan")
+    new = commit(repo, {"docs/plans/PLAN-new.yaml": plan_text()}, "new plan")
+    again = commit(repo, {"docs/plans/PLAN-new.yaml": plan_text(2)}, "amend the new plan")
+    argv = ["pick", "--start", base, "--until", "main"]
+    code, lines, err = run(capsys, repo, *argv)
+    assert code == 0, err
+    states = [(r["merge_sha"], r["state"]) for r in lines[:-1]]
+    assert states == [(older, "older_plan"), (new, "next"), (again, "repeat_plan")]
+
+    save(repo, record(older, plan="docs/plans/PLAN-older.yaml", stratum="small", batch_start=base))
+    code, lines, _ = run(capsys, repo, *argv)
+    assert code == 0 and lines[0]["state"] == "older_plan" and lines[-1]["unmatched_records"] == [older]
+
+    rules_of(repo, starts=[{"sha": base, "plans": "all"}])
+    doc = yaml.safe_load((repo / registration.PATH).read_text(encoding="utf-8"))
+    doc["samples"]["plan_critic"]["k"] = {"higher": 1, "small": 1}
+    (repo / registration.PATH).write_text(yaml.safe_dump(doc), encoding="utf-8")
+    code, lines, _ = run(capsys, repo, *argv)
+    assert code == 0 and lines[0]["state"] == "audited"
 
 
 @pytest.mark.parametrize(
@@ -299,12 +346,15 @@ def test_refusals(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
 
     pick = ["pick", "--start", base, "--until", "main"]
     assert refused(repo, "pick", "--start", "nope", "--until", "main") == "rev_unresolved"
+    rules_of(repo, size=1, starts=[{"sha": sha, "plans": "all"} for sha in (base, side)])
     assert refused(repo, "pick", "--start", side, "--until", "main") == "start_not_ancestor"
     assert refused(repo, *pick, "--exclude", base) == "excluded_not_a_pick"
+    for argv in (["pick", "--start", head, "--until", "main"], ["tally", "--start", head]):
+        assert refused(repo, *argv) == f"start_unregistered {head}"
 
     shallow = tmp_path / "shallow"
     git(tmp_path, "clone", "--quiet", "--depth", "1", repo.as_uri(), str(shallow))
-    rules_of(shallow)
+    rules_of(shallow, starts=[{"sha": base, "plans": "all"}])
     assert refused(shallow, *pick) == "shallow_clone"
 
     paths = [save(repo, record(sha_of(n), batch_start=base)) for n in (1, 2)]
@@ -324,7 +374,9 @@ def test_refusals(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         sample.plan_merges(lambda *args: None, base, head)
 
     pauses = ("many", 0, True, 1.5)
-    for batch in ({"size": 0}, *({"pause_at_misses": value} for value in pauses)):
+    row = {"sha": base, "plans": "all"}
+    starts = (None, [{"sha": base}], [{**row, "sha": base[:12]}], [{**row, "plans": "some"}], [row, {**row, "plans": "new"}])
+    for batch in ({"size": 0}, *({"pause_at_misses": value} for value in pauses), *({"starts": value} for value in starts)):
         rules_of(repo, **batch)
         for argv in (pick, ["tally", "--start", base]):
             assert refused(repo, *argv) == "registration_invalid"
