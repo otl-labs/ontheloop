@@ -21,7 +21,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from scripts.postflight import _common
+from scripts.postflight import _common, housekeeping
 from tests.fixtures.session_postflight_module import MODULE_PATH as _MODULE_PATH
 from tests.fixtures.session_postflight_module import postflight as _postflight
 
@@ -80,8 +80,8 @@ class TestAutoMode:
         assert '"merged"' in captured.out
 
     def test_auto_commits_before_full_tier_and_pushes_only_after_pass(self, capsys: pytest.CaptureFixture) -> None:
-        """VP step 2 (graduated): commit < rebase < validate < verify-head < push, and the retired
-        post-push log-housekeeping leg is never called."""
+        """VP step 2 (graduated): commit < rebase < validate < verify-head < push, and no
+        log-commit step exists for it to call (rec-6935)."""
         calls: list[str] = []
         push_out = self._push_output("merged")
 
@@ -110,10 +110,6 @@ class TestAutoMode:
             print(push_out)
             return 0
 
-        def fake_log_housekeeping() -> int:
-            calls.append("log_housekeeping")
-            return 0
-
         with (
             patch("session_postflight.run_close", side_effect=fake_close),
             patch("scripts.postflight.housekeeping.run_metrics", return_value=0),
@@ -122,7 +118,6 @@ class TestAutoMode:
             patch("session_postflight.run_validate", side_effect=fake_validate),
             patch("session_postflight.run_verify_head", side_effect=fake_verify_head),
             patch("scripts.postflight.remote.run_push", side_effect=fake_push),
-            patch("scripts.postflight.housekeeping.run_log_housekeeping", side_effect=fake_log_housekeeping),
             patch("scripts.ops_data_portal.sync", return_value={"pulled": {}}),
             patch("scripts.postflight.housekeeping._stage_document_derived_tables"),
         ):
@@ -130,7 +125,7 @@ class TestAutoMode:
 
         assert rc == 0
         assert calls == ["commit", "rebase", "validate", "verify_head", "push"]
-        assert "log_housekeeping" not in calls
+        assert not hasattr(housekeeping, "run_log_housekeeping")
 
     def test_push_never_called_when_validate_fails(self) -> None:
         with (
