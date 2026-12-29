@@ -1,7 +1,7 @@
 """The planner role serves the scheduled drift detection on main alone (rec-6600, Decision 238 cl.6).
 
-One trust statement (main subject, reserved session name) and exactly the drift job's own policy statements over the
-shared refresh-read surface. The session conditions of the two reserved statements are held by
+One trust statement (main subject, the drift workflow, reserved session name) and exactly the drift job's own policy
+statements over the shared refresh-read surface. The session conditions of the two reserved statements are held by
 validate_convergence_writer_isolation and validate_planner_secret_value_reads.
 """
 
@@ -23,10 +23,12 @@ from tests.checks.iam_tf._platform_security_hcl import _block_body, _mask, _stri
 _PIPELINE = Path(__file__).resolve().parents[3] / "terraform" / "personal" / "oidc_pipeline_roles.tf"
 _CLAIM = "token.actions.githubusercontent.com"
 _SUBJECT = "repo:${repo}:ref:refs/heads/main"
+_WORKFLOW_REF = "otl-labs/ontheloop/.github/workflows/terraform-drift.yml@refs/heads/main"
 _EXPECTED_CONDITION = {
     "StringEquals": {
         f"{_CLAIM}:aud": '"sts.amazonaws.com"',
         "sts:RoleSessionName": "local.convergence_writer_session_name",
+        f"{_CLAIM}:job_workflow_ref": f'"{_WORKFLOW_REF}"',
     },
     "StringLike": {f"{_CLAIM}:sub": f'flatten([forrepoinlocal.github_repos:["{_SUBJECT}"]])'},
 }
@@ -116,9 +118,11 @@ _TRUST_MUTATIONS = {
     "pull_request_subject": (f'"{_SUBJECT}"\n', f'"{_SUBJECT}",\n                "repo:${{repo}}:pull_request"\n'),
     "wildcard_subject": (f'"{_SUBJECT}"\n', '"repo:${repo}:*"\n'),
     "session_name_dropped": (
-        '            "sts:RoleSessionName"                     = local.convergence_writer_session_name\n',
+        '            "sts:RoleSessionName"                                  = local.convergence_writer_session_name\n',
         "",
     ),
+    "workflow_dropped": (f'            "{_CLAIM}:job_workflow_ref" = "{_WORKFLOW_REF}"\n', ""),
+    "workflow_at_any_ref": ("terraform-drift.yml@refs/heads/main", "terraform-drift.yml@*"),
     "operator_loosened": ("          StringEquals = {\n", "          StringLikeIfExists = {\n"),
     "principal_widened": ("Federated = aws_iam_openid_connect_provider.github_actions.arn\n", 'AWS = "*"\n'),
 }
