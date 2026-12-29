@@ -16,13 +16,16 @@ from scripts.checks.contracts.validate_project_configuration import validate_pro
 
 REPO = Path(__file__).resolve().parents[2]
 CONTRACT = "docs/contracts/project-configuration.yaml"
-ROLES = "docs/contracts/path-roles.yaml"
+FILES = "scripts/paths/files.yaml"
+ROLES = ("scripts/paths/roles.yaml", "ontheloop/paths/roles.yaml")
 HOMES = "ontheloop/settings/current_homes.yaml"
 _COPIED = (
     CONTRACT,
     HOMES,
     "docs/contracts/ports.yaml",
     "docs/contracts/path-roles.yaml",
+    FILES,
+    *ROLES,
     "docs/contracts/release-classification.yaml",
     "docs/contracts/executor-personas.yaml",
     "docs/contracts/inference-provider.yaml",
@@ -54,18 +57,18 @@ def build_root(tmp_path: Path) -> Path:
         for reader in setting.get("readers", []):
             if "/" in reader:
                 touch(tmp_path, reader)
-    files = body["files"]
+    files = yaml.safe_load((REPO / FILES).read_text(encoding="utf-8"))["files"]
     (tmp_path / files["project_file"]).parent.mkdir(parents=True, exist_ok=True)
     (tmp_path / files["project_file"]).write_text("schema_version: 1\n", encoding="utf-8")
     instance = Path(files["project_file"]).parent
-    for role in yaml.safe_load((REPO / ROLES).read_text(encoding="utf-8"))["roles"].values():
+    for role in [r for t in ROLES for r in yaml.safe_load((REPO / t).read_text(encoding="utf-8"))["roles"].values()]:
         rel = (instance / role["path"]).as_posix() if role["root"] == "instance" else role["path"]
         (tmp_path / rel).mkdir(parents=True, exist_ok=True) if rel.endswith("/") else touch(tmp_path, rel)
     return tmp_path
 
 
-def mutate(root: Path, fn: Callable[[dict[str, Any]], None]) -> None:
-    path = root / CONTRACT
+def mutate(root: Path, fn: Callable[[dict[str, Any]], None], rel: str = CONTRACT) -> None:
+    path = root / rel
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     fn(data)
     path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")

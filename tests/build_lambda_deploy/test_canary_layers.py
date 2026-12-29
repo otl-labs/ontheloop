@@ -167,7 +167,7 @@ class TestPublishCanaryLayers:
             assert key.startswith("S3Bucket=my-bucket,S3Key=lambda-packages/")
 
     def test_canary_layers_sourced_from_accessor(self):
-        """publish_canary_layers iterates _build_ducklake_layer_names(), not DUCKLAKE_LAYER_NAMES directly.
+        """publish_canary_layers iterates _build_ducklake_layer_names().
 
         Relocated from TestBuildLambdaContract (tests/test_build_lambda.py:902, critique finding B):
         publish_canary_layers now resolves _build_ducklake_layer_names in ITS OWN (deploy) module

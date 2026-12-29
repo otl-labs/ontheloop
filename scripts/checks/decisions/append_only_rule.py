@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Optional
 
 from scripts.checks import registry
+from scripts.checks._enforces import enforces
 from scripts.checks.decisions import _baseline
 from scripts.checks.decisions._baseline import BaselineBodyReaderFn
 from scripts.decisions_md import iter_decision_sections, status_is_superseded
@@ -147,6 +148,14 @@ def _current_entries(root: Path, rel: str) -> dict[int, str]:
 
 
 @registry.register("validate_decision_append_only", owner="platform")
+@enforces(
+    "otl-177#c1",
+    "otl-177#c2",
+    "otl-177#c3",
+    "otl-177#c4",
+    why="A recorded decision changes only by a dated note or a newer decision, so put the old lines back and "
+    "add the correction as its own line.",
+)
 def validate_decision_append_only(
     failed: list[str],
     root: Optional[Path] = None,

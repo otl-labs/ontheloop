@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = load_contract(ROOT)
 NOW = datetime(2026, 11, 11, 12, 30, tzinfo=timezone.utc)
 CI = ".github/workflows/ci.yml"
+SANDBOX = ".github/workflows/terraform-apply-sandbox.yml"
 H0 = datetime(2026, 11, 11, 11, 0, tzinfo=timezone.utc)
 
 
@@ -97,13 +98,16 @@ def test_trigger_fires_above_16_slots_or_p90_queue_300s() -> None:
     def with_queue(wait: int) -> g.Reading:
         base = [job(hour, 60, run_id=str(i)) for i in range(15)]
         mv = [
-            job(hour + timedelta(minutes=i), 1, name="main-validate", workflow=CI, wait_s=wait, run_id=f"m{i}")
+            job(hour + timedelta(minutes=i), 1, name=name, workflow=CI, event=event, wait_s=wait, run_id=f"m{i}")
             for i in range(10)
         ]
         return read(table_for(base + mv))
 
+    name, event = "pr-validate", "pull_request"
     assert with_queue(301).verdict == "red_measured"
     assert with_queue(299).verdict != "red_measured"
+    name, event = "main-validate", "push"
+    assert with_queue(301).verdict != "red_measured"
     exact = [job(hour, 60, run_id=str(i)) for i in range(16)]
     assert read(table_for(exact)).verdict != "red_measured"
 
@@ -175,10 +179,11 @@ def test_planned_row_leaves_projection_once_live() -> None:
 def test_analog_row_uses_measured_minutes_per_merge() -> None:
     table = full_rows(24, merges=2)
     for r in table:
-        r.job_minutes[f"{CI}|main-validate|push"] = 10.0
+        r.job_minutes[f"{SANDBOX}|apply|push"] = 10.0
     proj = g.projection(table, CONTRACT)
-    assert proj[table[0].hour]["github-full-tier-per-ready-pr"] == pytest.approx(10.0)
-    assert proj[table[0].hour]["sit-deploy-per-merge"] == 0
+    assert proj[table[0].hour]["sit-deploy-per-merge"] == pytest.approx(10.0)
+    assert proj[table[0].hour]["sit-per-pr-lambda-stacks"] == 0
+    assert proj[table[0].hour]["github-full-tier-per-ready-pr"] == pytest.approx(49.0 * 2)
 
 
 def test_projected_breach_is_red_projected_not_red_measured() -> None:
@@ -209,7 +214,15 @@ def test_start_hour_rereads_oldest_hole() -> None:
 
 
 def test_rerun_attempt_queue_uses_job_created_at() -> None:
-    rerun = job(H0 + timedelta(minutes=5), 1, name="main-validate", workflow=CI, wait_s=4, run_created=H0 - timedelta(hours=1))
+    rerun = job(
+        H0 + timedelta(minutes=5),
+        1,
+        name="pr-validate",
+        workflow=CI,
+        event="pull_request",
+        wait_s=4,
+        run_created=H0 - timedelta(hours=1),
+    )
     table = table_for([rerun] * 10)
     row = next(r for r in table if r.hour == gh.iso(H0))
     assert row.queue_p90_s == 4 and row.queue_waits_s == [4] * 10
@@ -254,14 +267,14 @@ def test_previous_table_hours_feed_pooling_analog_and_live_signal() -> None:
     contract.ledger.rows[0].live_signal = JobRef(workflow=".github/workflows/persona.yml", job="verdict")
     old = full_rows(40, merges=2, waits=[7] * 3)
     for r in old[:20]:
-        r.job_minutes[f"{CI}|main-validate|push"] = 6.0
+        r.job_minutes[f"{SANDBOX}|apply|push"] = 6.0
     old[3].job_minutes[".github/workflows/persona.yml|verdict|push"] = 9.0
     fresh = [g.HourRow(gh.iso(g._floor(NOW) - timedelta(hours=0, minutes=60)), True, merges=2)]
     table = g.pool_table(g.merge_tables(old, fresh, contract), contract)
     assert table[-1].queue_p90_s == 7 and table[-1].queue_pool in ("24h", "168h")
     proj = g.projection(table, contract)
     assert contract.ledger.rows[0].id not in proj[table[-1].hour]
-    assert proj[table[-1].hour]["github-full-tier-per-ready-pr"] > 0
+    assert proj[table[-1].hour]["sit-deploy-per-merge"] > 0
 
 
 def test_breach_outranks_insufficient_data() -> None:
@@ -473,12 +486,12 @@ def test_never_evaluable_hole_does_not_starve_newest_hours() -> None:
 
 def test_older_version_reading_is_not_chained(cli: dict[str, Any], capsys: pytest.CaptureFixture[str]) -> None:
     row = asdict_row(g.HourRow(gh.iso(g._floor(NOW) - timedelta(hours=3)), True))
-    cli["prev"] = {"contract_version": 1, "table": [row], "read_failed_ticks": 4, "jobs_cache": {"1": {}}}
+    cli["prev"] = {"contract_version": g.CONTRACT_VERSION - 1, "table": [row], "read_failed_ticks": 4, "jobs_cache": {"1": {}}}
     cli["open"] = None
     g.main(["--reading-out", str(cli["out"])])
     assert "chained=0" in capsys.readouterr().out
     assert cli["fetch_args"]["cache"] is None and json.loads(cli["out"].read_text())["read_failed_ticks"] == 5
-    cli["prev"] = {"contract_version": 2, "table": [row], "jobs_cache": {"1": {}}}
+    cli["prev"] = {"contract_version": g.CONTRACT_VERSION, "table": [row], "jobs_cache": {"1": {}}}
     g.main(["--reading-out", str(cli["out"])])
     assert "chained=1" in capsys.readouterr().out and cli["fetch_args"]["cache"] == {"1": {}}
     assert g.CONTRACT_VERSION == CONTRACT.contract.contract_version

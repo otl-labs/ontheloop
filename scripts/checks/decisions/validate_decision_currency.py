@@ -37,6 +37,7 @@ from pathlib import Path
 import yaml
 
 from scripts.checks import registry
+from scripts.checks._enforces import enforces
 from scripts.decisions_md import bold_status, decision_header_numbers, decision_rels, parse_decisions_md, status_is_superseded
 from scripts.paths import contract_rel, current, release_root, role_rel
 
@@ -160,6 +161,10 @@ def _check_i5(root: Path, failed: list[str], release: Path) -> None:
 
 
 @registry.register("validate_decision_currency", owner="platform")
+@enforces(
+    "otl-149#c1",
+    why="A decision that no longer rules must not read as live, so make its status, its index row and its stub agree.",
+)
 def validate_decision_currency(failed: list[str], root: Path | None = None) -> None:
     """Enforce the five decision-corpus currency invariants (I1-I5, see module docstring)."""
     print("\n=== Decision currency invariants ===")

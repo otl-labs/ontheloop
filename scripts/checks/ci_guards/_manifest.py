@@ -1,18 +1,17 @@
 """Entry literals for the ci_guards domain's registered checks (Decision 169, amends Decision 104).
 
-Bare string-literal module=/attr= pairs only -- see docs/contracts/check-manifest.yaml. Aggregated
+Bare string-literal name=/module= pairs only -- see docs/contracts/check-manifest.yaml. Aggregated
 by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 """
 
 from __future__ import annotations
 
-from scripts.checks._schema import CHECKS_TOP_GLOBS, COMMON_GLOBS, Entry
+from scripts.checks._schema import CHECKS_TOP_GLOBS, COMMON_GLOBS, PACKAGE_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_full_tier_range",
         module="scripts.checks.ci_guards.validate_full_tier_range",
-        attr="validate_full_tier_range",
         pre=True,
         pre_globs=(
             "scripts/history_scrub/commit_map.py",
@@ -21,21 +20,21 @@ ENTRIES: tuple[Entry, ...] = (
             *CHECKS_TOP_GLOBS,
             "scripts/ci/**",
             "scripts/ci_rca/**",
-            "ontheloop/ci_rca/taxonomy.yaml",
+            "role:ci_rca_taxonomy_instance",
+            "*/agents/source_registry.yaml",
+            "scripts/ops_portal/**",
         ),
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_workflow_agent_safety",
         module="scripts.checks.ci_guards.validate_workflow_agent_safety",
-        attr="validate_workflow_agent_safety",
         pre=True,
         full_segment="full_after_dependency_health",
     ),
     Entry(
         name="validate_ci_rca_trigger",
         module="scripts.checks.ci_guards.validate_ci_rca_trigger",
-        attr="validate_ci_rca_trigger",
         pre=True,
         pre_globs=(
             ".github/workflows/**",
@@ -49,14 +48,12 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_ci_workflow_guards",
         module="scripts.checks.ci_guards.validate_ci_workflow_guards",
-        attr="validate_ci_workflow_guards",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_actions_evidence",
         module="scripts.checks.ci_guards.validate_actions_evidence",
-        attr="validate_actions_evidence",
         pre=True,
         pre_globs=(
             ".github/workflows/**",
@@ -70,42 +67,36 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_pr_conflict_signal",
         module="scripts.checks.ci_guards.validate_pr_conflict_signal",
-        attr="validate_pr_conflict_signal",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_masked_errexit_steps",
         module="scripts.checks.ci_guards.validate_masked_errexit_steps",
-        attr="validate_masked_errexit_steps",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_composite_action_manifests",
         module="scripts.checks.ci_guards.validate_composite_action_manifests",
-        attr="validate_composite_action_manifests",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_composite_action_shell_bodies",
         module="scripts.checks.ci_guards.validate_composite_action_shell_bodies",
-        attr="validate_composite_action_shell_bodies",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_claude_p_retry_wrapper",
         module="scripts.checks.ci_guards.validate_claude_p_retry_wrapper",
-        attr="validate_claude_p_retry_wrapper",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_persona_trigger_policy",
         module="scripts.checks.ci_guards.validate_persona_trigger_policy",
-        attr="validate_persona_trigger_policy",
         pre=True,
         pre_globs=(
             ".github/workflows/**",
@@ -121,10 +112,9 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_persona_github_agnosticism",
         module="scripts.checks.ci_guards.validate_persona_github_agnosticism",
-        attr="validate_persona_github_agnosticism",
         pre=True,
         pre_globs=(
-            "config/persona_image.yaml",
+            "role:persona_image",
             "docker/persona/**",
             "src/persona_backends/**",
             "scripts/run_persona.py",
@@ -136,13 +126,13 @@ ENTRIES: tuple[Entry, ...] = (
             "src/persona_hosts/**",
             "scripts/checks/ci_guards/validate_persona_github_agnosticism.py",
             *CHECKS_TOP_GLOBS,
+            *PACKAGE_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_persona_image_digest",
         module="scripts.checks.ci_guards.validate_persona_image_digest",
-        attr="validate_persona_image_digest",
         pre=True,
         pre_globs=None,
         full_segment="full_after_lint",
@@ -150,7 +140,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_persona_verdict_chain",
         module="scripts.checks.ci_guards.validate_persona_verdict_chain",
-        attr="validate_persona_verdict_chain",
         pre=True,
         pre_globs=(
             ".github/workflows/persona-verdict*.yml",
@@ -163,14 +152,12 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_ci_rca_taxonomy",
         module="scripts.checks.ci_guards.validate_ci_rca_taxonomy",
-        attr="validate_ci_rca_taxonomy",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_ops_portal_patch_targets",
         module="scripts.checks.ci_guards.validate_ops_portal_patch_targets",
-        attr="validate_ops_portal_patch_targets",
         pre=True,
         pre_globs=(
             "tests/**",
@@ -184,14 +171,12 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_ci_rca_adjudication",
         module="scripts.checks.ci_guards.validate_ci_rca_adjudication",
-        attr="validate_ci_rca_adjudication",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_oidc_failopen_guards",
         module="scripts.checks.ci_guards.validate_oidc_failopen_guards",
-        attr="validate_oidc_failopen_guards",
         pre=True,
         pre_globs=(
             ".github/workflows/**",
@@ -208,7 +193,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_actions_account_id_masking",
         module="scripts.checks.ci_guards.validate_actions_account_id_masking",
-        attr="validate_actions_account_id_masking",
         pre=True,
         pre_globs=(
             ".github/workflows/**",
@@ -226,7 +210,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_actions_sha_pinned",
         module="scripts.checks.ci_guards.validate_actions_sha_pinned",
-        attr="validate_actions_sha_pinned",
         pre=True,
         pre_globs=(
             ".github/workflows/**",
@@ -239,7 +222,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_dependabot_automation",
         module="scripts.checks.ci_guards.validate_dependabot_automation",
-        attr="validate_dependabot_automation",
         pre=True,
         pre_globs=(
             ".github/workflows/**",
@@ -257,12 +239,11 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_dependabot_config",
         module="scripts.checks.ci_guards.validate_dependabot_config",
-        attr="validate_dependabot_config",
         pre=True,
         pre_globs=(
             ".github/dependabot.yml",
             "scripts/ci/dependabot_auto_merge.sh",
-            "config/persona_verdict_egress.yaml",
+            "role:persona_verdict_egress",
             "scripts/checks/ci_guards/validate_dependabot_config.py",
             *CHECKS_TOP_GLOBS,
         ),
@@ -271,7 +252,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_branch_cleanup",
         module="scripts.checks.ci_guards.validate_branch_cleanup",
-        attr="validate_branch_cleanup",
         pre=True,
         pre_globs=(
             ".github/workflows/**",
@@ -285,7 +265,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_trusted_plan_environment",
         module="scripts.checks.ci_guards.validate_trusted_plan_environment",
-        attr="validate_trusted_plan_environment",
         pre=True,
         pre_globs=(
             ".github/workflows/**",
@@ -297,6 +276,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/ci/terraform_hcl_screen_policy.py",
             "scripts/verify_ci_workflow/**",
             *CHECKS_TOP_GLOBS,
+            *PACKAGE_GLOBS,
             ".github/CODEOWNERS",
         ),
         full_segment="full_after_lint",
@@ -304,7 +284,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_github_settings_apply",
         module="scripts.checks.ci_guards.validate_github_settings_apply",
-        attr="validate_github_settings_apply",
         pre=True,
         pre_globs=(
             ".github/workflows/**",
@@ -332,7 +311,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_bootstrap_apply",
         module="scripts.checks.ci_guards.validate_bootstrap_apply",
-        attr="validate_bootstrap_apply",
         pre=True,
         pre_globs=(
             ".github/workflows/**",
@@ -352,7 +330,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_content_reader_lock",
         module="scripts.checks.ci_guards.validate_content_reader_lock",
-        attr="validate_content_reader_lock",
         pre=True,
         pre_globs=(
             ".github/workflows/**",
@@ -370,7 +347,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_environment_reviewer_preflight",
         module="scripts.checks.ci_guards.validate_environment_reviewer_preflight",
-        attr="validate_environment_reviewer_preflight",
         pre=True,
         pre_globs=(
             ".github/workflows/**",
@@ -388,7 +364,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_trusted_plan_screen",
         module="scripts.checks.ci_guards.validate_trusted_plan_screen",
-        attr="validate_trusted_plan_screen",
         pre=True,
         pre_globs=(
             "terraform/personal/**",
@@ -402,7 +377,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_dispatch_gated_apply_topology",
         module="scripts.checks.ci_guards.validate_dispatch_gated_apply_topology",
-        attr="validate_dispatch_gated_apply_topology",
         pre=True,
         pre_globs=(
             ".github/workflows/terraform-apply-sandbox.yml",
@@ -417,7 +391,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_schedule_removal_markers",
         module="scripts.checks.ci_guards.validate_schedule_removal_markers",
-        attr="validate_schedule_removal_markers",
         pre=True,
         pre_globs=(
             ".github/workflows/**",
@@ -433,7 +406,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_rec_autoclose_trailer_gate",
         module="scripts.checks.ci_guards.validate_rec_autoclose_trailer_gate",
-        attr="validate_rec_autoclose_trailer_gate",
         pre=True,
         pre_globs=(
             ".github/workflows/**",
@@ -449,14 +421,12 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_workflow_dependency_install",
         module="scripts.checks.ci_guards.validate_workflow_dependency_install",
-        attr="validate_workflow_dependency_install",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_sandbox_runner_test_deps",
         module="scripts.checks.ci_guards.validate_sandbox_runner_test_deps",
-        attr="validate_sandbox_runner_test_deps",
         pre=True,
         pre_globs=(
             ".github/workflows/**",
@@ -476,7 +446,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_project_region",
         module="scripts.checks.ci_guards.validate_project_region",
-        attr="validate_project_region",
         pre=True,
         pre_globs=(
             ".github/**",

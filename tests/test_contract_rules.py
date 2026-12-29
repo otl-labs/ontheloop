@@ -23,6 +23,8 @@ from scripts.contract_rules import (
     registry_values,
     split_ref,
 )
+from scripts.ops_portal import source_registry
+from tests.fixtures.source_registry import write_registry
 
 _D = "2026-05-01"
 _PROV_V1 = {
@@ -63,10 +65,8 @@ def _shape(rule: DeclaredRule) -> tuple:
 
 def test_ops_recommendations_declares_its_rule_list() -> None:
     cols = _by_column("ops_recommendations")
-    registry_doc = yaml.safe_load(
-        (rules_mod.REPO_ROOT / "config/agent/data_quality/source_registry.yaml").read_text(encoding="utf-8")
-    )
-    registry = [entry["canonical_id"] for entry in registry_doc["entries"]]
+    registry_doc = source_registry.load_entries(rules_mod.REPO_ROOT)
+    registry = sorted(entry["canonical_id"] for entry in registry_doc)
     expected: dict[str, dict[str, tuple]] = {
         "ulid": {"not_null": ({}, None)},
         "id": {
@@ -141,11 +141,23 @@ def test_source_values_come_from_the_registry() -> None:
         repo_root=rules_mod.REPO_ROOT,
         registry_key_ref=rules_mod.REGISTRY_KEY_REF,
     )
-    registry = yaml.safe_load(
-        (rules_mod.REPO_ROOT / "config/agent/data_quality/source_registry.yaml").read_text(encoding="utf-8")
-    )
-    assert intents["source"]["accepted_values"]["values"] == [e["canonical_id"] for e in registry["entries"]]
+    registry = source_registry.load_entries(rules_mod.REPO_ROOT)
+    assert intents["source"]["accepted_values"]["values"] == sorted(e["canonical_id"] for e in registry)
     assert intents["source"]["not_null"] == {"exclude_before": _D}
+
+
+def test_registry_values_do_not_depend_on_the_part_a_row_stands_in(tmp_path: Path) -> None:
+    doc = {"allowed_values": {"registry_roles": list(source_registry.ROLES), "key": "canonical_id"}}
+    rows = [{"canonical_id": "b"}, {"canonical_id": "a"}]
+    write_registry(tmp_path, rows[:1], shipped=(rows[1],))
+    one = registry_values(tmp_path, doc)
+    write_registry(tmp_path, rows[1:], shipped=(rows[0],))
+    assert one == registry_values(tmp_path, doc) == ["a", "b"]
+    write_registry(tmp_path, [], shipped=(rows[0],)).unlink()
+    assert registry_values(tmp_path, doc) == ["b"]
+    source_registry.part_paths(tmp_path)[0].unlink()
+    with pytest.raises(ValueError, match="cannot read contract file"):
+        registry_values(tmp_path, doc)
 
 
 def test_layering_keeps_leg_subkeys() -> None:
@@ -225,11 +237,13 @@ def test_reader_failure_modes_and_fixture_fallback(tmp_path: Path) -> None:
         "source-lineage.yaml",
         "registry_key",
     )
-    with pytest.raises(ValueError, match="must name a registry and a key"):
+    with pytest.raises(ValueError, match="must name its registry_roles and a key"):
         registry_values(tmp_path, {})
     (tmp_path / "reg.yaml").write_text("entries: [{k: a}, {k: a}]\n", encoding="utf-8")
     with pytest.raises(ValueError, match="no values or duplicate"):
         registry_values(tmp_path, {"allowed_values": {"registry": "reg.yaml", "key": "k"}})
+    (tmp_path / "reg.yaml").write_text("entries: [{k: b}, {k: a}]\n", encoding="utf-8")
+    assert registry_values(tmp_path, {"allowed_values": {"registry": "reg.yaml", "key": "k"}}) == ["a", "b"]
     resolved = {"c": {"dq_intent": {"not_null": {"enforced": True}}}, "d": type("S", (), {"dq_intent": None})()}
     assert read_intents("fixture", resolved, contracts_dir=tmp_path, repo_root=tmp_path, registry_key_ref=("x", "y")) == {
         "c": {"not_null": {"enforced": True}},

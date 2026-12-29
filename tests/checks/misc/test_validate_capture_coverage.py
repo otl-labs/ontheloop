@@ -13,6 +13,7 @@ import yaml
 
 from scripts.checks.misc import validate_capture_coverage as subject
 from tests.fixtures.declared_testpaths import declare_source_roots
+from tests.fixtures.source_registry import write_registry
 
 TODAY = dt.date(2026, 12, 7)
 REPO = Path(__file__).resolve().parents[3]
@@ -64,7 +65,7 @@ def _tree(root: Path, agents: dict[str, Any] | None = None, files: dict[str, str
         ]
     }
     _write(root, "docs/contracts/ports.yaml", yaml.safe_dump(ports))
-    _write(root, "config/agent/data_quality/source_registry.yaml", "entries:\n  - {canonical_id: ci_rca}\n")
+    write_registry(root, [{"canonical_id": "ci_rca"}])
     _write(root, "docs/contracts/executor-personas.yaml", "personas:\n  - {persona: plan_critic}\n")
     _write(root, "docs/contracts/project-configuration.yaml", "settings: []\n")
     _write(root, "docs/DECISIONS.md", "## Decision 238: t (Decided)\n\n```yaml\nstatus: Decided\n```\n")
@@ -241,12 +242,15 @@ def test_unknown_host_persona_host_agent_or_adapter_fails(tmp_path: Path) -> Non
         assert _any(problems, needle), needle
 
 
+def test_an_unreadable_source_registry_leaves_every_agent_unknown(tmp_path: Path) -> None:
+    root = _tree(tmp_path, files={"config/agents/source_registry.yaml": "entries: 3\n"})
+    assert any("ci_rca" in p for p in _problems(root))
+
+
 def test_persona_id_agent_refused(tmp_path: Path) -> None:
     files = {
         "docs/contracts/executor-personas.yaml": "personas:\n  - {persona: plan_critic, registry_key: plan-critique}\n",
-        "config/agent/data_quality/source_registry.yaml": (
-            "entries:\n  - {canonical_id: ci_rca}\n  - {canonical_id: plan-critique}\n"
-        ),
+        "ontheloop/agents/source_registry.yaml": ("entries:\n  - {canonical_id: ci_rca}\n  - {canonical_id: plan-critique}\n"),
     }
     bad = _tree(
         tmp_path / "bad", _doc(surfaces=BASE["surfaces"] + [_row(id="r2", agent="plan_critic", capture=PENDING)]), files

@@ -345,9 +345,12 @@ def test_guidance_sources_are_declared_or_left_out_by_name() -> None:
             opened.add(path.relative_to(root).as_posix())
     left_out = {
         "docs/contracts/glossary.yaml",
-        "config/agent/data_quality/source_registry.yaml",
-        "docs/contracts/path-roles.yaml",
+        "config/agents/source_registry.yaml",
+        "ontheloop/agents/source_registry.yaml",
         "docs/contracts/project-configuration.yaml",
+        "scripts/paths/files.yaml",
+        "scripts/paths/roles.yaml",
+        "ontheloop/paths/roles.yaml",
     }
     declared = coverage.load().declared("rca::rca_agent")
     assert declared <= opened
