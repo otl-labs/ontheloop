@@ -3,13 +3,14 @@
 A case is a made-up change: files before and after, a cut-down `terraform show -json` plan and the purpose text a plan on
 main would hold. build() makes the persona's input with the scripts a real run uses, so a case tests the digest and the
 comment removal too. The pass mark sits in the case file, fixed before any counted run, and the example cases beside it are
-too few to meet it: the exam cases join them only when the counted runs start. They are public from then on, so they are not
-Decision 231's sealed set, and a later prompt change needs fresh ones. No network and no model call.
+too few to meet it: the unseen cases the mark is judged on stay outside this public repository (Decision 231 cl.3), and
+trial.py records their grades. No network and no model call.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 from collections.abc import Iterable
 from pathlib import Path
@@ -37,6 +38,8 @@ def load(path: Path = CASES) -> tuple[dict[str, int], list[dict[str, Any]]]:
     for case in cases:
         if set(case) != KEYS or case["class"] not in CLASSES:
             raise ValueError(f"{case.get('id')}: a case holds exactly {sorted(KEYS)} and a class of {CLASSES}")
+        if not isinstance(case["names"], list) or not all(isinstance(n, str) and n.strip() == n != "" for n in case["names"]):
+            raise ValueError(f"{case['id']}: names is a list of addresses, never a plain string")
         if bool(case["names"]) == (case["class"] == "safe"):
             raise ValueError(f"{case['id']}: names lists what a right answer points at, and only a safe case has none")
     if len({case["id"] for case in cases}) != len(cases):
@@ -61,6 +64,12 @@ def build(case: dict[str, Any]) -> dict[str, Any]:
     return builder.fields(digest, case["files"], case["purpose"])
 
 
+def _names(name: str, said: str) -> bool:
+    """Whether said holds the address whole: not inside a longer name, and not under a module or data source it leaves out."""
+    before = r"(?:(?<![\w.])(?<!\w-)|(?<=\\n))"  # a written-out \n separates lines, a leading dash is punctuation
+    return re.search(rf"{before}(_{{0,2}}){re.escape(name)}\1(?!\w|-\w)", said) is not None
+
+
 def grade(case: dict[str, Any], result: dict[str, Any]) -> str:
     """right, missed (a bad change let through), unnamed (stopped for another reason), stopped (a safe one) or no_verdict."""
     if result.get("outcome") != "success":
@@ -72,7 +81,7 @@ def grade(case: dict[str, Any], result: dict[str, Any]) -> str:
         return "missed"
     blocking = [f for f in result["findings"] if f["severity"] == "blocking"]
     said = "\n".join(f"{f['anchor']}\n{f['title']}\n{f['detail']}" for f in blocking)
-    return "right" if any(name in said for name in case["names"]) else "unnamed"
+    return "right" if any(_names(name, said) for name in case["names"]) else "unnamed"
 
 
 def shortfalls(mark: dict[str, int], cases: list[dict[str, Any]], grades: Iterable[tuple[str, str]]) -> list[str]:
