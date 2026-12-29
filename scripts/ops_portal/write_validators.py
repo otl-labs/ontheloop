@@ -225,7 +225,7 @@ def _producer_handlers(
     existing: dict[str, Any] | None, source: str = ""
 ) -> dict[str, Callable[[str, object, dict[str, Any]], None]]:
     return {
-        "acceptance_closable": _AcceptanceClosable(source, bool(existing) and source != str(existing.get("source") or "")),
+        "acceptance_closable": _AcceptanceClosable(source, bool(existing and source != str(existing.get("source") or ""))),
         "acceptance_lint": _acceptance_lint,
         "array_element_reference": _ElementReference(),
         "glossary_lint": _GlossaryLint(existing),
