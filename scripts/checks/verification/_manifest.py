@@ -6,7 +6,7 @@ by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 
 from __future__ import annotations
 
-from scripts.checks._schema import CHECKS_TREE_GLOBS, COMMON_GLOBS, Entry
+from scripts.checks._schema import CHECKS_TREE_GLOBS, COMMON_GLOBS, REGISTRY_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -24,7 +24,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/roadmap/**",
             "scripts/checks/verification/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -45,7 +45,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/_precommit_scope.py",
             "scripts/checks/verification/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
             "scripts/checks/_range_legs.py",
             "scripts/checks/_budget_recs.py",
             "scripts/checks/_terraform.py",
@@ -77,7 +77,7 @@ ENTRIES: tuple[Entry, ...] = (
             "role:verifiers/**",
             "scripts/checks/verification/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -110,7 +110,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/_pytest_diff.py",
             "scripts/checks/_terraform.py",
             "scripts/checks/iam_tf/validate_terraform_try.py",
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
             "scripts/checks/_range_legs.py",
             "scripts/checks/validation_result.py",
             "scripts/decisions_md.py",
@@ -157,7 +157,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/verification_graduation.py",
             "scripts/checks/verification/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
             "scripts/checks/_range_legs.py",
             "scripts/checks/_budget_recs.py",
             "scripts/checks/_pytest_diff.py",
@@ -257,7 +257,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/north_star_models.py",
             "scripts/roadmap/plan_lint/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
             "scripts/checks/_marker_guard.py",
             "scripts/checks/_marker_guard_state_options.py",
             "scripts/checks/_schema.py",
@@ -294,7 +294,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/verification/**",
             "scripts/contract_rules.py",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -318,7 +318,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/verification/**",
             "scripts/contract_rules.py",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -351,7 +351,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/_pytest_diff.py",
             "scripts/checks/_terraform.py",
             "scripts/checks/iam_tf/validate_terraform_try.py",
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
             "scripts/checks/_range_legs.py",
             "scripts/checks/validation_result.py",
             "scripts/decisions_md.py",
@@ -385,7 +385,7 @@ ENTRIES: tuple[Entry, ...] = (
             "role:known_red",
             "scripts/checks/verification/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),

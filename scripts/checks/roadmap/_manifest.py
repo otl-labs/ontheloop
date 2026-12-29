@@ -17,7 +17,7 @@ IMPORT time, so the whole --pre run crashes red before any gate is consulted.
 
 from __future__ import annotations
 
-from scripts.checks._schema import COMMON_GLOBS, Entry
+from scripts.checks._schema import COMMON_GLOBS, REGISTRY_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -39,7 +39,7 @@ ENTRIES: tuple[Entry, ...] = (
             *COMMON_GLOBS,
             "scripts/checks/_marker_guard.py",
             "scripts/checks/_marker_guard_state_options.py",
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -51,7 +51,7 @@ ENTRIES: tuple[Entry, ...] = (
             "docs/ROADMAP-*",
             "scripts/checks/roadmap/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -71,7 +71,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/roadmap/**",
             "scripts/checks/roadmap/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -93,7 +93,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/roadmap/**",
             "scripts/checks/roadmap/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -112,7 +112,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/repo_identity.py",
             "scripts/checks/roadmap/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
             "scripts/decisions_md.py",
             "scripts/platform_roadmap*.py",
             "scripts/checks/decisions/consolidation.py",
@@ -134,7 +134,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/roadmap/plan_fork_lines.py",
             "scripts/checks/roadmap/validate_plan_fork_lines.py",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -158,7 +158,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/roadmap/**",
             "scripts/checks/roadmap/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -176,7 +176,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/roadmap/**",
             "scripts/checks/roadmap/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -202,7 +202,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/decisions/decisions_size_measure.py",
             "scripts/north_star_models.py",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
             "scripts/checks/_marker_guard.py",
             "scripts/checks/_marker_guard_state_options.py",
             "scripts/checks/_schema.py",
@@ -239,7 +239,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/roadmap/**",
             "scripts/checks/roadmap/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
             "scripts/checks/_marker_guard.py",
             "scripts/checks/_marker_guard_state_options.py",
             "config/roadmap_liveness_baseline.yaml",

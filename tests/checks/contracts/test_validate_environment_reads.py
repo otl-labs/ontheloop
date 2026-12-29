@@ -14,6 +14,7 @@ import yaml
 from scripts.checks import registry
 from scripts.checks.contracts import _manifest, release_table
 from scripts.checks.contracts import validate_environment_reads as module
+from scripts.contracts_schema import ContractMeta
 from scripts.decisions_md import decision_rels
 from scripts.paths import role_rel
 from tests.fixtures.environment_reads_decisions import DECISION
@@ -452,6 +453,13 @@ def test_a_malformed_contract_fails_closed(run: Callable[..., str], change: dict
     assert "is not readable" in run(edit=lambda c: c.update(change))
 
 
+@pytest.mark.parametrize("key", sorted(f.alias or n for n, f in ContractMeta.model_fields.items()))
+def test_envelope_keys_follow_contract_meta(run: Callable[..., str], key: str) -> None:
+    assert "PASS" in run(edit=lambda c: c["contract"].update({key: "x"}))
+    out = run(edit=lambda c: c["contract"].update({key: "x", "owner": "x"}))
+    assert "contract holds a key the shared envelope lacks: owner" in out
+
+
 def test_semantics_describes_no_other_key(run: Callable[..., str]) -> None:
     assert "semantics describes every key and no other: old_key" in run(edit=lambda c: c["semantics"].update(old_key="x"))
 
@@ -495,6 +503,23 @@ def test_a_workflow_row_is_read_and_has_one_home(run: Callable[..., str]) -> Non
     out = run(edit=lambda c: c.update(github_gating={"GATE": "record.yaml"}, workflow_pending={"TOKEN": "rec-1"}))
     assert "GATE is listed and no workflow reads it" in out and "TOKEN has more than one home" in out
     assert "tree none/ holds no workflow file" in run(edit=lambda c: c["workflow_trees"].append("none/"))
+
+
+@pytest.mark.parametrize("section", ["github_gating", "workflow_pending"])
+def test_name_read_by_python_and_gating_workflow_has_one_home(run: Callable[..., str], section: str) -> None:
+    source, read = "E = os.environ['GATE']\n", "  G: ${{ vars.GATE }}\n"
+    base = {"pending": {"PENDING": "rec-1", "GATE": "rec-1"}, "workflow_pending": {"GATE": "rec-1"}}
+
+    def edit(raw: dict[str, Any], second: bool = False) -> None:
+        raw[section]["GATE"] = "record.yaml" if section == "github_gating" else "rec-1"
+        raw["pending"].update({"GATE": "rec-1"} if second else {})
+
+    assert "PASS: all 6 environment names" in run(source, edit, base, workflow=read)
+    assert "src/a.py:6 reads GATE, which has no home" in run(source, workflow=read)
+    out = run(source, edit, base)
+    assert "GATE is listed and no workflow reads it" in out and out.count("FAIL") == 1
+    out = run(source, lambda raw: edit(raw, second=True), base, workflow=read)
+    assert "GATE has more than one home" in out and out.count("FAIL") == 1
 
 
 @pytest.mark.parametrize("home", ["pending", "supplied_fact", "one_run_override"])
