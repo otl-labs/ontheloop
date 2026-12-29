@@ -310,7 +310,7 @@ def test_the_check_names_the_plan_code_and_purpose_it_judged(tmp_path: Path, mon
     post_verdict.post_all(ROOT, tmp_path, REPO, "t")
     (body,) = [b for b in bodies if b and b.get("name") == f"persona-verdict/{PERSONA}"]
     assert body["conclusion"] == "failure" and body["output"]["title"] == "verdict REVISE"
-    assert body["output"]["summary"].startswith("Verdict: REVISE. The queue") and "is open." in body["output"]["summary"]
+    assert body["output"]["summary"].startswith("Verdict: REVISE. `The queue") and "is open.`" in body["output"]["summary"]
     (line,) = [ln for ln in body["output"]["text"].split("\n") if ln.startswith(post_verdict.BINDING_PREFIX)]
     assert line in body["output"]["text"].split("\n")[:2]
     record = json.loads(line.removeprefix(post_verdict.BINDING_PREFIX).removesuffix(" -->"))
