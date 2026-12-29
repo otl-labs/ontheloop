@@ -13,7 +13,7 @@ phase: >-
   ad_hoc_rec (soft-warn exception category): rec-7617 (High, ws-agents-in-github), work on the T4.32 verdict chain. Closes no
   criterion.
 closes_criteria: []
-cites: []
+cites: [dec:205, dec:273, dec:313, dec:317]
 amends: []
 introduces: []
 scope:
@@ -44,7 +44,9 @@ scope:
     action: Modify
     purpose: >-
       request tries a GET up to READ_TRIES = 3 times when GitHub answers 5xx or the connection fails, with 1 s and 2 s between
-      tries. Any other method is sent once, and any other answer is final. Every caller gains it.
+      tries. Any other method is sent once, and any other answer is final. Every caller gains it. resolve gains closed=False;
+      the post job passes True, so a pull request that closed or merged on the same head still resolves when no open one is on
+      it.
   - file: .github/workflows/persona-verdict.yml
     action: Modify
     purpose: >-
@@ -95,8 +97,9 @@ acceptance_criteria:
     A persona that ran has its own result posted. One that applies and has no result gets "no result". A result for one that
     does not apply is not read.
   - >-
-    A pull request that closed or moved, or an override that is not proven, posts nothing and the job passes. A read that still
-    fails after its tries posts nothing and the job fails.
+    A pull request that closed or merged on the same head gets its checks, as today. One that moved to a newer commit, or an
+    override that is not proven, posts nothing and the job passes. A read that still fails after its tries posts nothing and the
+    job fails.
   - >-
     A trusted plan verdict names the hand-over, the input the post job built and main's pinned image. When either cannot be read
     after 3 tries, a passing review posts "no result".
@@ -110,14 +113,15 @@ verification_plan:
       bin/venv-python -m pytest
       tests/personas/test_verdict_inputs.py::test_the_posting_job_reads_its_inputs_from_github
       tests/personas/test_verdict_inputs.py::test_the_checks_match_the_ones_the_first_jobs_files_give
-      tests/personas/test_verdict_inputs.py::test_a_pull_request_that_closed_or_moved_gets_nothing
+      tests/personas/test_verdict_inputs.py::test_a_pull_request_that_closed_on_the_same_head_gets_its_checks
+      tests/personas/test_verdict_inputs.py::test_a_head_no_one_pull_request_is_on_gets_nothing
       tests/personas/test_verdict_inputs.py::test_a_failed_read_posts_nothing_and_fails_the_job
       tests/personas/test_verdict_inputs.py::test_an_override_is_proved_when_the_job_reads_its_inputs
       tests/personas/test_verdict_inputs.py::test_a_hand_over_that_cannot_be_read_again_is_retried_then_no_result -q
-    expected: exit 0, ten passed
+    expected: exit 0, 13 passed
     fix_if: a node fails; fix the source, never the fake's answers
     hermetic: true
-    expected_literals: ["10 passed"]
+    expected_literals: ["13 passed"]
     graduation: graduate
     graduation_check_id: posting-job-reads-its-inputs-units
   - step: 2
@@ -137,7 +141,8 @@ verification_plan:
     action: The chain check accepts the live workflow, and every other verdict chain suite passes.
     command: >-
       bin/venv-python -m pytest tests/personas tests/checks/ci_guards/test_validate_persona_verdict_chain.py
-      tests/checks/ci_guards/test__persona_verdict_wake.py tests/ci/test_persona_verdict_isolation.py
+      tests/checks/ci_guards/test_validate_persona_verdict_chain_upstreams.py
+      tests/checks/ci_guards/test_validate_persona_verdict_chain_keyed_sequence.py tests/ci/test_persona_verdict_isolation.py
       tests/ci/test_persona_verdict_results_attempt.py -q -n 4
     expected: exit 0, no failures
     fix_if: an existing node outside scope fails; fix the source, never the assertion
@@ -165,7 +170,7 @@ verification_plan:
     expected: >-
       Exit 0. The listed downloads are the wheels and one results artifact, and posted is at least 1. Read the posted checks on
       the head by eye against RUN's results artifact and record both.
-    fix_if: posted=0 or a FAIL line on an open, unmoved pull request; follow rollback and report to this plan's owner
+    fix_if: posted=0 or a FAIL line on a pull request whose head has not moved; follow rollback and report to this plan's owner
     hermetic: false
     after_merge: true
     after_merge_reason: persona-verdict.yml is a workflow_run workflow, so only main's copy ever runs
@@ -173,7 +178,7 @@ verification_plan:
   - step: 6
     phase: post-deploy
     action: >-
-      A re-run of post alone, while RUN's pull request is still open on the same head (POST
+      A re-run of post alone, while RUN's pull request is still on the same head (POST
       repos/otl-labs/ontheloop/actions/jobs/<post job id>/rerun). Wait for attempt 2, then run the command.
     command: >-
       : "${RUN:?set RUN}" && for A in 1 2; do P=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RUN/attempts/$A/jobs" --jq
@@ -181,8 +186,8 @@ verification_plan:
       'PERSONA-VERDICT posted=[1-9][0-9]*' || exit 1; done | sort -u | wc -l | grep -qx 1
     expected: Exit 0, so both attempts posted the same number of checks. Compare the verdicts on the head by eye.
     fix_if: >-
-      attempt 2 posted fewer checks; follow rollback and report. If the pull request closed or moved first, posted=0 is right:
-      take another RUN
+      attempt 2 posted fewer checks; follow rollback and report. If the pull request moved first, posted=0 is right: take
+      another RUN
     hermetic: false
     after_merge: true
     after_merge_reason: it re-runs a job of main's own workflow
@@ -258,8 +263,8 @@ context:
     ran: route drops a persona whose verdict the head already has, and carries one it need not repeat. After a run its own
     result is posted, so those two rules skip a persona that ran.
   - >-
-    Behaviour that changes: a pull request that merges, closes or moves during a run now gets no late check on its old head. The
-    wake job may then say the run ended without posting every check, which is true.
+    Behaviour that changes: a pull request that moves to a newer commit during a run gets no late check on the old one. The wake
+    job may then say the run ended without posting every check, which is true. The newer commit has its own run.
   - >-
     An override needs no live step: none ran in the last 300 persona-verdict runs. Step 1's override node covers it, and
     plan_override checks the approval again as today.
@@ -281,9 +286,17 @@ context:
     Unbuilt plans on the same files: PLAN-declared-folder-move-listing (route.py) and PLAN-persona-chain-onto-resolver
     (route.py, post_verdict.py); whichever builds second takes main in.
   - "red_overlap: clear."
+  - >-
+    Decision-scout round 1: FLAGS_FOUND. WARN dec:317 and NOTE dec:312, both that a review ending after its pull request closed
+    or merged would post nothing; folded as resolve's closed argument, so it posts as today. CITE dec:205, dec:273, dec:313,
+    dec:317. Decisions triaged: 271 of 271. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.9 2/5.
   - "Prototype: 12 files, on main c13eacf5; the planner's hand-off names its folder. 3,391 tests of these suites ran on it."
   - "selection_budget: breadth_waived (94 modules, 174 to 609 s)."
-gate_rounds: []
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: v1:153267772f565c467540b983832b891a33a76b06d255d6eb4d97ae330e48bac1
 weakening_dispositions:
   - candidate: "[assertion-changed] tests/personas/test_route_terraform_plan_review.py::test_the_check_names_the_plan_code_and_purpose_it_judged"
     disposition: planned-change
