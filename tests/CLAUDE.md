@@ -22,7 +22,7 @@ instead resolves via the MIRROR convention:
   pre-retirement (`scripts/test_coverage_checker.py` -> `tests/test_coverage_checker/`).
 - A wave retires a home by deleting exactly its one basename line from `_RETIRING_GRANDFATHER_HOMES`
   -- a low-conflict, one-line edit -- then creates the mirror test file(s)/package and deletes the
-  home's `config/sloc_budgets.yaml` entry.
+  home's SLOC budget entry.
 
 Every mirror test directory carries an `__init__.py` (prepend import mode; fully-qualified,
 collision-free module paths). Shared helpers live in `tests/fixtures/` (an importable package,

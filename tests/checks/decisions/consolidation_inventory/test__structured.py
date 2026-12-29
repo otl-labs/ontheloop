@@ -84,7 +84,7 @@ def test_markers_waivers_census_and_manifests(tmp_path: Path) -> None:
     _write(tmp_path, "scripts/x.sh", "# raise-approved: dec-9001 why\n# raise-approved: dec-5 other\n")
     _write(
         tmp_path,
-        "config/decision_supersession_waivers.yaml",
+        "ontheloop/decisions/supersession_waivers.yaml",
         "waivers:\n  - {superseder: 9001, victim: 4}\n  - {superseder: 5, victim: 6}\n",
     )
     _write(
@@ -113,7 +113,7 @@ def test_every_surface_reads_the_fixture_repo(tmp_path: Path) -> None:
         kinds |= {h.kind for h in hits}
     edited = [h for fn in s.SURFACES for h in _run(fn, root, (9001, 9002))[0]]
     budgets = s.size_budgets(root, edited, Gate(root))
-    assert {h.locator for h in budgets} == {"config/structural_size_budgets.yaml:tests/test_pin.py"} or budgets == []
+    assert {h.locator for h in budgets} == {"ontheloop/checks/structural_size_budgets.yaml:tests/test_pin.py"} or budgets == []
     assert {"chain_edge", "delegated_key", "authorizing_marker", "graduated_record", "decision_list"} <= kinds
     assert [h.victim for h in _run(s.delegated_keys, root, (9001, 9002))[0]] == [9001]
     assert [h.locator for h in _run(s.chain_edges, root, (9001, 9003))[0]] == []
@@ -127,8 +127,8 @@ def test_a_marker_in_a_package_below_the_top_level_is_found(tmp_path: Path) -> N
 
 
 def test_size_budget_rows_follow_the_files_hits_edit(tmp_path: Path) -> None:
-    _write(tmp_path, "config/prose_budgets.yaml", "  docs/CLAUDE.md: 100\n")
-    _write(tmp_path, "config/structural_size_budgets.yaml", '  "docs/x.yaml": 7\n  docs/other.yaml: 9\n')
+    _write(tmp_path, "ontheloop/checks/prose_budgets.yaml", "  docs/CLAUDE.md: 100\n")
+    _write(tmp_path, "ontheloop/checks/structural_size_budgets.yaml", '  "docs/x.yaml": 7\n  docs/other.yaml: 9\n')
     from scripts.checks.decisions.consolidation_inventory._model import Evidence, make_hit
 
     edited = [
@@ -138,8 +138,8 @@ def test_size_budget_rows_follow_the_files_hits_edit(tmp_path: Path) -> None:
     ]
     rows = s.size_budgets(tmp_path, edited, Gate(tmp_path))
     assert sorted(h.locator for h in rows) == [
-        "config/prose_budgets.yaml:docs/CLAUDE.md",
-        "config/structural_size_budgets.yaml:docs/x.yaml",
+        "ontheloop/checks/prose_budgets.yaml:docs/CLAUDE.md",
+        "ontheloop/checks/structural_size_budgets.yaml:docs/x.yaml",
     ]
 
 
@@ -147,7 +147,7 @@ def test_odd_shapes_are_skipped_without_raising(tmp_path: Path) -> None:
     assert s._ints(True) == set() and s._ints(3.5) == set() and s._ints("a 7, 8") == {7, 8}
     assert s._strings(5) == [] and s._strings({"a": ["x", {"b": "y"}]}) == ["x", "y"]
     _write(tmp_path, role_rel("verification_registry") + "entries/list.yaml", "- a\n- b\n")
-    _write(tmp_path, "config/decision_supersession_waivers.yaml", "waivers: [1, {superseder: 9001, victim: 2}]\n")
+    _write(tmp_path, "ontheloop/decisions/supersession_waivers.yaml", "waivers: [1, {superseder: 9001, victim: 2}]\n")
     _write(tmp_path, "audits/standards-cleanup-census.yaml", "rows: [1]\nexceptions: [2]\n")
     _write(tmp_path, "docs/decision-migration/consolidations/m.yaml", "- not a mapping\n")
     _write(tmp_path, "docs/decisions-index.json", '{"decisions": "no"}')

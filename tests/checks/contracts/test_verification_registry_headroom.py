@@ -7,7 +7,7 @@ from pathlib import Path
 
 import yaml
 
-from scripts.checks.structural._classify import effective_lines
+from scripts.checks.structural._classify import effective_lines, load_registry
 from tests.fixtures.contract_comments import comment_above
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -37,7 +37,7 @@ def _notes() -> str:
 
 
 def test_registry_has_headroom() -> None:
-    budgets = yaml.safe_load((ROOT / "config/structural_size_budgets.yaml").read_text(encoding="utf-8"))
+    budgets = load_registry()
     row = next(c for c in budgets["classes"] if c["slug"] == "contracts")
     assert _REL not in budgets["budgets"]
     assert _NAME not in budgets["byte_budgets"]

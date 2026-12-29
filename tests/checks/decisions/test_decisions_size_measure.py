@@ -9,6 +9,7 @@ import yaml
 
 from scripts.checks.decisions import decisions_size_measure as m
 from scripts.decisions_md import extract_entry_envelope, iter_decision_sections
+from scripts.paths import role_rel
 
 REPO = Path(__file__).resolve().parents[3]
 KEY = m.MEASURED_CAP_KEY
@@ -141,7 +142,7 @@ class TestExemptionLegs:
 
     def test_the_list_appearing_after_the_rule_landed_fails(self) -> None:
         fails, _ = m.exemption_findings([("a", "T")], None, True, {"a"})
-        assert "only the build PR creates it" in fails[0]
+        assert fails[0].startswith(role_rel("decision_options_exemptions")) and "only the build PR creates it" in fails[0]
 
     def test_the_build_prs_own_case_passes(self) -> None:
         assert m.exemption_findings([("a", "T")], None, False, {"a"}) == ([], [])

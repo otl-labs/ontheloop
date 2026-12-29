@@ -2,7 +2,7 @@
 
 Replays every first-parent commit since ANCHOR that touched the Decision corpus files, comparing each with its first
 parent through append_only_rule.compare, so a rewrite of a line added after any pin is seen at the merge that made it.
-A finding is cleared only by a ledger row (config/agent/decision_census.yaml) keyed to the merge, the Decision and a
+A finding is cleared only by a ledger row (ontheloop/decisions/census.yaml) keyed to the merge, the Decision and a
 digest of the two block versions, whose disposition annotation (a dated '> **Update (' line naming the merge) has
 landed. Exit 0: nothing open and the ledger clean. Exit 1: an open finding or a ledger defect. Exit 2, never a pass:
 the census could not complete (anchor not an ancestor, git failure, ledger unreadable) or the self-test failed.

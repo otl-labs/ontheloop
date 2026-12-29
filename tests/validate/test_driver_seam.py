@@ -50,8 +50,8 @@ IN_SCOPE_PATHS = frozenset(
         # graduated row; including it would only surface an unrelated, pre-existing stale node_id
         # (tests/test_ci_rca_taxonomy.py, renamed to tests/checks/ci_guards/
         # test_validate_ci_rca_taxonomy.py before this plan) that already exists on origin/main.
-        "config/coverage_baseline.yaml",
-        "config/sloc_budgets.yaml",
+        "ontheloop/checks/coverage_baseline.yaml",
+        "ontheloop/checks/sloc_budgets.yaml",
         "docs/DECISIONS.md",
         "docs/contracts/check-manifest.yaml",
         "docs/contracts/file-router.yaml",

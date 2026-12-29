@@ -272,7 +272,7 @@ class TestCheckSourceRegistry:
 
     def test_declares_examined_outcome(self, tmp_path: Path) -> None:
         """Decision 170: the check declares examined() so it can shed its
-        config/check_accounting_baseline.yaml grandfather entry."""
+        ontheloop/checks/accounting_baseline.yaml grandfather entry."""
 
         write_registry(tmp_path, [_mk_entry("manual")])
         (tmp_path / "scripts").mkdir(parents=True)

@@ -46,7 +46,7 @@ The unit is deliberately NOT 'dependabot_automation_workflows' any more, precise
 total is no longer a workflow count.
 
 Decision 170 (MANDATORY declaration obligation): calls registry.examined() -- this is a NEW check,
-so it cannot be grandfathered into config/check_accounting_baseline.yaml (frozen _BASELINE_SEED;
+so it cannot be grandfathered into ontheloop/checks/accounting_baseline.yaml (frozen _BASELINE_SEED;
 validate_check_accounting rejects an undeclared new check outright).
 
 Filesystem-only: no subprocess, no network, matching every sibling ci_guards module.

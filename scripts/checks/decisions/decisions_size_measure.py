@@ -16,7 +16,7 @@ import yaml
 from scripts.checks.decisions import entry_measure
 from scripts.checks.decisions.envelope_rules import amended_numbers
 from scripts.decisions_md import extract_entry_envelope
-from scripts.paths import contract_rel
+from scripts.paths import contract_rel, role_rel
 
 DECISION = 276
 CONTRACT = contract_rel("decision-entry.yaml")
@@ -73,7 +73,7 @@ def title_key(heading: str) -> str:
 
 
 def exemption_rows(text: str | None) -> list[tuple[str, str]]:
-    """The (slug, title) rows of config/decision_options_exemptions.yaml; unparseable or absent reads as none."""
+    """The (slug, title) rows of ontheloop/decisions/options_exemptions.yaml; unparseable or absent reads as none."""
     try:
         rows = (yaml.safe_load(text or "") or {}).get("exempt_sidecars") or []
         return [(str(r["slug"]), str(r["title"])) for r in rows]
@@ -137,7 +137,7 @@ def exemption_findings(
         ]
     elif head_rows and base_has_options:
         fails.append(
-            "config/decision_options_exemptions.yaml appeared after the options rule landed: only the build PR creates it"
+            f"{role_rel('decision_options_exemptions')} appeared after the options rule landed: only the build PR creates it"
         )
     return fails, warns
 

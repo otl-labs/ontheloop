@@ -9,7 +9,7 @@ import yaml
 from scripts.checks import _marker_guard
 from scripts.checks.typing import mypy_baseline
 from scripts.checks.typing.mypy_baseline import _BASELINE_HEADER, _SPEC
-from tests.fixtures.project_root import fixture_project  # noqa: F401
+from tests.fixtures.project_root import fixture_project, with_own_roles  # noqa: F401
 
 _RETIRED = "baseline" + "-raised"
 _LIVE = "raise-approved"
@@ -31,7 +31,8 @@ def _decisions(root: Path) -> None:
 
 
 def _run_edits(root: Path, current: str, base: str) -> list[str]:
-    _write(root, "config/mypy_baseline.yaml", current)
+    with_own_roles(root)
+    _write(root, "ontheloop/checks/mypy_baseline.yaml", current)
     _decisions(root)
     failed: list[str] = []
     mypy_baseline.validate_mypy_baseline_edits(failed, base_reader=lambda rel: base)
@@ -47,10 +48,10 @@ def test_mypy_guard_takes_raise_approved_and_retired_spelling_is_gone() -> None:
     assert "validate_mypy_baseline_edits" in used_by
     assert "validate_structural_size_budget_raises" in used_by
     assert _RETIRED not in (root / _GRAMMAR_REL).read_text(encoding="utf-8").split("amendment_log:")[0]
-    assert "# raise-approved: dec-NNN <reason>" in (root / "config/mypy_baseline.yaml").read_text(encoding="utf-8")
-    assert _RETIRED not in (root / "config/mypy_baseline.yaml").read_text(encoding="utf-8")
+    assert "# raise-approved: dec-NNN <reason>" in (root / "ontheloop/checks/mypy_baseline.yaml").read_text(encoding="utf-8")
+    assert _RETIRED not in (root / "ontheloop/checks/mypy_baseline.yaml").read_text(encoding="utf-8")
     assert _RETIRED not in (root / "scripts/checks/typing/mypy_baseline.py").read_text(encoding="utf-8")
-    header = (root / "config/mypy_baseline.yaml").read_text(encoding="utf-8").split("entries:\n")[0] + "entries:\n"
+    header = (root / "ontheloop/checks/mypy_baseline.yaml").read_text(encoding="utf-8").split("entries:\n")[0] + "entries:\n"
     assert header == _BASELINE_HEADER
 
 

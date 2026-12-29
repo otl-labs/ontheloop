@@ -44,7 +44,7 @@ _RELIEF_VALVE_TEXT = (
 
 
 def _load_prose_budgets() -> dict[str, dict[str, int]]:
-    """Load config/prose_budgets.yaml; return {} if absent or empty.
+    """Load ontheloop/checks/prose_budgets.yaml; return {} if absent or empty.
 
     Returns the nested {surface: {key: budget}} shape as-is (S1's single "root_ambient_load_set"
     key plus S2/S4/S8's per-path keys) -- unlike the flat SLOC registry, this one stays nested.

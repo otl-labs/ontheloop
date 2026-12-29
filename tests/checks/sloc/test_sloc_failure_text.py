@@ -14,10 +14,10 @@ def _violation_line(tmp_path: Path, capsys: pytest.CaptureFixture[str], budget: 
     scripts_dir = root / "scripts"
     scripts_dir.mkdir()
     (scripts_dir / "big_module.py").write_text("x = 1\n" * sloc, encoding="utf-8")
-    config_dir = root / "config"
-    config_dir.mkdir()
+    checks_dir = root / "ontheloop/checks"
+    checks_dir.mkdir(parents=True, exist_ok=True)
     if budget is not None:
-        (config_dir / "sloc_budgets.yaml").write_text(f"budgets:\n  scripts/big_module.py: {budget}\n", encoding="utf-8")
+        (checks_dir / "sloc_budgets.yaml").write_text(f"budgets:\n  scripts/big_module.py: {budget}\n", encoding="utf-8")
     with use_project(root):
         failed: list[str] = []
         validate_sloc_limits(failed)

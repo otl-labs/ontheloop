@@ -8,7 +8,13 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+import yaml
+
 from scripts.checks.structural import _classify
+from scripts.paths import role, role_rel, use_project
+from tests.fixtures.project_root import make_fixture_project, with_own_roles
+from tests.fixtures.structural_registry import write_registry
 
 _REGISTRY_YAML = """\
 schema_version: 1
@@ -58,9 +64,8 @@ long_line_budgets: {}
 
 
 def _write_registry(tmp_path: Path) -> None:
-    config_dir = tmp_path / "config"
-    config_dir.mkdir(exist_ok=True)
-    (config_dir / "structural_size_budgets.yaml").write_text(_REGISTRY_YAML, encoding="utf-8")
+    (tmp_path / "config").mkdir(exist_ok=True)
+    write_registry(tmp_path, _REGISTRY_YAML)
 
 
 def _clear_cache() -> None:
@@ -221,3 +226,39 @@ class TestIterMeasuredFiles:
         assert "terraform/deleted.tf" not in measured
         assert "config/pinned_no_banner.yaml" not in measured
         assert measured.get("terraform/main.tf") == "terraform"
+
+
+class TestCompose:
+    def test_both_files_make_one_registry(self, tmp_path: Path) -> None:
+        root = with_own_roles(make_fixture_project(tmp_path))
+        write_registry(root, _REGISTRY_YAML)
+        _clear_cache()
+        with use_project(root):
+            assert _classify.load_registry() == yaml.safe_load(_REGISTRY_YAML)
+
+    def test_a_project_with_no_class_table_gets_the_shipped_one(self, tmp_path: Path) -> None:
+        root = with_own_roles(make_fixture_project(tmp_path))
+        rosters = root / role_rel("structural_size_budgets")
+        rosters.parent.mkdir(parents=True, exist_ok=True)
+        rosters.write_text("schema_version: 1\nbudgets: {a.yaml: 7}\n", encoding="utf-8")
+        shipped = yaml.safe_load(role("structural_size_classes").read_text(encoding="utf-8"))
+        _clear_cache()
+        with use_project(root):
+            assert _classify.load_registry() == {**shipped, "budgets": {"a.yaml": 7}}
+
+    @pytest.mark.parametrize(
+        ("classes", "rosters", "named"),
+        [
+            ({"budgets": {}}, {}, "budgets"),
+            ({"classes": [{"slug": "a", "defer_to_incumbent": {}}]}, {}, "defer_to_incumbent"),
+            ({}, {"classes": []}, "classes"),
+            ({}, {"exclusions": {}}, "exclusions"),
+            ({"classes": [{"slug": "a"}]}, {"defer_to_incumbent": {"b": {}}}, "names no class"),
+            ({"classes": [{"slug": "a"}]}, {"defer_to_incumbent": ["a"]}, "must map"),
+            ([], {}, "must each be a mapping"),
+            ({}, "budgets", "must each be a mapping"),
+        ],
+    )
+    def test_a_registry_that_does_not_compose_raises(self, classes: object, rosters: object, named: str) -> None:
+        with pytest.raises(ValueError, match=named):
+            _classify.compose(classes, rosters)

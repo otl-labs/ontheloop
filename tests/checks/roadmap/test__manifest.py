@@ -49,7 +49,7 @@ class TestRoadmapManifest:
         assert entry.full_segment == "full_after_lint"
         assert {
             "docs/contracts/roadmap-liveness.yaml",
-            "config/roadmap_liveness_baseline.yaml",
+            "ontheloop/roadmap/liveness_baseline.yaml",
             "scripts/platform_roadmap_liveness.py",
         } <= set(registry.entry_globs(entry) or ())
 
@@ -188,7 +188,7 @@ _CLOSURE_INPUTS: dict[str, tuple[str, ...]] = {
     ),
     "validate_roadmap_liveness": (
         "docs/contracts/roadmap-liveness.yaml",
-        "config/roadmap_liveness_baseline.yaml",
+        "ontheloop/roadmap/liveness_baseline.yaml",
         "scripts/platform_roadmap_liveness.py",
         "scripts/platform_roadmap_models.py",
         "scripts/platform_roadmap_state.py",

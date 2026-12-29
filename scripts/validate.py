@@ -249,7 +249,7 @@ def main() -> None:
         "--update-sloc-budgets",
         action="store_true",
         help="Requires a feature branch (refused on main, like every validate.py invocation). "
-        "Regenerate config/sloc_budgets.yaml from the current tree (downward-only ratchet): "
+        "Regenerate ontheloop/checks/sloc_budgets.yaml from the current tree (downward-only ratchet): "
         "lowers shrunk budgets, drops files now <=500. Never raises an existing budget and never "
         "seeds a newly-oversized file (Decision 128) -- decompose it, or register it manually with "
         "a `# raise-approved: dec-NNN` marker.",
