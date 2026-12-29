@@ -22,7 +22,8 @@ from typing import Any
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-_COMMIT = re.compile(r"(?<![0-9a-zA-Z])[0-9a-fA-F]{7,40}(?![0-9a-zA-Z])")
+# "-g" is how git describe spells a commit: v1-3-g<id>.
+_COMMIT = re.compile(r"(?:(?<![0-9a-zA-Z])|(?<=-g))[0-9a-fA-F]{7,40}(?![0-9a-zA-Z])")
 _LIVE = ("HEAD", "HEAD^1", "HEAD^2", "origin/main")
 _HANDED = tuple(os.environ.values())
 
@@ -36,13 +37,28 @@ def _git(run: Any, *args: str) -> str:
     return run(["git", *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.strip()
 
 
+def _directory(args: list[str], cwd: Any) -> Path:
+    """Where the git call runs: its cwd, moved by the -C and --git-dir options before the subcommand."""
+    where, rest = Path(os.fsdecode(cwd or os.getcwd())), iter(args)
+    for arg in rest:
+        if not arg.startswith("-"):
+            break
+        name, joined, value = arg.partition("=")
+        if name in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") and not joined:
+            value = next(rest, "")
+        if name in ("-C", "--git-dir"):
+            where = where / value
+    return where.resolve()
+
+
 def pinned_commit(cmd: Any, cwd: Any, run: Any = subprocess.run) -> str | None:
     """The first old commit `cmd` names in this repository, or None. The commits a change is judged by are not old."""
-    if not isinstance(cmd, (list, tuple)) or not cmd or Path(str(cmd[0])).name != "git":
+    if not isinstance(cmd, (list, tuple)) or not cmd:
         return None
-    if not Path(cwd or os.getcwd()).resolve().is_relative_to(ROOT):
+    program, *args = [os.fsdecode(a) if isinstance(a, (bytes, os.PathLike)) else str(a) for a in cmd]
+    if Path(program).name != "git" or not _directory(args, cwd).is_relative_to(ROOT):
         return None
-    named = [m.lower() for arg in cmd[1:] for m in _COMMIT.findall(str(arg).split(":", 1)[0])]
+    named = [m.lower() for arg in args for m in _COMMIT.findall(arg.split(":", 1)[0])]
     if not named:
         return None
     live = [_git(run, "rev-parse", "--verify", "-q", ref) for ref in _LIVE]

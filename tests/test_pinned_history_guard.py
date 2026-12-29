@@ -44,9 +44,13 @@ def test_a_git_call_naming_an_old_commit_is_found(repo: list[str], tmp_path: Pat
         f"HEAD...{old}",
         f"{old}^{{commit}}",
         old.upper(),
+        f"v1-3-g{old}",
     ):
         assert pinned_commit(["git", "show", arg], tmp_path) in (old, old[:8]), arg
-    assert pinned_commit(["git", "-C", str(tmp_path), "show", old], str(tmp_path)) == old
+    assert pinned_commit([b"git", b"show", old.encode()], tmp_path) == old
+    outside = tmp_path.parent
+    for options in (["-C", str(tmp_path)], ["-c", "a.b=c", "-C", str(tmp_path)], [f"--git-dir={tmp_path}/.git"]):
+        assert pinned_commit(["git", *options, "show", old], outside) == old, options
 
 
 def test_near_misses_are_left_alone(repo: list[str], tmp_path: Path) -> None:
@@ -55,6 +59,7 @@ def test_near_misses_are_left_alone(repo: list[str], tmp_path: Path) -> None:
     assert pinned_commit(["git", "show", "f" * 40], tmp_path) is None
     assert pinned_commit(["git", "log", "-1", "HEAD"], tmp_path) is None
     assert pinned_commit(["git", "show", repo[0]], tmp_path.parent) is None
+    assert pinned_commit(["git", "-C", str(tmp_path.parent), "show", repo[0]], tmp_path) is None
     assert pinned_commit(["echo", repo[0]], tmp_path) is None
     assert pinned_commit("git status", tmp_path) is None
 
