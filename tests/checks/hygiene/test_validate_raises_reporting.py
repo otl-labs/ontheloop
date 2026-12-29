@@ -132,6 +132,7 @@ class TestRegistrationSurfaces:
             "scripts/checks/hygiene/**",
             *COMMON_GLOBS,
             "scripts/checks/registry.py",
+            "packages/ontheloop-py/src/**",
         )
         assert entry.full_segment == "full_after_lint"
         dispatched = [step.name for step in registry.pre_sequence() + registry.full_sequence()]

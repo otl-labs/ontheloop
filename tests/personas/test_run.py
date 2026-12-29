@@ -12,6 +12,7 @@ import pytest
 from scripts.personas import run
 
 ROOT = Path(__file__).resolve().parents[2]
+PACKAGE_SOURCE = ROOT / "packages/ontheloop-py/src"  # run.py puts it on sys.path; the verdict jobs install no package
 PIN_ENV = "OTL_PROJECT_ROOT"
 STDLIB = set(sys.stdlib_module_names)
 APP_TOKEN_ALLOWED = {"boto3", "botocore", "jwt", "cryptography", "yaml", "src"}
@@ -168,12 +169,15 @@ def _imports(path: Path) -> set[str]:
 def _closure(module: str, seen: set[str]) -> set[str]:
     external: set[str] = set()
     path = ROOT / (module.replace(".", "/") + ".py")
+    if module.split(".")[0] == "ontheloop":
+        base = PACKAGE_SOURCE.joinpath(*module.split("."))
+        path = base / "__init__.py" if base.is_dir() else base.with_suffix(".py")
     if module in seen or not path.exists():
         return external
     seen.add(module)
     for name in _imports(path):
         top = name.split(".")[0]
-        if top == "scripts":
+        if top in ("scripts", "ontheloop"):
             external |= _closure(name, seen)
         elif top not in STDLIB and top != "__future__":
             external.add(top)

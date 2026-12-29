@@ -6,7 +6,7 @@ by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 
 from __future__ import annotations
 
-from scripts.checks._schema import COMMON_GLOBS, PACKAGE_GLOBS, Entry
+from scripts.checks._schema import COMMON_GLOBS, PACKAGE_GLOBS, REGISTRY_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -50,7 +50,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/settings/**",
             "docs/contracts/inference-provider.yaml",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -101,7 +101,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre=True,
         pre_globs=(
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
             ".github/workflows/**",
             "config/lambda/scheduled_workflow_dispatcher/**",
             "docs/contracts/ports.yaml",

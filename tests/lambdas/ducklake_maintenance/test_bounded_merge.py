@@ -47,7 +47,7 @@ def test_a_bounded_table_is_merged_one_file_per_call_until_nothing_is_left() -> 
     con = FakeCon(files=3)
     bm.merge_table(con, TABLE, catalog="ops_catalog")
     assert len(con.merges) == 4
-    assert all("max_compacted_files => 1" in s and "max_file_size => 100000000" in s for s in con.merges)
+    assert all("max_compacted_files => 1" in s and "max_file_size => 40000000" in s for s in con.merges)
 
 
 def test_memory_is_bounded_and_the_target_set_before_the_first_merge() -> None:
@@ -59,9 +59,24 @@ def test_memory_is_bounded_and_the_target_set_before_the_first_merge() -> None:
     assert "SET disable_parquet_prefetching=true" in before
     assert "SET memory_limit='900MB'" in before and "SET temp_directory='/tmp/merge-spill'" in before
     assert (
-        "CALL ops_catalog.set_option('target_file_size', '128MB', schema => 'main', table_name => 'telemetry_transcripts')"
+        "CALL ops_catalog.set_option('target_file_size', '64MB', schema => 'main', table_name => 'telemetry_transcripts')"
         in (before)
     )
+
+
+def test_a_bounded_table_is_written_as_zstd_from_the_first_merge() -> None:
+    con = FakeCon(files=1)
+    bm.merge_table(con, TABLE, catalog="ops_catalog")
+    before = con.sql[: con.sql.index(con.merges[0])]
+    assert (
+        "CALL ops_catalog.set_option('parquet_compression', 'zstd', schema => 'main', table_name => 'telemetry_transcripts')"
+        in before
+    )
+
+
+def test_a_full_file_counts_as_finished() -> None:
+    """A finished size at or above the target would rewrite every full file on every pass."""
+    assert all(bm.FINISHED_FILE_BYTES < int(size.removesuffix("MB")) * 1_000_000 for size in bm.BOUNDED_TABLES.values())
 
 
 def test_the_time_budget_stops_the_loop_and_says_so(

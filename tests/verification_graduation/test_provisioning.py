@@ -9,11 +9,14 @@ real subprocesses throughout -- never mock the revert leg, which is the defect b
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
 
 from scripts import verification_graduation as vg
+from scripts.backlog_health import probe
+from scripts.checks.deps import fast_tier_mutation_probe
 from scripts.verification_checks import CheckStatus, CommandExitZeroCheck
 
 from .conftest import _commit_all, _git, _init_repo
@@ -216,3 +219,88 @@ class TestWorktreeProvisioning:
 
     def test_provision_venv_symlink_returns_none_without_a_venv(self, tmp_path: Path) -> None:
         assert vg._provision_venv_symlink(tmp_path, tmp_path / "no-such-repo") is None
+
+
+# ---------------------------------------------------------------------------
+# TestWorktreePackage (rec-6817) -- a command run in a worktree imports the package of that worktree, not the copy that the
+# shared .venv installs from the checkout it was made in (stood in for here by PYTHONPATH).
+# ---------------------------------------------------------------------------
+
+_VALUE = "packages/p/src/otl_probe/__init__.py"
+_VERIFIER = """
+class _Status:
+    value = "{status}"
+
+
+class _Result:
+    status = _Status
+    message = ""
+
+
+class Probe:
+    async def run(self):
+        return _Result
+"""
+
+
+class TestWorktreePackage:
+    @pytest.fixture
+    def repo(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        repo = tmp_path / "repo"
+        _init_repo(repo)
+        files = {
+            "pyproject.toml": '[tool.mypy]\nfiles = ["packages/p/src/otl_probe"]\n',
+            "test_value.py": "import otl_probe\n\n\ndef test_value():\n    assert otl_probe.VALUE == 1\n",
+        }
+        for value, status in ((1, "PASS"), (2, "FAIL")):
+            files |= {_VALUE: f"VALUE = {value}\n", "packages/p/src/otl_probe/verifier.py": _VERIFIER.format(status=status)}
+            for rel, text in files.items():
+                (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+                (repo / rel).write_text(text, encoding="utf-8")
+            _commit_all(repo, f"value {value}")
+        monkeypatch.setenv("PYTHONPATH", str(repo / "packages/p/src"))
+        return repo
+
+    @pytest.mark.parametrize(
+        ("slot", "spec"),
+        [
+            ("command_exit_zero", {"command": [sys.executable, "-c", "import otl_probe as p; assert p.VALUE == 1"]}),
+            (
+                "command_output_matches",
+                {"command": [sys.executable, "-c", "import otl_probe as p; print(p.VALUE)"], "expected": "1"},
+            ),
+            ("test_selector", {"node_id": "test_value.py::test_value"}),
+            (
+                "metric_under_threshold",
+                {"command": [sys.executable, "-c", "import otl_probe as p; print(p.VALUE)"], "threshold": 1.5},
+            ),
+        ],
+    )
+    def test_each_command_slot_reads_the_worktree_s_package(self, repo: Path, slot: str, spec: dict) -> None:
+        row = {"check_id": "probe", "primitive_slot": slot, "check_spec": spec}
+        with vg.git_worktree("HEAD~1", repo_root=repo) as older:
+            assert vg.materialize_check_in_tree(row, older).run().status == CheckStatus.PASS
+        assert vg.materialize_check_in_tree(row, repo).run().status == CheckStatus.FAIL
+
+    def test_a_new_verifier_runs_from_the_worktree_s_package(self, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("PYTHONPATH", f"{repo / 'packages/p/src'}:{vg.ROOT}:{vg.ROOT / 'packages/ontheloop-py/src'}")
+        monkeypatch.setenv("OTL_PROJECT_ROOT", str(vg.ROOT))
+        with vg.git_worktree("HEAD~1", repo_root=repo) as older:
+            assert vg._run_verifier_subprocess("otl_probe.verifier", "Probe", older) == "PASS"
+        assert vg._run_verifier_subprocess("otl_probe.verifier", "Probe", repo) == "FAIL"
+
+    def test_an_acceptance_probe_and_a_mutation_probe_get_the_same_environment(
+        self, repo: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen: list[str] = []
+
+        def _record(argv: list[str], **kwargs: object) -> object:
+            seen.append(kwargs["env"]["PYTHONPATH"].split(":")[0])  # type: ignore[index]
+            return type("Done", (), {"returncode": 0})
+
+        with vg.git_worktree("HEAD~1", repo_root=repo) as older:
+            probe.run_one("true", repo_root=older, runner=_record)
+            with monkeypatch.context() as patched:
+                patched.setattr(fast_tier_mutation_probe.subprocess, "run", _record)
+                fast_tier_mutation_probe._run_test(older, "test_value.py")
+            assert seen == [str(older / "packages/p/src")] * 2
