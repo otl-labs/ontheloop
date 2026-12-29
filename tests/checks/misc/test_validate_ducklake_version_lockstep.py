@@ -197,7 +197,7 @@ class TestAccountingDeclaration:
 
         registry.examined(-1, unit="sentinel")
         validate_ducklake_version_lockstep([])
-        declaration = registry._CURRENT_DECLARATION
+        declaration = registry.pop_declaration()
         assert declaration.kind == "examined"
         assert declaration.unit == "ducklake_derive_surfaces"
         assert declaration.count == 3, "1 requirements.in floor + 2 derive surfaces"
@@ -227,7 +227,7 @@ class TestEveryExitPathDeclares:
                 with pytest.raises(UnicodeDecodeError):
                     validate_ducklake_version_lockstep(failed)
 
-        declaration = registry._CURRENT_DECLARATION
+        declaration = registry.pop_declaration()
         assert declaration.kind == "examined"
         assert declaration.unit == "ducklake_derive_surfaces"
         assert declaration.count == 2, "1 requirements.in floor + the 1 surface read before the raise"

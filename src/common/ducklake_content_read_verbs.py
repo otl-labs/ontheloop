@@ -19,9 +19,10 @@ from src.common.ducklake_event_reads import EventRead, EventReadInputError
 from src.telemetry.identity import decode_time_prefix
 
 READ_WINDOW_DAYS = 90
-# This reader's own DuckDB limit and settings (rec-6603), measured to read a day with three times the text of the biggest so
-# far (2026-12-22, 396 MB) inside the function's 1,024 MB; the structured telemetry reader keeps ev.TELEMETRY_MEMORY_LIMIT.
-CONTENT_MEMORY_LIMIT = "500MB"
+# This reader's own DuckDB limit and settings (rec-6603); the structured telemetry reader keeps ev.TELEMETRY_MEMORY_LIMIT.
+# 800MB (rec-7497) is for days stored before the smaller files of rec-7439, whose large files need more than 500MB; rec-7611
+# sets it back to 500MB once those days have aged out.
+CONTENT_MEMORY_LIMIT = "800MB"
 CONTENT_READER_SETTINGS = ("enable_external_file_cache=false", "disable_parquet_prefetching=true")
 
 _PURPOSE_RANK = (
@@ -199,47 +200,30 @@ _WINDOW_VERB = "transcript_window_search_masked"
 _UPPER, _LOWER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"
 _REAL_ROWS = "project_id IN (SELECT project_id FROM {projects} WHERE purpose = 'real')"
 _PRODUCER_FILTER = "($producers IS NULL OR list_contains(CAST($producers AS VARCHAR[]), producer))"
-_HIT_ORDER = "event_timestamp, coalesce(source_ordinal, -1), producer, event_id, parser_version"
 _FLAG_KEY = f"{_TEXT_KEY}, event_timestamp, source_ordinal, purpose"
 _FORM_JOIN = " AND ".join(f"x.{c} IS NOT DISTINCT FROM k.{c}" for c in _TEXT_FORM)
 _KEY_JOIN = " AND ".join(f"x.{c} = k.{c}" for c in _TEXT_KEY.split(", "))
 _JOINED = f"k JOIN {{transcripts}} x ON {_KEY_JOIN} AND {_FORM_JOIN} WHERE {{scope}} AND x.content IS NOT NULL"
 
-# One UTC day. Winners are chosen without content (compose's without), flags are computed as content streams past, and
-# content is read again only for the rows returned: every row the gate flags and each session's first three matched
-# unflagged rows. $gate and $phrase are bound values; the fold is ASCII only, as bytes.lower() is.
+# One UTC day. Winners are chosen without content (compose's without), then content is read once: every row the gate flags or
+# the phrase matches is returned as it is read, so no day's text is held at once (rec-7598); the caller folds the stream.
+# $gate and $phrase are bound values; the fold is ASCII only, as bytes.lower() is.
 _WINDOW_BODY = (
     f"k_all AS (SELECT {_FLAG_KEY}, {', '.join(_TEXT_FORM)} FROM t WHERE {_REAL_ROWS} AND {_PRODUCER_FILTER} "
     "AND list_contains(CAST($purposes AS VARCHAR[]), purpose)), "
-    "flags AS (SELECT "
+    "hits AS (SELECT * FROM (SELECT "
     + ", ".join(f"k.{c} AS {c}" for c in _FLAG_KEY.split(", "))
-    + ", bool_or(regexp_matches(x.content, $gate)) AS flagged, "
-    f"bool_or(contains(CASE WHEN $fold THEN translate(x.content, '{_UPPER}', '{_LOWER}') ELSE x.content END, $phrase)) "
-    f"AS matched FROM k_all {_JOINED} GROUP BY " + ", ".join(f"k.{c}" for c in _FLAG_KEY.split(", ")) + "), "
-    "ranked AS (SELECT *, count(*) FILTER (WHERE NOT flagged) OVER (PARTITION BY session_id) AS clean_matches, "
-    f"row_number() OVER (PARTITION BY session_id, flagged ORDER BY {_HIT_ORDER}) AS r "
-    "FROM flags WHERE flagged OR matched), "
-    "chosen AS (SELECT * FROM ranked WHERE flagged OR r <= " + str(WINDOW_HITS_PER_SESSION) + "), "
-    "page AS (SELECT "
-    + ", ".join(f"k.{c} AS {c}" for c in _FLAG_KEY.split(", "))
-    + ", k.flagged AS flagged, k.clean_matches AS clean_matches, any_value(x.content) AS content "
-    "FROM chosen k JOIN k_all f ON "
-    + " AND ".join(f"f.{c} = k.{c}" for c in _TEXT_KEY.split(", "))
-    + " JOIN {transcripts} x ON "
-    + _KEY_JOIN
-    + " AND "
-    + " AND ".join(f"x.{c} IS NOT DISTINCT FROM f.{c}" for c in _TEXT_FORM)
-    + " WHERE {scope} AND x.content IS NOT NULL AND x.event_id IN (SELECT event_id FROM chosen) GROUP BY "
-    + ", ".join(f"k.{c}" for c in _FLAG_KEY.split(", "))
-    + ", k.flagged, k.clean_matches), "
+    + ", regexp_matches(x.content, $gate) AS flagged, "
+    f"contains(CASE WHEN $fold THEN translate(x.content, '{_UPPER}', '{_LOWER}') ELSE x.content END, $phrase) AS matched, "
+    f"x.content AS content FROM k_all {_JOINED}) WHERE flagged OR matched), "
     "totals AS (SELECT (SELECT count(*) FROM k_all WHERE content_uri IS NOT NULL) AS unsearched_objects, "
     "(SELECT list(struct_pack(producer := producer, event_id := event_id, parser_version := parser_version) "
     "ORDER BY producer, event_id, parser_version) FROM conflicts WHERE (producer, event_id, parser_version) IN "
     f"(SELECT (producer, event_id, parser_version) FROM {{transcripts}} WHERE {{scope}} AND {_REAL_ROWS} "
     f"AND {_PRODUCER_FILTER})) AS conflicted_grain_keys) "
     "SELECT totals.unsearched_objects AS unsearched_objects, "
-    "coalesce(totals.conflicted_grain_keys, []) AS conflicted_grain_keys, page.* "
-    "FROM totals LEFT JOIN page ON true"
+    "coalesce(totals.conflicted_grain_keys, []) AS conflicted_grain_keys, hits.* EXCLUDE (matched) "
+    "FROM totals LEFT JOIN hits ON true"
 )
 WINDOW_SEARCH_SQL = compose((TRANSCRIPTS,), _WINDOW_BODY, without="content")
 

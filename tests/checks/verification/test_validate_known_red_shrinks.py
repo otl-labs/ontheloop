@@ -38,7 +38,7 @@ def _repo(tmp_path: Path, base_ids: list[str] | None) -> Path:
 
 
 def _decl() -> registry._Declaration:
-    declaration = registry._CURRENT_DECLARATION
+    declaration = registry.pop_declaration()
     assert declaration is not None
     return declaration
 

@@ -43,7 +43,7 @@ class TestValidateLockfileSync:
 
         registry.examined(-1, unit="sentinel")
         validate_lockfile_sync([])
-        declaration = registry._CURRENT_DECLARATION
+        declaration = registry.pop_declaration()
         assert declaration.kind == "examined"
         assert declaration.unit == "declared_requirements"
         declared = import_governance.count_declared_requirements()

@@ -119,7 +119,7 @@ def test_no_plan_readers_is_vacuous(tmp_path: Path) -> None:
     _record(tmp_path, "rec-ok")
     _listed(tmp_path, [])
     assert _run(tmp_path) == []
-    declaration = registry._CURRENT_DECLARATION
+    declaration = registry.pop_declaration()
     assert declaration is not None
     assert declaration.kind == "examined"
     assert declaration.count == 0
