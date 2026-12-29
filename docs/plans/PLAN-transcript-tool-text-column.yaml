@@ -28,14 +28,27 @@ scope:
   - file: docs/contracts/telemetry_transcripts.yaml
     action: Modify
     purpose: >-
-      New field content_tool (str, nullable): the inline text of a tool_result or tool_output row; populated_by the
-      write boundary from rec-7624 on, nothing before it; dq_intent representation_of [content_sha256, content_bytes]
-      and inline_alt_of content. content's exactly_one_of names the four fields and its text says which rows keep
+      New field content_tool (str, nullable): the inline text of a tool_result or tool_output row; dq_intent
+      representation_of [content_sha256, content_bytes] and inline_alt_of content. Nothing stores it yet, so it is
+      listed under realization.unproduced (never write_boundary, which validate_telemetry_field_realization R3 holds
+      equal to the writer-derived columns) and its populated_by starts with the word unproduced and names no rec or
+      plan (the contract ships; the owner lives in ontheloop/telemetry/field_owners.yaml). content's exactly_one_of names the four fields and its text says which rows keep
       their text in content (every other purpose, and every row stored before rec-7624). content_sha256's
-      description names the stored payload wherever it sits. realization.produced.write_boundary gains content_tool.
-      One terse amendment_log row on the field, on content and on the contract; the HYBRID CONTENT MODEL note names
+      description names the stored payload wherever it sits. One terse amendment_log row on the field, on content
+      and on the contract; content's row is semantic_break true and its migration_story carries the token
+      "census: 0 violators (<build date>)" (no stored row has the column), which validate_ops_rule_source's ratchet
+      asks of a changed exactly_one_of; the HYBRID CONTENT MODEL note names
       the two inline columns. The file is at 447 of 500 effective lines: keep the additions under 40, compacting
       amendment_log rows (Decision 282) if needed, never a raise.
+  - file: ontheloop/telemetry/field_owners.yaml
+    action: Modify
+    purpose: telemetry_transcripts gains content_tool owned by rec-7624, which makes the writer store it and moves it to write_boundary.
+  - file: src/turn_capture/transcripts.py
+    action: Modify
+    purpose: >-
+      TRANSCRIPT_COLUMNS gains content_tool after content_uri, which validate_telemetry_lexicon_tables holds equal to
+      the declared input columns. Nothing else: rows carry it None, a sent row drops None-valued columns as it does
+      content_uri, and no golden digest or parser version moves.
   - file: scripts/field_semantics_event_projection.py
     action: Modify
     purpose: >-
@@ -86,7 +99,9 @@ scope:
       from one template: the without-tool statement names content_tool nowhere (compose unchanged and called with no
       `without` for it, since `without` renders an EXCLUDE that names the column; the body reads content) and the
       with-tool statement's body reads coalesce(content, content_tool); statement_for(entry, values) returns the
-      first when the call's purposes hold neither tool_result nor tool_output. content_read_version(entry) derives
+      first when the call's purposes hold neither tool_result nor tool_output, as an EventRead (the entry with its sql
+      replaced; execute_entry takes no SQL argument and ducklake_event_reads.py is not in scope), and entry.sql stays
+      a renderable template. content_read_version(entry) derives
       the entry's one or two statements itself and covers both, so handler.py's two call sites stay unchanged. If the
       file would pass 500 SLOC (430 today, before rec-7497's build), stop and tell the planning thread: every
       statement and every bound of this file stays inside Decision 272 cl.1's protective set, so a decomposition
@@ -94,8 +109,8 @@ scope:
   - file: src/lambdas/ducklake_telemetry_content_reader/handler.py
     action: Modify
     purpose: >-
-      The slice, search and seven-day search routes execute statement_for(entry, values) in place of the entry's one
-      statement. Nothing else: masked.py, slice.py, search.py and window_search.py read the content key as before.
+      The slice, search and seven-day search routes execute the EventRead statement_for(entry, values) returns in place
+      of the entry. Nothing else: masked.py, slice.py, search.py and window_search.py read the content key as before.
   - file: src/lambdas/ducklake_telemetry_content_reader/window_search.py
     action: Modify
     purpose: run_day renders statement_for's statement for the call's purposes; the fold is unchanged.
@@ -153,7 +168,7 @@ scope:
     action: Create
     purpose: >-
       test_content_tool_is_declared_nullable_and_representation_only (contract and projection agree; the compared
-      columns of telemetry_transcripts do not gain it); test_exactly_one_of_names_the_four_text_fields;
+      columns of telemetry_transcripts do not gain it; it is listed unproduced with one owner in the owners file); test_exactly_one_of_names_the_four_text_fields;
       test_content_tool_is_pending_or_reconciled (in exactly one of the sidecar's two lists);
       test_the_reader_contract_names_both_text_columns (the reader contract's invariant names content and content_tool);
       test_the_conformance_check_accepts_the_inline_alternate (validate_write_time_enforcement_conformance passes on
@@ -177,7 +192,7 @@ bundled_recommendations: ["rec-7623"]
 followon_recs: []
 infrastructure_dependencies: []
 acceptance_criteria:
-  - telemetry_transcripts declares content_tool as a nullable, representation-only inline text column, exactly_one_of names the four text fields, and the generated projection agrees with the contract.
+  - telemetry_transcripts declares content_tool as a nullable, representation-only inline text column that nothing produces yet (owner rec-7624), exactly_one_of names the four text fields, and the generated projection agrees with the contract.
   - A caller-sent content_tool is refused (400 writer_derived); no producer, parser version or golden output changes, and nothing in this plan writes the column.
   - Each of the five masked reads returns the same text and hashes for a row whichever column holds its text, on a real DuckDB lake that holds rows of both kinds.
   - "Covers: slice, search and seven-day search statements for every subset of the seven purposes. Not covered: the single-row and whole-session reads, which take no purposes and always read both columns. A statement names content_tool exactly when the call asks for tool_result or tool_output."
@@ -224,9 +239,13 @@ verification_plan:
       tests/test_field_semantics_event_projection.py::test_row_rules_projected_from_contracts
       tests/telemetry/test_contract_amendments.py::test_tool_result_capture_policy_declared
       tests/telemetry/test_prepare.py::test_compare_excluded_comes_from_projection
-      tests/telemetry_verify/test_compare.py::test_column_rules_are_declared_and_minimal -q
+      tests/telemetry_verify/test_compare.py::test_column_rules_are_declared_and_minimal
+      tests/checks/contracts/test_validate_telemetry_lexicon_tables.py::test_table_and_column_copies_equal_contracts
+      tests/checks/contracts/test_validate_telemetry_field_realization.py::test_live_repository_passes
+      tests/checks/contracts/test_validate_ops_rule_source.py::test_real_tree_passes
+      tests/checks/contracts/test_validate_write_time_enforcement_conformance.py::test_the_registered_check_passes_on_the_real_tree -q
     expected: exit 0 with every test passing; red before (the nodes are absent)
-    fix_if: the projection and the contract disagree, the compared columns gained content_tool, a sent content_tool is accepted, or the conformance check has no arm for inline_alt_of
+    fix_if: the projection and the contract disagree, the compared columns gained content_tool, a sent content_tool is accepted, the conformance check has no arm for inline_alt_of, the column tuple or the unproduced listing is missing, or content's amendment row lacks the census token
     hermetic: true
     expected_literals: [" passed"]
     graduation: graduate
@@ -413,16 +432,21 @@ test_obligations:
     verification_step: 3
     test_selector: tests/checks/contracts/test_transcript_tool_text_column.py::test_the_conformance_check_accepts_the_inline_alternate
     red_green_expectation: red before (file absent), green after
+  - source: src/turn_capture/transcripts.py
+    behavior: The producer's column tuple equals the declared input columns of telemetry_transcripts.
+    verification_step: 3
+    test_selector: tests/checks/contracts/test_validate_telemetry_lexicon_tables.py::test_table_and_column_copies_equal_contracts
+    red_green_expectation: red once the contract declares content_tool and the tuple lacks it, green with the tuple entry
 weakening_dispositions:
   - {candidate: "[assertion-changed] tests/test_field_semantics_event_projection.py::test_row_rules_projected_from_contracts", disposition: planned-change, cite: "acceptance_criteria[0]"}
   - {candidate: "[assertion-changed] tests/telemetry/test_contract_amendments.py::test_tool_result_capture_policy_declared", disposition: planned-change, cite: "acceptance_criteria[0]"}
   - {candidate: "[assertion-changed] tests/telemetry/test_prepare.py::test_compare_excluded_comes_from_projection", disposition: planned-change, cite: "acceptance_criteria[0]"}
   - {candidate: "[assertion-changed] tests/telemetry_verify/test_compare.py::test_column_rules_are_declared_and_minimal", disposition: planned-change, cite: "acceptance_criteria[0]"}
   - {candidate: "[assertion-changed] tests/common/test_ducklake_content_read_verbs.py::test_rendered_sql_has_no_placeholder_and_binds_only_known_names", disposition: planned-change, cite: "acceptance_criteria[3]"}
-  - {candidate: "[assertion-changed] tests/common/test_ducklake_content_read_verbs.py::test_only_the_tree_read_leaves_the_text_out_until_its_page_is_known", disposition: planned-change, cite: "acceptance_criteria[3]"}
+  - {candidate: "[assertion-changed] tests/common/test_ducklake_content_read_verbs.py::test_only_the_tree_read_leaves_the_text_out_until_its_page_is_known", disposition: planned-change, cite: "acceptance_criteria[4] for its whole-session half, acceptance_criteria[3] for its seven-day search half"}
 constraints:
   - Place the two sidecar blocks word for word (only N and DATE filled); never edit the sidecar (Decisions 246, 279).
-  - No producer change -- src/turn_capture, scripts/telemetry_capture, config/telemetry and the golden corpus are untouched, and no parser version moves. Nothing stores text in content_tool in this plan; rec-7624 does, after step 10 (Decision 222 cl.2).
+  - No producer output change -- the only producer edit is TRANSCRIPT_COLUMNS gaining content_tool (every row carries it None and a sent row drops it); scripts/telemetry_capture, config/telemetry and the golden corpus are untouched, and no golden digest or parser version moves. Nothing stores text in content_tool in this plan; rec-7624 does, after step 10 (Decision 222 cl.2).
   - No stored row is rewritten, moved or deleted, and no agent runs maintenance or DDL on a real catalog; the smoke column is added by the deploy's own owner step and the production column by the operator's step 10.
   - Step 10 and the content reader deploy of step 11 run only on Benjamin's own words naming each; everything else uses --profile agent_platform.
   - While content_tool is pending, no production telemetry writer, reader or content reader deploys. Merge the build only when no other thread is waiting on such a deploy, and never between rec-7439's deploy and the PASS of its steps 6 and 7; tell the rec-7439, rec-7497 and rec-7494 owners before the merge.
@@ -433,7 +457,7 @@ constraints:
 context:
   - "Decision-scout round 1 (2026-12-29, head 1913513c): Verdict: FLAGS_FOUND. Decisions triaged: 271 of 271. Roadmap items intersected: 11; CONFLICT: 0; RELATED: 11. Serves: NS.6 3/5. CITE: 199, 207, 210, 216, 222, 230, 239, 272, 321, 246, 279, 128. Flags folded: 279 WARN (the entry amends kind-less Decision 199, so its kind is direction); 272 WARN (no statement leaves the protective set); NS.6 NOTE (the live read, its metric and the 20 percent threshold are named in the Decision's reversal condition and on rec-7624, and step 8 records the before-value)."
   - "Decision-scout round 2 (2026-12-29, head 7721799d): Verdict: FLAGS_FOUND. Decisions triaged: 271 of 271. Roadmap items intersected: 11; CONFLICT: 0; RELATED: 11. Serves: NS.6 3/5. CITE: 199, 222, 216, 230, 210, 207, 239, 321, 272, 279, 246, 128. Flag folded: 279 NOTE (the Decision's clause 4 now says it binds reads that take purposes; the single-row and whole-session reads read both columns)."
-  - "Coverage homes: tests/checks/contracts/test_validate_write_time_enforcement_conformance.py kept, tests/row_rules/test_rules.py kept, tests/common/test_ducklake_event_read_sql.py kept, tests/lambdas/ducklake_telemetry_content_reader/test_handler.py kept, tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py kept (existing tests reach the changed lines; the new behavior is asserted in the new test files)."
+  - "Coverage homes: tests/checks/contracts/test_validate_write_time_enforcement_conformance.py kept, tests/row_rules/test_rules.py kept, tests/turn_capture/test_transcripts.py kept, tests/common/test_ducklake_event_read_sql.py kept, tests/lambdas/ducklake_telemetry_content_reader/test_handler.py kept, tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py kept (existing tests reach the changed lines; the new behavior is asserted in the new test files)."
   - "Decision-scout round 3 (2026-12-29, head da52a6a2): Verdict: FLAGS_FOUND. Decisions triaged: 271 of 271. Roadmap items intersected: 11; CONFLICT: 0; RELATED: 11. Serves: NS.6 3/5. CITE: 199, 222, 216, 230, 239, 321, 272, 279, 246, 210, 207, 128. Flag folded: 272 WARN (the size fallback no longer moves anything out of ducklake_content_read_verbs.py; passing 500 SLOC is a stop and a plan amendment)."
   - "Decision-scout round 4 (2026-12-29, head ce61b19a): Verdict: FLAGS_FOUND. Decisions triaged: 271 of 271. Roadmap items intersected: 11; CONFLICT: 0; RELATED: 11. Serves: NS.6 3/5. CITE: 199, 222, 216, 230, 210, 207, 239, 321, 272, 279, 246, 128. Flags folded: 210 NOTE (inline_alt_of gets a comparison arm in the conformance check); 272 NOTE (TRANSCRIPT_CONTENT_SQL lives in ducklake_event_read_sql.py on main, outside the protective set; here it ships as a bundled file under the same operator approval because the protected file changes too; rec-7642 owns whether it belongs in the set)."
   - "Decision-scout round 5 (2026-12-29, head 9a57e1cb, after main's Decision 210 update of rec-7512): Verdict: NO_FLAGS. Decisions triaged: 271 of 271. Roadmap items intersected: 11; CONFLICT: 0; RELATED: 11. Serves: NS.6 3/5. CITE: 199, 222, 216, 230, 210, 207, 239, 321, 272, 279, 246, 128. The plan declares no write_time_exemptions entry, so the update does not bind it."
@@ -442,11 +466,12 @@ context:
   - "Why UNION ALL in the whole-session read: smallest DuckDB limit on 45 KB rows 500 to 600 MB against 600 to 700 MB through one coalesce scan (scripts/colmem.py). Slice, search and seven-day search already scan every chosen row's text once, so they keep one scan."
   - "Decided with notice (consistency-only): the column name content_tool; the writer decides, as it derives content_uri; stored rows untouched (append-only table); thinking stays in content (blind consult and measurements agree)."
   - "Unbuilt plans on the same files, all build first: PLAN-transcript-file-compression (rec-7439), PLAN-transcript-search-memory (rec-7497, PR 3873: window statement streamed, limit 800MB, test_reads_of_a_day_of_large_rows_fit_the_limit). PLAN-transcript-last-rows-read (PR 3828) adds a verb to ducklake_content_read_verbs.py; whichever builds second takes the other's statements through statement_for."
-  - "Decision 216 telemetry-schema-churn: content_tool is one more production telemetry column in 90 days (host_run_ref 2026-10-29, definition_sha256 after it); the build files a rec for the condition, and re-deciding it is the operator's call."
+  - "Decision 216 telemetry-schema-churn: the condition fires -- content_tool is the third production telemetry column in 90 days (host_run_ref 2026-10-29, definition_sha256 2026-11-16); the build files a rec for it and leaves clause 3's re-decision to the operator."
   - "Live-infrastructure assumptions: the provision_telemetry_catalog payload and the MAINTENANCE_CREATE_TELEMETRY and TELEMETRY_PRODUCTION_HOLD markers as PLAN-persona-run-identity-contract used them (static sidecar reconciled evidence); that the scheduled merge tolerates a day with files from before and after the column add is measured locally only (scripts/mixed.py) -- UNPROVEN live, watched by the Decision's reversal condition and rec-7624's proof."
   - "Graduated shards kept (records unchanged, re-run green by the full tier): telemetry-surrogate-scan-no-char-loop, transcript-reader-memory-and-reset, transcript-search-unit, transcript-slice-unit, telemetry-append-request-grammar, telemetry-append-smoke-vectors, telemetry-append-vector-status-source, telemetry-blob-contracts, telemetry-blob-smoke-vectors, telemetry-content-session-reassembly, field-semantics-event-projection, growth-safe-snapshot-pins, telemetry-append-kernel-errors, telemetry-append-one-document, telemetry-contract-risk-amendments, telemetry-kernel-prepare, telemetry-lifecycle-friction-amendment, telemetry-name-rule-contract, telemetry-rule-projection, telemetry-t3-20-c3-regrounded, telemetry-verify-compare-classifies, telemetry-writer-admits-billing-shape-local. Their nodes keep their names; the rendered-SQL nodes follow the two statements."
   - "Size: config/ops_verbs/field_semantics.static.yaml is at 488 of 500 effective lines; the pending entry replaces an empty list on its own line and step 10's reconciled entry is one flow-style line, so neither needs relief. ducklake_event_read_sql.py (488 of 500 SLOC) takes a one-line change."
   - "Decision size: wording check round 2 ran validate --pre on a tree with both blocks placed, so validate_decisions_size passed at base e70ef154; the build re-measures after placing them (heading to next heading). If a ceiling is hit, stop and tell the planning thread; never raise a cap and never trim approved words."
+  - "Checks a new telemetry column trips, found by adding the column to a scratch copy of main and running validate --pre (2026-12-29): validate_telemetry_field_realization R3, validate_telemetry_lexicon_tables, validate_ops_rule_source's ratchet, validate_write_time_enforcement_conformance, the release classification (a shipped contract names no rec) and the reconcile-pending gate. With the scope rows above the scratch copy passed all of them, the parser-version registry and the golden tests; only the four pinned tests of weakening_dispositions stayed red."
   - "Ownership: telemetry contracts are shared with Feedback Loop; the coordinator carries the cross-workspace notice."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:8b611a179e70dabbc20c38fd2af360604db5b9ee9427cb8e4f069fd6f3d9bec3"}
@@ -456,6 +481,7 @@ gate_rounds:
   - {gate: decision-scout, round: 5, verdict: NO_FLAGS, scout_input_fingerprint: "v1:06f7dfa8069d5c7d61dbb931a172cca83bd7d09ad96dfaf2ba2a1a9fb377ed40"}
   - {gate: wording-check, round: 1, verdict: FAIL, digest: b2c29a6c2f10006f436a03598daf156ef88673893d567cc166bece575e4124cf, base: e70ef154440f7dc23044a3faad64280ec4ffc644, selection: complete}  # pragma: allowlist secret
   - {gate: wording-check, round: 2, verdict: PASS, digest: b2c29a6c2f10006f436a03598daf156ef88673893d567cc166bece575e4124cf, base: e70ef154440f7dc23044a3faad64280ec4ffc644, selection: complete}  # pragma: allowlist secret
+  - {gate: wording-check, round: 3, verdict: FAIL, digest: 4b46dd55dfeed757fb534356187e12b3c60222a43bc27ec9b4be53c8d928d0ef, base: 0f6577eff0c63c56ea0e852504681feab35d1b32, selection: degraded}  # pragma: allowlist secret
   - gate: plan-critique
     round: 1
     verdict: REVISE
@@ -477,6 +503,21 @@ gate_rounds:
       - {id: "9:verification_plan[step=1]", severity: nit, origin: mechanical, anchor: "verification_plan[step=1]", subject: "step 1 fails until rec-7439's and rec-7497's builds are on main, by design; the coordinator starts this build after both", disposition: build-note}
       - {id: "5d:execution_steps[5]", severity: nit, origin: judgement, anchor: "execution_steps[5]", subject: "a weakening walk step and weakening_dispositions for the six assertions the plan moves", disposition: fixed}
       - {id: "12c-1:acceptance_criteria[1]", severity: nit, origin: mechanical, anchor: "acceptance_criteria[1]", subject: "the criterion now says nothing in this plan writes the column; the refusal node proves the only way in is closed", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 2
+    nits: 6
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162680080150"
+    findings:
+      - {id: "5d:scope[docs/contracts/telemetry_transcripts.yaml]", severity: blocking, origin: mechanical, anchor: "scope[docs/contracts/telemetry_transcripts.yaml]", subject: "content_tool is listed unproduced with rec-7624 as owner in the owners file (now in scope), so write_boundary and R3 are untouched; proven on a scratch copy", disposition: fixed}
+      - {id: "5d:constraints[1]", severity: blocking, origin: mechanical, anchor: "constraints[1]", subject: "src/turn_capture/transcripts.py is in scope for the one tuple entry, the constraint says no producer output changes, and step 3 runs the lexicon check", disposition: fixed}
+      - {id: "5d:scope[src/lambdas/ducklake_telemetry_content_reader/handler.py]", severity: nit, origin: mechanical, anchor: "scope[src/lambdas/ducklake_telemetry_content_reader/handler.py]", subject: "statement_for returns an EventRead and entry.sql stays renderable", disposition: fixed}
+      - {id: "6:context[11]", severity: nit, origin: judgement, anchor: "context[11]", subject: "context says the Decision 216 churn condition fires with the third column in 90 days", disposition: fixed}
+      - {id: "5d:weakening_dispositions[5]", severity: nit, origin: judgement, anchor: "weakening_dispositions[5]", subject: "the disposition cites acceptance_criteria[4] for the whole-session half and [3] for the seven-day half", disposition: fixed}
+      - {id: "12p:scope[docs/DECISIONS.md]", severity: nit, origin: judgement, anchor: "scope[docs/DECISIONS.md]", subject: "the kind justification is one sentence that answers the kind test; wording check re-run on the new digest", disposition: fixed}
+      - {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "kept: plan.md Step 5 requires a criterion that begins Covers: for code that matches its input, and the rule is its last sentence", disposition: disputed}
+      - {id: "5b:plan_obligations", severity: nit, origin: mechanical, anchor: "plan_obligations", subject: "the decision_drafts WARN about the plan file being absent at head is expected until this plan PR merges", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -485,7 +526,7 @@ pre_implementation_checklist:
   - Acceptance criteria understood and verifiable
 execution_steps:
   - "Run step 1; stop if it fails. Record step 8's baseline before touching the reader."
-  - "Contract first: docs/contracts/telemetry_transcripts.yaml, then scripts/field_semantics_event_projection.py, src/row_rules/rules.py and src/telemetry/request.py with their tests; regenerate config/ops_verbs/field_semantics.yaml; add the pending_reconcile entry."
+  - "Contract first: docs/contracts/telemetry_transcripts.yaml with its owner row in ontheloop/telemetry/field_owners.yaml and the tuple entry in src/turn_capture/transcripts.py, then scripts/field_semantics_event_projection.py, src/row_rules/rules.py and src/telemetry/request.py with their tests; regenerate config/ops_verbs/field_semantics.yaml; add the pending_reconcile entry."
   - "Reader: ducklake_event_read_sql.py, ducklake_content_read_verbs.py (statement_for and the two-statement templates), handler.py and window_search.py; the reader contract's invariant; the conformance check's supported kind; the four pinned tests the contract change moves; the tests of steps 3 to 5."
   - "Place the two Decision blocks with the next free number and the build date, then regenerate the index (bin/venv-python -m scripts.decisions_index --write; never a scope row); add the smoke vector."
   - "Weakening walk (Decision 235 cl.1): run validate_weakening_candidates; every candidate it prints must be in weakening_dispositions. Reconcile a candidate the plan did not foresee into that list (a permitted field edit) only when it is a planned change of this plan; otherwise fix the code, never the assertion."
