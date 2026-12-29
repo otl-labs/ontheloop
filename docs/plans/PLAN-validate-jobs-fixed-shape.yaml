@@ -1,0 +1,140 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: validate-jobs-fixed-shape
+intent: >-
+  The three ci.yml jobs that run scripts.validate keep one fixed shape, so the job's result is always the validation's result
+  (rec-7608).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-validate-jobs-fixed-shape.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category: rec-7608, High). No tier_item is claimed.
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+  - file: scripts/verify_ci_workflow/_blocking.py
+    action: Create
+    purpose: >-
+      _check_validate_blocks holds pr-validate, main-validate and terraform-validate in ci.yml to closed sets: the workflow's top-level
+      keys, the job's keys and if, the validate step's keys, exact command, if and environment variable names, and no GITHUB_ENV or
+      GITHUB_PATH in a run step before it. The sets are constants in this module. The variable
+      names are one space-separated string that is split, because validate_range_legs counts a module with a constant equal to
+      GITHUB_EVENT_BEFORE as one that judges a diff, and this module only compares names.
+    new_imports: [scripts.verify_ci_workflow._shared]
+  - file: scripts/verify_ci_workflow/__init__.py
+    action: Modify
+    purpose: Re-exports _check_validate_blocks.
+    new_imports: [scripts.verify_ci_workflow._blocking]
+  - file: scripts/verify_ci_workflow/_cli.py
+    action: Modify
+    purpose: Adds the validate-blocks command.
+    new_imports: [scripts.verify_ci_workflow._blocking]
+  - file: scripts/checks/ci_guards/validate_ci_workflow_guards.py
+    action: Modify
+    purpose: Adds validate-blocks to the guards the wrapper runs in both tiers, and names it in the docstring.
+  - file: tests/verify_ci_workflow/test_validate_blocks.py
+    action: Create
+    purpose: >-
+      The live workflow passes; for each of the three jobs, a change to each part of the fixed shape is refused, and so is a missing
+      job; the registered guard and the validate-blocks command run the check.
+  - file: tests/verify_ci_workflow/test_facade_surface.py
+    action: Modify
+    purpose: The facade's surface goes from 36 to 37 names (_check_validate_blocks, defined in _blocking).
+bundled_recommendations: [rec-7608]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A structural check over one workflow file; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "Covers: in ci.yml, the workflow's top-level keys; for pr-validate, main-validate and terraform-validate the job's keys and if, the validate step's keys, exact command, if and environment variable names, and a run step before it that names GITHUB_ENV or GITHUB_PATH. Not covered: other jobs and workflow files, and the commands of these jobs' other steps."
+  - The live ci.yml passes unchanged.
+  - For each of the three jobs, a key, variable, condition or command outside its closed set fails the check, and the message names the job and the difference.
+  - validate_ci_workflow_guards runs the check, so it runs in the fast tier for a ci.yml change and in the full tier.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The live workflow passes, each changed part of the shape is refused for each job, and the registered guard and the command run the check.
+    command: >-
+      bin/venv-python -m pytest
+      tests/verify_ci_workflow/test_validate_blocks.py::test_the_live_workflow_passes
+      tests/verify_ci_workflow/test_validate_blocks.py::test_a_change_outside_the_fixed_shape_is_refused
+      tests/verify_ci_workflow/test_validate_blocks.py::test_a_missing_job_is_refused
+      tests/verify_ci_workflow/test_validate_blocks.py::test_the_registered_guard_runs_the_check
+      tests/verify_ci_workflow/test_validate_blocks.py::test_the_command_line_runs_the_check -q
+    expected: exit 0; red before, because the file does not exist
+    fix_if: a parameter id names the job and the part; fix the check, never the expected refusal
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: validate-jobs-fixed-shape
+  - step: 2
+    phase: pre-deploy
+    action: The package's and the wrapper's suites pass whole, and the range-legs census still classifies every check that imports the package.
+    command: >-
+      bin/venv-python -m pytest tests/verify_ci_workflow tests/checks/ci_guards/test_validate_ci_workflow_guards.py
+      tests/checks/deps/test_validate_range_legs.py -q -n 4
+    expected: exit 0, under a minute
+    fix_if: an existing test other than the facade count fails; fix the source, never the test
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Existing suites every full tier already runs.
+  - step: 3
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and the merge of origin/main and before the handoff (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun what failed, then the full tier
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: scripts/verify_ci_workflow/_blocking.py
+    behavior: a change to any part of the fixed shape is refused for each of the three jobs, and the live workflow passes
+    verification_step: 1
+    test_selector: tests/verify_ci_workflow/test_validate_blocks.py::test_a_change_outside_the_fixed_shape_is_refused
+    red_green_expectation: red before (the module does not exist), green after
+  - source: scripts/verify_ci_workflow/__init__.py
+    behavior: the facade serves _check_validate_blocks from the submodule that defines it
+    verification_step: 2
+    test_selector: tests/verify_ci_workflow/test_facade_surface.py::TestFacadeSurface
+    red_green_expectation: red before (the updated count and map name _blocking), green after
+  - source: scripts/verify_ci_workflow/_cli.py
+    behavior: the validate-blocks command runs the check
+    verification_step: 1
+    test_selector: tests/verify_ci_workflow/test_validate_blocks.py::test_the_command_line_runs_the_check
+    red_green_expectation: red before (unknown command), green after
+  - source: scripts/checks/ci_guards/validate_ci_workflow_guards.py
+    behavior: the registered wrapper runs the check and reports its refusal
+    verification_step: 1
+    test_selector: tests/verify_ci_workflow/test_validate_blocks.py::test_the_registered_guard_runs_the_check
+    red_green_expectation: red before (the wrapper has no such guard), green after
+constraints:
+  - "ci.yml does not change in this plan."
+  - "A pull request that needs a new key or variable adds it to the closed set in the same change."
+  - "No rescue agents or workaround loops (Decision 55)."
+context:
+  - "Tested prototype: the check passes on main e70ef154, and tests/verify_ci_workflow plus the wrapper's test pass. It also passes on ci.yml as PLAN-ci-installs-recorded-versions (PR 3931) will leave it."
+  - "The step conditions come from scripts/verify_ci_workflow/_shared.py (FULL_STEP_IF, FAST_STEP_IF); import them."
+  - "tests/checks/ci_guards/test_validate_ci_workflow_guards.py kept: its tests run the wrapper over every guard."
+  - "Graduated record kept and unedited: verify-ci-workflow-facade-surface-unit (it names the test class, not the count)."
+  - "Step 1 graduates to ontheloop/verification_registry/entries/validate-jobs-fixed-shape.yaml (check_id and plan_slug validate-jobs-fixed-shape); the records named as kept are other records."
+  - "Selection budget: 250 modules, predicted CI test half 213-811 s, breadth_waived; declared here (Decision 208). The breadth comes from the package's importers."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - Only the plan-cited decision sections read
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan."
+  - "Write the tests first and see them fail, then _blocking.py, then the facade, the command and the wrapper."
+  - "Commit, then run VP 1 and 2, then VP 3."
+  - "CLOSURE (implement skill Commit Flows; git-ops.yaml): implementation_declared: true in the build PR, full gate and the code_reviewer check's PROCEED on the final head, then scripts.session.merge_pr with Resolves: rec-7608 in the squash body."
+  - "Report: what was implemented and the verification results."
+rollback: Revert the build PR.
