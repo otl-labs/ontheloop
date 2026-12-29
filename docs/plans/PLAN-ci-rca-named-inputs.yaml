@@ -27,22 +27,27 @@ scope:
     An accept step, a step that writes the agent's reference files, values passed through env, checkout options, and the
     agent step's env and tool list. The accept step comes after the first checkout, which now fetches main's full history,
     and before the checkout at the failing commit; it is part of the same outcome, as the inputs are written from that commit.
+    The two steps that run after a failure without the agent (the fallback filing and the class tally) also require
+    steps.accept.outcome == 'success', so a run that is not accepted files nothing. With the change the file measures 461 of
+    500 effective lines, so it needs no split and no raise.
 - file: .github/workflows/ci-rca-smoke.yml
   action: Modify
   purpose: The same agent command and reference step, with a range file from the fixtures.
 - file: scripts/ci/ci_rca_accept.sh
   action: Create
   purpose: >-
-    Accepts a run of this repository on main whose commit is in main's history. An automatic start reads the event's fields;
-    a manual start, on main only, reads the run by its id (digits), with three tries. Accepted means all of: repository and
-    head repository are this one; the event is push, schedule, workflow_dispatch or workflow_run; the branch is main; the
-    commit is a full id and an ancestor of the checked-out main commit. A field that is empty, malformed, different or
-    unreadable, or a commit the clone lacks, ends the step red (exit 1).
+    Accepts a run of this repository on main whose commit is in main's history. An automatic start reads the event's fields.
+    A manual start needs its own ref (GITHUB_REF) to be refs/heads/main and an id of digits; it then reads the run by that id,
+    with three tries. For both starts, accepted means all of: the run's repository and head repository are this one; its event
+    is push, schedule, workflow_dispatch or workflow_run; its head branch is main; its commit is a full id and an ancestor of
+    the checked-out main commit. A field that is empty, malformed, different or unreadable, or a commit the clone lacks, ends
+    the step red (exit 1), and so does any other start.
 - file: scripts/ci/ci_rca_steps.sh
   action: Modify
   purpose: >-
     A reference subcommand writes the field guidance (through scripts.ops_data_portal, which stays a smoke input), the recent
-    commit list and the patch of the failing range.
+    commit list and the patch of the failing range. The range ends at the diagnosed run's commit for both starts, and begins
+    at the range step's base, or at that commit's parent when there is none.
 - file: scripts/ci_rca/filing_tool.py
   action: Create
   purpose: >-
@@ -51,7 +56,9 @@ scope:
     for the job, so a repeat call returns the first id. A portal duplicate returns that record's id with inserted false.
 - file: scripts/ci_rca/filing_mcp.json
   action: Create
-  purpose: The MCP config that launches the filing tool.
+  purpose: >-
+    The MCP config that launches the filing tool, passed after .mcp.json; the CLI's --mcp-config takes several files, and the
+    smoke run on the merge push starts both.
 - file: scripts/ci_rca/smoke.py
   action: Modify
   purpose: Stages the range fixture.
@@ -65,16 +72,18 @@ scope:
     row's declared_inputs stay as they are, which tests/test_ci_rca_smoke.py checks.
 - file: config/composite_action_body_baseline.yaml
   action: Modify
-  purpose: One-line entries for the new steps.
+  purpose: Entries for the new steps, and each changed step body's entry set to its measured size.
 - file: tests/ci_rca/test_accept.py
   action: Create
-  purpose: One table of accept decisions on throwaway git repositories.
+  purpose: >-
+    One table of accept decisions on throwaway git repositories, for both starts, with rows for the run's head branch and for
+    a manual start's own ref.
 - file: tests/ci_rca/test_filing_tool.py
   action: Create
   purpose: The tool's fields, its one record per bundle, its errors, and a run launched from its config.
 - file: tests/ci_rca/test_workflow_step_inputs.py
   action: Create
-  purpose: Step inputs, step order and the reference files.
+  purpose: Step inputs, step order, the steps that need an accepted run, and the reference files.
 - file: tests/fixtures/ci_rca/smoke/range.json
   action: Create
   purpose: The smoke run's range file.
@@ -89,7 +98,7 @@ scope:
   purpose: The filing tool and its config are inputs of the agent step.
 - file: tests/test_ci_rca_prompt_contract.py
   action: Modify
-  purpose: The prompt's words for the inputs and the filing tool.
+  purpose: The prompt's words for the inputs and the filing tool; test_reads_evidence_bundle stays as it is and passes.
 - file: tests/verify_ci_workflow/test_ci_rca_and_canary.py
   action: Modify
   purpose: The log fetch step reads the run id from env.
@@ -122,6 +131,8 @@ verification_plan:
     tests/test_ci_rca_coverage.py::test_real_tree_checks_clean
     tests/checks/ci_guards/test__workflow_shell_bodies.py::TestWorkflowRatchetLiveSurface::test_seeded_ceiling_equals_measured
     tests/ci_rca/test_workflow_step_inputs.py::test_the_run_is_accepted_before_its_commit_is_used
+    tests/ci_rca/test_workflow_step_inputs.py::test_steps_that_run_after_a_failure_need_an_accepted_run
+    tests/ci_rca/test_accept.py::test_manual_start_needs_main_and_a_numeric_id
     tests/ci_rca/test_filing_tool.py::test_each_bundle_takes_one_record
     tests/ci_rca/test_agent_permissions_untrusted_workspace.py::test_ci_rca_step_declares_its_own_mcp_and_read_verbs
     tests/test_ci_rca_prompt_contract.py::TestRequiredTokensPresent::test_filing_tool_used_with_its_declared_fields
@@ -176,6 +187,11 @@ test_obligations:
   verification_step: 1
   test_selector: tests/ci_rca/test_workflow_step_inputs.py::test_run_bodies_take_their_values_from_env
   red_green_expectation: red before (the steps have no env entries), green after
+- source: .github/workflows/ci-rca.yml
+  behavior: the steps that run after a failure without the agent need an accepted run
+  verification_step: 1
+  test_selector: tests/ci_rca/test_workflow_step_inputs.py::test_steps_that_run_after_a_failure_need_an_accepted_run
+  red_green_expectation: red before (no accept step), green after
 - source: .github/workflows/ci-rca-smoke.yml
   behavior: the smoke run uses the same tool list and grants as the main workflow
   verification_step: 1
@@ -217,7 +233,8 @@ item_outcomes:
     No item source, trigger or skip changes, so no failing run of main is taken, skipped or filed differently: the dedup,
     designed-refusal, rejected-deployment and persona-gate skips stay as they are, and every other failing run still ends in
     a record or in a red job that the watchdog reports. The edits change how a step gets its values and which tool writes
-    the record. The one new ending is a red accept step, for a run that is not a run of main (dec:298).
+    the record. The one new ending is a red accept step, for a run that is not a run of main (dec:298); the
+    fallback filing requires an accepted run, so that ending files no record.
 constraints:
 - The model, effort, turn cap, time limits, runner and FILED markers do not change.
 - No job is added, and nothing under terraform/ changes.
@@ -288,6 +305,19 @@ gate_rounds:
   - {id: 12n, severity: nit, origin: mechanical, anchor: "scope[.github/workflows/ci-rca.yml]", subject: "the workflow stays under 500 effective lines; validate_structural_size_limits measures it", disposition: build-note}
   - {id: "8", severity: nit, origin: judgement, anchor: "scope[.github/workflows/ci-rca.yml]", subject: "say how the accept step belongs to the outcome", disposition: applied-wording}
 - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:0aa6b680fa02cd4e6982584d587174d5ae0e8c2e62c0cc4a5c0bc269b8867191'}  # pragma: allowlist secret
+- gate: plan-critique
+  round: 2
+  verdict: REVISE
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/162574318754
+  blocking: 2
+  nits: 4
+  findings:
+  - {id: "5d-a", severity: blocking, origin: judgement, anchor: "item_outcomes.not_pipeline_reason", subject: "say that the fallback filing needs an accepted run; the plan now says it and step 1 runs its test", disposition: fixed}
+  - {id: "5c", severity: blocking, origin: judgement, anchor: "scope[scripts/ci/ci_rca_accept.sh]", subject: "a manual start checks its own ref and the run's head branch; the purpose now names both, and the decision tables hold both", disposition: fixed}
+  - {id: "5d-b", severity: nit, origin: judgement, anchor: "scope[scripts/ci/ci_rca_steps.sh]", subject: "say which range the patch covers on a manual start", disposition: applied-wording}
+  - {id: "12n", severity: nit, origin: judgement, anchor: "scope[.github/workflows/ci-rca.yml]", subject: "state the measured size (461 of 500 with the change) and the raised baseline entries", disposition: applied-wording}
+  - {id: "10", severity: nit, origin: judgement, anchor: "scope[scripts/ci_rca/filing_mcp.json]", subject: "say that --mcp-config takes several files and what runs both", disposition: applied-wording}
+  - {id: "5d-c", severity: nit, origin: mechanical, anchor: "scope[.claude/agents/scheduled/ci-rca.md]", subject: "name the prompt test test_reads_evidence_bundle; it stays and passes", disposition: applied-wording}
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read

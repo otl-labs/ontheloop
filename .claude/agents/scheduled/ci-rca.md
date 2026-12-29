@@ -151,7 +151,6 @@ only restates the symptom (no systemic keyword, no citation) is rejected; use
 Optional fields (leave a field out rather than passing null, and leave `evidence_bundle_ref` out: the tool fills it):
 - `prior_art_citation`: cite a rec-NNNN or Decision NNN if this is a known pattern
 - `why_chain_terminus_override`: `{"reason": "<>=80 chars>"}` only when a file:line terminus cannot be derived
-- `escape_mode`: mirror from bundle.escape_mode
 - `rca_confidence`: "high" | "medium" | "low" | "undetermined" -- set "undetermined" when bundle abstained
 
 When the bundle provides `earliest_viable_gate` and `escape_mode`, MIRROR these values directly into `detection_gap.earliest_viable_gate` and `detection_gap.escape_mode` -- do NOT free-choose these values. The portal's cross-check spine compares your values against the bundle; mismatches are rejected.
@@ -194,8 +193,8 @@ Requirements for each field:
   any resource identifiers. Autonomous executors read only this field.
 - **acceptance**: A single inline command that returns a non-zero exit or an explicit
   string confirming the fix. No prose after the command.
-- **rca**: The `context_v2_json` object composed in Step 4, passed as an object, not as a string. Its `escape_mode` goes
-  inside `detection_gap`.
+- **rca**: The `context_v2_json` object composed in Step 4, passed as an object, not as a string. `escape_mode` goes
+  inside its `detection_gap` only; the tool refuses it anywhere else.
 
 One rec per failed check (one evidence bundle = one filing). When multiple checks failed
 (multiple bundles in `/tmp/ci-rca-bundles/`), diagnose and file ONE rec per bundle -- never
