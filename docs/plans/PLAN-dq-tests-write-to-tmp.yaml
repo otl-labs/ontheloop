@@ -1,0 +1,95 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: dq-tests-write-to-tmp
+intent: >-
+  The data-quality runner's tests write their summary to a temporary folder, so logs/debug/dq-latest.json always holds the result of
+  a live run (rec-7607).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-dq-tests-write-to-tmp.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category: rec-7607, Medium). No tier_item is claimed.
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+  - file: tests/test_data_quality_runner.py
+    action: Modify
+    purpose: >-
+      An autouse fixture, _summary_goes_to_tmp, points scripts.data_quality_runner._ROOT at tmp_path for every test in the file.
+      test_the_summary_goes_to_the_temporary_folder is new: main() with one passing check writes the summary below tmp_path, with that
+      run's verdict. No existing test, assertion or patch changes.
+bundled_recommendations: [rec-7607, rec-3653]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Test isolation only; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - main() in the runner's tests writes its summary below the test's temporary folder.
+  - A run of tests/test_data_quality_runner.py neither creates nor changes logs/debug/dq-latest.json in the checkout.
+  - The runner itself is unchanged, so a live run writes logs/debug/dq-latest.json as before.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-7607's acceptance node.
+    command: bin/venv-python -m pytest tests/test_data_quality_runner.py::test_the_summary_goes_to_the_temporary_folder -q
+    expected: exit 0; red before, because the node does not exist
+    fix_if: the summary is not below tmp_path; fix the fixture, never the assertion
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: dq-tests-write-to-tmp
+  - step: 2
+    phase: pre-deploy
+    action: The whole test file leaves the checkout's summary as it was, present or absent.
+    command: >-
+      F=logs/debug/dq-latest.json; A=$(stat -c %y "$F" 2>/dev/null); bin/venv-python -m pytest tests/test_data_quality_runner.py -q &&
+      B=$(stat -c %y "$F" 2>/dev/null); test "$A" = "$B" && echo SUMMARY-UNTOUCHED
+    expected: 21 tests pass and SUMMARY-UNTOUCHED prints last
+    fix_if: the marker is missing; a test still writes to the checkout, so extend the fixture to it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole-file run of a file the full tier already runs; step 1 is the standing guard.
+  - step: 3
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and the merge of origin/main and before the handoff (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun what failed, then the full tier
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: tests/test_data_quality_runner.py
+    behavior: the summary main() writes in a test lands below the test's temporary folder
+    verification_step: 1
+    test_selector: tests/test_data_quality_runner.py::test_the_summary_goes_to_the_temporary_folder
+    red_green_expectation: red before (without the fixture the file is not below tmp_path), green after
+constraints:
+  - "Test-only change: scripts/data_quality_runner.py and the checks that read the summary stay as they are."
+  - "No existing assertion is changed or removed (Decision 235)."
+  - "No rescue agents or workaround loops (Decision 55)."
+context:
+  - "The live run is `bin/venv-python -m scripts.data_quality_runner`: 43 read-only reader requests, 96 s, verdict PASS on 2026-12-29 (39 passed, 2 unenforced, 1 warning, 1 skipped)."
+  - "rec-3653 is bundled: it describes values that a runner test writes, and no check errored in the live run above. Its acceptance is now step 1's node."
+  - "Graduated record kept and unedited: dq-compile-to-kinds."
+  - "rec-6934 moves the same summary file and edits the same test file; it comes after this plan and keeps the fixture."
+  - "Selection budget: within_budget, one test file, about 2 s."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - Only the plan-cited decision sections read
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan."
+  - "Add test_the_summary_goes_to_the_temporary_folder and see it fail, then add the autouse fixture and see it pass."
+  - "Commit, then run VP 1 and 2, then VP 3."
+  - "CLOSURE (implement skill Commit Flows; git-ops.yaml): implementation_declared: true in the build PR, full gate and the code_reviewer check's PROCEED on the final head, then scripts.session.merge_pr with Resolves: rec-7607, rec-3653 in the squash body."
+  - "Report: what was implemented and the verification results."
+rollback: Revert the build PR.
