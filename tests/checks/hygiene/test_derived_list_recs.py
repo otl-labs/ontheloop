@@ -15,6 +15,7 @@ import yaml
 from scripts.backlog_health import census as bh_census
 from scripts.checks.hygiene import derived_list_recs as recs
 from scripts.ci_rca.taxonomy import load_taxonomy
+from scripts.ops_portal import source_registry
 from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -329,5 +330,4 @@ class TestRegistration:
         assert [r["retention_class"] for r in rows] == ["ephemeral_handoff"]
 
     def test_code_smell_is_a_registered_source(self) -> None:
-        reg = yaml.safe_load((_ROOT / "config/agent/data_quality/source_registry.yaml").read_text(encoding="utf-8"))
-        assert recs.SOURCE in {r["canonical_id"] for r in reg["entries"]}
+        assert recs.SOURCE in {r["canonical_id"] for r in source_registry.load_entries(_ROOT)}

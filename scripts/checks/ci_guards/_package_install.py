@@ -30,7 +30,7 @@ from scripts import dependency_graph
 from scripts.checks import _common
 from scripts.checks.ci_guards import _workflow_shell_bodies
 from scripts.checks.deps.package_install import PACKAGE
-from scripts.paths import release_root
+from scripts.paths import current
 
 # Packages the split of rec-5593 moves next (rec-6817, rec-6818, rec-6819). Each move deletes its own entry: from then on
 # the old path imports ontheloop, which _uses_package sees by itself.
@@ -106,7 +106,7 @@ class Need:
 
 
 def _module_file(module: str) -> Path | None:
-    base = release_root().joinpath(*module.split("."))
+    base = current().project_root.joinpath(*module.split("."))
     return next((path for path in (base.with_suffix(".py"), base / "__init__.py") if path.is_file()), None)
 
 

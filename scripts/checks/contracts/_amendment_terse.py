@@ -15,11 +15,12 @@ from pathlib import Path
 from typing import Any
 
 from scripts.checks.contracts import _amendment_retention as _ret
+from scripts.decisions.ids import DEC_ID_TEXT, dec_number
 
 _PLAN = re.compile(r"(?<![A-Za-z0-9-])PLAN-([a-z0-9][a-z0-9-]*)")
 _REC = re.compile(r"(?<![A-Za-z0-9-])rec-(\d+)(?!\w)")
 _DEC_LIST = re.compile(r"(?<![A-Za-z0-9])Decisions?\s+(\d+(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*|\s*/\s*)\d+)*)")
-_DEC_SHORT = re.compile(r"(?<![A-Za-z0-9-])dec-(\d+)(?!\w)")
+_DEC_SHORT = re.compile(rf"(?<![A-Za-z0-9-])({DEC_ID_TEXT})(?!\w)")
 _TIER = re.compile(r"(?<![A-Za-z0-9.-])T-?\d+\.\d+[a-z]?(?!\w)")
 _CD = re.compile(r"(?<![A-Za-z0-9.-])CD\.(\d+)(?!\w)")
 _NUMBER = re.compile(r"\d+")
@@ -45,7 +46,7 @@ def _ordered_tokens(text: object) -> list[str]:
         for number in _NUMBER.finditer(match.group(1)):
             found.append((match.start(1) + number.start(), f"Decision {int(number.group())}"))
     for match in _DEC_SHORT.finditer(text):
-        found.append((match.start(), f"Decision {int(match.group(1))}"))
+        found.append((match.start(), f"Decision {dec_number(match.group(1)) or 0}"))
     for match in _TIER.finditer(text):
         found.append((match.start(), match.group()))
     for match in _CD.finditer(text):

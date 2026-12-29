@@ -31,6 +31,7 @@ class Entry:
     `module` holds the check and `name` is the function in it, never a combined "module:attr"
     string -- see docs/contracts/check-manifest.yaml. A literal leaves `attr` out: it reads as
     `name`, and the evaluator refuses any other value. `pre`/`pre_globs` declare --pre tier membership;
+    a pattern there may name a path role, so read them for matching with registry.entry_globs() only;
     `full_segment` declares full-tier membership as one of SEGMENT_TOKENS (or None if the check
     does not run in the full tier). A check absent from both tiers is a declared unsequenced entry
     (today's sole instance: validate_terraform_try).
@@ -53,6 +54,7 @@ class Entry:
 PACKAGE_GLOBS: tuple[str, ...] = ("packages/ontheloop-py/src/**", "pyproject.toml")
 COMMON_GLOBS: tuple[str, ...] = (
     "scripts/checks/_common.py",
+    "scripts/checks/_enforces.py",
     "scripts/checks/_source_roots.py",
     "scripts/checks/_testpaths.py",
     "scripts/paths/**",

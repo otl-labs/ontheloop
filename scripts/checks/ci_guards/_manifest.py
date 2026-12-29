@@ -20,7 +20,9 @@ ENTRIES: tuple[Entry, ...] = (
             *CHECKS_TOP_GLOBS,
             "scripts/ci/**",
             "scripts/ci_rca/**",
-            "ontheloop/ci_rca/taxonomy.yaml",
+            "role:ci_rca_taxonomy_instance",
+            "*/agents/source_registry.yaml",
+            "scripts/ops_portal/**",
         ),
         full_segment="full_after_lint",
     ),
@@ -112,7 +114,7 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.ci_guards.validate_persona_github_agnosticism",
         pre=True,
         pre_globs=(
-            "config/persona_image.yaml",
+            "role:persona_image",
             "docker/persona/**",
             "src/persona_backends/**",
             "scripts/run_persona.py",
@@ -241,7 +243,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre_globs=(
             ".github/dependabot.yml",
             "scripts/ci/dependabot_auto_merge.sh",
-            "config/persona_verdict_egress.yaml",
+            "role:persona_verdict_egress",
             "scripts/checks/ci_guards/validate_dependabot_config.py",
             *CHECKS_TOP_GLOBS,
         ),

@@ -142,7 +142,8 @@ def decode(envelope: dict[str, Any]) -> str:
 
 _HOSTILE = "x'; DROP TABLE telemetry_transcripts; --"
 _EVENT_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
-_LOG_FIELDS = {"event", "role", "verb", "status", "session_id", "rows", "masked_bytes", "mask_counts", "request_id"}
+_LOG_FIELDS = {"event", "role", "verb", "status", "session_id", "day_from", "day_to", "rows", "masked_bytes", "mask_counts"}
+_LOG_FIELDS |= {"request_id"}
 
 
 class _Context:
@@ -195,6 +196,7 @@ def test_served_set_is_the_content_verbs_and_nothing_else() -> None:
         "session_transcript_masked",
         "transcript_slice_masked",
         "transcript_search_masked",
+        "transcript_window_search_masked",
     }
     assert h.SERVED_VERBS.isdisjoint(EVENT_READS) and h.SERVED_VERBS.isdisjoint(NAMED_READS)
 
@@ -213,6 +215,8 @@ def test_describe_lists_the_content_verbs_and_their_optional_params(wiring: dict
     searched = body["verbs"]["transcript_search_masked"]["params_schema"]
     assert searched["required"] == ["session_id", "pattern"]
     assert searched["properties"]["case_insensitive"] == {"type": "boolean"}
+    window = body["verbs"]["transcript_window_search_masked"]["params_schema"]["properties"]
+    assert window["case_insensitive"] == {"type": "boolean"} and window["producers"]["items"] == {"type": "string"}
     assert all(len(v["read_version"]) == 16 for v in body["verbs"].values()) and wiring["opened"] == 0
 
 

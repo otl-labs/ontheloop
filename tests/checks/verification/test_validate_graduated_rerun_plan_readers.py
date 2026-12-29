@@ -133,7 +133,7 @@ def _would_run(pre_globs: tuple[str, ...], paths: list[str]) -> bool:
     )
     proc = subprocess.run(
         [sys.executable, "-c", code, json.dumps([list(pre_globs), paths])],
-        cwd=str(rerun.HEAD_ROOT),
+        cwd=str(rerun.head_root()),
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -147,8 +147,8 @@ def test_manifest_entry_is_pre_only_on_plan_diffs() -> None:
     entry = registry._ALL_ENTRIES["validate_graduated_rerun_plan_readers"]
     assert entry.pre is True
     assert entry.full_segment is None
-    assert _would_run(entry.pre_globs, ["docs/plans/PLAN-x.yaml"]) is True
-    assert _would_run(entry.pre_globs, ["src/x.py"]) is False
+    assert _would_run(registry.entry_globs(entry), ["docs/plans/PLAN-x.yaml"]) is True
+    assert _would_run(registry.entry_globs(entry), ["src/x.py"]) is False
 
 
 def test_evaluate_without_select_is_unchanged(tmp_path: Path) -> None:

@@ -10,7 +10,7 @@ import pytest
 
 import scripts.build_lambda_deploy as bd
 import scripts.build_lambda_packaging as bm
-from scripts.build_lambda_config import LAMBDA_SIZE_LIMIT_BYTES, PINNED_DUCKDB_VERSION, PINNED_PG_MAJOR
+from scripts.build_lambda_config import PINNED_DUCKDB_VERSION, PINNED_PG_MAJOR
 from src.common.ducklake_version import pinned_duckdb_version
 
 pytestmark = pytest.mark.unit
@@ -57,11 +57,11 @@ class TestSizeAssert:
         bm.assert_within_size_limit(_FakePath(size=100))  # no raise
 
     def test_at_limit_ok(self):
-        bm.assert_within_size_limit(_FakePath(size=LAMBDA_SIZE_LIMIT_BYTES))
+        bm.assert_within_size_limit(_FakePath(size=262144000))
 
     def test_over_limit_exits(self):
         with pytest.raises(SystemExit) as exc:
-            bm.assert_within_size_limit(_FakePath(size=LAMBDA_SIZE_LIMIT_BYTES + 1, name="big.zip"))
+            bm.assert_within_size_limit(_FakePath(size=262144001, name="big.zip"))
         assert exc.value.code == 1
 
 

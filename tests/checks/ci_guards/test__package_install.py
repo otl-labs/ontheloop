@@ -10,6 +10,8 @@ import pytest
 from scripts.checks import _common
 from scripts.checks.ci_guards import _package_install as guard
 from scripts.checks.deps.package_install import EXTRAS, PACKAGE
+from scripts.paths import use_project
+from tests.fixtures.project_root import make_fixture_project
 
 MOVES = "scripts.checks.registry"
 STAYS = "scripts.ci.convergence_classify"
@@ -239,15 +241,16 @@ def test_a_shell_script_and_a_local_action_are_read(tmp_path: Path, monkeypatch:
 def test_a_module_needs_the_package_through_any_import_it_makes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, needs: bool
 ) -> None:
-    source = tmp_path / "scripts" / "moved.py"
+    root = make_fixture_project(tmp_path)
+    source = root / "scripts" / "moved.py"
     source.parent.mkdir()
     source.write_text(text, encoding="utf-8")
     graph = nx.DiGraph([("scripts.moved", "scripts.gone")])
     graph.add_node("scripts.paths")
-    monkeypatch.setattr(guard, "release_root", lambda: tmp_path)
     monkeypatch.setattr(guard, "_imports", lambda: graph)
 
-    assert guard.uses_package.__wrapped__("scripts.moved") is needs
+    with use_project(root):
+        assert guard.uses_package.__wrapped__("scripts.moved") is needs
 
 
 def test_a_launcher_that_stops_adding_the_package_source_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
