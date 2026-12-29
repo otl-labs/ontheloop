@@ -1,0 +1,205 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: hook-notice-from-guard-python
+intent: >-
+  The line "[hook_canary] repo hooks loaded" is printed by the Python interpreter the guards run on, after it has checked that every
+  registered hook script is present and that the Python ones compile (rec-4830).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-hook-notice-from-guard-python.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-4830 (Low). No tier_item is claimed.
+closes_criteria: []
+cites: [dec:235]
+amends: []
+introduces: []
+scope:
+  - file: .claude/hooks/hook_canary.py
+    action: Create
+    purpose: >-
+      Reads .claude/settings.json under CLAUDE_PROJECT_DIR (the shared _project_dir reader), collects each .claude/hooks/<name>.py or .sh
+      its hook commands name, reads every one and compiles the Python ones without running them. Then it prints the one JSON line
+      hook_canary.sh prints now. If anything raises, or no script is registered, it prints nothing on stdout, says why on stderr and exits
+      1. Without a usable CLAUDE_PROJECT_DIR it says so on stderr and exits 0, as the other hooks that only warn do.
+  - file: .claude/hooks/hook_canary.sh
+    action: Modify
+    purpose: >-
+      Keeps its name and registration. It drains its input, checks CLAUDE_PROJECT_DIR as the other shims do, and starts hook_canary.py
+      with the project's bin/venv-python by full path; it prints no line of its own and turns any failure into exit 1, never 2, which
+      would block the prompt.
+  - file: tests/session/test_hook_canary.py
+    action: Modify
+    purpose: >-
+      test_registered_command_and_literal_are_exact_in_both_configs (the rec's acceptance) holds the registered command, alone in
+      settings.json and behind plugin_hooks.py's GATE in hooks.json, and the printed line, each by equality.
+      test_line_is_printed_once_whichever_list_is_loaded runs both registered commands with and without the settings' marker variable.
+      test_line_is_printed_by_the_python_the_guards_run_on runs the hook in a copied project whose interpreter records its script.
+      test_line_is_not_printed_when_the_check_fails runs five faults in such a copy. The
+      list cases and the faults are pytest.mark.parametrize cases, nine in all with the other two tests. ROOT, _project(tmp_path), which makes
+      the copy, and FAULTS, the faults by name, are module-level names that step 3 uses. The file's _run helper passes CLAUDE_PROJECT_DIR,
+      which Claude Code gives every hook; no present assertion changes.
+  - file: tests/hooks/test_hooks_read_project_dir.py
+    action: Modify
+    purpose: READERS, the list of hooks that hold the shared _project_dir reader, gains hook_canary.py.
+  - file: tests/telemetry_capture/test_deferred_no_pin_surface.py
+    action: Modify
+    purpose: >-
+      test_warning_json_matches_hook_canary_shape takes the shape to compare from what hook_canary.py prints instead of from the text of
+      hook_canary.sh; both assertions stay.
+bundled_recommendations: [rec-4830]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One hook checks the files a settings list names and prints one line; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The line is printed by the interpreter bin/venv-python selects, the one the Python guards run on.
+  - It is printed only after every hook script settings.json registers was read and each Python one compiled.
+  - If that check cannot run or fails, nothing is printed on stdout and the prompt still goes through, so the hook canary rule in AGENTS.md applies.
+  - The line's text, its registration in both hook lists, AGENTS.md, .claude/settings.json and .claude/hooks/hooks.json stay as they are.
+  - Whichever of the two lists a session loads, the line is printed once per prompt.
+  - "Covers: each .py and .sh file under .claude/hooks/ that a hook command in settings.json names. Not covered: a command that names no such file."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The four new tests; the first is the rec's acceptance.
+    command: >-
+      bin/venv-python -m pytest tests/session/test_hook_canary.py::test_registered_command_and_literal_are_exact_in_both_configs
+      tests/session/test_hook_canary.py::test_line_is_printed_once_whichever_list_is_loaded
+      tests/session/test_hook_canary.py::test_line_is_printed_by_the_python_the_guards_run_on
+      tests/session/test_hook_canary.py::test_line_is_not_printed_when_the_check_fails -q
+    expected: nine pass; red before (the tests do not exist).
+    fix_if: a case fails; fix the hook, never the assertion
+    hermetic: true
+    expected_literals: ["9 passed"]
+    graduation: waive
+    graduation_waiver_reason: The selected tests already run in every full tier, so a registry entry would repeat them.
+  - step: 2
+    phase: pre-deploy
+    action: The hook as it is registered, in this checkout.
+    command: |-
+      set -e
+      export CLAUDE_PROJECT_DIR="$PWD"
+      test -f .claude/hooks/hook_canary.py
+      printf '{}' | bash "$CLAUDE_PROJECT_DIR/.claude/hooks/hook_canary.sh" | tr '[:lower:]' '[:upper:]'
+    expected: exit 0 and the line, in capitals; red before (hook_canary.py does not exist).
+    fix_if: no line; stderr names the script the check stopped at
+    hermetic: true
+    expected_literals: ["[HOOK_CANARY] REPO HOOKS LOADED"]
+    graduation: waive
+    graduation_waiver_reason: A smoke run of the registered command; step 1's tests hold the behaviour for good.
+  - step: 3
+    phase: pre-deploy
+    action: Three weaker versions of hook_canary.py, each in a copied project; the fault test fails for each and passes for the real one.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import tempfile
+      from pathlib import Path
+
+      import tests.session.test_hook_canary as t
+
+      HOOK = ".claude/hooks/hook_canary.py"
+      SOURCE = (t.ROOT / HOOK).read_text(encoding="utf-8")
+      WEAKER = {
+          "nothing is compiled": ('if name.endswith(".py"):', "if False:"),
+          "presence is not checked": ("(root / name).read_bytes()", "(root / name).read_bytes() if (root / name).exists() else b''"),
+          "an empty list passes": ("if not scripts:", "if scripts is None:"),
+      }
+      real_project = t._project
+
+
+      def fails(source):
+          def project(tmp_path):
+              root = real_project(tmp_path)
+              (root / HOOK).write_text(source, encoding="utf-8")
+              return root
+
+          t._project = project
+          for fault in t.FAULTS:
+              with tempfile.TemporaryDirectory() as tmp:
+                  try:
+                      t.test_line_is_not_printed_when_the_check_fails(fault, Path(tmp))
+                  except AssertionError:
+                      return True
+          return False
+
+
+      assert not fails(SOURCE)
+      for name, (old, new) in WEAKER.items():
+          assert SOURCE.count(old) == 1, name
+          assert fails(SOURCE.replace(old, new)), name
+      print("all", len(WEAKER), "weaker versions refused")
+      EOF
+    expected: exit 0 and the literal printed; red before (hook_canary.py does not exist).
+    fix_if: a weaker version passes (add the fault that tells it apart), or a pattern is not found once (match it to the built line)
+    hermetic: true
+    expected_literals: ["all 3 weaker versions refused"]
+    graduation: waive
+    graduation_waiver_reason: It measures the new test once against edits of the hook's own text, which later work may reword.
+  - step: 4
+    phase: pre-deploy
+    action: The suites that read the hook or its registration, and the files that stay as they are.
+    command: |-
+      set -e
+      git fetch origin main --quiet
+      bin/venv-python -m pytest tests/session/test_hook_canary.py tests/hooks tests/telemetry_capture/test_deferred_no_pin_surface.py \
+        tests/test_agents_md_rules.py -q -n 4
+      git diff --quiet origin/main...HEAD -- AGENTS.md .claude/settings.json .claude/hooks/hooks.json
+      echo "lists and rule unchanged"
+    expected: every test passes and the literal is printed; run it on the committed build.
+    fix_if: a test fails, or one of the three files changed; restore it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The tests run in every full tier, and the diff exists only in the build's own pull request.
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: .claude/hooks/hook_canary.py
+    behavior: the line is printed only after every registered script was read and each Python one compiled
+    verification_step: 1
+    test_selector: tests/session/test_hook_canary.py::test_line_is_not_printed_when_the_check_fails
+    red_green_expectation: red before (the test does not exist), green after
+  - source: .claude/hooks/hook_canary.sh
+    behavior: the check runs on the interpreter the guards run on, and a failure to start it prints no line
+    verification_step: 1
+    test_selector: tests/session/test_hook_canary.py::test_line_is_printed_by_the_python_the_guards_run_on
+    red_green_expectation: red before (the test does not exist), green after
+constraints:
+  - Build only after rec-5957's build is on main; both hook lists are read here in the form it gives them.
+  - hook_canary.py never runs or imports a hook, and its stderr never holds the canary's marker (AGENTS.md's rule reads for it).
+  - No present assertion is removed or loosened (Decision 235).
+  - The operator reads the final diff of the hook files and says yes in chat before the build merges.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "The shell file stays as the registered command so that the plugin's hook list, which each session holds from its start, names a file every checkout has."
+  - "It reads settings.json only: hooks.json is rendered from it and tests/hooks/test_plugin_hooks.py holds them in step."
+  - "Cost: one interpreter start per prompt, 55 ms measured in a cloud session."
+  - "Release class: .claude/hooks/ has a folder row (core_engine) in release-classification.yaml, so the new file needs none."
+  - "Verification registry entries kept as they are: agents-md-hook-canary-marker, capture-deferral-warning-surface, hooks-read-project-dir."
+  - "Prototype on main 3b8afbe8 plus rec-5957's patch: /mnt/project-files/hooks-anchoring/rec-4830/prototype.patch (outside the repo). The suites of step 4 and tests/checks/hygiene pass on it, and so do the full tier's tests, run on 2026-12-29 with rec-7601's prototype on top."
+  - "Overlap: rec-7601 and rec-5062 change .claude/hooks/never_on_main.py and the two lists after this one; no line is shared."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets; and 2026-12-29 14:00Z, this plan's wording."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Confirm rec-5957's build is on main; if not, stop and tell the coordinator.
+  - .claude/hooks/hook_canary.py, new; then .claude/hooks/hook_canary.sh.
+  - tests/session/test_hook_canary.py, the _run helper and the four tests; then the one line and the one test in the other two test files.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Hand the final hook diff to the coordinator for the operator's word; merge per git-ops.yaml after it, with the Resolves trailer for rec-4830; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
