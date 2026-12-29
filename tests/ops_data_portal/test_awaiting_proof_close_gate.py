@@ -10,8 +10,9 @@ from unittest.mock import patch
 import pytest
 
 from scripts.ops_data_portal import update_rec
+from scripts.ops_portal.closing_record_gate import AWAITING_PROOF_TAG, awaits_proof
 from scripts.ops_portal.closure_basis import MONITOR_CLEARED, attested_record_for, basis_record_for
-from scripts.ops_portal.closure_gate import AWAITING_PROOF_TAG, AwaitingProofRefused, awaits_proof, bound_statuses
+from scripts.ops_portal.closure_gate import AwaitingProofRefused, bound_statuses
 from tests.fixtures.ops_rec_rows import reader_rec_row
 
 _SHA = "a" * 40
