@@ -378,3 +378,16 @@ def test_json_object_mismatch_fails(tmp_path: Path) -> None:
     _scd2(world)["columns"]["j"] = _col(json_object=_JSON_LEG)
     errors, _ = _run(tmp_path, world)
     assert any("demo_scd2.j: json_object enforced but not declared" in e for e in errors), errors
+
+
+def test_an_owner_kept_in_the_owners_file_is_compared(tmp_path: Path) -> None:
+    world = copy.deepcopy(_world())
+    staged = world["contracts"]["demo_scd2"]["fields"]["staged"]["dq_intent"]["write_time_exemptions"]
+    staged["min_length"] = {"class": "temporary", "reason": "staged"}
+    row = {"owner": "rec-1", "review_by": "2027-01-31"}
+    path = tmp_path / role_rel("exemption_owners")
+    path.parent.mkdir(parents=True)
+    path.write_text(yaml.safe_dump({"owners": {"demo_scd2": {"staged": {"min_length": row}}}}), encoding="utf-8")
+    assert _run(tmp_path, world)[0] == []
+    path.write_text(yaml.safe_dump({"owners": {"demo_scd2": {"staged": {"min_length": {**row, "owner": "rec-2"}}}}}), "utf-8")
+    assert any("demo_scd2" in e and "waived exemption" in e for e in _run(tmp_path, world)[0])
