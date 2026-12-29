@@ -1,0 +1,138 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: compare-listing-read-once
+intent: >-
+  route.changed_files reads GitHub's compare listing once, from page 1, which holds every changed file up to 300, so a pull request with 100 to 299
+  changed files has a known file list and its code review can give a verdict (rec-7641). A list of 300 stays unknown, as today.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-compare-listing-read-once.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7641 (High), found on PR 3955 while building rec-6259. No criterion is claimed.
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/route.py
+    action: Modify
+    purpose: >-
+      changed_files makes one compare request (per_page=100, page=1) in place of the paging loop. A response with no files list returns
+      ([], True, "") as today. Everything after the read is unchanged: a list that reaches COMPARE_LIMIT is re-read from the git trees when a merge
+      base is known, and is otherwise unknown. The signature and the three returned values keep their meaning.
+  - file: tests/personas/test_route.py
+    action: Modify
+    purpose: >-
+      The fake of test_changed_files_paginates_and_marks_a_300_file_list_unknown serves 300 files on page 1, as GitHub does; the test keeps its
+      name and every assertion. One new test, test_a_compare_listing_over_one_page_is_known. The file goes from 481 to about 493 of its 500 lines.
+  - file: tests/personas/test_route_move_pairs.py
+    action: Modify
+    purpose: >-
+      The second fake of test_short_listing_never_reads_trees serves 300 files in one response; the test keeps its name and every assertion.
+bundled_recommendations: [rec-7641]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One function reads one API response in place of a loop over pages; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A compare listing of 100, 172 or 299 files is returned whole and known (unknown is False), with its merge base, from exactly one request, and that request is for page 1.
+  - A compare listing of 300 files with no merge base is unknown, and with a merge base it is re-read from the git trees, as on main.
+  - A compare response with no files list is unknown with an empty file list, as on main.
+  - "Covers: a compare response whose files value is a list of 0 to 300 entries, and one with no files list. Not covered: a diff of more than 300 files, which GitHub cuts to 300 and which stays unknown or is re-read from the git trees; an entry that is not a mapping is dropped, as on main."
+  - No test or assertion is removed or renamed in the two test files, and both stay under 500 lines.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: A listing of 100 to 299 files is known from one read of page 1, and the two corrected tests still hold the 300 rule; the first is rec-7641's acceptance test.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/personas/test_route.py::test_a_compare_listing_over_one_page_is_known
+      tests/personas/test_route.py::test_changed_files_paginates_and_marks_a_300_file_list_unknown
+      tests/personas/test_route_move_pairs.py::test_short_listing_never_reads_trees
+    expected: >-
+      exit 0, three tests pass. Red before: with route.py as on main, the first test fails at 100 files (unknown reads True and a second page is requested).
+    fix_if: a listing under 300 reads unknown, more than one request is made, or a 300-file listing reads known
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: compare-listing-read-once
+  - step: 2
+    phase: pre-deploy
+    action: The real compare listing of a 172-file range is known through the changed function (a read-only request to GitHub).
+    command: >-
+      bin/venv-python -c "from scripts.personas import route;
+      f, u, m = route.changed_files('otl-labs/ontheloop', 'main', 'c6232d9e6221acb1003783b9fc75879cb58a77e4', None);
+      print(len(f), u, bool(m)); assert 100 <= len(f) < 300 and u is False and m"
+    expected: exit 0 and one line, 172 False True when the plan was written (on main's code the same call prints 172 True True).
+    fix_if: unknown reads True, or the count is under 100 because the commit is no longer served (then use the head of any open pull request with 100 to 299 files)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: It reads live GitHub data for one commit, which no later run can rely on; step 1 carries the durable regression.
+  - step: 3
+    phase: pre-deploy
+    action: Both test files and the other callers' tests pass, no test or assertion is removed, and the weakening surfacer lists no candidate.
+    command: |-
+      set -e; git fetch -q origin main
+      bin/venv-python -m pytest -q tests/personas/test_route.py tests/personas/test_route_move_pairs.py tests/personas/test_review_context.py tests/personas/test_route_terraform_plan_review.py
+      ! git diff origin/main...HEAD -- tests/personas/ | grep -E '^-.*(assert|def test_)'
+      ! bin/venv-python -m scripts.checks.verification.validate_weakening_candidates --base origin/main --head HEAD | grep '^CANDIDATE'
+    expected: exit 0; run it on the committed build.
+    fix_if: a test fails, a removed assertion or test line shows, or a candidate is listed
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites every full tier already runs, plus claims about this branch's own diff.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
+test_obligations:
+  - source: scripts/personas/route.py
+    behavior: a compare listing of 100 to 299 files is known and read from page 1 only
+    verification_step: 1
+    test_selector: tests/personas/test_route.py::test_a_compare_listing_over_one_page_is_known
+    red_green_expectation: red before (unknown reads True at 100 files), green after
+  - source: scripts/personas/route.py
+    behavior: a listing of 300 files, or a response with no files list, is unknown
+    verification_step: 1
+    test_selector: tests/personas/test_route.py::test_changed_files_paginates_and_marks_a_300_file_list_unknown
+    waiver_reason: The 300 rule does not change, so this test is green before and after; its fake is corrected to GitHub's real page model.
+constraints:
+  - Only the three scope files change. Anything else under scripts/personas, any persona image, prompt or lane definition is out of scope; needing one is a plan defect.
+  - No test or assertion is removed, renamed or loosened; COMPARE_LIMIT and the 300 rule stay.
+  - tests/personas/test_route.py stays under 500 lines by keeping the new test compact, never by a budget raise (Decision 128).
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Evidence, read 2026-12-29 on PR 3955 head c6232d9e: compare page 1 (per_page=100) holds 172 files and 3 commits; page 2 holds 0 commits and no files key. GitHub's compare documentation says the file list is on the first page only, up to 300 files; per_page and page there page the commits. Check run: persona-verdict run 52566814300, failed: input_incomplete."
+  - "Callers of route.changed_files: scripts/personas/review_context.py:119 (truncated makes review_input raise input_incomplete) and scripts/personas/terraform_review/handover.py:134. Neither changes."
+  - "route.py runs in the prepare job from the checkout, not from the persona image, so no image update is owed (rec-7641 context)."
+  - "Measured on f20bdef8 with the prototype (old test name kept): the two test files pass (65 tests), the new test is red on main's route.py, the weakening surfacer lists no candidate, test_route.py counts 493 lines, and step 2 prints 172 False True."
+  - "Prototype: /mnt/project-files/project-config/rec-7641/prototype.patch (outside the repo). Two differences from it: the 300-file test keeps its name, and a response with no files list returns an empty merge base as on main."
+  - "The kept test name says paginates although nothing pages now; a rename would show as a removed test, so the name stays."
+  - "Ownership: scripts/personas is the Agents in GitHub workspace's area; it handed this one fix over, and rec-7641 carries ws-release-prep while this plan holds it. Its draft plan PR 3945 (rec-7616) edits other tests in tests/personas/test_route_move_pairs.py; this build lands first and that one merges main in."
+  - "Kept as they are: the graduated shards naming the two test files (ontheloop/verification_registry/entries: proof-only-diff-routes-no-persona, persona-route-declared-move-pairs, persona-verdict-fallback-run-units, persona-verdict-scout-carry-units, persona-verdict-fixture-run-units, plan-critic-draft-route-units); every test they name stays, with its name."
+  - "Selection: breadth_waived expected, declared here (test half 249 to 949 s). red_overlap: blocked on rec-7630 by overlap; deferral: rec-7630 is a known failure this plan neither causes nor repairs, tracked by rec-7548, and the plan shares none of its files beyond the selection's reach."
+  - "Unbuilt plans that also scope these files: PLAN-declared-folder-move-listing (route.py, test_route_move_pairs.py) and PLAN-persona-chain-onto-resolver (route.py, test_route.py); this build lands first and each of them rebases. Re-check with plan_obligations on the build's tree."
+  - "After the merge PR 3955's own thread re-runs its review; this build never touches PR 3955."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Add test_a_compare_listing_over_one_page_is_known and correct the two fakes; see the new test fail on the unchanged route.py.
+  - scripts/personas/route.py changed_files reads page 1 once; then the graduation shard of step 1.
+  - Count tests/personas/test_route.py right after the edit; at 500 or more, shorten the new test before anything else.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7641; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.
