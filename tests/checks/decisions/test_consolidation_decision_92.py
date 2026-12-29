@@ -9,7 +9,6 @@ stanza id, or a stated retirement.
 from __future__ import annotations
 
 import re
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -19,13 +18,11 @@ import yaml
 from scripts.checks.decisions import entry_measure as measure
 from scripts.checks.decisions.envelope_rules import dotted_value, split_delegated_key
 from scripts.decisions_md import extract_superseded_by, is_compacted_stub, iter_decision_sections
-from scripts.history_scrub import commit_map
 
 pytestmark = pytest.mark.unit
 
 _REPO = Path(__file__).resolve().parents[3]
 VICTIMS = (92, 94, 154, 190)
-BASE_SHA = "d029373bacdea00ad2cae63165c3ffd82045e35b"  # pragma: allowlist secret
 CWM_SUBKEYS = ("pre_apply_failure", "reviewed_bytes", "anti_masking", "health_signals", "record_schema")
 ET = "docs/contracts/environment-taxonomy.yaml"
 TPCD = "docs/contracts/terraform-personal-cd.yaml"
@@ -291,16 +288,8 @@ def test_red_cause_note_pins_derive_red_cause() -> None:
 
 def test_accounting_equals_the_victim_clauses() -> None:
     assert set(ACCOUNTING) == EXPECTED_CLAUSES
-    base = commit_map.load(_REPO).new_for(BASE_SHA)
-    reachable = (
-        subprocess.run(["git", "cat-file", "-e", f"{base}^{{commit}}"], cwd=_REPO, capture_output=True, check=False).returncode
-        == 0
-    )
-    if reachable:
-        shown = subprocess.run(
-            ["git", "show", f"{base}:docs/DECISIONS.md"], cwd=_REPO, capture_output=True, check=True
-        ).stdout.decode("utf-8")
-        assert derive_clauses(shown) == EXPECTED_CLAUSES
+    saved = _REPO / "tests/fixtures/historical_inputs/decisions-92-94-154-190.txt"
+    assert derive_clauses(saved.read_text(encoding="utf-8")) == EXPECTED_CLAUSES
 
 
 def test_every_accounting_row_resolves() -> None:

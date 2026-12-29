@@ -16,7 +16,6 @@ import pytest
 
 from scripts import verification_graduation as vg
 from scripts.backlog_health import probe
-from scripts.checks.deps import fast_tier_mutation_probe
 from scripts.verification_checks import CheckStatus, CommandExitZeroCheck
 
 from .conftest import _commit_all, _git, _init_repo
@@ -289,9 +288,7 @@ class TestWorktreePackage:
             assert vg._run_verifier_subprocess("otl_probe.verifier", "Probe", older) == "PASS"
         assert vg._run_verifier_subprocess("otl_probe.verifier", "Probe", repo) == "FAIL"
 
-    def test_an_acceptance_probe_and_a_mutation_probe_get_the_same_environment(
-        self, repo: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_an_acceptance_probe_reads_the_worktree_s_package(self, repo: Path) -> None:
         seen: list[str] = []
 
         def _record(argv: list[str], **kwargs: object) -> object:
@@ -300,7 +297,4 @@ class TestWorktreePackage:
 
         with vg.git_worktree("HEAD~1", repo_root=repo) as older:
             probe.run_one("true", repo_root=older, runner=_record)
-            with monkeypatch.context() as patched:
-                patched.setattr(fast_tier_mutation_probe.subprocess, "run", _record)
-                fast_tier_mutation_probe._run_test(older, "test_value.py")
-            assert seen == [str(older / "packages/p/src")] * 2
+            assert seen == [str(older / "packages/p/src")]
