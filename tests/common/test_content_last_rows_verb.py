@@ -103,6 +103,7 @@ def test_unknown_sessions_and_conflicted_keys_are_named_per_session() -> None:
         (clean, 1, 0),
         (silent, 0, 0),
     ]
-    twin = _row(5, "one text", event_id=rows[0]["event_id"])
+    # Stored later than rows[0], so rows[0] is the defined survivor of the shared key (R5b keeps the earliest).
+    twin = _row(5, "one text", event_id=rows[0]["event_id"], created_timestamp="2026-12-28T00:00:00+00:00")
     envelope = _served(_catalog([rows[0], twin]), [clash, clean], 4)
     assert [len(s["conflicts"]) for s in envelope["sessions"]] == [1] and envelope["not_found"] == [clean]
