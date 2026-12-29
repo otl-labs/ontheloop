@@ -87,6 +87,7 @@ from scripts.checks.deps.affected_graph import (
     _is_changed_source_py,
     _is_changed_tests_helper_py,
     _mirror_map_channel,
+    _residue_keep_set,
     _tests_tree_import_closure_channel,
     edited_test_re,
 )
@@ -97,11 +98,6 @@ CAP = 35
 # How _residue_keep_set ranks the cappable residue, recorded in the manifest so a post-merge
 # escape can be attributed to the ranking that produced it and not just to "the cap".
 _RESIDUE_RANKING = "bfs_distance_layers_then_path"
-
-# Defensive rank for a residue member with no measured import distance. Every residue member
-# comes from the import closure, so a distance is always recorded; ranking an impossible member
-# last beats a KeyError, which would drop the whole derivation to the edited-set fallback.
-_UNRANKED_DISTANCE = 1 << 30
 
 # Channels that are NEVER capped, in provenance-precedence order (a test hit by several channels
 # is attributed to the first one here). Decision 135 permits deferring only the transitive
@@ -295,39 +291,6 @@ def _conftest_subtree_channel(
         for test_file in sorted(conftest_dir.rglob("test_*.py")):
             bucket.add(test_file.relative_to(repo_root).as_posix())
     return forcing, structural
-
-
-def _residue_keep_set(
-    residue_pool: set[str], distance: dict[str, int], protected_size: int, cap: int
-) -> tuple[set[str], int | None]:
-    """Which transitive-residue members survive the cap, and the deepest import distance kept.
-
-    Decision 135 fixes WHICH channel is cappable (only this one) and that overflow defers loudly;
-    the budget arithmetic below is the implementation's.
-
-    1. FIXED BUDGET -- the residue holds its OWN cap-sized budget, not `cap - protected_size`. The
-       cap bounds the transitive tail; it must not shrink as the protected channels' recall
-       improves, because that EVICTS residue an earlier revision kept (measured: promoting one
-       channel plus a graph edge fix dropped 3 of 4 pinned registry driver tests).
-    2. LAYER-ATOMIC, NEAREST-FIRST -- members rank by import distance and the budget cuts on a
-       DISTANCE boundary, whole BFS layers at a time. One layer's members carry identical relevance
-       evidence, so splitting a layer decides coverage by filename.
-    3. NO-REGRESSION FLOOR -- what the superseded `cap - protected_size` alphabetical accounting
-       would have kept is kept too, making the switch additive by construction, not by measurement.
-    """
-    if not residue_pool:
-        return set(), None
-    by_distance: dict[int, list[str]] = {}
-    for path in residue_pool:
-        by_distance.setdefault(distance.get(path, _UNRANKED_DISTANCE), []).append(path)
-    kept: set[str] = set()
-    depth = max(by_distance)
-    for layer in sorted(by_distance):
-        kept.update(by_distance[layer])
-        if len(kept) >= cap:
-            depth = layer
-            break
-    return kept | set(sorted(residue_pool)[: max(cap - protected_size, 0)]), depth
 
 
 def _default_edited_test(path: str) -> bool:
