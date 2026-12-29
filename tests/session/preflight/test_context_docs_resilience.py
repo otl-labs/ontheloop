@@ -136,6 +136,7 @@ class TestEndstateDriftReasons:
 
 
 class TestEndstateDriftLive:
+    @pytest.mark.reads_old_commit("rec-7448: session preflight itself reads old commits")
     def test_live_reason_is_in_the_closed_vocabulary_and_carries_a_stamp_ref_key(self) -> None:
         with use_project(_CHECKOUT):
             result = context_docs._check_endstate_drift()

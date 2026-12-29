@@ -17,7 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from scripts.personas import execute, resolve_pr
+from scripts.personas import execute, resolve_pr, shown_text
 from scripts.session import merge_checks
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -55,7 +55,7 @@ def render_record(route: str, head_sha: str, verdict: str, blocking_ids: list[st
         "blocking_ids": sorted(set(blocking_ids)),
         "run_id": str(run_id),
     }
-    return f"{RECORD_PREFIX}{json.dumps(body, sort_keys=True)} -->"
+    return f"{RECORD_PREFIX}{shown_text.machine_json(body, sort_keys=True)} -->"
 
 
 def parse_record(text: str | None) -> dict[str, Any] | None:

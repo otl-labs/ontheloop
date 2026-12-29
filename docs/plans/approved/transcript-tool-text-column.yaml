@@ -1,0 +1,103 @@
+schema_version: 1
+slug: transcript-tool-text-column
+tldr: >-
+  Stored transcripts get a second text column that holds only tool results (amends Decision 199). A read that leaves tool
+  results out then does not load them; they are 70 to 90 percent of the text. The writer decides the column from the kind of
+  row, so the capture code does not change. Transcripts already stored are never rewritten: every read takes a row's text
+  from whichever column holds it. What is captured, masked and served, and to whom, does not change.
+blocks:
+- id: decision-entry
+  file: docs/DECISIONS.md
+  before: |-
+    The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
+  after: |-
+    The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
+
+    ## Decision {{N}}: Tool results are stored in their own inline text column of telemetry_transcripts -- a read that leaves them out does not load them, and stored rows are never rewritten (amends Decision 199 clause 5) (Decided)
+
+    ```yaml
+    number: {{N}}
+    status: Decided
+    decided_date: "{{DATE}}"
+    kind:
+      value: direction
+      justification: >-
+        Yes, by rule: it amends Decision 199, which carries no kind, so Decision 279 cl.2 reads it as direction;
+        undoing clause 1 would put every inline text back in one column, a commitment about the stored data.
+    amends: [199]
+    plan: transcript-tool-text-column
+    significance:
+      value: numbered_decision
+      justification: >-
+        Yes: it changes Decision 199 clause 5's content tier, and that entry's 2026-10-04 update sends any further
+        content-tier change to a numbered Decision, so a dated note on 199 (amendment_forms, considered) is closed;
+        telemetry_transcripts.yaml (considered) holds the column's field meanings, never how many inline columns the
+        tier has.
+    ```
+
+    **Status:** Decided
+    **Date:** {{DATE}}
+    **Warehouse ID:** dec-{{N}} (per Decision 84 backfill)
+
+    **Problem:** telemetry_transcripts keeps every inline text in one column, content. Tool results are 70 to 90 percent
+    of that text in sampled runs, and a columnar file is read a column at a time, so a read that wants only what the model
+    said still loads every tool result stored beside it. On a made-up busy day that read took 1.6 s and 57 MB with one
+    column and 0.95 s and 26 MB with tool results in a second column, and needed less than half the memory on days of
+    large rows.
+
+    **Intent:** Agents and personas can read and search what a run said without paying for the tool results they did not
+    ask for, and nothing already stored has to be rewritten to get there.
+
+    **Decision:**
+    1. **Second inline column (amends 199 cl.5).** telemetry_transcripts has a second inline text column, content_tool.
+       The inline text of a tool_result or tool_output row is stored in content_tool; the inline text of every other row
+       stays in content. Exactly one of content, content_tool, content_uri and content_omitted_reason is set on a row.
+       The 64 KiB threshold, the separate-object tier above it, the cap, the omission rows and the hash and size rules
+       are unchanged and apply to the text whichever column holds it.
+    2. **The writer decides.** The writer chooses the column from the row's purpose. Producers keep sending content, a
+       caller-sent content_tool is refused, and no producer or parser version changes. The column is declared and added
+       to production first (Decision 222); the writer stores into it only after that.
+    3. **Stored rows are never rewritten.** A row stored before the writer changed keeps its text in content. Every read
+       serves a row's text from whichever column holds it, so the answer does not depend on when the row was written.
+    4. **A read loads the tool column only when asked.** A read that takes purposes and is asked for no tool purpose
+       does not name content_tool in its statement. The single-row and whole-session reads take no purposes and read
+       both columns.
+    5. **Nothing else moves.** What is captured, what is masked and served, to whom, and the access log are unchanged
+       (Decision 239 stands). Thinking and every other kind of text stay in content; another column is a new Decision.
+
+    **Options considered:** A second table for tool results: slower in every measured read (1.3 s against 0.95 s) and a
+    second contract, key and writer path. Files split by kind of text: slower (2.3 s) and four times the writer files.
+    Thinking in a third column: reads that want thinking got slower, and Claude runs store none. Rewriting stored rows:
+    the table is append-only and the rows leave the 90-day read window on their own. No change to storage: a read that
+    leaves tool results out saves almost nothing.
+
+    **Coverage (Decision 181 cl.2):** cl.1 -- test_content_tool_is_declared_nullable_and_representation_only and
+    test_exactly_one_of_names_the_four_text_fields; cl.2 -- test_caller_sent_tool_text_column_is_refused_as_writer_derived
+    here, and the writer's placement in rec-7624's plan, an open residual until it is built; cl.3 --
+    test_every_text_read_serves_a_rows_text_from_either_column; cl.4 --
+    test_a_read_without_tool_purposes_never_names_the_tool_column; cl.5 -- none, held by review.
+
+    ```yaml reversal-conditions
+    decision: {{N}}
+    review_by: 2027-06-29
+    on_trigger: "re-decide via /plan"
+    conditions:
+      - id: no-live-gain
+        kind: manual
+        description: "Once the writer stores tool text in content_tool, the live read rec-7624 names (the median time of slices without tool purposes, on a day matched to one before) is not at least 20 percent faster: re-decide clause 1."
+      - id: column-add-breaks-table
+        kind: manual
+        description: "The added column breaks the scheduled merge, a reader or the writer on a day that holds files from before and after it: re-decide clauses 1 and 3."
+    ```
+
+    **Related:** Decisions 84, 181, 199 (amended), 207, 210, 216, 222, 230, 239, 272, 304, 321; rec-7499, rec-7623, rec-7624, rec-7625.
+
+    ---
+- id: decision-199-amended-by
+  file: docs/DECISIONS.md
+  before: |-
+    [Amendment 2026-12-09, Decision 304: on the staged ingest path the telemetry writer spills a payload above 64 KiB itself, and a payload above the cap becomes an oversize omission whose identity is the staged payload's (Decision 304 cl.3).]
+  after: |-
+    [Amendment 2026-12-09, Decision 304: on the staged ingest path the telemetry writer spills a payload above 64 KiB itself, and a payload above the cap becomes an oversize omission whose identity is the staged payload's (Decision 304 cl.3).]
+
+    > **Amended by Decision {{N}} ({{DATE}}):** Clause 5's inline tier has two columns: the inline text of a tool_result or tool_output row is stored in content_tool, every other inline text in content; stored rows are not rewritten.
