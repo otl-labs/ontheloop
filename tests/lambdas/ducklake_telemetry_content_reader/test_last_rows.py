@@ -14,11 +14,16 @@ from src.common import ducklake_runtime as rt
 from src.lambdas.ducklake_telemetry_content_reader import last_rows, masked
 from src.sensitive_values import mask
 from src.telemetry.identity import _assemble_ulid
-from tests.lambdas.ducklake_telemetry_content_reader.test_access_log import caller_event
 
 pytestmark = pytest.mark.unit
 
 _TOKEN = "ghp_" + "w" * 40
+
+
+def _caller_event(body: dict[str, Any]) -> dict[str, Any]:
+    account = "".join(["1234", "5678", "9012"])
+    arn = f"arn:aws:sts::{account}:assumed-role/PlatformDev/someone"
+    return {"body": json.dumps(body), "requestContext": {"authorizer": {"iam": {"accountId": account, "userArn": arn}}}}
 
 
 def _ids(count: int, age_days: int = 1) -> list[str]:
@@ -68,7 +73,7 @@ def wiring(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 def _call(params: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     payload = {"action": "named_read", "verb": last_rows.VERB, "params": params}
-    response = h.handler(caller_event(payload), None)
+    response = h.handler(_caller_event(payload), None)
     return response["statusCode"], json.loads(response["body"])
 
 

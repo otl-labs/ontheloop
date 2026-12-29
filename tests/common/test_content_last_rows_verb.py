@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pytest
@@ -12,8 +13,9 @@ from src.common import ducklake_event_reads as ev  # noqa: E402
 from src.common.ducklake_content_read_verbs import CONTENT_READS, LAST_ROWS_SESSIONS_MAX  # noqa: E402
 from src.lambdas.ducklake_telemetry_content_reader import last_rows, window_search  # noqa: E402
 from src.lambdas.ducklake_telemetry_content_reader import slice as sl  # noqa: E402
-from tests.common.test_content_window_search import _catalog, _row, _sid  # noqa: E402
+from src.telemetry.identity import _assemble_ulid  # noqa: E402
 from tests.fixtures import telemetry_golden_chain as chain  # noqa: E402
+from tests.fixtures import telemetry_read_db as db  # noqa: E402
 from tests.fixtures.turn_capture_corpus import case_names  # noqa: E402
 
 pytestmark = pytest.mark.unit
@@ -21,6 +23,39 @@ pytestmark = pytest.mark.unit
 _ENTRY, _SLICE = CONTENT_READS[last_rows.VERB], CONTENT_READS["transcript_slice_masked"]
 _TREES = [f"corpus:{n.removesuffix('.json')}" for n in case_names()] + [f"verification:{n}" for n in chain.verification.TREES]
 _OWN = {"from_step": 0, "purposes": ["response", "tool_input"], "max_row_bytes": 1_000_000, "max_bytes": 5_000_000}
+
+_PROJECT = "01BRZ3NDEKTSV4RRFFQ69G5FBW"
+_STARTED = datetime(2026, 12, 18, 1, tzinfo=timezone.utc)
+
+
+def _sid(n: int) -> str:
+    return _assemble_ulid(int(_STARTED.timestamp() * 1000), n.to_bytes(10, "big"))
+
+
+def _row(n: int, text: str, **over: Any) -> dict[str, Any]:
+    return db.base_row(
+        **{
+            "project_id": _PROJECT,
+            "session_id": _sid(n),
+            "session_started_at": _STARTED,
+            "event_id": f"{n}".rjust(26, "0"),
+            "event_timestamp": _STARTED + timedelta(seconds=1),
+            "source_ordinal": 0,
+            "purpose": "response",
+            "origin": "agent",
+            "content": text,
+            "content_bytes": len(text.encode("utf-8")),
+            "content_sha256": f"{n}{len(text)}".rjust(64, "0"),
+            **over,
+        }
+    )
+
+
+def _catalog(rows: list[dict[str, Any]]) -> Any:
+    con = db.open_memory_catalog()
+    db.insert_projects(con, [{"project_id": _PROJECT, "purpose": "real"}])
+    db.insert_rows(con, "telemetry_transcripts", rows)
+    return con
 
 
 def _sliced(con: Any, session: str, wanted: int) -> list[dict[str, Any]]:
@@ -54,12 +89,12 @@ def test_last_rows_equal_each_sessions_own_slice() -> None:
 
 
 def test_unknown_sessions_and_conflicted_keys_are_named_per_session() -> None:
-    clash, clean, silent, unknown = (_sid(0, n) for n in (4, 5, 6, 7))
+    clash, clean, silent, unknown = (_sid(n) for n in (4, 5, 6, 7))
     rows = [
-        _row(0, 4, 0, "one text"),
-        _row(0, 4, 0, "another text"),
-        _row(0, 5, 0, "clean"),
-        _row(0, 6, 0, "ask", origin="user"),
+        _row(4, "one text"),
+        _row(4, "another text"),
+        _row(5, "clean"),
+        _row(6, "ask", origin="user"),
     ]
     envelope = _served(_catalog(rows), [clash, unknown, clean, silent], 4)
     assert envelope["not_found"] == [unknown] and envelope["unserved"] == []
@@ -68,6 +103,6 @@ def test_unknown_sessions_and_conflicted_keys_are_named_per_session() -> None:
         (clean, 1, 0),
         (silent, 0, 0),
     ]
-    twin = _row(0, 5, 0, "one text", event_id=rows[0]["event_id"])
+    twin = _row(5, "one text", event_id=rows[0]["event_id"])
     envelope = _served(_catalog([rows[0], twin]), [clash, clean], 4)
     assert [len(s["conflicts"]) for s in envelope["sessions"]] == [1] and envelope["not_found"] == [clean]

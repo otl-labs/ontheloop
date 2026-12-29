@@ -204,12 +204,13 @@ def _named_read(payload: dict[str, Any], meta: dict[str, Any], remaining_ms: Cal
     entry = CONTENT_READS[verb]
     try:
         params = payload.get("params") or {}
-        if verb == WINDOW_VERB:
-            result = window_search.read_window(entry, params, meta, lambda: _reads(meta, remaining_ms), utc_now)
-        elif verb == LAST_ROWS_VERB:
-            result = last_rows.read_sessions(entry, params, meta, lambda: _reads(meta, remaining_ms), utc_now, remaining_ms)
-        else:
-            result = _session_read(entry, params, meta, remaining_ms)
+        result = (
+            window_search.read_window(entry, params, meta, lambda: _reads(meta, remaining_ms), utc_now)
+            if verb == WINDOW_VERB
+            else last_rows.read_sessions(entry, params, meta, lambda: _reads(meta, remaining_ms), utc_now, remaining_ms)
+            if verb == LAST_ROWS_VERB
+            else _session_read(entry, params, meta, remaining_ms)
+        )
         if result is None:
             return _outside_window(verb)
         served_rows, served = result
