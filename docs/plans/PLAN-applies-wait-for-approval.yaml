@@ -6,7 +6,8 @@ slug: applies-wait-for-approval
 intent: >-
   Every change to terraform/personal waits for the operator's approval on GitHub before it is applied, and the workflow jobs that apply it
   sign in to AWS only after that approval (rec-7548, rec-7630). The guard and the plan review inform the approval and never replace it. A plan made
-  fresh in a run, or stopped by a check, needs a second approval once its changes are listed, and a change that waits is not drift.
+  fresh in a run, or stopped by a check, needs a second approval once its changes are listed, and a change that waits is not drift. This covers
+  today's one AWS account; Decision 252 keeps how SIT and PROD gate their applies.
 plan_type: IMPLEMENTATION
 verification_tier: V3
 plan_path: docs/plans/PLAN-applies-wait-for-approval.yaml
@@ -48,6 +49,26 @@ scope:
   - file: scripts/ci/apply_wake.py
     action: Modify
     purpose: The wake messages name what an approval now covers and point to the run's summary; the message of the removed unattended route goes.
+  - file: scripts/convergence_health/approvals.py
+    action: Modify
+    purpose: find_unfinished_apply asks GitHub for the same answer the hourly check uses; any error names no run.
+    new_imports: [scripts.ci.waiting_apply]
+  - file: scripts/convergence_health/assess.py
+    action: Modify
+    purpose: A green record's backlog older than two hours is not called stale while its apply run waits or works; past six hours the same wait is a stuck approval, as today.
+    new_imports: [scripts.convergence_health.approvals]
+  - file: scripts/convergence_health/escalate.py
+    action: Modify
+    purpose: The shared predicate reads the verdict's new field, so no rec is filed for that backlog.
+  - file: scripts/convergence_health/assert_probes.py
+    action: Modify
+    purpose: The acceptance probe asks the same question, and a failed lookup reads as unmeasurable.
+  - file: scripts/convergence_health/__init__.py
+    action: Modify
+    purpose: The facade exports find_unfinished_apply.
+  - file: scripts/ci/ducklake_artifacts.py
+    action: Modify
+    purpose: The module docstring says that the push job rebuilds after its approval and stops on unexplained bytes. No code line changes.
   - file: scripts/verify_ci_workflow/_apply.py
     action: Modify
     purpose: The list of fallthrough step ids loses apply_fresh.
@@ -104,6 +125,15 @@ scope:
   - file: tests/ci/test_waiting_apply.py
     action: Create
     purpose: The run listing's cases, and terraform-drift.yml's own step body run with stubs for a waiting and a non-waiting change.
+  - file: tests/convergence_health/test_approvals.py
+    action: Modify
+    purpose: The new lookup names a waiting run, lists unfiltered and reads any doubt as none.
+  - file: tests/convergence_health/test_assess.py
+    action: Modify
+    purpose: One new test holds a waiting backlog at no severity until the wait is stuck; the existing stale case names no unfinished run.
+  - file: tests/convergence_health/test_assert_probes.py
+    action: Modify
+    purpose: One new test follows the probe's exit through a waiting run, no run and a failed lookup.
   - file: tests/ci/test_resolve_artifact_sha.py
     action: Create
     purpose: A push answers with the pull request's head, any other event with its own commit, and a push with no pull request fails.
@@ -138,6 +168,7 @@ acceptance_criteria:
   - "A fresh plan that the reviewer answers REVISE fails the run and turns the record red, as before; it is handed to nobody (Decision 265 clause 3)."
   - "A plan summary holds no value: when the digest can't be built or a private value slips into it, the summary says the plan could not be shown and nothing of it."
   - "While an apply run of main is unfinished, the hourly check records no marker for a merged change that is not applied yet; it records drift made outside Terraform as before, and with no such run, or no readable run listing, it records the change as before."
+  - "While that run waits or works, the health check files nothing for a green record's unapplied change; a wait of six hours is reported as a stuck approval, and with no such run a backlog older than two hours is reported as before."
   - "Covers: a role-to-assume value ending in the apply role's name, in a job of any .github/workflows/*.yml file, and in any .yml file below .github for the sign-in count. Not covered: a role name built at run time, a file ending in .yaml, and what the approver reads before approving."
   - "The new Decision, the six dated lines and every other gated word are the approved sidecar's."
   - "After the merge, an apply run of main is approved on GitHub before its first job signs in, and ends green."
@@ -164,9 +195,13 @@ verification_plan:
       tests/ci/test_waiting_apply.py::test_an_unfinished_run_on_main_is_named tests/ci/test_waiting_apply.py::test_the_oldest_of_several_is_named
       tests/ci/test_waiting_apply.py::test_any_doubt_names_nothing
       tests/ci/test_waiting_apply.py::test_only_a_waiting_unapplied_change_is_left_unrecorded
+      tests/convergence_health/test_assess.py::TestAssessHealth::test_a_backlog_whose_apply_waits_is_not_stale
+      tests/convergence_health/test_assess.py::TestAssessHealth::test_high_severity_for_stale_green_backlog_over_threshold
+      tests/convergence_health/test_approvals.py::test_find_unfinished_apply_names_a_waiting_run_and_reads_any_doubt_as_none
+      tests/convergence_health/test_assert_probes.py::TestAssertConverged::test_a_waiting_apply_converges_and_a_failed_lookup_is_unmeasurable
       tests/ci/test_resolve_artifact_sha.py::test_the_sha_follows_the_event
       tests/ci/test_resolve_artifact_sha.py::test_a_push_with_no_pull_request_fails
-    expected: exit 0; red before (none of the three files is on main)
+    expected: exit 0; red before (the three files under tests/ci and the new health-check nodes are not on main)
     fix_if: a value reaches the summary, an unreadable listing counts as a waiting run, or a case of the drift step records what it should not
     hermetic: true
     expected_literals: []
@@ -265,6 +300,36 @@ test_obligations:
     verification_step: 3
     test_selector: tests/test_apply_wake.py::test_apply_reconcile_routed_message_names_the_run_steps
     red_green_expectation: red with main's messages, green after
+  - source: scripts/convergence_health/approvals.py
+    behavior: A waiting run is named and any doubt names none.
+    verification_step: 2
+    test_selector: tests/convergence_health/test_approvals.py::test_find_unfinished_apply_names_a_waiting_run_and_reads_any_doubt_as_none
+    red_green_expectation: red before (no function), green after
+  - source: scripts/convergence_health/assess.py
+    behavior: A backlog whose apply waits is not stale until the wait is stuck.
+    verification_step: 2
+    test_selector: tests/convergence_health/test_assess.py::TestAssessHealth::test_a_backlog_whose_apply_waits_is_not_stale
+    red_green_expectation: red before, green after
+  - source: scripts/convergence_health/escalate.py
+    behavior: The shared predicate holds no trigger for that backlog.
+    verification_step: 2
+    test_selector: tests/convergence_health/test_assess.py::TestAssessHealth::test_a_backlog_whose_apply_waits_is_not_stale
+    red_green_expectation: red before, green after
+  - source: scripts/convergence_health/assert_probes.py
+    behavior: The probe agrees with the sensor, and a failed lookup exits 2.
+    verification_step: 2
+    test_selector: tests/convergence_health/test_assert_probes.py::TestAssertConverged::test_a_waiting_apply_converges_and_a_failed_lookup_is_unmeasurable
+    red_green_expectation: red before, green after
+  - source: scripts/convergence_health/__init__.py
+    behavior: The facade exports the new function.
+    verification_step: 2
+    test_selector: tests/convergence_health/test_approvals.py::test_find_unfinished_apply_names_a_waiting_run_and_reads_any_doubt_as_none
+    red_green_expectation: red before (the import fails), green after
+  - source: scripts/ci/ducklake_artifacts.py
+    behavior: The build modes stay as they are; only the docstring changes.
+    verification_step: 5
+    command: bin/venv-python -m scripts.validate
+    waiver_reason: A docstring edit has no behaviour to test, and tests/test_ducklake_artifacts.py runs in the full tier.
   - source: scripts/verify_ci_workflow/_apply.py
     behavior: The recovery topology check passes on the real workflow without the removed step.
     verification_step: 5
@@ -327,9 +392,10 @@ constraints:
   - The build PR changes CODEOWNERS and owned files, so it needs the owner's GitHub review. Get the head final and green first, then ask once.
   - No rescue agents or workaround loops (Decision 55).
 context:
-  - "Scout round 2: CITE 77, 120, 158, 181, 246, 249, 252, 265, 277, 279, 283, 317. Decisions triaged: 271 of 271. Roadmap items intersected: 8; CONFLICT: 0; RELATED: 7. Serves: NS.9 4/5 -- It puts every CI apply of terraform/personal behind a human approval that no engine verb can give."
+  - "Scout round 3: CITE 77, 120, 158, 181, 246, 249, 252, 265, 277, 279, 283, 317. Decisions triaged: 271 of 271. Roadmap items intersected: 8; CONFLICT: 1; RELATED: 7. Serves: NS.9 4/5 -- It puts every CI apply of terraform/personal behind a human approval that no engine verb can give."
   - "Round 1's flags, answered. Decision 265 cl.3: a fresh plan's REVISE still latches red, now said in the Decision's clause 2, the taxonomy and acceptance criterion 3. Decision 317 cl.1: the merge-time review stays on every plan. T2.48:c6 stays open: its record of unattended applies ends here, and whoever plans that item next re-scopes the criterion."
   - "Round 2's flags, answered. Decision 249: the Intent now names terraform/personal only, so code deploys and SIT stay outside it. Decision 277: the marker vocabulary, the drift routes, the drift tick and heal_verb_selection's stale-approval sentence now follow clause 3. Decision 254 cl.5's sentence on the Terraform apply reads through Decisions 77 and 249 as amended here and gets no line of its own."
+  - "Round 3's flags, answered. Decision 277 cl.4: its dated line now says that the first job rebuilds after its approval and stops on unexplained bytes (the packages are exact-pinned), and that the job behind the second approval keeps the fixed ones. Decision 252: clause 4 and both Intents name today's one account. Decision 157 is in the entry's Related line. The scout also found that the health check would call a waiting change stale after two hours; it no longer does."
   - "NS.9 warns about a gate approved nearly always. The operator ruled for it knowing the count, and the Decision's approvals-unread condition reopens it. Before the first approval the approver reads the pull request's plan comment and its predicted guard verdict; before the second, the run's summary."
   - "Order: rec-7596's and rec-7631's builds land first. rec-7631's test then asks for an owner line for each script an apply job calls; this plan's three are in the sidecar."
   - "Decided by the operator on 2026-12-27 (every terraform/personal apply waits) and 2026-12-29 (this plan's three sentences)."
@@ -339,11 +405,12 @@ context:
   - "Known limit: terraform-apply-sandbox.yml's concurrency group keeps one waiting and one queued run, so a third merge replaces the queued one. The later run plans or applies main's newer state, and the hourly check records what is left."
   - "Kept, because none names a node that changes: shards apply-wake-revise-route, convergence-dispatch-ref-side-checkout-wiring, convergence-per-job-artifact-modes, convergence-pre-apply-failure-derivation-bounded, convergence-write-record-infra-error-contract, decision-154-has-reversal-conditions, gated-apply-wake-names-refusal, masked-errexit-guard-fires-on-synthetic-violator, planner-secret-value-reads and sandbox-revise-route-topology."
   - "Unbuilt plans on the same files: PLAN-ci-installs-recorded-versions and PLAN-codeowners-build-and-deploy build first. PLAN-private-values-outside-checkout, PLAN-clear-role-and-agent-titles, PLAN-ducklake-layers-side-by-side and PLAN-folder-agents-md rebase on this one if it lands first."
-  - "Near caps, measured on a prototype on main fae0b47c: terraform-apply-sandbox.yml 404 of 409 effective lines, reconcile.yml 507 of 513, deploy-paths.yaml 51,709 of 51,792 bytes, terraform/CLAUDE.md 10,166 bytes."
+  - "Near caps, measured on a prototype on main 92af2bca: terraform-apply-sandbox.yml 404 of 409 effective lines, reconcile.yml 507 of 513, deploy-paths.yaml 51,709 of 51,792 bytes, terraform/CLAUDE.md 10,166 bytes."
   - "terraform/github/environments.tf has a comment on this Environment that stays as it is; an edit there starts another apply workflow."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:0e85d47f0c1ad15d690f2941fd22080da91a669e065d2d3e8280ec89a17bfa8a"}  # pragma: allowlist secret
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:f9fbd20e4eb820b1cd1615ed32d4691c9c6f36a684b76c9cb792f2517236799c"}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:17e0f9a2e88be1701695e843375ec165e483517180edf846576eb8dfc4f8253c"}  # pragma: allowlist secret
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
