@@ -141,6 +141,20 @@ def test_open_connection_dev_mode_installs(monkeypatch):
     assert any(s == "SET threads=1" for s in sqls)
 
 
+def test_open_connection_signs_in_with_a_duckdb_secret(monkeypatch):
+    """The login is bound to one DuckDB secret created before the ATTACH, whose path carries the libpq options."""
+    monkeypatch.delenv("DUCKLAKE_CONNECT_TIMEOUT_S", raising=False)
+    con = FakeCon()
+    _patch_duckdb(monkeypatch, con)
+    rt.open_connection(dsn=_DSN, data_path="s3://x/y/")
+    secret, attach = con.executed[-2:]
+    assert secret == (
+        "CREATE SECRET (TYPE postgres, HOST ?, DATABASE ?, USER ?, PASSWORD ?)",
+        [_DSN["host"], _DSN["dbname"], _DSN["username"], _DSN["password"]],
+    )
+    assert attach[0].startswith(f"ATTACH 'ducklake:postgres:sslmode=require connect_timeout=10' AS {rt.CATALOG_ALIAS} (")
+
+
 def test_open_connection_pins_utc_timezone(monkeypatch):
     """rec-4068: every DuckLake session is pinned to UTC, issued BEFORE the ATTACH (partition
     transforms evaluate in the connection's TimeZone, Decision 96)."""
