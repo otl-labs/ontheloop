@@ -7,7 +7,7 @@ import re
 import subprocess
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import pytest
 import yaml
@@ -20,6 +20,7 @@ APPLY_WORKFLOWS = ("terraform-apply-sandbox.yml", "reconcile.yml")
 APPLY_ROLE = "role/agent-platform-github-ci-apply"
 FOLDERS = (".github/workflows/*", ".github/actions/*", "terraform/personal/oidc*.tf")
 IMPORTED = ("scripts/ci/", "scripts/build_lambda")
+SIDE_CHECKOUT = ".dispatch-tooling/"
 _CALLED_FILE = re.compile(r"(?<![\w.-])(scripts/[\w./-]+\.(?:py|sh))")
 _CALLED_MODULE = re.compile(r"""(?<!\S)-[A-Za-z]*m(?:\s|\\\n)*["']?(scripts(?:\.\w+)+)""")
 _ACTION_SHELL = re.compile(r"""(?:github\.action_path\s*\}\}|\$\{?GITHUB_ACTION_PATH\}?)["']?/([\w./-]+\.sh)""")
@@ -62,10 +63,16 @@ def _jobs() -> list[dict[str, Any]]:
     return jobs
 
 
+def _reader() -> Callable[[str], str | None]:
+    """reconcile.yml runs its local action from a side checkout, which holds the same repository."""
+    read = _repo_reader()
+    return lambda rel: read(rel.removeprefix(SIDE_CHECKOUT))
+
+
 def _scripts() -> set[str]:
     """The scripts those jobs call, in the workflow, its actions and their shell files, and the scripts/ci and
     build_lambda modules those scripts import."""
-    read = _repo_reader()
+    read = _reader()
     called: set[str] = set()
     for job in _jobs():
         for kind, text, action in _expanded(job, read):
@@ -100,6 +107,7 @@ def _codeowners() -> str:
 
 
 def test_build_and_deploy_paths_need_the_owners_review() -> None:
+    assert {"scripts/ci/deploy_gate.py", "scripts/ci/reconcile_target.py", "scripts/build_lambda_deploy.py"} <= _scripts()
     assert _unowned(_codeowners()) == []
 
 
@@ -146,3 +154,8 @@ def test_every_spelling_of_an_action_shell_file_is_read(body: str) -> None:
 def test_a_package_run_and_a_relative_import_are_followed() -> None:
     assert _run_file("scripts/backlog_health.py") == "scripts/backlog_health/__main__.py"
     assert "scripts/ci/reconcile_target.py" in _relative_imports("scripts/ci/x.py", "from . import reconcile_target")
+
+
+def test_the_side_checkouts_local_action_is_read() -> None:
+    job = {"steps": [{"uses": f"./{SIDE_CHECKOUT}.github/actions/build-ducklake-artifacts"}]}
+    assert [kind for kind, _, _ in _expanded(job, _reader()) if kind == "run"]
