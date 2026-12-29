@@ -300,6 +300,8 @@ def test_real_tree_checks_clean() -> None:
     assert {"scripts/ci/claude_p_retry.sh", ".mcp.json", "scripts/agent_sdk/mcp_server.py", "scripts/ci_rca/filing.py"} <= (
         cov.inputs("rca::rca_agent")
     )
+    assert {"scripts/ci_rca/filing_mcp.json", "scripts/ci_rca/filing_tool.py"} <= cov.direct("rca::rca_agent")
+    assert cov.declared("rca::reference") == cov.declared("rca::rca_agent")
 
 
 def test_cli(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

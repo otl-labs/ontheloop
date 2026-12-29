@@ -112,6 +112,62 @@ class TestDataEdgeChannel:
         assert seen["quoted_patterns"][1].search("import scripts.doomed")
 
 
+class TestRunByPath:
+    """A script a test starts by its path, and a hook it names by module name, select that test by its text."""
+
+    @pytest.mark.parametrize(
+        ("changed", "line"),
+        [
+            ("scripts/ci/overlay.py", 'SCRIPT = ROOT / "scripts" / "ci" / "overlay.py"'),
+            ("scripts/ci/overlay.py", 'SCRIPT = ROOT / "scripts/ci/overlay.py"'),
+            (".claude/hooks/gate_hook.py", "import gate_hook as gh"),
+            (".claude/hooks/gate_hook.py", 'HOOK = "gate_hook"'),
+        ],
+    )
+    def test_the_test_that_starts_the_file_is_selected(self, tmp_path: Path, changed: str, line: str) -> None:
+        _write(tmp_path, changed, "def run():\n    pass\n")
+        _write(tmp_path, "tests/test_runs_it.py", f"{line}\n\ndef test_x():\n    pass\n")
+        _write(
+            tmp_path,
+            "tests/test_other.py",
+            "import gate_hooks\n\nNAMES = ('my_overlay.py', 'overlay.py')\n\ndef test_x():\n    pass\n",
+        )
+        result = at.derive_affected_tests([("M", changed)], repo_root=tmp_path)
+        assert result["selected"] == ["tests/test_runs_it.py"]
+        assert result["manifest"]["provenance"]["tests/test_runs_it.py"] == "run_by_path"
+
+    def test_a_persona_script_edit_selects_the_test_that_runs_it(self) -> None:
+        result = at.derive_affected_tests([("M", "scripts/run_persona.py")])
+        assert result["manifest"]["provenance"]["tests/persona_hosts/test_fixture_persona_run.py"] == "run_by_path"
+
+    @pytest.mark.parametrize("cap", [0, 1, 2, at.CAP])
+    def test_its_hits_never_drop_a_test_the_cap_would_keep(self, tmp_path: Path, cap: int) -> None:
+        """At cap=1 only _residue_keep_set's floor keeps test_aaa: a hit counted as protected would defer it."""
+        _write(tmp_path, "scripts/base.py", "X = 1\n")
+        _write(tmp_path, "scripts/near.py", "from scripts.base import X\n")
+        _write(tmp_path, "scripts/mid.py", "from scripts.near import X\n")
+        _write(tmp_path, "scripts/far.py", "from scripts.mid import X\n")
+        starts = 'P = "scripts/base.py"\n'
+        bodies = {
+            "zzz": "import scripts.near\n",
+            "aaa": "import scripts.far\n",
+            "bbb": "import scripts.far\n" + starts,
+            "run": starts,
+        }
+        for name, body in bodies.items():
+            _write(tmp_path, f"tests/test_{name}.py", f"{body}\ndef test_x():\n    pass\n")
+        diff = [("M", "scripts/base.py")]
+        with patch.object(at, "run_by_path_hits", return_value=set()):
+            before = set(at.derive_affected_tests(diff, repo_root=tmp_path, cap=cap)["selected"])
+        after = at.derive_affected_tests(diff, repo_root=tmp_path, cap=cap)
+        hits = {"tests/test_bbb.py", "tests/test_run.py"}
+        assert set(after["selected"]) == before | hits
+        assert not hits & set(after["manifest"]["deferred"])
+        assert after["manifest"]["channels"]["run_by_path"] == 2
+        if cap == 1:
+            assert before == {"tests/test_zzz.py", "tests/test_aaa.py"}
+
+
 class TestDeletedPathDataEdge:
     """Incident B: a deleted test file's bytes are referenced (by basename) from a surviving
     meta-test -- made visible by the status-aware diff's D-status entries."""

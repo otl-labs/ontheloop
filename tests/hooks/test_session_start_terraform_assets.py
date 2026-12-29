@@ -11,7 +11,7 @@ from pathlib import Path
 
 REAL_ROOT = Path(__file__).resolve().parents[2]
 HOOK = REAL_ROOT / ".claude" / "hooks" / "session_start_terraform_assets.sh"
-COMMAND = "bash .claude/hooks/session_start_terraform_assets.sh"
+COMMAND = 'bash "$CLAUDE_PROJECT_DIR/.claude/hooks/session_start_terraform_assets.sh"'
 
 
 def _stub(path: Path, body: str) -> None:
@@ -80,4 +80,4 @@ def test_hook_is_registered_with_a_timeout() -> None:
     settings = json.loads((REAL_ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
     first_group = settings["hooks"]["SessionStart"][0]["hooks"]
     assert first_group[-1] == {"type": "command", "command": COMMAND, "timeout": 60}
-    assert first_group[0]["command"] == "bash .claude/hooks/session_start_aws.sh"
+    assert first_group[0]["command"] == 'bash "$CLAUDE_PROJECT_DIR/.claude/hooks/session_start_aws.sh"'

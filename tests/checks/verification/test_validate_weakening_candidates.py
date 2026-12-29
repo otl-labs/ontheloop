@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -19,8 +20,8 @@ from scripts.checks.verification.validate_weakening_candidates import (
     main,
     validate_weakening_candidates,
 )
-from scripts.history_scrub import commit_map
 from tests.fixtures.declared_testpaths import declare_source_roots
+from tests.fixtures.project_root import fixture_project  # noqa: F401
 
 
 @pytest.fixture(autouse=True)
@@ -28,12 +29,20 @@ def _declared_source_roots(tmp_path: Path) -> None:
     declare_source_roots(tmp_path)
 
 
-_REPO = Path(__file__).resolve().parents[3]
-
-
-def _pinned(short: str) -> str:
-    """A pinned commit read through the commit map at origin/main, so a history rewrite never strands it."""
-    return commit_map.load(_REPO).new_for(short)
+@pytest.fixture
+def two_commits(fixture_project: Path) -> Path:  # noqa: F811
+    """The project root, a repository whose second commit skips a test."""
+    git = ["git", "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+    declare_source_roots(fixture_project)
+    test = fixture_project / "tests" / "test_t.py"
+    test.parent.mkdir(exist_ok=True)
+    subprocess.run([*git, "init", "-q"], cwd=fixture_project, check=True)
+    body = "def test_a():\n    assert True\n"
+    for text in (body, 'import pytest\n\n\n@pytest.mark.skip(reason="rec-1")\n' + body):
+        test.write_text(text, encoding="utf-8")
+        subprocess.run([*git, "add", "-A"], cwd=fixture_project, check=True)
+        subprocess.run([*git, "commit", "-qm", "c"], cwd=fixture_project, check=True)
+    return fixture_project
 
 
 def _find(changed, sources: dict[str, tuple[str | None, str | None]]) -> list[Candidate]:
@@ -188,15 +197,13 @@ class TestReportOnly:
         assert decl is not None
         assert decl.kind == "skipped"
 
-    def test_main_exits_zero_even_with_candidates(self, capsys) -> None:
-        sha = _pinned("72fb926e")
-        code = main(["--base", f"{sha}^", "--head", sha])
-        assert code == 0
+    def test_main_exits_zero_even_with_candidates(self, two_commits: Path) -> None:
+        assert main(["--base", "HEAD^", "--head", "HEAD"]) == 0
 
-    def test_main_prints_disposition_stub(self, capsys) -> None:
-        sha = _pinned("8107c227")
-        main(["--base", f"{sha}^", "--head", sha])
+    def test_main_prints_disposition_stub(self, two_commits: Path, capsys) -> None:
+        main(["--base", "HEAD^", "--head", "HEAD"])
         out = capsys.readouterr().out
+        assert "[skip-added] tests/test_t.py::test_a" in out
         assert "disposition: <label>" in out
 
     def test_examined_declares_changed_files(self, tmp_path: Path) -> None:

@@ -14,7 +14,7 @@ import stat
 import tarfile
 from pathlib import Path, PurePosixPath
 
-from scripts.personas import resolve_pr
+from scripts.personas import git_contents, resolve_pr
 
 STATE = Path("prepared") / "snapshot.json"
 
@@ -82,13 +82,23 @@ def snapshot_dir() -> Path:
     return Path(value)
 
 
+def _match(dest: Path, repo: str, head_sha: str, token: str | None) -> None:
+    """Make the unpacked copy equal to the head commit's listing, or refuse it."""
+    try:
+        tree = git_contents.read_tree(repo, head_sha, token)
+        git_contents.match_tree(dest, tree, repo, token)
+    except Exception as exc:  # noqa: BLE001 - any listing or repair fault refuses the copy
+        raise SnapshotRefused(f"the copy does not match the commit listing: {exc}") from exc
+
+
 def main(argv: list[str]) -> int:
     dest = snapshot_dir()
     resolution = json.loads(resolve_pr.RESOLUTION.read_text(encoding="utf-8"))
+    repo, token = os.environ["GITHUB_REPOSITORY"], os.environ.get("GH_TOKEN")
     status, raw = resolve_pr.request(
         "GET",
-        f"/repos/{os.environ['GITHUB_REPOSITORY']}/tarball/{resolution['head_sha']}",
-        os.environ.get("GH_TOKEN"),
+        f"/repos/{repo}/tarball/{resolution['head_sha']}",
+        token,
         accept="application/vnd.github+json",
     )
     state: dict[str, object]
@@ -97,6 +107,7 @@ def main(argv: list[str]) -> int:
     else:
         try:
             extract(raw, dest)
+            _match(dest, repo, str(resolution["head_sha"]), token)
             state = {"ok": True, "reason": ""}
         except SnapshotRefused as exc:
             state = {"ok": False, "reason": str(exc)}

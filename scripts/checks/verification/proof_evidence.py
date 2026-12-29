@@ -1,8 +1,8 @@
 """Evidence read-back for post-merge proof PASS rows (rec-6413, rec-5857; docs/contracts/post-merge-proof.yaml).
 
 A PASS row is believed only when GitHub confirms its evidence link: a run, job or check run completed with success on
-exactly the row's sha, or a pull-request comment on the linked PR written by an owner, member or collaborator after the
-implementation merge that names the row's sha. The rules take plain values (Decision 234 cl.4); the reader maps the
+exactly the row's sha, or a pull-request comment on the linked PR written by a recorded author (resolve_pr.is_recorded_author)
+after the implementation merge that names the row's sha. The rules take plain values (Decision 234 cl.4); the reader maps the
 GitHub REST bodies onto them. Every read is a repository-pinned path, so an object of another repository reads 404.
 
 CLI: --slug S reads every PASS row of docs/plans/proof/S.yaml on disk and exits 1 on any refusal, whatever the mode.
@@ -11,10 +11,12 @@ CLI: --slug S reads every PASS row of docs/plans/proof/S.yaml on disk and exits 
 from __future__ import annotations
 
 import argparse
+import http.client
 import os
 import re
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,7 +27,8 @@ import yaml
 from scripts import repo_identity
 from scripts.checks.verification import post_merge_proof as pmp
 from scripts.checks.verification import proof_file
-from scripts.paths import current
+from scripts.paths import contract_rel, current
+from scripts.personas import resolve_pr
 from scripts.roadmap import approved_text_github as gh
 from scripts.roadmap import approved_text_provenance as prov
 
@@ -33,7 +36,6 @@ TOKEN_ENV = "PROOF_EVIDENCE_GH_TOKEN"
 DEADLINE_SECONDS = 20
 REQUEST_TIMEOUT = 10
 SHA_PREFIX = 7
-TRUSTED_ASSOCIATIONS = ("OWNER", "MEMBER", "COLLABORATOR")
 
 KIND_BY_SHAPE = {"actions_run_or_job": "run", "check_run": "check_run", "pr_comment": "comment"}
 _RUN_RE = re.compile(r"/actions/runs/([0-9]+)(?:/job/([0-9]+))?$")
@@ -42,6 +44,7 @@ _COMMENT_RE = re.compile(r"/pull/([0-9]+)#issuecomment-([0-9]+)$")
 
 Shapes = list[tuple[str, re.Pattern[str]]]
 Getter = Callable[[str], Any]
+Recorded = Callable[[str, int], bool]
 
 
 class Link:
@@ -98,7 +101,8 @@ def success_refusal(status: Any, conclusion: Any, head_sha: Any, row_sha: str) -
 def comment_refusal(
     url_pr: int,
     issue_number: int | None,
-    association: Any,
+    recorded: bool,
+    login: str | None,
     created_at: datetime | None,
     merge_time: datetime,
     body: Any,
@@ -106,8 +110,8 @@ def comment_refusal(
 ) -> str | None:
     if issue_number != url_pr:
         return f"comment is on issue {issue_number}, not the linked PR {url_pr}"
-    if association not in TRUSTED_ASSOCIATIONS:
-        return f"author_association {association!r} is not owner, member or collaborator"
+    if not recorded:
+        return f"comment author {login!r} is not a recorded author" if login else "comment has no author login"
     if created_at is None or created_at < merge_time:
         return "comment was created before the implementation merge"
     if row_sha[:SHA_PREFIX].lower() not in str(body or "").lower():
@@ -139,7 +143,42 @@ def _repo() -> str:
     return repo_identity.full_name()
 
 
-def _read(link: Link, row_sha: str, merge_time: datetime, get: Getter) -> str | None:
+def default_recorded(root: Path) -> Recorded:
+    """The recorded-author question, with the agent account's row read from origin/main, never the tree under validation."""
+
+    def recorded(login: str, user_id: int) -> bool:
+        rel = contract_rel("project-configuration.yaml")
+        with tempfile.TemporaryDirectory() as tmp:
+            shown = subprocess.run(["git", "show", f"origin/main:{rel}"], cwd=root, capture_output=True)
+            # An unreadable copy is left absent: the author rule then raises for any role that needs the agent row.
+            if shown.returncode == 0:
+                copy = Path(tmp) / rel
+                copy.parent.mkdir(parents=True)
+                copy.write_bytes(shown.stdout)
+            return resolve_pr.is_recorded_author(_repo(), login, token(), user_id, root=Path(tmp))
+
+    return recorded
+
+
+def _comment_author(comment: dict[str, Any], recorded: Recorded) -> tuple[str | None, bool]:
+    """The comment's author login and whether it is recorded; raises TypeError on a body of the wrong shape."""
+    user = comment.get("user")
+    if user is None:
+        return None, False
+    if not isinstance(user, dict):
+        raise TypeError("comment user is not a mapping")
+    login = user.get("login")
+    if login is None or login == "":
+        return None, False
+    if not isinstance(login, str):
+        raise TypeError("comment user login is not a string")
+    user_id = user.get("id")
+    if not isinstance(user_id, int) or isinstance(user_id, bool) or user_id <= 0:
+        return login, False
+    return login, recorded(login, user_id)
+
+
+def _read(link: Link, row_sha: str, merge_time: datetime, get: Getter, recorded: Recorded) -> str | None:
     repo = _repo()
     if link.kind == "run" and link.ids:
         run_id = link.ids[0]
@@ -162,10 +201,12 @@ def _read(link: Link, row_sha: str, merge_time: datetime, get: Getter) -> str | 
         comment = get(f"repos/{repo}/issues/comments/{link.ids[1]}")
         issue = str(comment.get("issue_url") or "").rstrip("/").rsplit("/", 1)[-1]
         number = int(issue) if issue.isdigit() else None
+        login, author_recorded = _comment_author(comment, recorded)
         return comment_refusal(
             link.ids[0],
             number,
-            comment.get("author_association"),
+            author_recorded,
+            login,
             parse_time(comment.get("created_at")),
             merge_time,
             comment.get("body"),
@@ -177,7 +218,14 @@ def _read(link: Link, row_sha: str, merge_time: datetime, get: Getter) -> str | 
 
 
 def refusals(
-    row: dict[str, Any], merge_time: datetime, get: Getter, shapes: Shapes, *, slug: str = "", mode: str = prov.ENFORCE
+    row: dict[str, Any],
+    merge_time: datetime,
+    get: Getter,
+    shapes: Shapes,
+    *,
+    slug: str = "",
+    mode: str = prov.ENFORCE,
+    recorded: Recorded | None = None,
 ) -> list[str]:
     """Printable refusal lines for one PASS row; prints the row's one status line. A URL matching no shape is not read."""
     url, sha = row.get("evidence_url"), row.get("sha")
@@ -185,8 +233,8 @@ def refusals(
     if link is None or not isinstance(sha, str):
         return []
     try:
-        reason = _read(link, sha, merge_time, get)
-    except (gh.GitHubError, AttributeError, TypeError, ValueError) as exc:
+        reason = _read(link, sha, merge_time, get, recorded or default_recorded(current().project_root))
+    except (gh.GitHubError, http.client.HTTPException, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
         reason = f"unreadable: {exc}"
     step = row.get("step")
     outcome = "accepted" if reason is None else f"refused: {reason}"

@@ -10,6 +10,7 @@ import pytest
 from scripts.ops_portal import awaiting_proof_tag as tag
 from tests.fixtures import merge_step_repos as fx
 from tests.fixtures import proof_repos as pr
+from tests.fixtures.recs_by_tag_page import recs_by_tag_page
 
 _TAG = "awaiting-proof"
 
@@ -31,12 +32,7 @@ class Store:
         if verb == "recs_by_ids":
             return [dict(self.rows[i]) for i in kw["ids"].split(",") if i in self.rows]
         self.tag_reads.append(kw)
-        live = kw["status"].split(",")
-        hits = [r for r in self.rows.values() if _TAG in (r.get("tags") or []) and r["status"] in live]
-        hits.sort(key=lambda r: (r["last_updated_timestamp"], r["id"]), reverse=True)
-        if kw["before"]:
-            hits = [r for r in hits if (r["last_updated_timestamp"], r["id"]) < tuple(kw["before"].split("|"))]
-        return [{**r, "total": len(hits) + self.total_extra} for r in hits[: min(int(kw["max_rows"]), 100)]]
+        return [{**r, "total": r["total"] + self.total_extra} for r in recs_by_tag_page(self.rows.values(), kw)]
 
     def update_rec(self, rec_id: str, updates: dict[str, Any], **_: Any) -> bool:
         if rec_id in self.fail:
@@ -130,6 +126,14 @@ def test_reconcile_pages_past_one_hundred_holders(
     assert sorted(store.writes) == sorted((rec_id, {"tags": ["keep"]}) for rec_id in holders if rec_id != "rec-1")
     assert "awaiting=1 stamped=0 cleared=249 unchanged=1 failed=0" in capsys.readouterr().out
     assert len(store.tag_reads) == 3
+
+
+def test_one_hundred_holders_make_one_tag_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo, _build = pr.make_built_repo(tmp_path, monkeypatch)
+    for count in (1, 100):
+        store = _store(monkeypatch, *(_rec(f"rec-{n}", tags=[_TAG]) for n in range(1, count + 1)))
+        assert tag.reconcile(repo, store.update_rec) == 0
+        assert len(store.tag_reads) == 1 and len(store.writes) == count - 1
 
 
 def test_reconcile_never_writes_a_closed_rec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

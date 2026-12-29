@@ -72,6 +72,14 @@ class Repo:
         (self.path / old).unlink()
         self.write(new, text)
 
+    def write_all(self, files: dict[str, str]) -> None:
+        for rel, text in files.items():
+            self.write(rel, text)
+
+    def rebase(self) -> None:
+        self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
     def rows(self, old: str, new: str) -> None:
         assert old in _TABLE
         self.write(release_table.CONTRACT_REL, _TABLE.replace(old, new))
@@ -190,6 +198,111 @@ def test_module_split_into_a_package_keeps_one_edge(repo: Repo) -> None:
     assert repo.check() == []
     repo.write("scripts/legacy/more.py", "from scripts.own import tool\n")
     assert len(repo.check()) == 1
+
+
+_IMPORTS = "from scripts.own import tool\n"
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "second", "edge"),
+    [
+        (
+            {"packages/dist/src/lib/old.py": f"{_IMPORTS}{_BODY}"},
+            {"packages/dist/src/lib/old/__init__.py": "", "packages/dist/src/lib/old/part.py": _IMPORTS},
+            {"packages/dist/src/lib/old/third.py": _IMPORTS},
+            ("packages/dist/src/lib/old/third.py", "scripts.own.tool"),
+        ),
+        (
+            {"tools/old.py": _BODY, "scripts/clean.py": f"import tools.old\n{_BODY}"},
+            {"tools/old/__init__.py": "", "tools/old/part.py": "", "scripts/clean.py": f"import tools.old.part\n{_BODY}"},
+            {"tools/old/third.py": "", "scripts/clean.py": f"import tools.old.part, tools.old.third\n{_BODY}"},
+            ("scripts.clean", "tools/old/third.py"),
+        ),
+        (
+            {"scripts/own/loose/old.py": _BODY, "scripts/clean.py": f"import scripts.own.loose.old\n{_BODY}"},
+            {
+                "scripts/own/loose/old/__init__.py": "",
+                "scripts/own/loose/old/part.py": "",
+                "scripts/clean.py": f"import scripts.own.loose.old.part\n{_BODY}",
+            },
+            {
+                "scripts/own/loose/old/third.py": "",
+                "scripts/clean.py": f"import scripts.own.loose.old.part, scripts.own.loose.old.third\n{_BODY}",
+            },
+            ("scripts.clean", "scripts.own.loose.old.third"),
+        ),
+    ],
+    ids=["importer-by-path", "target-by-path", "target-in-a-plain-folder"],
+)
+def test_a_split_outside_the_roots_keeps_one_edge(
+    repo: Repo, before: dict[str, str], after: dict[str, str], second: dict[str, str], edge: tuple[str, str]
+) -> None:
+    repo.write_all(before)
+    repo.rebase()
+    old = next(iter(before))
+    repo.git("rm", "-q", old)
+    repo.write_all(after)
+    assert repo.check() == []
+    repo.write_all(second)
+    _one(repo.check(), *edge)
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "edge"),
+    [
+        (
+            {"packages/dist/src/lib/old.py": f"{_IMPORTS}{_BODY}", "packages/dist/src/lib/old/__init__.py": ""},
+            {"packages/dist/src/lib/old/part.py": _IMPORTS},
+            ("packages/dist/src/lib/old/part.py", "scripts.own.tool"),
+        ),
+        (
+            {"packages/dist/src/lib/old.py": f"{_IMPORTS}{_BODY}"},
+            {
+                "packages/dist/src/lib/old.py": _BODY,
+                "packages/dist/src/lib/old/__init__.py": "",
+                "packages/dist/src/lib/old/part.py": _IMPORTS,
+            },
+            ("packages/dist/src/lib/old/part.py", "scripts.own.tool"),
+        ),
+        (
+            {"scripts/own/loose/old.py": _BODY, "scripts/clean.py": f"import scripts.own.loose.old\n{_BODY}"},
+            {
+                "scripts/own/loose/old.py": _BODY,
+                "scripts/own/loose/old/__init__.py": "",
+                "scripts/own/loose/old/part.py": "",
+                "scripts/clean.py": f"import scripts.own.loose.old.part\n{_BODY}",
+            },
+            ("scripts.clean", "scripts.own.loose.old.part"),
+        ),
+        (
+            {"packages/dist/src/lib/old.py": f"{_IMPORTS}{_BODY}"},
+            {"packages/dist/src/lib/old/part.py": _IMPORTS},
+            ("packages/dist/src/lib/old/part.py", "scripts.own.tool"),
+        ),
+        (
+            {"packages/dist/src/lib/old.py": f"{_IMPORTS}{_BODY}"},
+            {"packages/dist/src/lib/older/__init__.py": "", "packages/dist/src/lib/older/part.py": _IMPORTS},
+            ("packages/dist/src/lib/older/part.py", "scripts.own.tool"),
+        ),
+    ],
+    ids=[
+        "the-package-was-already-there",
+        "the-importer-is-still-there",
+        "the-target-is-still-there",
+        "the-folder-is-no-package",
+        "the-name-only-begins-alike",
+    ],
+)
+def test_a_split_pays_only_for_the_module_it_replaced(
+    repo: Repo, before: dict[str, str], after: dict[str, str], edge: tuple[str, str]
+) -> None:
+    repo.write_all(before)
+    repo.rebase()
+    old = next(iter(before))
+    if old not in after:
+        repo.git("rm", "-q", old)
+    repo.write_all(after)
+    _one(repo.check(), *edge)
 
 
 @pytest.mark.parametrize(
