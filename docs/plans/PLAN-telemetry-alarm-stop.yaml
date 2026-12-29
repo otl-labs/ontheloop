@@ -1,0 +1,582 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: telemetry-alarm-stop
+intent: >-
+  Make a telemetry capture failure impossible to miss (rec-7436; operator 2026-12-27: "this is for me, not you. I'll not notice it
+  until agents fully stop"). Four hours after a telemetry alarm rec opens, every agent thread of every workspace stops editing,
+  committing and pushing until the alarm is off with its cause recorded, or the operator releases the stop. Work that
+  repairs the alarm carries on.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-telemetry-alarm-stop.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7436 (High, ws-agents-in-github). Depends on rec-6855, which files the alarm recs.
+closes_criteria: []
+cites: [dec:181, dec:210, dec:215, dec:226, dec:235, dec:246, dec:250, dec:254, dec:267, dec:276, dec:279, dec:293, dec:301, dec:307, dec:310, dec:84]
+amends: []
+introduces: [telemetry-alarm-stop-decision]
+scope:
+  - file: scripts/session/telemetry_stop.py
+    action: Create
+    purpose: >-
+      The one evaluator, kept free of any AWS SDK import (Decision 293). It reads the open telemetry_verify recs through
+      rec_episode.find_recs, keeps those whose context starts with rec-6855's alarm header (_HEADER; golden-replay and orphan findings
+      carry none and stop nothing), their alarms' states through DescribeAlarms, and the release runs' approvals from GitHub, and says which
+      recs stop work and since when. check() keeps the verdict in the clone's ontheloop/.local/logs. Verbs: status; cause
+      REC TEXT (the ROOT CAUSE line with the newest firing it covers); repair REC|reads (a line on the rec first, then this
+      clone's permission; a failed write grants nothing, Decision 84 I-4; repair reads is clause 3's in-thread declaration, allowed
+      from the first failed read: no rec is written, the permission lasts a day and only while the reads fail, and the verb tells the
+      agent to declare it in its thread, which nothing checks); release (dispatches the run, or finds the one waiting).
+      It reaches the contract through scripts.paths.contract and its cache through scripts.paths.role("logs"), and holds no root
+      computation and no repository-path literal, so scripts/session keeps its zero counts of both (both counters' tests passed on the
+      prototype, 2026-12-28).
+  - file: .claude/hooks/telemetry_stop.py
+    action: Create
+    purpose: >-
+      UserPromptSubmit says work is stopped and what to do. PreToolUse refuses, with exit 2 and the HOOK-BLOCK marker, an edit inside
+      the repository, git commit, git push and a GitHub MCP file write. Silent when clear, when this clone declared the repair,
+      and in CI. It finds the project through CLAUDE_PROJECT_DIR only (rec-5955's rule). Input forms while stopped, each with a case in
+      tests/hooks/test_telemetry_stop.py or test_only_git_commit_and_push_count_as_shell_writes. Refused: an edit tool on a path in the
+      repository, or with a path missing or not text; git commit or push in the text of a shell tool's command (Bash and Monitor alike),
+      also after cd, git -C or -c, an
+      assignment or a wrapper (env, timeout, sudo, xargs), and inside sh -c, eval, $(), a subshell, a pipeline or a loop; a GitHub MCP
+      file write, whatever repository it names. Passed: an edit outside the repository, an unknown tool, a shell tool's missing or non-text
+      command, git merge (its push is refused), every other GitHub MCP tool, update_pull_request_branch included (it only merges main
+      into a pull request so that it can merge), and a commit that the text does not show (a script, a variable, another language; clause 7's
+      residual). A tool_input that is missing or no mapping reads as empty. Exit 1, shown and not blocked: a command the lexer cannot
+      parse, a crash, a missing variable, a checkout without the file.
+  - file: .claude/settings.json
+    action: Modify
+    purpose: Register the hook on both events, its PreToolUse group before protected_action_gate's, which a test holds last.
+  - file: .claude/hooks/hooks.json
+    action: Modify
+    purpose: The plugin's rendered copy (plugin_hooks.py render), which project threads load.
+  - file: .github/workflows/telemetry-stop-release.yml
+    action: Create
+    purpose: >-
+      The operator's release (Decision 310, github_environment adapter), dispatched from main with each stop as REC=NEWEST_FIRING in
+      its title. It refuses the dispatcher App's bot (Decision 267 cl.3), holds no stored secret, only the default github.token with
+      contents and actions read that the reviewer preflight needs, and its approve job waits on the
+      existing approved-text Environment. The evaluator accepts only this workflow's runs, never the Environment alone.
+  - file: docs/contracts/telemetry-alarm-stop.yaml
+    action: Create
+    purpose: >-
+      How the engine applies the Decision's clauses 2 to 5 (it says that they change only by a Decision): the values, the start, end,
+      release, repair and unreadable computations, the tools matched, and the residuals. A Class D envelope whose evaluator is
+      agent_surface docs/contracts/coordinator.yaml, the file that holds the coverage row's trigger sentence.
+  - file: docs/contracts/coordinator.yaml
+    action: Modify
+    purpose: >-
+      One halts row, telemetry_alarm, and its amendment_log row, both from the sidecar. No compaction is needed: a full row is
+      neither terse (summary at most 160 characters) nor a semantic break (_amendment_retention.py:97-114), and the log holds five on
+      main (lines 28, 32, 37, 38, 39), five with the new terse row, and keep_full is 5. If main has gained a sixth by the build,
+      report it to this plan's owner.
+  - file: docs/DECISIONS.md
+    action: Modify
+    purpose: The new direction Decision, from the sidecar.
+  - file: docs/plans/approved/telemetry-alarm-stop.yaml
+    action: Create
+    purpose: Approved-text sidecar for the Decision and the coordinator.yaml blocks, whose halts key is gated (Decisions 246 and 279).
+  - file: ontheloop/ci_rca/taxonomy.yaml
+    action: Modify
+    purpose: The release workflow's row, excluded from ci-rca (waiting and rejected runs are expected).
+  - file: ontheloop/contracts/population.yaml
+    action: Modify
+    purpose: The new contract's coverage row, whose trigger is the coordinator.yaml sentence, and the file's amendment_log row.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: >-
+      The contract, the module and the hook stay out of the release (they serve this deployment's own alarms); amendment_log row. Long
+      why texts are shortened to make room (five on f3e34071), since test_release_classification_headroom keeps space for three
+      further rows.
+  - file: docs/contracts/ports.yaml
+    action: Modify
+    purpose: PC-21 names the release workflow among those whose approvals are read; amendment_log row.
+  - file: config/composite_action_body_baseline.yaml
+    action: Modify
+    purpose: The workflow's four inline run steps.
+  - file: scripts/checks/ci_guards/validate_environment_reviewer_preflight.py
+    action: Modify
+    purpose: UPSTREAM gains the workflow's (render, approve) pair, so its reviewer preflight is held.
+  - file: tests/checks/ci_guards/test_validate_environment_reviewer_preflight.py
+    action: Modify
+    purpose: The gated floor gains the workflow's approve job.
+  - file: tests/test_session_telemetry_stop.py
+    action: Create
+    purpose: The rec's acceptance node, and the start, end, release, cache, unreadable, repair and cause cases.
+  - file: tests/hooks/test_telemetry_stop.py
+    action: Create
+    purpose: What the hook refuses, leaves alone and says, and both registrations.
+  - file: tests/hooks/test_capture_hook_registration.py
+    action: Modify
+    purpose: The pinned UserPromptSubmit list gains the hook, after the two it holds today.
+  - file: tests/hooks/test_protected_action_gate.py
+    action: Modify
+    purpose: The pinned count of PreToolUse groups goes from 5 to 6.
+  - file: tests/test_machine_closer_census.py
+    action: Modify
+    purpose: The module joins the update_rec callers as non_closing, so no string in it, docstrings included, is closed, declined or superseded (the prototype has none).
+bundled_recommendations: [rec-7436]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - Four hours after a telemetry alarm fires, or after its rec is filed if later, edits, commits and pushes are refused in every clone that runs the hook.
+  - A stop ends only when the alarm is off and its cause recorded, when an approved release covers the newest firing, or when the rec closes, which its acceptance allows only then (clause 4; an early close is a residual clause 7 names); a later firing starts a new clock.
+  - Work declared as the repair of a stopping rec or of an open red on main carries on, and the declaration is written on that rec first; while the sources cannot be read it is declared in the thread instead, and holds for a day at most and only while they cannot be read.
+  - Reading, answering, merging a finished pull request, edit-tool writes outside the repository and CI are never refused; a GitHub MCP file write is refused whatever repository it names.
+  - Four hours without a successful read of the sources stops work; a shorter outage keeps the last verdict.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: A telemetry alarm rec stops work after four hours (the rec's acceptance).
+    command: bin/venv-python -m pytest -q --no-cov tests/test_session_telemetry_stop.py::test_work_stops_four_hours_after_an_alarm_rec_opens
+    expected: The node passes; clear at 4.4 hours after the firing, stopped four hours after the filing.
+    fix_if: The clock starts from the wrong time or the rec is not matched.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: telemetry-stop-after-four-hours
+  - step: 2
+    phase: pre-deploy
+    action: What ends a stop, what a release covers, how a firing from before the stop existed is treated, and that a telemetry_verify rec without the alarm header stops nothing.
+    command: >-
+      bin/venv-python -m pytest -q --no-cov
+      tests/test_session_telemetry_stop.py::test_stop_ends_only_when_the_alarm_is_off_and_its_cause_is_recorded
+      tests/test_session_telemetry_stop.py::test_later_firing_needs_its_own_cause_and_restarts_the_clock
+      tests/test_session_telemetry_stop.py::test_firings_before_the_start_date_stop_nothing_unless_the_alarm_is_on
+      tests/test_session_telemetry_stop.py::test_release_lasts_until_the_alarm_fires_again
+      tests/test_session_telemetry_stop.py::test_release_needs_the_operators_recorded_approval
+      tests/test_session_telemetry_stop.py::test_release_title_names_only_whole_entries
+      tests/test_session_telemetry_stop.py::test_cause_covers_the_firings_listed_when_it_was_written
+    expected: All pass; a rejected run, another Environment's approval and a failed run release nothing.
+    fix_if: A stop ends without a cause or an approval, or a later firing is covered.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: telemetry-stop-ends-by-cause-or-release
+  - step: 3
+    phase: pre-deploy
+    action: The stored verdict, the unreadable rule, and the repair declaration.
+    command: >-
+      bin/venv-python -m pytest -q --no-cov
+      tests/test_session_telemetry_stop.py::test_clear_verdict_is_one_reader_call_and_is_reused
+      tests/test_session_telemetry_stop.py::test_releases_are_read_only_when_work_would_stop
+      tests/test_session_telemetry_stop.py::test_unreadable_sources_stop_work_after_four_hours_and_a_read_clears_them
+      tests/test_session_telemetry_stop.py::test_unreadable_source_keeps_a_stop_that_was_on
+      tests/test_session_telemetry_stop.py::test_repair_is_written_on_the_rec_before_it_lets_this_clone_work
+      tests/test_session_telemetry_stop.py::test_repair_covers_a_red_on_main_and_nothing_else
+      tests/test_session_telemetry_stop.py::test_repair_is_declared_in_the_thread_while_the_recs_cannot_be_read
+    expected: All pass.
+    fix_if: A failed write grants a repair, an outage clears a stop, or a clear verdict is read twice within 30 minutes.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: telemetry-stop-verdict-and-repair
+  - step: 4
+    phase: pre-deploy
+    action: The hook refuses the scope row's listed forms, from Bash and Monitor, and nothing else, speaks at a turn's start, and is registered in both lists.
+    command: >-
+      bin/venv-python -m pytest -q --no-cov
+      tests/hooks/test_telemetry_stop.py::test_a_stop_refuses_repository_writes
+      tests/hooks/test_telemetry_stop.py::test_a_stop_leaves_reading_merging_and_outside_writes
+      tests/hooks/test_telemetry_stop.py::test_a_turn_starts_by_hearing_that_work_is_stopped
+      tests/hooks/test_telemetry_stop.py::test_nothing_is_refused_when_clear_repairing_or_in_ci
+      tests/hooks/test_telemetry_stop.py::test_without_a_project_the_hook_says_so_and_blocks_nothing
+      tests/hooks/test_telemetry_stop.py::test_a_command_that_cannot_be_parsed_is_shown_and_not_blocked
+      tests/hooks/test_telemetry_stop.py::test_both_registrations_cover_every_write_and_turn_start
+      tests/test_session_telemetry_stop.py::test_only_git_commit_and_push_count_as_shell_writes
+    expected: All pass.
+    fix_if: A read, a merge or CI is refused, or a commit goes through.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: telemetry-stop-hook-refuses-writes
+  - step: 5
+    phase: pre-deploy
+    action: The release run waits on the operator's Environment, is opened once for every agent, and keeps its reviewer preflight.
+    command: >-
+      bin/venv-python -m pytest -q --no-cov
+      tests/test_session_telemetry_stop.py::test_release_workflow_waits_on_the_operators_environment_and_holds_no_credential
+      tests/test_session_telemetry_stop.py::test_one_release_run_covers_every_agent
+      tests/checks/ci_guards/test_validate_environment_reviewer_preflight.py
+    expected: All pass.
+    fix_if: The approve job lacks its Environment or preflight, or a second agent opens a second run.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      validate_environment_reviewer_preflight and the full tier run these tests on every change to the workflow, so a registry row
+      would repeat a standing guard.
+  - step: 6
+    phase: pre-deploy
+    action: >-
+      The contract loads with the Decision's four hours, and every register that must know the new files does. The contract drift
+      node passes with coordinator.yaml's new amendment_log row (run 2026-12-27 on a tree holding only the sidecar's edits, 1 passed;
+      retention_violation returns None against main, and amendment_compact --check lists nothing to compact).
+    command: >-
+      bin/venv-python -m pytest -q --no-cov
+      tests/test_session_telemetry_stop.py::test_contract_values_load
+      tests/test_session_telemetry_stop.py::test_the_human_approval_coupling_names_the_release_workflow
+      tests/checks/contracts/validate_contract_drift/test_real_population.py::TestRealPopulationRegression::test_real_population_passes_with_baseline_legs_enabled
+      tests/checks/contracts/validate_contract_drift/test_declared_subtree.py::test_real_tree_passes
+      tests/checks/contracts/test_validate_release_classification.py::test_live_table_classifies_every_tracked_file
+      tests/checks/contracts/test_release_classification_headroom.py::test_release_classification_has_byte_room_for_new_rows
+      tests/checks/contracts/test_ports_human_approval.py::test_human_approval_port_names_github_environment_adapter
+      tests/checks/ci_guards/test_validate_ci_rca_taxonomy.py::TestValidateCiRcaTaxonomy::test_complete_map_passes
+      tests/checks/ci_guards/test__workflow_shell_bodies.py::TestWorkflowRatchetLiveSurface::test_every_live_workflow_body_is_registered
+    expected: All pass.
+    fix_if: A register lacks a row; the failure names it.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: All but the first two are the registers' own standing tests on the live tree, so a registry row would repeat them.
+  - step: 7
+    phase: pre-deploy
+    action: >-
+      Read the live sources once, as a session does, and time a turn's start. Identities, the agent_platform profile for the recs and
+      the alarms, the session's own GitHub login for the runs. No graduated record, since the full tier has no such identity to repeat a
+      live read with.
+    command: AWS_PROFILE=agent_platform bash -c 'time bin/venv-python -m scripts.session.telemetry_stop status'
+    expected: >-
+      CLEAR, or STOPPED with rec ids that are open telemetry_verify recs over four hours old; no UNREADABLE line; under 10 seconds
+      (1.7 seconds on 2026-12-27). A STOPPED here is a real stop, so the build declares nothing and reports it.
+    fix_if: UNREADABLE, or a rec named that is not an open telemetry alarm rec.
+    hermetic: false
+    graduation: not-applicable
+  - step: 8
+    phase: pre-deploy
+    action: Full validation, with no other suite running beside it. Local, no live identity; run in the background, limit two hours.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: Exit 0 and a PASS verdict for HEAD.
+    fix_if: Any check fails.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The full tier is the runner itself; a registry row would recurse into scripts.validate.
+  - step: 9
+    phase: post-deploy
+    action: >-
+      Prove a release from end to end on main without stopping anyone. Under the session's own GitHub login, dispatch
+      telemetry-stop-release.yml from main (gh api, inputs[stops] set to reads=TIME, one hour ahead), run the command below, ask the
+      operator to approve that one run, then run it again. The read uses the same login, at most 10 seconds a listing and 30 an
+      approval record. read_released takes the set of stop names and returns a mapping of name to the time named; the workflow's one
+      input is stops (test_release_needs_the_operators_recorded_approval pins both results' shapes on recorded answers).
+    command: >-
+      bin/venv-python -c "from scripts.session.telemetry_stop import read_released; print('RELEASED', read_released({'reads'}))"
+    expected: First RELEASED {}; after the approval RELEASED with reads and the time the run named. Evidence, the run's URL and both lines.
+    fix_if: The approval is not read back, or it is read back before the operator approves.
+    hermetic: false
+    after_merge: true
+    after_merge_reason: GitHub dispatches a workflow only once it is on the default branch.
+    after_merge_due_days: 7
+  - step: 10
+    phase: post-deploy
+    action: >-
+      Prove that a project thread runs the hook. In a fresh thread on the merged main, run the command below from the checkout's root, which compares every
+      installed copy of the plugin with the checkout. Then the drill, which the thread's agent does by hand and reports: write a stop
+      dated now to ontheloop/.local/logs/.telemetry-stop.json (checked_at now, one entry in stops), try git commit --dry-run through the
+      Bash tool, delete the file, try again. No identity beyond the thread's own; under a minute. The plugin refreshes itself from main
+      (coordinator-harness-claude-projects.yaml plugin-updates); if it still drifts a day after the merge, that recorded fact no longer
+      holds: report it to the coordinator, to be verified again.
+    command: >-
+      bash -c 'for p in "$HOME"/.claude/plugins/synced/*/ontheloop*/; do
+      CLAUDE_PROJECT_DIR="$PWD" CLAUDE_PLUGIN_ROOT="$p" bin/venv-python .claude/hooks/plugin_hooks.py check; grep -c telemetry_stop.py "$p/hooks/hooks.json"; done'
+    expected: >-
+      For every copy "[plugin_hooks] plugin in sync", no WARNING, and a count of 2 (probed 2026-12-29 with this command, in sync, count 0
+      before the build). In the drill the first try is refused with "HOOK-BLOCK v1 hook=telemetry_stop" and the second is not.
+      Evidence, a comment on the implementation PR with the command's output, both tries and the main commit.
+    fix_if: >-
+      No copy is listed; a "not compared" WARNING (CLAUDE_PROJECT_DIR is not set to the checkout, so run it again from there); any other
+      WARNING or a count of 0 (the plugin has not refreshed); or the first try runs.
+    hermetic: false
+    after_merge: true
+    after_merge_reason: Project threads load the hook list of the installed plugin, which is refreshed from main after the merge.
+    after_merge_due_days: 7
+test_obligations:
+  - source: scripts/session/telemetry_stop.py
+    behavior: When work stops.
+    verification_step: 1
+    test_selector: tests/test_session_telemetry_stop.py::test_work_stops_four_hours_after_an_alarm_rec_opens
+    red_green_expectation: red before (no module), green after
+  - source: scripts/session/telemetry_stop.py
+    behavior: What ends the stop.
+    verification_step: 2
+    test_selector: tests/test_session_telemetry_stop.py::test_stop_ends_only_when_the_alarm_is_off_and_its_cause_is_recorded
+    red_green_expectation: red before (no module), green after
+  - source: scripts/session/telemetry_stop.py
+    behavior: Which clone may carry on.
+    verification_step: 3
+    test_selector: tests/test_session_telemetry_stop.py::test_repair_is_written_on_the_rec_before_it_lets_this_clone_work
+    red_green_expectation: red before (no module), green after
+  - source: scripts/session/telemetry_stop.py
+    behavior: A repair is declared in the thread while the recs cannot be read, and ends when they can.
+    verification_step: 3
+    test_selector: tests/test_session_telemetry_stop.py::test_repair_is_declared_in_the_thread_while_the_recs_cannot_be_read
+    red_green_expectation: red before (no module), green after
+  - source: .claude/hooks/telemetry_stop.py
+    behavior: Refuses repository writes during a stop and nothing else.
+    verification_step: 4
+    test_selector: tests/hooks/test_telemetry_stop.py::test_a_stop_refuses_repository_writes
+    red_green_expectation: red before (no hook), green after
+  - source: .claude/settings.json
+    behavior: Both events run the hook, for every write tool.
+    verification_step: 4
+    test_selector: tests/hooks/test_telemetry_stop.py::test_both_registrations_cover_every_write_and_turn_start
+    red_green_expectation: red before (not registered), green after
+  - source: .claude/hooks/hooks.json
+    behavior: The plugin copy carries the same registrations.
+    verification_step: 4
+    test_selector: tests/hooks/test_telemetry_stop.py::test_both_registrations_cover_every_write_and_turn_start
+    red_green_expectation: red before (not registered), green after
+  - source: .github/workflows/telemetry-stop-release.yml
+    behavior: The approval waits on the operator's Environment and the title is what the evaluator parses.
+    verification_step: 5
+    test_selector: tests/test_session_telemetry_stop.py::test_release_workflow_waits_on_the_operators_environment_and_holds_no_credential
+    red_green_expectation: red before (no workflow), green after
+  - source: scripts/checks/ci_guards/validate_environment_reviewer_preflight.py
+    behavior: The new workflow's upstream preflight is held.
+    verification_step: 5
+    test_selector: tests/checks/ci_guards/test_validate_environment_reviewer_preflight.py
+    red_green_expectation: the gated floor row is red before the workflow exists, green after
+  - source: docs/contracts/telemetry-alarm-stop.yaml
+    behavior: The values load and keep the Decision's four hours, hour and day.
+    verification_step: 6
+    test_selector: tests/test_session_telemetry_stop.py::test_contract_values_load
+    red_green_expectation: red before (no contract), green after
+  - source: docs/contracts/coordinator.yaml
+    behavior: The halts row carries the sentence that sends a coordinator to the contract.
+    verification_step: 6
+    test_selector: tests/checks/contracts/validate_contract_drift/test_real_population.py::TestRealPopulationRegression::test_real_population_passes_with_baseline_legs_enabled
+    red_green_expectation: red with the contract and no row (seen on the prototype), green after
+  - source: ontheloop/ci_rca/taxonomy.yaml
+    behavior: The release workflow is classified, so a waiting run is never read as a failure.
+    verification_step: 6
+    test_selector: tests/checks/ci_guards/test_validate_ci_rca_taxonomy.py::TestValidateCiRcaTaxonomy::test_complete_map_passes
+    red_green_expectation: red with the workflow and no row (seen on the prototype), green after
+  - source: ontheloop/contracts/population.yaml
+    behavior: The contract has a coverage row whose trigger resolves.
+    verification_step: 6
+    test_selector: tests/checks/contracts/validate_contract_drift/test_declared_subtree.py::test_real_tree_passes
+    red_green_expectation: red with the contract and no row (seen on the prototype), green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: Every new file has a bucket.
+    verification_step: 6
+    test_selector: tests/checks/contracts/test_validate_release_classification.py::test_live_table_classifies_every_tracked_file
+    red_green_expectation: red with the contract and no row (seen on the prototype), green after
+  - source: config/composite_action_body_baseline.yaml
+    behavior: The workflow's inline steps are registered.
+    verification_step: 6
+    test_selector: tests/checks/ci_guards/test__workflow_shell_bodies.py::TestWorkflowRatchetLiveSurface::test_every_live_workflow_body_is_registered
+    red_green_expectation: red with the workflow and no rows (seen on the prototype), green after
+  - source: docs/contracts/ports.yaml
+    behavior: PC-21 names the release workflow among the approval records read.
+    verification_step: 6
+    test_selector: tests/test_session_telemetry_stop.py::test_the_human_approval_coupling_names_the_release_workflow
+    red_green_expectation: red before (PC-21 names two workflows), green after
+constraints:
+  - No rescue agents or workaround loops (Decision 55)
+  - No terraform change and no new scheduled job (job slots are the main CI currency, operator 2026-11-27)
+  - Reader calls stay few (Decision 215); one call per clone per 30 minutes while clear
+context:
+  - "Operator: approach approved 2026-12-27T14:51Z (card, 'Repair or you end it') and 'write the plan' 14:52Z. Gated wording approved 2026-12-29T15:33Z, run 52147951337."
+  - "Tested prototype of every row but the sidecar's two files: /mnt/project-files/telemetry-alarm-stop-rec-7436/prototype.patch, on main e70ef154 without rec-6855's own changes. The build starts from it and re-anchors it on what rec-6855 merged."
+  - "Needs from rec-6855 (scripts/ci/telemetry_alarm_recs.py): SOURCE, _HEADER (alarm= function= times=, newest last), _instant, _z, aws_cli, and that a later run replaces only the header line, so ROOT CAUSE and repair lines stay. Its --assert-settled accepts this plan's cause line unchanged. Its aws_cli runs the aws command and the module imports no AWS SDK, so no new edge meets Decision 293 (all read 2026-12-28 in PR 3839 at a476131d, with which the prototype's tests pass); if the merged module imports one, keep the aws call in telemetry_stop.py."
+  - "effective_from is the Decision's date at 00:00Z (clause 2): rec-6855's first run files recs for up to 14 days of past firings, and those start no clock unless their alarm is still on (rec-7436's own ask)."
+  - "The checks run about every 3 hours, so a firing added to an open rec can give as little as one hour's notice; the operator was told a stop comes four hours after the firing."
+  - "Live reads 2026-12-27 with the prototype: status 1.7 s; describe-alarms works for agent-platform-session; approvals of approved-text runs read back. Reader calls: 347 to 5,380 a day over 14 days, about 3,000 lately; 40 clones at one per 30 minutes adds at most 1,920, and only for turns that run. Decision 215's own pre-merge baseline is in no committed file, so its more-than-twice condition is not claimed as measured."
+  - "UNPROVEN until step 10: that the plugin's own refresh reaches fresh threads the same day. An older checkout under a newer plugin exits 1 on the missing file (probed: bin/venv-python on a missing script), so it is not blocked."
+  - "Unlike Decision 215 cl.2, an unreadable source does not block at once; the new Decision's clause 5 says why."
+  - "Breadth: this scope selects 404 modules; selection_budget predicts 410-1571 s of tests (its high end is a breach of 1110 s). Measured on 4 cores with rec-6855's files on top: 438 modules took 609 s alone; 521 took 1129 s beside two other suites. One PR stays. Read the time on the build PR's first pr-validate; over the limit is a plan defect: stop and return the plan to its owner, never --ignore-budget (Decision 208)."
+  - "Graduated shards kept, their nodes and commands unchanged: capture-hooks-status-message-parser-parity, capture-hooks-status-message, turn-capture-hook-labels, closure-basis-gate-and-census, every-close-carries-a-record-gate, every-close-carries-a-record, every-closing-call-passes-a-record, rec-pause-and-blockers, refused-close-ends-red, protected-action-gate-hook, protected-action-launcher-hidden-command, aws-profile-literals-use-resolver-units."
+  - "Decision-scout round 9 (Decision 322 amended 301) FLAGS_FOUND, one NOTE accepted; round 7's WARN is fixed. 301 (round 7): PR 3905 moved the telemetry_verify row into the shipped config/agents/source_registry.yaml, so this plan edits no registry; the row's \"never blocks capture, merges or deploys\" stays true (clause 3). 181: clause 7 departs from cl.2's owning-rec rule, as the operator is told when asked to approve the wording. Decisions triaged: 271 of 271. Roadmap items intersected: 8; CONFLICT: 0; RELATED: 8. Serves: NS.9 3/5 -- The release is an approval no agent can give, which is NS.9 directly. The main aim, making the operator notice lost telemetry, only supports it, and the stop is a hook-level signal. CITE list is cites. Not amended: 226, 254 and 250, because an alarm is not a red on main (clause 1)."
+  - "Consult and replay: /mnt/project-files/telemetry-alarm-stop-rec-7436/ (advisor-brief, stop_sim.py): 56 days, 46 firings, 44 the reader's; 8 stops and 66 h if causes take 11.5 h, 2 stops and 5 h within 3 h."
+  - "rec-5108 (ws-ci-reform) edits red_overlap.py and red-main-recovery.yaml; this plan touches neither. rec-6265 owns moving approval readers onto read_approval and gains this one through PC-21."
+  - "rec-7142 (stop the alarm emails) waits for this build."
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:58c63f46a3a791c2de656110254e0cf9d95351cf7f550e55cd821be285e08492"
+  - gate: decision-scout
+    round: 2
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:90303a093fa06d43b569d20d2424345e7c99f57436d19ab9f48054c65ef042ed"
+  - gate: decision-scout
+    round: 3
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:fe63431623f032ddc42edc39680c288d9f3a645d35120e1021207cdd9133f9c3"
+  - gate: decision-scout
+    round: 4
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:c606c2a1088acb49babb7a32f922abba4c908d2f4965b72570793c746775f3da"
+  - gate: decision-scout
+    round: 5
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:595279b1d5e36991ec4743ec744298a9918ea06422e22c5be18b0160ec19aa2e"
+  - gate: decision-scout
+    round: 6
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:7d464ce2a42cff5fbe7f58f2717f074b66a78101d8a69b8b921bb10e0302aadb"
+  - gate: decision-scout
+    round: 7
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:6712b57e6a4aaec12332550f7994b6bb9707e04fd7966db4ce2e22e25f9e34a1"
+  - gate: decision-scout
+    round: 8
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:ba2a30b07d86131d5e7d0cf902510f99ca47bae2f5bfb86a821f80061e27107b"
+  - gate: decision-scout
+    round: 9
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:ceab1f98aaa5ade30785001457da76a25b84d54a1d35ea3f22b0c1ccf7fb3bf5"
+  - {gate: wording-check, round: 1, verdict: FAIL, digest: 6dcc9b94984b2cb9b0746eec910c656ccdc201c804ffd4cd3bd7d7040fb42e53, base: 973395a6bba08d45521f01861ce630f78095e70c, selection: complete}  # pragma: allowlist secret
+  - {gate: wording-check, round: 2, verdict: PASS, digest: 6dcc9b94984b2cb9b0746eec910c656ccdc201c804ffd4cd3bd7d7040fb42e53, base: 973395a6bba08d45521f01861ce630f78095e70c, selection: complete}  # pragma: allowlist secret
+  - {gate: wording-check, round: 3, verdict: PASS, digest: 58c7b8356c61d1df3e6a757b01fd3c2a01779e2a3b098a403f433af9c32c1d89, base: 29fb086f7d76b9e886e179ac0c654a43c77a985f, selection: complete}  # pragma: allowlist secret
+  - {gate: wording-check, round: 4, verdict: PASS, digest: 7e527fcbe1cbd459765ac8ed0e2487317c0e9366f03a3d62d0bc4cdd4f3cbe2d, base: cbb346aeb2beb8155bbeda98c293d2b8dc9770e3, selection: complete}  # pragma: allowlist secret
+  - {gate: wording-check, round: 5, verdict: PASS, digest: 63050762782bb3823fdba5a44feb41d2ea0c88644849bd8799bea0568ce74a4d, base: 8582e48d3a85e67e04369abc2cbf890f0ad4295a, selection: complete}  # pragma: allowlist secret
+  - {gate: wording-check, round: 6, verdict: FAIL, digest: 63050762782bb3823fdba5a44feb41d2ea0c88644849bd8799bea0568ce74a4d, base: f3e340717432210d2dd406ab82f449c86f77027c, selection: degraded}  # pragma: allowlist secret
+  - {gate: wording-check, round: 7, verdict: PASS, digest: 63050762782bb3823fdba5a44feb41d2ea0c88644849bd8799bea0568ce74a4d, base: f3e340717432210d2dd406ab82f449c86f77027c, selection: complete}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 8
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/161220183747"
+    findings:
+      - {id: "12c:verification_plan.step-10", severity: blocking, origin: mechanical, anchor: "verification_plan step 10", subject: "the command now names every installed plugin copy and counts the hook in it; the drill is stated as done by hand; the refresh is automatic", disposition: fixed}
+      - {id: "5c:scope[1]", severity: blocking, origin: judgement, anchor: "scope[1] .claude/hooks/telemetry_stop.py and live verification steps 7-10", subject: "the hook row lists every input form with refuse, pass or exit 1 and its test; env, timeout and other wrappers are now refused; steps 7 to 10 name identity and limit", disposition: fixed}
+      - {id: "5d:scope[4]", severity: nit, origin: mechanical, anchor: "scope[4] .github/workflows/telemetry-stop-release.yml", subject: "the row says no stored secret, only github.token with contents and actions read", disposition: fixed}
+      - {id: "5d:scope[0]", severity: nit, origin: mechanical, anchor: "scope[0] scripts/session/telemetry_stop.py with tests/test_machine_closer_census.py", subject: "the census row states the literal rule; the prototype holds none of the three", disposition: fixed}
+      - {id: "5d:verification_plan.step-9", severity: nit, origin: judgement, anchor: "verification_plan step 9", subject: "the step names the login, the limits and both results, whose shapes a test pins", disposition: fixed}
+      - {id: "5b:scope[11]", severity: nit, origin: mechanical, anchor: "scope[11] ontheloop/contracts/population.yaml", subject: "the row names the amendment_log row", disposition: fixed}
+      - {id: "6:approved_text[decision-entry]", severity: nit, origin: judgement, anchor: "approved_text block decision-entry (clause 7 and envelope)", subject: "clause 7 now reads accepted residuals against Decision 181 cl.2, and the justification says 181 is left as it is", disposition: fixed}
+      - {id: "12c-1:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0] scripts/session/telemetry_stop.py", subject: "three rows, one per behaviour and node", disposition: fixed}
+      - {id: "5b:test_obligations[13]", severity: nit, origin: judgement, anchor: "test_obligations[13] docs/contracts/ports.yaml", subject: "the waiver states what is and is not expected to change", disposition: fixed}
+      - {id: "10:context[5]", severity: nit, origin: judgement, anchor: "context line 337 (breadth and selection budget)", subject: "step 8 and the execution steps run the full tier alone", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    category_consistency: [{entry: 'A telemetry alarm open for four hours stops agent work until it is repaired or the operator releases it (Decided)', verdict: PASS}]
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/161236319506"
+    escalated: true
+    escalation_choice: one more round
+    escalation_decider: consult
+    findings:
+      - {id: "5d:verification_plan.step-6", severity: blocking, origin: mechanical, anchor: "verification_plan step 6 and scope[6] docs/contracts/coordinator.yaml", subject: "does not hold: the log has five full rows on main, not seven, since full_rows counts neither semantic breaks nor summaries of 160 characters or fewer; the evidence is at the anchor", disposition: disputed}
+      - {id: "5d:scope[5]", severity: nit, origin: judgement, anchor: "scope[5] docs/contracts/telemetry-alarm-stop.yaml", subject: "the row names the Class D envelope and its evaluator", disposition: fixed}
+      - {id: "5d:scope[0]", severity: nit, origin: judgement, anchor: "scope[0] scripts/session/telemetry_stop.py", subject: "the row says that paths come from scripts.paths and that no root or path literal is held", disposition: fixed}
+      - {id: "6:approved_text[decision-entry]", severity: nit, origin: judgement, anchor: "approved_text block decision-entry, clause 7", subject: "the first suggestion is taken: the approval request to the operator names clause 7's departure, as context says", disposition: fixed}
+      - {id: "5d:verification_plan.step-10", severity: nit, origin: judgement, anchor: "verification_plan step 10", subject: "the fallback re-verifies fact plugin-updates and asks nothing of the operator", disposition: fixed}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 6
+    category_consistency: [{entry: 'A telemetry alarm open for four hours stops agent work until it is repaired or the operator releases it (Decided)', verdict: PASS}]
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/161245984559"
+    findings:
+      - {id: "5d:scope[0]", severity: blocking, origin: judgement, anchor: "scope[0] scripts/session/telemetry_stop.py, acceptance_criteria[2], verification_plan step 3", subject: "repair reads is clause 3's in-thread declaration; scope, criterion, contract and a new test say what it grants and when it ends, and the prototype now allows it from the first failed read", disposition: fixed}
+      - {id: "5d:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "the criterion says edit-tool writes and names the GitHub MCP refusal", disposition: fixed}
+      - {id: "5d:verification_plan.step-7", severity: nit, origin: judgement, anchor: "verification_plan step 7", subject: "scope[0] and step 2 name the alarm header as the discriminator; step 2's fixture holds a rec without it", disposition: fixed}
+      - {id: "5d:context[2]", severity: nit, origin: judgement, anchor: "context[2] (Needs from rec-6855)", subject: "aws_cli is a subprocess call in a module with no SDK import; the line says what to do if that changes", disposition: fixed}
+      - {id: "9:phase", severity: nit, origin: judgement, anchor: "phase", subject: "no change asked: the checklist gate on rec-6855 stands", disposition: fixed}
+      - {id: "10:context[8]", severity: nit, origin: judgement, anchor: "context[8] (breadth and selection budget)", subject: "the line says to read the first pr-validate and to treat a breach as a plan defect", disposition: fixed}
+      - {id: "12c-1:test_obligations[15]", severity: nit, origin: judgement, anchor: "test_obligations[15] docs/contracts/ports.yaml", subject: "a new test asserts that PC-21 names the workflow; the waiver is gone", disposition: fixed}
+  - gate: plan-critique
+    round: 4
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    category_consistency: [{entry: 'A telemetry alarm open for four hours stops agent work until it is repaired or the operator releases it (Decided)', verdict: PASS}]
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/161251370662"
+    findings:
+      - {id: "5d:verification_plan.step-1", severity: nit, origin: judgement, anchor: "verification_plan step 1", subject: "Read step 1's expected as its fixture: fired at 0 h, filed at 0.5 h; clear at 4.4 h and stopped at 4.5 h after the firing, four hours after the later of the two", disposition: build-note}
+      - {id: "5d:scope[0]", severity: nit, origin: judgement, anchor: "scope[0] scripts/session/telemetry_stop.py", subject: "Read release approvals through scripts/roadmap/approved_text_github.py (approvals, http_get), the human_approval adapter's module, as the prototype does; rec-6265 later moves them onto read_approval", disposition: build-note}
+      - {id: "6:approved_text[decision-entry]", severity: nit, origin: judgement, anchor: "approved_text block decision-entry, clause 7", subject: "The approval request to the operator names clause 7's departure from Decision 181 cl.2; the build changes nothing in the approved words", disposition: build-note}
+      - {id: "5d:verification_plan.step-10", severity: nit, origin: judgement, anchor: "verification_plan step 10", subject: "In the drill write and delete the stop file with Bash (rm), since an edit tool on a path inside the clone is refused while the stop is on; record both tries in the proof", disposition: build-note}
+      - {id: "5d:context[2]", severity: nit, origin: judgement, anchor: "context[2] (Needs from rec-6855)", subject: "Check SOURCE, _HEADER, _instant, _z and aws_cli against rec-6855's merged module before applying the prototype, and run each red-before row on the build tree", disposition: build-note}
+      - {id: "10:context[8]", severity: nit, origin: judgement, anchor: "context[8] (breadth and selection budget)", subject: "If the first pr-validate breaches the budget, return the plan with this split: Decision, contract, sidecar and coordinator row; then hook, evaluator, workflow and their register rows", disposition: build-note}
+      - {id: "12c-1:scope[7]", severity: nit, origin: judgement, anchor: "scope[7] docs/DECISIONS.md and scope[8] docs/plans/approved/telemetry-alarm-stop.yaml", subject: "Step 8's full tier covers both files through the standing Decision and plan-document checks; no obligation row is owed", disposition: build-note}
+  - gate: plan-critique
+    round: 5
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    category_consistency: [{entry: 'A telemetry alarm open for four hours stops agent work until it is repaired or the operator releases it (Decided)', verdict: PASS}]
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/161597708899"
+    findings:
+      - {id: "5c:scope[1]", severity: blocking, origin: judgement, anchor: "scope[1] .claude/hooks/telemetry_stop.py", subject: "the row names Monitor beside Bash and passes update_pull_request_branch with its reason; the prototype already matched Monitor and now has cases for both", disposition: fixed}
+      - {id: "5d:scope[0]", severity: nit, origin: judgement, anchor: "scope[0] scripts/session/telemetry_stop.py", subject: "both counters' tests ran on the prototype and passed; the row says so", disposition: fixed}
+      - {id: "5d:verification_plan.step-9", severity: nit, origin: judgement, anchor: "verification_plan step 9", subject: "the step states read_released's argument and result and the workflow's input name, as the prototype has them", disposition: fixed}
+      - {id: "5d:context[2]", severity: nit, origin: judgement, anchor: "context[2]", subject: "every name read in rec-6855's build PR and the prototype's tests run against that module; the build still checks the merged one", disposition: fixed}
+      - {id: "5d:scope[13]", severity: nit, origin: judgement, anchor: "scope[13] config/composite_action_body_baseline.yaml", subject: "Step 6 runs the test that names any unregistered body; register exactly the bodies it names", disposition: build-note}
+      - {id: "12n:scope[10]", severity: nit, origin: judgement, anchor: "scope[10] docs/contracts/release-classification.yaml", subject: "Shortening is required: without it the headroom test failed by 153 bytes on f3e34071. The prototype shortens five texts and passes; measure again on main at build time", disposition: build-note}
+  - gate: plan-critique
+    round: 6
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    category_consistency: [{entry: 'A telemetry alarm open for four hours stops agent work until it is repaired or the operator releases it (Decided)', verdict: PASS}]
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/161604679891"
+    findings:
+      - {id: "5d:verification_plan.step-10", severity: nit, origin: judgement, anchor: "verification_plan step 10", subject: "Export CLAUDE_PROJECT_DIR as the checkout's path before step 10's loop, or plugin_hooks check prints a WARNING that is not drift", disposition: build-note}
+      - {id: "5d:context[2]", severity: nit, origin: mechanical, anchor: "context[2] (Needs from rec-6855)", subject: "Check each borrowed name and --assert-settled against rec-6855's merged module, then run each red-before row on the build tree", disposition: build-note}
+      - {id: "12n:scope[11]", severity: nit, origin: mechanical, anchor: "scope[11] docs/contracts/release-classification.yaml", subject: "Add the rows, run the headroom test, then shorten why texts (keeping ids) until it passes on that day's main; never raise the cap", disposition: build-note}
+      - {id: "5d:scope[11]", severity: nit, origin: mechanical, anchor: "scope[11] docs/contracts/release-classification.yaml", subject: "The module's and the hook's rows each carry repository_only: operator_deployment and a why of at most 120 characters, as in the prototype", disposition: build-note}
+      - {id: "5d:scope[18]", severity: nit, origin: mechanical, anchor: "scope[18] tests/hooks/test_capture_hook_registration.py", subject: "Give the new hook no statusMessage in settings.json or hooks.json: the test pins which entries carry one", disposition: build-note}
+      - {id: "5d:scope[19]", severity: nit, origin: judgement, anchor: "scope[19] tests/hooks/test_protected_action_gate.py", subject: "In the build PR add a weakening_dispositions entry to this plan for each re-pinned assertion the check lists, citing its acceptance criterion", disposition: build-note}
+  - gate: plan-critique
+    round: 7
+    verdict: REVISE
+    blocking: 1
+    nits: 7
+    category_consistency: [{entry: 'A telemetry alarm open for four hours stops agent work until it is repaired or the operator releases it (Decided)', verdict: PASS}]
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162622686885"
+    findings:
+      - {id: "5d:verification_plan.step-10", severity: blocking, origin: mechanical, anchor: "verification_plan step 10", subject: "the command sets CLAUDE_PROJECT_DIR (run 2026-12-29: in sync with it, not compared without it) and fix_if tells the two WARNINGs apart", disposition: fixed}
+      - {id: "6:approved_text[decision-entry]", severity: nit, origin: judgement, anchor: "approved_text block decision-entry, clause 7", subject: "Change nothing in the approved words: clause 7 itself declares the departure and the operator approved it (run 52147951337)", disposition: build-note}
+      - {id: "5b:decision-drafts", severity: nit, origin: mechanical, anchor: "plan_obligations decision_drafts WARN", subject: "Place the Decision only once this plan is on main, so its plan reference resolves", disposition: build-note}
+      - {id: "5d:context[2]", severity: nit, origin: judgement, anchor: "context[2] (Needs from rec-6855)", subject: "Check each borrowed name and --assert-settled against rec-6855's merged module; if it imports an SDK, keep the aws call in telemetry_stop.py", disposition: build-note}
+      - {id: "5d:scope[0]", severity: nit, origin: judgement, anchor: "scope[0] scripts/session/telemetry_stop.py", subject: "Run tests/checks/hygiene/test__repo_paths.py and test_validate_file_location_roots.py on the build tree before the full tier", disposition: build-note}
+      - {id: "12c:verification_plan.step-10", severity: nit, origin: judgement, anchor: "verification_plan step 10", subject: "Quote both tries' output in the evidence; a payload piped into the hook would not show that the thread loads it, which is what the drill proves", disposition: build-note}
+      - {id: "12o:verification_plan.step-7", severity: nit, origin: judgement, anchor: "verification_plan step 7", subject: "the step says why it has no graduated record", disposition: fixed}
+      - {id: "12n:scope[11]", severity: nit, origin: mechanical, anchor: "scope[11] docs/contracts/release-classification.yaml", subject: "Shortening is required: with the prototype's ten shorter texts the test was still 93 bytes over on e70ef154. Shorten until it passes; keep ids and the cap", disposition: build-note}
+  - gate: plan-critique
+    round: 8
+    verdict: PROCEED
+    blocking: 0
+    nits: 11
+    category_consistency: [{entry: 'A telemetry alarm open for four hours stops agent work until it is repaired or the operator releases it (Decided)', verdict: PASS}]
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162629563845"
+    findings:
+      - {id: "5b:plan_obligations.decision-drafts", severity: nit, origin: mechanical, anchor: "approved_text block decision-entry and plan_obligations decision_drafts WARN", subject: "Place the Decision only once this plan is on main, then run plan_obligations again", disposition: build-note}
+      - {id: "5d:scope[0]", severity: nit, origin: judgement, anchor: "scope[0] scripts/session/telemetry_stop.py", subject: "Check each borrowed name and --assert-settled against rec-6855's merged module and run each red-before row on the build tree", disposition: build-note}
+      - {id: "5d:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "A repair written on a rec lapses after repair_hours too, as the prototype's contract says; assert it in test_repair_is_written_on_the_rec_before_it_lets_this_clone_work", disposition: build-note}
+      - {id: "5d:scope[17]", severity: nit, origin: mechanical, anchor: "scope[17] tests/hooks/test_telemetry_stop.py, scope[18] and scope[2]", subject: "Give the new hook no statusMessage in settings.json or the rendered hooks.json", disposition: build-note}
+      - {id: "12o:verification_plan.step-6", severity: nit, origin: judgement, anchor: "verification_plan step 6", subject: "The first two nodes need no registry row: the full tier runs their file, and each only pins one value of a file this plan owns", disposition: build-note}
+      - {id: "12c-1:scope[7]", severity: nit, origin: judgement, anchor: "scope[7] docs/DECISIONS.md and scope[8] docs/plans/approved/telemetry-alarm-stop.yaml", subject: "No obligation row is owed: step 8's full tier runs the Decision and plan-document checks", disposition: build-note}
+      - {id: "12n:scope[11]", severity: nit, origin: mechanical, anchor: "scope[11] docs/contracts/release-classification.yaml", subject: "Measure the headroom test on the build's main after adding the rows, then shorten why texts, keeping ids; never raise the cap", disposition: build-note}
+      - {id: "6:context[5]", severity: nit, origin: judgement, anchor: "context line 381 (reader calls)", subject: "Before the merge, record the reader's daily calls over the last 7 days in the build PR, so Decision 215's doubled condition can be judged after it", disposition: build-note}
+      - {id: "9:phase", severity: nit, origin: judgement, anchor: "phase and pre_implementation_checklist", subject: "Hold the build until rec-6855 is on main and filing recs; where its names differ from context[2], follow its code", disposition: build-note}
+      - {id: "10:context[8]", severity: nit, origin: judgement, anchor: "context line 384 (breadth and selection budget)", subject: "Read the first pr-validate's test time; over the limit, stop and return the plan with the split that round 4's note names", disposition: build-note}
+      - {id: "12c:scope[0]", severity: nit, origin: judgement, anchor: "scope[0] scripts/session/telemetry_stop.py and scope[16] tests/test_session_telemetry_stop.py", subject: "Run the module's tests with branch coverage before the full tier and add cases to the in-scope test file until its floor holds", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - rec-6855 is built and on main, and its recs are being filed
+  - The sidecar's approval run is approved
+  - docs/PROJECT_CONTEXT.md read
+  - Only the plan-cited decision sections read
+  - All files in scope located and readable
+execution_steps:
+  - Apply prototype.patch by row, re-anchoring on main; where rec-6855 merged other names than the context lists, follow its code and keep this plan's behaviour.
+  - Set effective_from in docs/contracts/telemetry-alarm-stop.yaml to the Decision's date at 00:00Z; if the merge slips past that day, move the two together.
+  - Measure release-classification.yaml (with its headroom test) and ports.yaml against their byte caps on main at build time. Where a row does not fit, shorten further why texts, keeping every id they name, or compact the oldest full amendment_log rows; never raise a cap.
+  - Write docs/decisions-index.json with bin/venv-python -m scripts.decisions_index --write after the Decision is placed.
+  - Render hooks.json with bin/venv-python .claude/hooks/plugin_hooks.py render; never edit it by hand.
+  - Place the sidecar's blocks with the next free Decision number and the date, and put that number wherever the prototype names the Decision, which is the contract's header, ratified_via and residuals (it says 318, another Decision's number on main).
+  - Execute Verification Plan steps 1 to 8, the full tier alone; loop until pass; on an unrecoverable V3 failure stop and find the cause (Decision 55).
+  - The change adds a blocking hook and edits two CODEOWNERS paths, so before the merge ask the operator in the build thread to approve the pull request on GitHub as their word on the final diff (Decision 246 cl.4).
+  - Tell the coordinator before the merge, so every workspace hears that the stop exists; after it, ask the operator to approve the one drill run.
+  - Run steps 9 and 10 and record them in the proof file; the closing trailer rides that pull request.
+  - 'Report: what was implemented, verification results'
+rollback: >-
+  Remove the hook's two registrations from .claude/settings.json and render hooks.json; threads stop calling it at their next start and
+  nothing else depends on it. For one alarm, the operator's release is enough.

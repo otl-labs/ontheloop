@@ -15,7 +15,11 @@ from pathlib import Path
 
 import pytest
 
-from tests.checks.iam_tf._ci_platform_role_iam import _jsonencode_statement_blocks, _parse_jsonencode_statement
+from tests.checks.iam_tf._ci_platform_role_iam import (
+    _jsonencode_statement_blocks,
+    _parse_jsonencode_statement,
+    _Statement,
+)
 
 _ROOT = Path(__file__).resolve().parents[3]
 _BOOTSTRAP = _ROOT / "terraform" / "bootstrap"
@@ -47,10 +51,13 @@ _PROTECTED_DENIES = {
     "DenyProviderAndAccountWrite", "DenyDetectorWrite", "DenyGithubSettingsKey", "DenySecretValues",
     "DenyObjectIOOutsideState", "DenyCredentialMinting", "DenyAccountIAMDump",
 }  # fmt: skip
-_BOUNDARY_DENY_RESOURCES = {
-    "arn:aws:iam::*:role/Platform*", "arn:aws:iam::*:role/bootstrap-*", "arn:aws:iam::*:role/github-settings-*",
-    "arn:aws:iam::*:role/platform-security-*", "arn:aws:iam::*:role/ducklake-api-*", "arn:aws:iam::*:role/telemetry-content-*",
-}  # fmt: skip
+_BOUNDARY_WRITABLE = {
+    "arn:aws:iam::*:role/agent-platform-*",
+    "arn:aws:iam::*:oidc-provider/*",
+    "arn:aws:iam::*:instance-profile/*",
+}
+_BOUNDARY_WATCHED = {"arn:aws:iam::*:role/agent-platform-org-security-*", "arn:aws:iam::*:role/agent-platform-github-ci-apply"}
+_IAM_WRITE_FAMILIES = {f"iam:{c}*" for c in "ACDPTU"}
 _DETECTOR_PATTERNS = {
     "aws_iam_role": ("role/platform-security-*",),
     "aws_iam_policy": ("policy/platform-security-*",),
@@ -282,25 +289,46 @@ def detector_problems(texts: dict[str, str]) -> list[str]:
     return problems
 
 
+def _boundary_statement(text: str, sid: str) -> _Statement | None:
+    i = text.find(f'"{sid}"')
+    return None if i < 0 else _parse_jsonencode_statement(_balanced(text, text.rfind("{", 0, i)))
+
+
+def _statement_text(text: str, sid: str) -> str:
+    """One boundary statement, comments and whitespace left out."""
+    i = text.find(f'"{sid}"')
+    return re.sub(r"\s+", "", _nocomment(_balanced(text, text.rfind("{", 0, i))))
+
+
 def boundary_deny_problems(texts: dict[str, str]) -> list[str]:
+    """Why a boundary carrier could write a bootstrap role: the Deny covers all but the agent-platform-* roles, and a
+    second Deny covers the agent-platform-* roles that are watched."""
     text = texts["github_ci_apply_boundary.tf"]
-    i = text.find('"DenyBoundedWriteOnProtectedRoles"')
-    if i < 0:
-        return ["DenyBoundedWriteOnProtectedRoles missing"]
-    start = text.rfind("{", 0, i)
-    stmt = _parse_jsonencode_statement(_balanced(text, start))
-    problems = []
-    if stmt.effect != "Deny" or set(stmt.actions) != {f"iam:{c}*" for c in "ACDPTU"}:
-        problems.append("DenyBoundedWriteOnProtectedRoles must Deny iam:A*, C*, D*, P*, T*, U*")
-    if set(stmt.resources) != _BOUNDARY_DENY_RESOURCES:
-        problems.append("DenyBoundedWriteOnProtectedRoles resources differ from the six protected role patterns")
+    outside = _boundary_statement(text, "DenyBoundedWriteOnProtectedRoles")
+    watched = _boundary_statement(text, "DenyWriteOnWatchedRoles")
+    if outside is None or watched is None:
+        return ["DenyBoundedWriteOnProtectedRoles or DenyWriteOnWatchedRoles missing"]
+    conditioned = [
+        sid
+        for sid in ("DenyBoundedWriteOnProtectedRoles", "DenyWriteOnWatchedRoles")
+        if "Condition=" in _statement_text(text, sid)
+    ]
+    problems = [f"{sid} must carry no Condition" for sid in conditioned] + [
+        f"{stmt.sid} must Deny iam:A*, C*, D*, P*, T*, U*"
+        for stmt in (outside, watched)
+        if stmt.effect != "Deny" or set(stmt.actions) != _IAM_WRITE_FAMILIES
+    ]
+    if outside.resources or set(outside.not_resources) != _BOUNDARY_WRITABLE:
+        problems.append("DenyBoundedWriteOnProtectedRoles must except exactly the three writable patterns")
+    if watched.not_resources or set(watched.resources) != _BOUNDARY_WATCHED:
+        problems.append("DenyWriteOnWatchedRoles must name exactly the watched roles")
     for t in texts.values():
         for body in re.findall(r'resource\s+"aws_iam_role"\s+"\w+"\s*\{(.*?)\n\}', _nocomment(t), re.S):
             m = re.search(r'^\s*name\s*=\s*"([^"]+)"', body, re.M)
-            if m and not m.group(1).startswith("agent-platform-"):
-                arn = f"arn:aws:iam::{_ACCT}:role/{m.group(1)}"
-                if not any(fnmatch.fnmatch(arn, r.replace("*:", "*:")) for r in stmt.resources):
-                    problems.append(f"role {m.group(1)} matched by no boundary Deny resource")
+            arn = f"arn:aws:iam::{_ACCT}:role/{m.group(1)}" if m else ""
+            writable = any(fnmatch.fnmatch(arn, r) for r in outside.not_resources)
+            if m and writable and not any(fnmatch.fnmatch(arn, r) for r in watched.resources):
+                problems.append(f"role {m.group(1)} matched by no boundary Deny")
     return problems
 
 
@@ -456,15 +484,75 @@ def test_bootstrap_ci_predicates_are_red_on_each_mutation(name: str) -> None:
 def test_unprotected_new_role_without_deny_is_red() -> None:
     texts = _bootstrap_texts()
     texts["sneaky.tf"] = 'resource "aws_iam_role" "sneaky" {\n  name = "sneaky-role"\n}\n'
-    assert guard_problems(texts) and boundary_deny_problems(texts)
-
-
-def test_dropped_boundary_protected_role_resource_is_red() -> None:
-    texts = _bootstrap_texts()
-    texts["github_ci_apply_boundary.tf"] = texts["github_ci_apply_boundary.tf"].replace(
-        '"arn:aws:iam::*:role/ducklake-api-*"', '"arn:aws:iam::*:role/other-*"'
-    )
+    assert guard_problems(texts)
+    texts["sneaky.tf"] = 'resource "aws_iam_role" "sneaky" {\n  name = "agent-platform-sneaky"\n}\n'
     assert boundary_deny_problems(texts)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ('"arn:aws:iam::*:role/agent-platform-*", ', '"arn:aws:iam::*:role/*", '),
+        ('NotResource = ["arn:aws:iam::*:role/agent-platform-*"', 'Resource = ["arn:aws:iam::*:role/agent-platform-*"'),
+        (', "arn:aws:iam::*:role/agent-platform-github-ci-apply"]', "]"),
+        ('"arn:aws:iam::*:role/agent-platform-org-security-*"', '"arn:aws:iam::*:role/other-*"'),
+        ('"DenyWriteOnWatchedRoles"', '"Renamed"'),
+    ],
+)
+def test_a_narrowed_boundary_deny_is_red(old: str, new: str) -> None:
+    texts = _bootstrap_texts()
+    texts["github_ci_apply_boundary.tf"] = _sub(old, new)(texts["github_ci_apply_boundary.tf"])
+    assert boundary_deny_problems(texts)
+
+
+_BOUNDARY_CONDITIONED = {"iam:CreateRole", "iam:PutRolePolicy", "iam:AttachRolePolicy", "iam:PutRolePermissionsBoundary"}
+
+
+_ESCALATION_CONDITION = (
+    'Condition={StringNotEquals={"iam:PermissionsBoundary"='
+    '"arn:aws:iam::${var.account_id}:policy/agent-platform-github-ci-apply-boundary"}}}'
+)
+
+
+def escalation_problems(text: str) -> list[str]:
+    stmt = _boundary_statement(text, "DenyIAMEscalation")
+    if stmt is None or stmt.effect != "Deny" or stmt.resources != ["*"] or set(stmt.actions) != _BOUNDARY_CONDITIONED:
+        return ["DenyIAMEscalation must Deny the four boundary-conditioned verbs on every resource"]
+    if not _statement_text(text, "DenyIAMEscalation").endswith(_ESCALATION_CONDITION):
+        return ["DenyIAMEscalation must apply to every boundary but the shared one, with no further condition"]
+    return []
+
+
+def test_a_boundary_carrier_sets_only_the_shared_boundary() -> None:
+    text = _bootstrap_texts()["github_ci_apply_boundary.tf"]
+    assert escalation_problems(text) == []
+    assert escalation_problems(
+        text.replace('"iam:AttachRolePolicy",\n          "iam:PutRolePermissionsBoundary"', '"iam:AttachRolePolicy"')
+    )
+
+
+@pytest.mark.parametrize("sid", ["DenyBoundedWriteOnProtectedRoles", "DenyWriteOnWatchedRoles"])
+def test_a_conditioned_boundary_deny_is_red(sid: str) -> None:
+    texts = _bootstrap_texts()
+    text = texts["github_ci_apply_boundary.tf"]
+    i = text.index("Effect", text.index(f'"{sid}"'))
+    condition = 'Condition = { StringEquals = { "aws:RequestedRegion" = "x" } }\n        '
+    texts["github_ci_apply_boundary.tf"] = text[:i] + condition + text[i:]
+    assert boundary_deny_problems(texts)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("StringNotEquals", "StringEquals"),
+        ("Condition = {", 'Condition = {\n          StringEquals = { "aws:RequestedRegion" = "x" }'),
+    ],
+)
+def test_a_narrowed_escalation_condition_is_red(old: str, new: str) -> None:
+    text = _bootstrap_texts()["github_ci_apply_boundary.tf"]
+    i = text.index('"DenyIAMEscalation"')
+    changed = text[:i] + text[i:].replace(old, new, 1)
+    assert changed != text and escalation_problems(changed)
 
 
 def test_lock_with_second_provider_or_untracked_is_red() -> None:
