@@ -15,7 +15,7 @@ red before any gate is consulted.
 
 from __future__ import annotations
 
-from scripts.checks._schema import COMMON_GLOBS, Entry
+from scripts.checks._schema import COMMON_GLOBS, REGISTRY_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -51,7 +51,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/north_star_models.py",
             "scripts/checks/decisions/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -72,7 +72,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/roadmap/roadmap_archive.py",
             "scripts/checks/decisions/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
     ),
     Entry(
@@ -88,7 +88,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/decisions_md.py",
             "scripts/checks/decisions/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -105,7 +105,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/decisions_md.py",
             "scripts/checks/decisions/validate_decision_currency.py",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -118,7 +118,7 @@ ENTRIES: tuple[Entry, ...] = (
             "tests/**/*.py",
             "scripts/checks/decisions/decision_reads_through_fixture.py",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),

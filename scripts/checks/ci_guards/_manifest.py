@@ -6,7 +6,7 @@ by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 
 from __future__ import annotations
 
-from scripts.checks._schema import CHECKS_TOP_GLOBS, COMMON_GLOBS, PACKAGE_GLOBS, Entry
+from scripts.checks._schema import CHECKS_TOP_GLOBS, COMMON_GLOBS, PACKAGE_GLOBS, REGISTRY_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -185,7 +185,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/_decision_chain.py",
             "scripts/checks/_marker_guard*.py",
             "scripts/checks/ci_guards/_workflow_shell_bodies.py",
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
             "scripts/decisions_md.py",
         ),
         full_segment="full_after_lint",
@@ -203,7 +203,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/_decision_chain.py",
             "scripts/checks/_marker_guard*.py",
             "scripts/decisions_md.py",
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -398,7 +398,7 @@ ENTRIES: tuple[Entry, ...] = (
             *COMMON_GLOBS,
             "scripts/checks/_decision_chain.py",
             "scripts/checks/_marker_guard*.py",
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
             "scripts/decisions_md.py",
         ),
         full_segment="full_after_lint",
@@ -435,7 +435,7 @@ ENTRIES: tuple[Entry, ...] = (
             *COMMON_GLOBS,
             "scripts/checks/_decision_chain.py",
             "scripts/checks/_marker_guard*.py",
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
             "scripts/decisions_md.py",
             "scripts/dependency_graph.py",
             "scripts/extract_imports.py",
