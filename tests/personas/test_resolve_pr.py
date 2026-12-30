@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import email.message
+import io
 import json
+import urllib.error
 from pathlib import Path
 from typing import Any
 
@@ -285,3 +288,54 @@ def test_resolution_carries_the_pr_body(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(resolve_pr, "request", _fake([big]))
     out = resolve_pr.resolve(_event(), REPO, "t")
     assert out["body"] == "" and out["body_oversized"] is True
+
+
+class _Reply(io.BytesIO):
+    status = 200
+
+
+@pytest.mark.parametrize(
+    ("method", "answers", "status", "asked"),
+    [
+        ("GET", [502, OSError("reset"), 200], 200, 3),
+        ("GET", [502, 502, 502, 200], 502, 3),
+        ("GET", [404, 200], 404, 1),
+        ("POST", [502, 200], 502, 1),
+    ],
+    ids=["a-read-is-tried-again", "three-tries", "an-answer-is-final", "a-write-is-sent-once"],
+)
+def test_a_read_that_github_drops_is_tried_again(
+    monkeypatch: pytest.MonkeyPatch, method: str, answers: list[Any], status: int, asked: int
+) -> None:
+    seen: list[int] = []
+
+    def urlopen(req: Any, timeout: int) -> _Reply:
+        answer = answers[len(seen)]
+        seen.append(1)
+        if isinstance(answer, Exception):
+            raise answer
+        if answer != 200:
+            raise urllib.error.HTTPError(req.full_url, answer, "", email.message.Message(), io.BytesIO(b"{}"))
+        return _Reply(b"{}")
+
+    monkeypatch.setattr(resolve_pr.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(resolve_pr.time, "sleep", lambda seconds: None)
+    assert resolve_pr.request(method, "/x", "t") == (status, b"{}") and len(seen) == asked
+
+
+@pytest.mark.parametrize(("seconds", "asked"), [(1.0, 3), (60.0, 1)], ids=["fast", "a-slow-read-is-not-tried-again"])
+def test_a_read_that_never_connects_raises(monkeypatch: pytest.MonkeyPatch, seconds: float, asked: int) -> None:
+    clock = [0.0]
+    seen: list[int] = []
+
+    def urlopen(req: Any, timeout: int) -> _Reply:
+        seen.append(1)
+        clock[0] += seconds
+        raise OSError("down")
+
+    monkeypatch.setattr(resolve_pr.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(resolve_pr.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(resolve_pr.time, "monotonic", lambda: clock[0])
+    with pytest.raises(OSError, match="down"):
+        resolve_pr.request("GET", "/x", "t")
+    assert len(seen) == asked

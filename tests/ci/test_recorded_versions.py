@@ -1,0 +1,165 @@
+"""scripts/ci/recorded_versions.py: every pip install in CI takes versions the repository records."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from scripts.ci import recorded_versions as guard
+from scripts.paths import current
+
+LOCAL = "-e packages/ontheloop-py"
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    files = {
+        "requirements.txt": "# compiled\nboto3==1.2.3 \\\n    --hash=sha256:aa\npyyaml==6.0.5\n    # via -r requirements.in\n",
+        "requirements-dev.txt": "ruff==0.17.8\n",
+        "requirements-fast.txt": "ruff==0.17.8\npyyaml>=6\npytest>=9\n",
+        "docker/persona/requirements-persona.txt": "pydantic==2.0.0 --hash=sha256:bb\n",
+        "packages/ontheloop-py/pyproject.toml": (
+            '[project]\nname = "ontheloop"\ndependencies = []\n'
+            '[project.optional-dependencies]\naws = ["boto3>=1"]\ngithub = []\n'
+        ),
+    }
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        "pyyaml -c requirements.txt",
+        "-q PyYAML --constraint requirements.txt",
+        f"pyyaml boto3 -c requirements.txt {LOCAL}",
+        LOCAL,
+        "pyyaml -c requirements.txt  # the only need",
+        "-r requirements.txt",
+        '-r requirements.txt -e "packages/ontheloop-py[aws,github]"',
+        "-r requirements-fast.txt -r requirements.txt -c requirements-dev.txt pytest-free",
+        'pyyaml -c "$GITHUB_WORKSPACE/main/requirements.txt"',
+        'pyyaml -c "${{ github.workspace }}/requirements.txt"',
+        "pyyaml -c ./requirements.txt",
+        "--no-index --find-links w --require-hashes --no-deps --only-binary :all: -r docker/persona/requirements-persona.txt",
+    ],
+)
+def test_a_recorded_install_passes(root: Path, arguments: str) -> None:
+    (root / "requirements-dev.txt").write_text("ruff==0.17.8\npytest==9.2.0\npytest-free==1\n", encoding="utf-8")
+    assert guard.gaps(arguments, root) == []
+
+
+@pytest.mark.parametrize(
+    ("arguments", "named"),
+    [
+        ("pyyaml", "pyyaml"),
+        (f"pyyaml {LOCAL}", "pyyaml"),
+        ("requests -c requirements.txt", "requests"),
+        ("pyyaml==6.0.5", "pyyaml==6.0.5"),
+        ("pyyaml>=6 -c requirements.txt", "pyyaml>=6"),
+        ("--upgrade pyyaml -c requirements.txt", "--upgrade"),
+        ("--upgrade pip", "pip"),
+        ("-U pyyaml -c requirements.txt", "-U"),
+        ("--index-url https://x.example/simple pyyaml -c requirements.txt", "--index-url"),
+        ("-r requirements-fast.txt", "pytest from requirements-fast.txt"),
+        ("-r requirements-fast.txt -c requirements-dev.txt", "pyyaml from requirements-fast.txt"),
+        ("-r absent.txt", "-r absent.txt"),
+        ("-r ../outside.txt", "-r ../outside.txt"),
+        ("pyyaml -c sub/requirements.txt", "-c sub/requirements.txt"),
+        ("pyyaml -c absent.txt", "-c absent.txt"),
+        ("pyyaml -c requirements-fast.txt", "-c requirements-fast.txt"),
+        ('-e "packages/ontheloop-py[aws]"', "boto3 from packages/ontheloop-py[aws]"),
+        ("-e other", "-e other"),
+        ("$PACKAGES", "$PACKAGES"),
+        ("git+https://x.example/a.git", "git+https://x.example/a.git"),
+        ("./dist/a.whl", "./dist/a.whl"),
+        ("-rrequirements.txt", "-rrequirements.txt"),
+        ('pyyaml -c requirements.txt"', "pyyaml -c requirements.txt"),
+    ],
+)
+def test_an_unrecorded_install_is_named(root: Path, arguments: str, named: str) -> None:
+    (root.parent / "outside.txt").write_text("requests==1\n", encoding="utf-8")
+    assert any(gap.startswith(named) for gap in guard.gaps(arguments, root))
+
+
+@pytest.mark.parametrize(
+    ("path", "text"),
+    [
+        (".github/workflows/w.yml", "on: push\njobs:\n  j:\n    steps:\n      - run: python -m pip install requests\n"),
+        (
+            ".github/workflows/w.yml",
+            "on: push\njobs:\n  j:\n    steps:\n      - run: a && .venv/bin/pip install -q requests && b\n",
+        ),
+        (".github/workflows/w.yml", 'on: push\njobs:\n  j:\n    steps:\n      - run: "pip install \\\\\\n  requests"\n'),
+        (".github/workflows/w.yml", 'on: push\njobs:\n  j:\n    steps:\n      - run: uv pip install "requests"\n'),
+        (
+            ".github/actions/a/action.yml",
+            "runs:\n  using: composite\n  steps:\n    - shell: bash\n      run: pip3 install requests\n",
+        ),
+        ("scripts/ci/x.sh", "#!/usr/bin/env bash\npip install requests\n"),
+        ("scripts/ci/x.sh", "pip -q install requests\n"),
+        ("scripts/ci/x.sh", "python -m pip --no-cache-dir install requests\n"),
+        ("scripts/ci/x.sh", "python -mpip install requests\n"),
+        ("scripts/ci/x.sh", "pip3.12 install requests\n"),
+        ("scripts/ci/x.sh", "pip install < answers.txt requests\n"),
+        ("scripts/ci/x.sh", 'pip install >"$LOG" requests\n'),
+        (
+            ".github/actions/a/b/action.yml",
+            "runs:\n  using: composite\n  steps:\n    - shell: bash\n      run: pip install requests\n",
+        ),
+    ],
+)
+def test_every_surface_is_read(root: Path, path: str, text: str) -> None:
+    (root / ".github/workflows").mkdir(parents=True)
+    (root / path).parent.mkdir(parents=True, exist_ok=True)
+    (root / path).write_text(text, encoding="utf-8")
+
+    (line,), installs = guard.unrecorded_installs(root)
+
+    assert installs == 1
+    assert line.startswith(path) and line.endswith(": requests")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "pip install pyyaml -c requirements.txt 2>&1",
+        "pip install pyyaml -c requirements.txt >> log &>all",
+        "pip --disable-pip-version-check --python p install pyyaml -c requirements.txt",
+        "pip install pyyaml --constraint=requirements.txt",
+        "pip install --requirement=requirements.txt",
+    ],
+)
+def test_a_redirect_or_flag_spelling_adds_no_gap(root: Path, line: str) -> None:
+    (root / "scripts/ci").mkdir(parents=True)
+    (root / "scripts/ci/x.sh").write_text(f"{line}\n", encoding="utf-8")
+
+    assert guard.unrecorded_installs(root) == ([], 1)
+
+
+def test_a_step_that_installs_nothing_is_not_counted(root: Path) -> None:
+    workflows = root / ".github/workflows"
+    workflows.mkdir(parents=True)
+    (workflows / "w.yml").write_text(
+        "on: push\njobs:\n  j:\n    steps:\n      - uses: ./x\n      - run: npm install -g y\n"
+        "      - run: '# pip install z'\n  k: {uses: ./z.yml}\n",
+        encoding="utf-8",
+    )
+    assert guard.unrecorded_installs(root) == ([], 0)
+
+
+def test_every_live_install_takes_a_recorded_version() -> None:
+    found, installs = guard.unrecorded_installs(current().project_root)
+    assert found == []
+    assert installs > 50
+
+
+@pytest.mark.timeout(10)
+def test_a_line_of_repeated_options_is_read_quickly(root: Path) -> None:
+    (root / "scripts/ci").mkdir(parents=True)
+    (root / "scripts/ci/x.sh").write_text("pip " + "--python -! " * 40 + "\n", encoding="utf-8")
+
+    assert guard.unrecorded_installs(root) == ([], 0)

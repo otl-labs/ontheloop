@@ -25,7 +25,7 @@ def reader_rec_row(**overrides: Any) -> dict[str, Any]:
         "title": "Existing recommendation under test for the update_rec content boundary",
         "file": "scripts/ops_data_portal.py",
         "context": "A sufficiently long context string so the write-time content validators are satisfied here.",
-        "acceptance": "grep -q ops_data_portal scripts/ops_data_portal.py && grep -q update_rec scripts/ops_data_portal.py",
+        "acceptance": "bin/venv-python -m pytest tests/test_ops_data_portal.py::test_sample -q",
         "effort": "XS",
         "priority": "Low",
         "source": "planning",

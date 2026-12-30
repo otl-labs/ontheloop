@@ -12,7 +12,9 @@ import yaml
 
 import scripts.contract_rules as rules_mod
 import scripts.field_semantics_event_projection as proj_mod
+from scripts.checks.contracts._exemption_owners import exemption, load_owners
 from scripts.contract_rules import (
+    REPO_ROOT,
     DeclaredRule,
     check_rule_keys,
     declared_rules,
@@ -100,6 +102,7 @@ def test_ops_recommendations_declares_its_rule_list() -> None:
             "not_null": ({}, _D),
             "min_length": ({"value": 1}, _D),
             "acceptance_lint": ({"require_discrimination": True}, None),
+            "acceptance_closable": ({}, "2027-02-01"),
         },
         "verification": {"glossary_lint": ({"advisory": True}, None)},
         "dependencies": {
@@ -114,12 +117,15 @@ def test_ops_recommendations_declares_its_rule_list() -> None:
     actual = {col: {kind: _shape(rule) for kind, rule in kinds.items()} for col, kinds in cols.items()}
     assert actual == expected
     assert cols["acceptance"]["acceptance_lint"].exemption["class"] == "repository_state"
+    closable = cols["acceptance"]["acceptance_closable"].exemption
+    assert closable.keys() == {"class", "reason"}
+    joined = exemption("ops_recommendations", "acceptance", "acceptance_closable", closable, load_owners(REPO_ROOT))
+    assert (joined["class"], joined["owner"]) == ("temporary", "rec-6828")
     for column in ("title", "context", "verification"):
         assert cols[column]["glossary_lint"].exemption["class"] == "repository_state"
         assert cols[column]["glossary_lint"].exemption["owner"] == "scripts/ops_portal/write_validators.py"
-    assert all(
-        r.exemption is None for c in cols.values() for k, r in c.items() if k not in ("acceptance_lint", "glossary_lint")
-    )
+    producer = ("acceptance_lint", "acceptance_closable", "glossary_lint")
+    assert all(r.exemption is None for c in cols.values() for k, r in c.items() if k not in producer)
 
 
 def test_ops_decisions_keeps_only_its_not_null_rules() -> None:

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -21,11 +22,26 @@ AGENT_ROLES = frozenset({"write", "maintain", "admin"})
 OVERRIDE_WORKFLOW = ".github/workflows/persona-verdict-override.yml"
 RESOLUTION = Path("prepared") / "resolution.json"
 BODY_CAP = 64 * 1024
+READ_TRIES = 3
+RETRY_WITHIN = 30.0
+FAILED_READS: list[str] = []
 
 
 def request(
     method: str, url: str, token: str | None, body: Any = None, accept: str = "application/vnd.github+json"
 ) -> tuple[int, bytes]:
+    """GitHub's answer; a read that ends in neither 200 nor 404 is also kept in FAILED_READS, for a caller that needs all."""
+    status = 0
+    try:
+        status, raw = _answer(method, url, token, body, accept)
+        return status, raw
+    finally:
+        if method == "GET" and status not in (200, 404):
+            FAILED_READS.append(url)
+
+
+def _answer(method: str, url: str, token: str | None, body: Any, accept: str) -> tuple[int, bytes]:
+    """A read is tried again only while it fails fast, so a caller's own retry loop still ends within its job."""
     data = json.dumps(body).encode("utf-8") if body is not None else None
     headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "persona-verdict"}
     if token:
@@ -33,11 +49,19 @@ def request(
     if data is not None:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url if url.startswith("https://") else API + url, data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310 - fixed https host
-            return resp.status, resp.read()
-    except urllib.error.HTTPError as exc:
-        return exc.code, exc.read()
+    tries, started = READ_TRIES if method == "GET" else 1, time.monotonic()
+    for left in range(tries - 1, -1, -1):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310 - fixed https host
+                return resp.status, resp.read()
+        except urllib.error.HTTPError as exc:
+            if exc.code < 500 or not left or time.monotonic() - started > RETRY_WITHIN:
+                return exc.code, exc.read()
+        except OSError:
+            if not left or time.monotonic() - started > RETRY_WITHIN:
+                raise
+        time.sleep(tries - left)
+    raise AssertionError("unreachable")
 
 
 def get_json(path: str, token: str | None) -> Any:
@@ -124,8 +148,8 @@ def is_allowlisted(repo: str, login: str, token: str | None, author_id: int | No
         return False
 
 
-def resolve_override(run: dict[str, Any], repo: str, token: str | None) -> dict[str, Any]:
-    """An approved override run resolves to its PR (open, head unmoved, same repository) with no routes."""
+def resolve_override(run: dict[str, Any], repo: str, token: str | None, closed: bool = False) -> dict[str, Any]:
+    """An approved override run resolves to its PR (open unless closed is set, head unmoved, same repo) with no routes."""
     from scripts.personas import override  # noqa: PLC0415 - override imports this module
 
     head_sha = str(run.get("head_sha") or "")
@@ -143,7 +167,7 @@ def resolve_override(run: dict[str, Any], repo: str, token: str | None) -> dict[
     head = row.get("head") if isinstance(row, dict) else None
     if not (
         isinstance(head, dict)
-        and row.get("state") == "open"
+        and (closed or row.get("state") == "open")
         and head.get("sha") == proven["head_sha"]
         and (head.get("repo") or {}).get("full_name") == repo
     ):
@@ -188,12 +212,13 @@ def is_trusted_plan(run: dict[str, Any]) -> bool:
     return run.get("event") == "pull_request_target" and run.get("path") == trusted_plan_reviewer().UPSTREAM
 
 
-def resolve(event: dict[str, Any], repo: str, token: str | None) -> dict[str, Any]:
+def resolve(event: dict[str, Any], repo: str, token: str | None, closed: bool = False) -> dict[str, Any]:
+    """The one pull request on the run's head: an open one, or when closed is set and none is open, a closed one."""
     run = event.get("workflow_run") if isinstance(event, dict) else None
     run = run if isinstance(run, dict) else {}
     head_sha = str(run.get("head_sha") or "")
     if run.get("event") == "workflow_dispatch" and run.get("path") == OVERRIDE_WORKFLOW:
-        return resolve_override(run, repo, token)
+        return resolve_override(run, repo, token, closed)
     if run.get("event") != "pull_request" and not is_trusted_plan(run):
         return _unresolved(head_sha, "the trigger run was neither a pull_request event nor the trusted Terraform plan")
     head_repo = (run.get("head_repository") or {}).get("full_name")
@@ -202,7 +227,9 @@ def resolve(event: dict[str, Any], repo: str, token: str | None) -> dict[str, An
         return _unresolved(head_sha, "the workflow_run lacks head fields")
     owner = str(head_repo).split("/")[0]
     rows = get_json(
-        f"/repos/{repo}/pulls?state=open&per_page=100&head={urllib.parse.quote(f'{owner}:{branch}', safe=':')}", token
+        f"/repos/{repo}/pulls?state={'all' if closed else 'open'}&per_page=100"
+        f"&head={urllib.parse.quote(f'{owner}:{branch}', safe=':')}",
+        token,
     )
     match = [
         r
@@ -211,8 +238,10 @@ def resolve(event: dict[str, Any], repo: str, token: str | None) -> dict[str, An
         and (r.get("head") or {}).get("sha") == head_sha
         and ((r.get("head") or {}).get("repo") or {}).get("full_name") == head_repo
     ]
+    if closed:
+        match = [r for r in match if r.get("state") == "open"] or match
     if len(match) != 1:
-        return _unresolved(head_sha, f"{len(match)} open pull requests match the head")
+        return _unresolved(head_sha, f"{len(match)} pull requests match the head")
     return _resolved_row(match[0], repo, head_sha, token)
 
 

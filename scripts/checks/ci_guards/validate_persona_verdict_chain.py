@@ -59,7 +59,7 @@ JOB_PERMISSIONS: dict[str, dict[str, str]] = {
     "prepare": {"contents": "read", "pull-requests": "read", "actions": "read", "checks": "read"},
     "run": {"contents": "read", "id-token": "write"},
     "run-fallback": {"contents": "read", "id-token": "write"},
-    "post": {"checks": "read", "contents": "read", "actions": "read", "id-token": "write"},
+    "post": {"checks": "read", "contents": "read", "pull-requests": "read", "actions": "read", "id-token": "write"},
     "wake": {"contents": "read", "actions": "read", "checks": "read", "pull-requests": "write"},
     "keyprep": {"contents": "read"},
     "smoke": {"contents": "read", "id-token": "write"},

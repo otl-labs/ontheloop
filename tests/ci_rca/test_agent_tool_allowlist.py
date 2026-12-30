@@ -38,9 +38,44 @@ def _bullet_tokens(section: str) -> set[str]:
     return {m.group(1) for m in re.finditer(r"^- `([^`]+)`", section, re.M)}
 
 
+EXPECTED_GRANTS = {
+    "Read(//tmp/ci-rca-failed.log)",
+    "Read(//tmp/ci-rca-range.json)",
+    "Read(//tmp/ci-rca-guidance.yaml)",
+    "Read(//tmp/ci-rca-git-log.txt)",
+    "Read(//tmp/ci-rca-range.patch)",
+    "Read(//tmp/ci-rca-bundles/**)",
+    "mcp__ducklake-reads__ci_rca_since",
+    "mcp__ducklake-reads__ci_rca_open",
+    "mcp__ducklake-reads__recs_by_ids",
+    "mcp__ci-rca-filing__file_ci_rca_rec",
+}
+
+
+def test_ci_rca_tool_set_and_grants_are_exact() -> None:
+    run = _step_run()
+    assert re.findall(r'--tools "([^"]*)"', run) == ["Read,Glob,Grep"]
+    assert _allowed_tools() == EXPECTED_GRANTS
+    assert len(re.findall(r'--allowedTools "', run)) == 1
+    for flag in ("--dangerously-skip-permissions", "--permission-mode", "--add-dir"):
+        assert flag not in run, flag
+
+
+def test_every_input_the_agent_is_told_of_is_granted() -> None:
+    script = (ROOT / "scripts" / "ci" / "ci_rca_steps.sh").read_text(encoding="utf-8")
+    prompt = script.split("prompt() {")[1].split("\n}\n")[0]
+    note = (ROOT / "scripts" / "ci_rca" / "range_context.py").read_text(encoding="utf-8")
+    named = {p.rstrip("./") for text in (PROMPT, prompt, note) for p in re.findall(r"/tmp/[\w./-]+", text)}
+    granted = {
+        g.removeprefix("Read(/").removesuffix(")").removesuffix("/**") for g in EXPECTED_GRANTS if g.startswith("Read(")
+    }
+    assert named == granted
+
+
 def test_ci_rca_prompt_commands_are_all_permitted_by_allowed_tools() -> None:
     allowed = _allowed_tools()
     assert _bullet_tokens(_section("Tools Allowed")) == allowed
+    assert "```bash" not in PROMPT
 
     script = (ROOT / "scripts" / "ci" / "ci_rca_steps.sh").read_text(encoding="utf-8")
     lines = [ln for ln in script.splitlines() if not ln.strip().startswith("#")]

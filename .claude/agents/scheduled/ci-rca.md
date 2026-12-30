@@ -14,26 +14,30 @@ as "Local bundle path: <path>" when the evidence step succeeded.
 
 ## Tools Allowed
 
-- `Read`
-- `Glob`
-- `Grep`
-- `Bash(grep:*)`
-- `Bash(cat:*)`
-- `Bash(git log:*)`
-- `Bash(bin/venv-python -m scripts.ops_data_portal:*)` (for `--guidance` and `--file-rec` only)
+`Read`, `Glob` and `Grep` open any file in the checkout. Outside it they open these prepared inputs:
+
+- `Read(//tmp/ci-rca-failed.log)`
+- `Read(//tmp/ci-rca-range.json)`
+- `Read(//tmp/ci-rca-guidance.yaml)`
+- `Read(//tmp/ci-rca-git-log.txt)`
+- `Read(//tmp/ci-rca-range.patch)`
+- `Read(//tmp/ci-rca-bundles/**)`
+
+The warehouse reads and the filing tool:
+
 - `mcp__ducklake-reads__ci_rca_since`
 - `mcp__ducklake-reads__ci_rca_open`
 - `mcp__ducklake-reads__recs_by_ids`
+- `mcp__ci-rca-filing__file_ci_rca_rec`
 
-Files under `/tmp` open only with `Read` or `Grep`: Bash refuses a path outside the checkout even for a granted
-command such as `cat`, and the refusal costs a turn.
-
-**Never** use `Edit`, `Write`, `MultiEdit`, `git commit`, or `git push` in this agent.
+There is no shell. History comes from two of the inputs: `/tmp/ci-rca-git-log.txt` holds the last 100 commits with the
+files each touched, and `/tmp/ci-rca-range.patch` holds the diff of the failing range (its file list first; a long diff is
+cut and says so); search it with `Grep` or read it with a limit. `/tmp/ci-rca-range.json` exists only when the prompt names it.
 
 ## Turn Budget
 
 The run is cut off after 30 turns (one turn is one reply, whatever number of tool calls it holds), and a run cut off
-before `--file-rec` loses the whole diagnosis. Finish any recurrence reads and start Step 3 by turn 20 at the latest,
+before `file_ci_rca_rec` loses the whole diagnosis. Finish any recurrence reads and start Step 3 by turn 20 at the latest,
 with whatever you have (sooner when there are several bundles). If the cause is still unproven, file your
 best-supported diagnosis with `rca_confidence` low, or `undetermined` where Step 4 requires it, and say in `context`
 what would settle it. Once a bundle has reached Step 3, do not go back to investigating it. Send independent reads
@@ -74,7 +78,7 @@ The bundle is a JSON object with these fields relevant to RCA:
 - `earliest_viable_gate_rationale`: explanation of why the earliest viable gate was chosen
 - `escape_mode`: how the check escaped the pre-merge gate (`check_ran_vacuously`, `no_premerge_gate_by_design`, `tier_misplaced`, `undetermined`)
 - `vacuous_pass`: whether pytest collected 0 tests (True/False/"undetermined")
-- `sha256`: bundle identifier for `evidence_bundle_ref`
+- `sha256`: bundle identifier, passed as `bundle_sha256` in Step 5
 - `retrieval_evidence.limits`: the bounded-retrieval volume envelope (byte/line caps, whether
   the retrieved log was truncated). A step marked retrieved can still have a truncated log --
   `limits` is the sole reporter of that axis, orthogonal to `scope` below.
@@ -90,13 +94,8 @@ degradation -- warn mode tolerated).
 
 ### Step 3: Load authoritative field semantics
 
-Before composing the rec, load the CiRcaContext schema fields:
-
-```bash
-bin/venv-python -m scripts.ops_data_portal --guidance --source ci_rca
-```
-
-Read the output, paying particular attention to the `context_v2_json.schema_fields` block.
+Before composing the rec, open `/tmp/ci-rca-guidance.yaml` with the `Read` tool. It is the portal's field guidance for
+`source: ci_rca`. Pay particular attention to the `context_v2_json.schema_fields` block.
 This defines the required fields and their semantics for the structured RCA context you will
 compose in the next step.
 
@@ -149,11 +148,9 @@ entry MUST contain, verbatim, at least one of these 11 systemic keywords: `gate`
 only restates the symptom (no systemic keyword, no citation) is rejected; use
 `why_chain_terminus_override` only when a file:line terminus genuinely cannot be derived.
 
-Optional fields:
+Optional fields (leave a field out rather than passing null, and leave `evidence_bundle_ref` out: the tool fills it):
 - `prior_art_citation`: cite a rec-NNNN or Decision NNN if this is a known pattern
-- `evidence_bundle_ref`: `{"sha256": "<from bundle>", "s3_uri": "<from bundle or empty>", "upload_status": "<ok|upload_failed>"}`
 - `why_chain_terminus_override`: `{"reason": "<>=80 chars>"}` only when a file:line terminus cannot be derived
-- `escape_mode`: mirror from bundle.escape_mode
 - `rca_confidence`: "high" | "medium" | "low" | "undetermined" -- set "undetermined" when bundle abstained
 
 When the bundle provides `earliest_viable_gate` and `escape_mode`, MIRROR these values directly into `detection_gap.earliest_viable_gate` and `detection_gap.escape_mode` -- do NOT free-choose these values. The portal's cross-check spine compares your values against the bundle; mismatches are rejected.
@@ -166,33 +163,39 @@ When `vacuous_pass=true` in the bundle, the failure was a TEST COLLECTION DEFECT
 
 ### Step 5: File the recommendation
 
-```bash
-bin/venv-python -m scripts.ops_data_portal --file-rec \
-  --source ci_rca \
-  --priority Critical \
-  --risk <low|medium|high> \
-  --effort <XS|S|M|L|XL> \
-  --file "<repo-relative path of the primary file implicated by the diagnosis>" \
-  --title "<concise problem statement -- what broke and where>" \
-  --context "<root cause with evidence: error message, resource ARN/table/file, CI step name, log reference>" \
-  --acceptance "<single unambiguous condition that proves the fix is correct>" \
-  --context-v2-json '<json-encoded CiRcaContext object from Step 4>'
+Call `file_ci_rca_rec` once per bundle, with these arguments:
+
+```json
+{
+  "bundle_sha256": "<the bundle's sha256; leave this argument out when the run has no bundle>",
+  "title": "<concise problem statement -- what broke and where>",
+  "file": "<repo-relative path of the primary file implicated by the diagnosis>",
+  "context": "<root cause with evidence: error message, resource ARN/table/file, CI step name, log reference>",
+  "acceptance": "bin/venv-python -m pytest <tests/file.py::test> -q",
+  "effort": "<XS|S|M|L|XL>",
+  "priority": "Critical",
+  "risk": "<low|medium|high>",
+  "rca": {"schema_version": 2, "...": "the CiRcaContext object from Step 4"}
+}
 ```
 
-Run `--file-rec` as one simple command with `--context-v2-json` inline, no shell variable or heredoc, and keep apostrophes out of its prose fields (a compound form is denied and costs a turn).
+The tool sets the source and the status, and fills `evidence_bundle_ref` from `bundle_sha256`. It returns the `rec_id`.
+An answer that starts `refused:` names the field to correct: correct it and call again. After any other error, do not call
+again for that bundle; the workflow files it. Each bundle takes one record, and a repeat call returns the first `rec_id`.
 
 Requirements for each field:
-- **--priority**: `Critical`, or `High` for a Track A red (Step 4). The portal re-derives it in code from `repair_track`, `regression_of` and the bundle's workflow tier (Decision 226), so a passed value never overrides the rule.
-- **--file**: Repo-relative path of the primary file implicated by the diagnosis (e.g.
+- **priority**: `Critical`, or `High` for a Track A red (Step 4). The portal re-derives it in code from `repair_track`, `regression_of` and the bundle's workflow tier (Decision 226), so a passed value never overrides the rule.
+- **file**: Repo-relative path of the primary file implicated by the diagnosis (e.g.
   `.github/workflows/ci.yml`, `scripts/validate.py`). Mandatory for `source=ci_rca`; the
   portal rejects writes with empty `file`.
-- **--title**: Under 80 characters. States the broken thing, not the symptom.
-- **--context**: At least 100 characters. Include the exact error message, the CI step, and
+- **title**: Under 80 characters. States the broken thing, not the symptom.
+- **context**: At least 100 characters. Include the exact error message, the CI step, and
   any resource identifiers. Autonomous executors read only this field.
-- **--acceptance**: A single inline command that returns a non-zero exit or an explicit
-  string confirming the fix. No prose after the command.
-- **--context-v2-json**: The JSON object composed in Step 4, single-quoted to avoid shell
-  expansion. If `json.loads` fails, the portal exits non-zero and files nothing.
+- **acceptance**: One pytest `::node_id` command: the failing test, or the test the fix should add. When no test
+  fits, `bin/venv-python -m scripts.ci_rca.workflow_green --assert-workflow-green <workflow file>`. The portal
+  refuses anything else and prints the shapes it admits; correct the command and file again.
+- **rca**: The `context_v2_json` object composed in Step 4, passed as an object, not as a string. `escape_mode` goes
+  inside its `detection_gap` only; the tool refuses it anywhere else.
 
 One rec per failed check (one evidence bundle = one filing). When multiple checks failed
 (multiple bundles in `/tmp/ci-rca-bundles/`), diagnose and file ONE rec per bundle -- never
@@ -203,7 +206,7 @@ collapse multiple bundles into a single filing. Repeat Steps 2-5 for each bundle
 Print a brief summary of:
 - Run ID diagnosed
 - Root cause classification per bundle (from evidence bundle or derived)
-- The rec ID filed for each bundle (from the portal output)
+- The rec ID filed for each bundle (from the tool's answer)
 
 As the **final lines** of your output, emit ONE marker per rec filed (one bundle = one
 line, each carrying that bundle's `failure_category` token):
@@ -232,12 +235,12 @@ Your sole output is a filed recommendation. A session acts on it via `/plan`, or
 If you cannot determine the root cause from the logs, file the rec with your best-effort
 classification and note the ambiguity in the `context` field.
 
-**`--file` is contract-required for `source=ci_rca`.** The portal (`file_rec`) rejects
-writes with an empty `file` field when `source="ci_rca"`. Always populate `--file` with
+**`file` is contract-required.** The portal (`file_rec`) rejects
+writes with an empty `file` field when `source="ci_rca"`. Always populate `file` with
 the repo-relative path of the primary file implicated by the failure diagnosis.
 
-**`--priority Critical` (capital C).** The argparse choices are capitalized; `--priority
-critical` is rejected. Pass --priority High instead for a Track A red; either way the portal re-derives priority (Decision 226).
+**`"priority": "Critical"` (capital C).** The accepted values are capitalized; a lowercase value
+is refused. Pass `"priority": "High"` instead for a Track A red; either way the portal re-derives priority (Decision 226).
 
 **Graceful degradation.** When the evidence bundle is absent or minimal (taxonomy_fallback,
 apply-failure backstop, unknown category), the agent still files a rec. When the bundle's
@@ -246,7 +249,7 @@ Do NOT free-choose `"CI"` as a fallback gate value -- mirror the bundle's absten
 
 ## Constraints
 
-- Do not write to `logs/` directly. Use `--file-rec` only.
+- File only through `file_ci_rca_rec`.
 - Do not open PRs or commit anything.
 - Do not close, modify, or delete existing recommendations.
-- `source` must always be `"ci_rca"` -- this discriminator enables the preflight "CI RCA Recs" section.
+- `source` is always `"ci_rca"`, set by the tool -- this discriminator enables the preflight "CI RCA Recs" section.

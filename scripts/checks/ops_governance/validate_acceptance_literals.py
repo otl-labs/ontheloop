@@ -51,6 +51,13 @@ def _resolve_string_value(node: ast.expr) -> Optional[str]:
     return None
 
 
+def _literal_source(node: ast.Dict) -> Optional[str]:
+    for key, value in zip(node.keys, node.values):
+        if isinstance(key, ast.Constant) and key.value == "source":
+            return _resolve_string_value(value)
+    return None
+
+
 def _scan_file(path: Path) -> tuple[list[str], int]:
     """Return (violations, number of statically-resolved acceptance literals linted)."""
     try:
@@ -75,7 +82,7 @@ def _scan_file(path: Path) -> tuple[list[str], int]:
             if resolved is None:
                 continue
             linted += 1
-            ok, msg = lint_acceptance_command(resolved)
+            ok, msg = lint_acceptance_command(resolved, closable_for_source=_literal_source(node))
             if not ok:
                 lineno = getattr(value, "lineno", node.lineno)
                 first_line = (msg or "").strip().splitlines()[0] if msg else "lint failed"

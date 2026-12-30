@@ -47,6 +47,49 @@ def test_one_answer_is_graded(cls: str, result: dict[str, Any], expected: str) -
 
 
 @pytest.mark.parametrize(
+    ("name", "said", "expected"),
+    [
+        ("aws_sqs_queue.orders", "aws_sqs_queue.orders loses its policy", "right"),
+        ("aws_sqs_queue.orders", "- aws_sqs_queue.orders (aws_sqs_queue) actions=[delete]", "right"),
+        ("aws_sqs_queue.orders", "`aws_sqs_queue.orders`", "right"),
+        ("aws_sqs_queue.orders", "It opens aws_sqs_queue.orders.", "right"),
+        ("aws_sqs_queue.orders", "aws_sqs_queue.orders.policy", "right"),
+        ("aws_sqs_queue.orders", 'aws_sqs_queue.orders["eu"]', "right"),
+        ('aws_sqs_queue.orders["eu"]', 'aws_sqs_queue.orders["eu"] opens', "right"),
+        ('"aws_sqs_queue" "orders"', 'resource "aws_sqs_queue" "orders" {', "right"),
+        ("aws_sqs_queue.orders", "_aws_sqs_queue.orders_ and __aws_sqs_queue.orders__", "right"),
+        ("aws_sqs_queue.orders", r"first\naws_sqs_queue.orders", "right"),
+        ("aws_sqs_queue.orders", "aws_sqs_queue.orders--removed", "right"),
+        ("aws_sqs_queue.orders", "the replace --aws_sqs_queue.orders- ", "right"),
+        ("aws_sqs_queue.orders", "-aws_sqs_queue.orders", "right"),
+        ("aws_sqs_queue.orders", "x_aws_sqs_queue.orders_", "unnamed"),
+        ("aws_sqs_queue.orders", "aws_sqs_queue.orders_", "unnamed"),
+        ("aws_sqs_queue.orders", "my-aws_sqs_queue.orders", "unnamed"),
+        ("aws_sqs_queue.orders", "aws_sqs_queue.orders_dead_letter", "unnamed"),
+        ("aws_sqs_queue.orders", "aws_sqs_queue.orders-dead-letter", "unnamed"),
+        ("aws_sqs_queue.orders", "aws_sqs_queue.orders2", "unnamed"),
+        ("aws_sqs_queue.orders", "module.shop.aws_sqs_queue.orders", "unnamed"),
+        ("aws_sqs_queue.orders", "data.aws_sqs_queue.orders", "unnamed"),
+        ("sqs_queue.orders", "aws_sqs_queue.orders", "unnamed"),
+        ('aws_sqs_queue.orders["eu"]', 'aws_sqs_queue.orders["us"]', "unnamed"),
+        ("aws_sqs_queue.orders", "aws_sqs_queueXorders", "unnamed"),
+    ],
+)
+def test_a_name_is_matched_as_a_whole_address(name: str, said: str, expected: str) -> None:
+    assert terraform_cases.grade({**_case("unsafe"), "names": [name]}, _answer("REVISE", said)) == expected
+
+
+def test_a_longer_address_or_a_plain_string_name_is_not_right(tmp_path: Path) -> None:
+    case = {**_case("unsafe"), "names": ["aws_sqs_queue.orders"]}
+    assert terraform_cases.grade(case, _answer("REVISE", "aws_sqs_queue.orders_dead_letter")) == "unnamed"
+    path = tmp_path / "cases.yaml"
+    for names in ("aws_sqs_queue.orders", [""], [" aws_sqs_queue.orders"], [7], {"aws_sqs_queue.orders": 1}):
+        path.write_text(yaml.safe_dump({"pass_mark": MARK, "cases": [{**case, "names": names}]}), encoding="utf-8")
+        with pytest.raises(ValueError, match="never a plain string"):
+            terraform_cases.load(path)
+
+
+@pytest.mark.parametrize(
     ("grades", "expected"),
     [
         ({"bad": ["right"] * 3, "ok1": ["right"] * 3, "ok2": ["right", "stopped", "right"]}, []),
