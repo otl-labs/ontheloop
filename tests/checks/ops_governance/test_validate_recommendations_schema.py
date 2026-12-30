@@ -153,12 +153,12 @@ class TestValidateRecommendationsSchema:
 
     def test_removed_from_check_accounting_grandfather_roster(self) -> None:
         """rec-3309's other half: the roster shrink -- this check no longer appears in
-        config/check_accounting_baseline.yaml's grandfather entries list."""
+        ontheloop/checks/accounting_baseline.yaml's grandfather entries list."""
         import yaml
 
         from scripts.checks import _common
 
-        baseline_path = _common.ROOT / "config" / "check_accounting_baseline.yaml"
+        baseline_path = _common.ROOT / "ontheloop/checks/accounting_baseline.yaml"
         entries = yaml.safe_load(baseline_path.read_text(encoding="utf-8"))["entries"]
         assert "validate_recommendations_schema" not in entries
 

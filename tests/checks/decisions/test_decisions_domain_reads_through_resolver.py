@@ -53,8 +53,8 @@ def test_decision_names_are_byte_identical() -> None:
     assert _baseline.decision_rels is decisions_md.decision_rels
     assert _baseline.decision_rels() == ("docs/DECISIONS.md", "docs/DECISIONS_ARCHIVE.md")
     assert role_rel("decisions_index") == "docs/decisions-index.json"
-    assert role_rel("decision_options_exemptions") == "config/decision_options_exemptions.yaml"
-    assert role_rel("decision_supersession_waivers") == "config/decision_supersession_waivers.yaml"
+    assert role_rel("decision_options_exemptions") == "ontheloop/decisions/options_exemptions.yaml"
+    assert role_rel("decision_supersession_waivers") == "ontheloop/decisions/supersession_waivers.yaml"
     assert role_rel("decision_migration_consolidations") == "docs/decision-migration/consolidations/"
     assert consolidation.CONTRACT == "docs/contracts/decision-compaction.yaml"
     assert decisions_size_measure.CONTRACT == "docs/contracts/decision-entry.yaml"
@@ -70,7 +70,7 @@ def test_decisions_checks_follow_active_project(
         "## Decision 9001: Alpha (Decided)\n\n**Status:** Decided\n\n**Decision:** Supersedes Decision 9000.\n\n---\n",
     )
     _write(project, "docs/DECISIONS_ARCHIVE.md", "")
-    _write(project, "config/decision_supersession_waivers.yaml", "waivers: []\n")
+    _write(project, "ontheloop/decisions/supersession_waivers.yaml", "waivers: []\n")
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)

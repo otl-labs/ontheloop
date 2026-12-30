@@ -21,6 +21,7 @@ from __future__ import annotations
 import itertools
 import json
 import sys
+import time
 from contextlib import ExitStack
 from unittest.mock import MagicMock, patch
 
@@ -351,6 +352,46 @@ class TestNewOutcomesFileNoRec:
 
     def test_rec_filing_outcomes_still_has_exactly_its_two_producers(self) -> None:
         assert _budget_recs._REC_FILING_OUTCOMES == ("breach", "bypass")
+
+
+class TestRunnerSpeedInTheBlock:
+    """rec-7765: the block carries the runner-speed reading whatever the outcome, and the gauge never moves the verdict."""
+
+    _READING = {"version": 1, "loop_ms": [1.0] * 5, "parse_ms": [2.0] * 5, "cpu_model": "m", "cpu_count": 4, "python": "3"}
+
+    def _gauge(self, reading: dict | None = _READING):
+        return patch("scripts.checks.deps.runner_speed.measure", return_value=reading)
+
+    def test_a_passing_run_records_the_reading(self, monkeypatch: pytest.MonkeyPatch, pre_sequence_stub) -> None:
+        assert _drive_pre(monkeypatch, pre_sequence_stub, elapsed=60.0, extra_patches=(self._gauge(),)) == 0
+        assert _budget_block()["runner_speed"] == self._READING
+
+    def test_a_non_test_breach_records_the_reading(self, monkeypatch: pytest.MonkeyPatch, pre_sequence_stub) -> None:
+        code = _drive_pre(monkeypatch, pre_sequence_stub, elapsed=400.0, test_phase_s=20.0, extra_patches=(self._gauge(),))
+        assert code == 1
+        budget = _budget_block()
+        assert budget["outcome"] == "non_test_breach"
+        assert budget["runner_speed"] == self._READING
+
+    def test_a_null_reading_is_written_as_null_and_changes_nothing(
+        self, monkeypatch: pytest.MonkeyPatch, pre_sequence_stub
+    ) -> None:
+        code = _drive_pre(monkeypatch, pre_sequence_stub, elapsed=60.0, extra_patches=(self._gauge(None),))
+        assert code == 0
+        budget = _budget_block()
+        assert budget["runner_speed"] is None
+        assert (budget["outcome"], budget["elapsed_s"]) == ("within_budget", 60.0)
+
+    def test_the_gauges_own_time_is_in_no_governed_time(self, monkeypatch: pytest.MonkeyPatch, pre_sequence_stub) -> None:
+        def _slow_gauge() -> None:
+            later = time.monotonic() + 500.0
+            time.monotonic.side_effect = itertools.repeat(later)
+
+        slow = patch("scripts.checks.deps.runner_speed.measure", side_effect=_slow_gauge)
+        assert _drive_pre(monkeypatch, pre_sequence_stub, elapsed=60.0, extra_patches=(slow,)) == 0
+        budget = _budget_block()
+        assert budget["runner_speed"] is None
+        assert (budget["outcome"], budget["elapsed_s"]) == ("within_budget", 60.0)
 
 
 class TestBudgetBlockWriteIsNeverLoadBearing:

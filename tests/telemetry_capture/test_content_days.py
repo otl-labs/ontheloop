@@ -79,7 +79,7 @@ def test_search_days_follows_the_next_day_and_retries_a_typed_504_twice() -> Non
     assert "[session S1 producer=claude_code more=0]" in out and "[hit purpose=response event_id=E1" in out
     assert out.splitlines()[-1] == (
         "complete=false truncated=false sessions=2 sessions_matched=2 days_searched=4 unsearched_objects=1 conflicts=1 "
-        "content_calls=4"
+        "tool_results_skipped_days=0 content_calls=4"
     )
     with pytest.raises(ReaderInvokeError):
         _run(Reader(slow, slow, slow), "--producers", "litellm", "--max-sessions", "3")
@@ -91,3 +91,13 @@ def test_search_days_follows_the_next_day_and_retries_a_typed_504_twice() -> Non
     stopped = _run(Reader(_envelope([], "2026-12-19"), _envelope([], "2026-12-18")), "--max-calls", "2")
     assert "complete=false" in stopped and "content_calls=2" in stopped
     assert "complete=true" in _run(Reader(_envelope(["S1"], None)))
+
+
+def test_search_days_reports_days_without_tool_results() -> None:
+    reader = Reader(
+        _envelope(["S1"], "2026-12-19", tool_results_skipped_days=2),
+        _envelope(["S2"], None, tool_results_skipped_days=1),
+    )
+    out = _run(reader)
+    assert "complete=false" in out and "tool_results_skipped_days=3 content_calls=2" in out
+    assert "tool_results_skipped_days=0 content_calls=1" in _run(Reader(_envelope(["S1"], None)))

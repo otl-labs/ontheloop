@@ -1,7 +1,7 @@
 """Mirror for scripts/checks/verification/_vp_replay_classify.py.
 
 validate_test_coverage resolves this file as that module's mirror via map_source_to_test and
-measures THIS FILE ALONE against the source (no config/coverage_baseline.yaml entry exists for
+measures THIS FILE ALONE against the source (no ontheloop/checks/coverage_baseline.yaml entry exists for
 scripts/checks/verification/**, so the threshold is 100%). It therefore covers all THREE relocated
 functions, not just the classifier: _run_self_test_fixture's completing and TimeoutExpired paths
 and _run_classifier_self_test's all-correct and mislabel paths are otherwise exercised only by

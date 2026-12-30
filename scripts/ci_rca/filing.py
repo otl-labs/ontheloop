@@ -23,6 +23,10 @@ _MARKER_PATTERN = re.compile(
 )
 
 
+_SUBTYPE_SHAPE = re.compile(r"[a-z_]{1,40}")
+_TOOL_NAME_SHAPE = re.compile(r"[A-Za-z][A-Za-z_-]{0,79}")
+
+
 def _admitted(rec_id: str) -> bool:
     """A smoke-N marker counts only while the CI RCA smoke sink is armed (rec-5493), never in a real run."""
     return not rec_id.startswith("smoke-") or bool(os.environ.get("CI_RCA_SMOKE_SINK"))
@@ -110,13 +114,42 @@ def _warn_if_corrupt_envelope(path: str) -> None:
         )
 
 
+def _in_shape(value: object, shape: re.Pattern[str]) -> str:
+    return value if isinstance(value, str) and shape.fullmatch(value) else "unrecognised"
+
+
+def run_summary(output_path: str | Path) -> dict[str, object]:
+    """The four fields of the result envelope that the public job log may carry, each in a fixed shape (rec-2028)."""
+    try:
+        data = json.loads(Path(output_path).read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError, RecursionError):
+        data = None
+    if not isinstance(data, dict):
+        return {"subtype": "unreadable", "is_error": None, "num_turns": None, "permission_denials": []}
+    is_error, num_turns, denials = data.get("is_error"), data.get("num_turns"), data.get("permission_denials")
+    return {
+        "subtype": _in_shape(data.get("subtype"), _SUBTYPE_SHAPE),
+        "is_error": is_error if isinstance(is_error, bool) else None,
+        "num_turns": num_turns if type(num_turns) is int and 0 <= num_turns <= 9999 else None,
+        "permission_denials": [
+            {"tool_name": _in_shape(d.get("tool_name") if isinstance(d, dict) else None, _TOOL_NAME_SHAPE)}
+            for d in (denials if isinstance(denials, list) else [])
+        ],
+    }
+
+
 def main() -> None:
     argv = sys.argv[1:]
     all_mode = "--all" in argv
-    positional = [a for a in argv if a != "--all"]
+    summary_mode = "--summary" in argv
+    positional = [a for a in argv if a not in ("--all", "--summary")]
     if len(positional) != 1:
-        print("Usage: ci_rca_filing.py [--all] <output_path>", file=sys.stderr)
+        print("Usage: ci_rca_filing.py [--all | --summary] <output_path>", file=sys.stderr)
         sys.exit(1)
+
+    if summary_mode:
+        print(json.dumps(run_summary(positional[0]), separators=(",", ":")))
+        return
 
     _warn_if_corrupt_envelope(positional[0])
 

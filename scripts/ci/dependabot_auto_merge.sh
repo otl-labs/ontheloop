@@ -2,7 +2,7 @@
 # Policy engine for .github/workflows/dependabot-auto-merge.yml (WS2). This script -- not the
 # workflow -- is the single source of the auto-merge policy, so the policy is directly testable
 # (tests/test_dependabot_auto_merge_wiring.py) and the workflow step stays a one-line delegate
-# (Decision 162 R1/R3, config/composite_action_body_baseline.yaml r3_workflows).
+# (Decision 162 R1/R3, ontheloop/checks/composite_action_body_baseline.yaml r3_workflows).
 #
 # ERREXIT: the workflow step declares no `shell:` key, so GitHub runs the step body as
 # "bash --noprofile --norc -e -o pipefail {0}" -- but that body spawns a CHILD bash to run this

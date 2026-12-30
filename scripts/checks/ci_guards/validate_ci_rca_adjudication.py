@@ -136,7 +136,7 @@ def validate_ci_rca_adjudication(failed: list[str]) -> None:
     Pure file-glob + YAML parse (no subprocess, no network); --pre eligible (Decision 60).
 
     Decision 170 accounting: this check was a baselined, undeclared entry in
-    config/check_accounting_baseline.yaml until this plan's edit made adoption mandatory
+    ontheloop/checks/accounting_baseline.yaml until this plan's edit made adoption mandatory
     (touch-it-fix-it). All four groups' existing early returns append to `failed` first, so no
     early-return path is observable as vacuous or undeclared; one registry.examined() on the
     single non-failing exit, aggregating all four groups' counts, covers every reachable outcome.

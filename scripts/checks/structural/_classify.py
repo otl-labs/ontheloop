@@ -6,7 +6,7 @@ iter_gated_py_files precedent). Layered first-match-wins classification: exclusi
 the provenance override (generated_pinned membership or a narrow do-not-edit banner in the
 first 10 lines), then the ordered classes:[] directory+extension globs, then the mandatory
 residual default. Field semantics for the class table, the counting rule, the glob grammar
-and the long-line threshold live in config/structural_size_budgets.yaml (Decision 86/127
+and the long-line threshold live in config/structural_size_classes.yaml (Decision 86/127
 routing), not here.
 
 Imports ROOT from scripts.checks._common and never recomputes it
@@ -17,12 +17,13 @@ from __future__ import annotations
 
 import fnmatch
 import re
-from typing import Iterator
+from pathlib import Path
+from typing import Any, Iterator
 
 import yaml
 
 from scripts.checks import _common
-from scripts.paths import role_rel
+from scripts.paths import role, role_rel
 
 # Narrow provenance banner: a self-description of authorship ("generated") is not a
 # machine-ownership claim (audit Q8 seed 1) -- a loose regex matched
@@ -35,8 +36,49 @@ _BANNER_SCAN_LINES = 10
 _registry_cache: dict[str, dict] = {}
 
 
+# This repository's own part of the registry, in the structural_size_budgets role's file; every other key belongs to
+# the shipped class table, the structural_size_classes role's file.
+_ROSTER_KEYS = frozenset(
+    {"generated_pinned", "defer_to_incumbent", "budgets", "budget_notes", "long_line_budgets", "byte_budgets"}
+)
+
+
+def compose(classes: Any, rosters: Any) -> dict:
+    """The one registry both files make, each `defer_to_incumbent` entry folded into the class row it names. A key in
+    the wrong file raises: a roster beside the class table would be read by no raise guard, and a class row among the
+    rosters would shadow the shipped one. So does a deferral for a class the table does not have, or a file or a
+    `defer_to_incumbent` value that is no mapping."""
+    if not (isinstance(classes, dict) and isinstance(rosters, dict)):
+        raise ValueError("structural-size registry: the class table and the rosters must each be a mapping")
+    rows = classes.get("classes") or []
+    deferrals = rosters.get("defer_to_incumbent")
+    deferrals = {} if deferrals is None else deferrals
+    if not isinstance(deferrals, dict):
+        raise ValueError("structural-size registry: defer_to_incumbent must map a class slug to its files")
+    misplaced = (classes.keys() & _ROSTER_KEYS) | (rosters.keys() - _ROSTER_KEYS - {"schema_version"})
+    misplaced |= {"defer_to_incumbent" for row in rows if "defer_to_incumbent" in row}
+    if misplaced:
+        raise ValueError(f"structural-size registry: {sorted(misplaced)} sit in the wrong file (class table or rosters)")
+    unknown = sorted(set(deferrals) - {row["slug"] for row in rows})
+    if unknown:
+        raise ValueError(f"structural-size registry: defer_to_incumbent names no class in the table: {unknown}")
+    folded = [{**row, "defer_to_incumbent": deferrals[row["slug"]]} if row["slug"] in deferrals else row for row in rows]
+    own = {key: value for key, value in rosters.items() if key != "defer_to_incumbent"}
+    return {**own, **classes, "classes": folded}
+
+
+def class_table_path() -> Path:
+    """The shipped class table, read from the release and never from the project it measures."""
+    return role("structural_size_classes")
+
+
+def _read_yaml(path: Path) -> Any:
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return {} if data is None else data
+
+
 def load_registry() -> dict:
-    """Cached yaml.safe_load of config/structural_size_budgets.yaml, memoized per
+    """The composed registry (the class table plus this repository's rosters), memoized per
     _common.ROOT value (mirrors scripts.checks._marker_guard.load_decision_bodies's
     per-ROOT cache -- a patched ROOT in a test gets its own fresh parse)."""
     root_key = str(_common.ROOT)
@@ -44,8 +86,7 @@ def load_registry() -> dict:
     if cached is not None:
         return cached
 
-    path = _common.ROOT / role_rel("structural_size_budgets")
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    data = compose(_read_yaml(class_table_path()), _read_yaml(_common.ROOT / role_rel("structural_size_budgets")))
     _registry_cache[root_key] = data
     return data
 

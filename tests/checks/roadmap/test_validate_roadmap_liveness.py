@@ -16,7 +16,9 @@ from scripts.checks.roadmap.validate_roadmap_liveness import (
     _load_blocking_phrases,
     validate_roadmap_liveness,
 )
+from scripts.paths import use_project
 from scripts.platform_roadmap_models import RoadmapDocument
+from tests.fixtures.project_root import make_fixture_project, with_own_roles
 
 _DOC_META = {"id": "ROADMAP-TEST", "version": 1, "status": "draft", "filed_via": "pending_log_decision_lambda"}
 
@@ -82,7 +84,7 @@ def _write_yaml(path: Path, content: str) -> None:
 def _write_root_fixtures(tmp_path: Path, roadmap: dict, baseline_entries: list[str]) -> None:
     _write_yaml(tmp_path / "docs" / "ROADMAP-PLATFORM.yaml", yaml.safe_dump(roadmap))
     entries_yaml = "entries:\n" + "".join(f"  - {e}\n" for e in baseline_entries) if baseline_entries else "entries: []\n"
-    _write_yaml(tmp_path / "config" / "roadmap_liveness_baseline.yaml", entries_yaml)
+    _write_yaml(tmp_path / "ontheloop/roadmap/liveness_baseline.yaml", entries_yaml)
     _write_yaml(tmp_path / "docs" / "contracts" / "roadmap-liveness.yaml", _VALID_CONTRACT)
 
 
@@ -144,6 +146,28 @@ class TestRatchet:
             validate_roadmap_liveness(failed)
 
         assert "Roadmap blocking-graph liveness ratchet" in failed
+
+    def test_growth_is_read_at_the_base_role_path(self, tmp_path: Path, capsys) -> None:
+        """A base whose own role table keeps the list elsewhere is still compared, so the move PR is not a free pass."""
+        root = with_own_roles(make_fixture_project(tmp_path))
+        _write_root_fixtures(root, _doc_dict(), ["T4.9"])
+        base = {
+            "scripts/paths/roles.yaml": (
+                "roots: {project: project_root}\nroles:\n"
+                "  roadmap_liveness_baseline: {root: project, path: old/liveness.yaml, required: true}\n"
+            ),
+            "old/liveness.yaml": "entries: []\n",
+        }
+        with (
+            use_project(root),
+            patch("scripts.checks._marker_guard.default_base_reader", side_effect=base.get),
+        ):
+            failed: list[str] = []
+            validate_roadmap_liveness(failed)
+
+        assert "Roadmap blocking-graph liveness ratchet" in failed
+        out = capsys.readouterr().out
+        assert "leg A sub-leg c only" not in out and "T4.9" in out
 
     def test_drained_id_must_be_removed(self, tmp_path: Path) -> None:
         """A baselined id (in the real _BASELINE_SEED) the live roadmap no longer measures toxic
@@ -490,7 +514,7 @@ class TestRemedyMessages:
 
         out = capsys.readouterr().out
         assert "remove the drained id" in out
-        assert "config/roadmap_liveness_baseline.yaml" in out
+        assert "ontheloop/roadmap/liveness_baseline.yaml" in out
 
 
 class TestAccounting:
@@ -508,7 +532,7 @@ class TestAccounting:
         assert registry.resolve("validate_roadmap_liveness") is validate_roadmap_liveness
 
     def test_check_is_not_in_the_check_accounting_baseline(self) -> None:
-        baseline_text = (_common.ROOT / "config" / "check_accounting_baseline.yaml").read_text(encoding="utf-8")
+        baseline_text = (_common.ROOT / "ontheloop/checks/accounting_baseline.yaml").read_text(encoding="utf-8")
         assert "validate_roadmap_liveness" not in _load_baseline_entries(baseline_text)
 
 

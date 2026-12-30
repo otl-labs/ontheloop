@@ -32,7 +32,7 @@ exception structurally rather than formalising a list of sanctioned sites) -- ev
 continue-on-error assume-role step in the repository is scanned on every run.
 
 Decision 170 (MANDATORY declaration obligation): calls registry.examined()/skipped() -- this is a
-NEW check, so it cannot be grandfathered into config/check_accounting_baseline.yaml (frozen
+NEW check, so it cannot be grandfathered into ontheloop/checks/accounting_baseline.yaml (frozen
 _BASELINE_SEED; validate_check_accounting rejects an undeclared new check outright).
 
 Filesystem-only: no subprocess, no network, matching every sibling ci_guards module.

@@ -217,12 +217,12 @@ class TestWholeRepoScanCoverage:
     """Tests for the Decision 130 whole-repo scan extension (tests/ is now gated)."""
 
     def _write_budget(self, tmp_path: Path, entries: dict[str, int]) -> None:
-        config_dir = tmp_path / "config"
-        config_dir.mkdir(exist_ok=True)
+        checks_dir = tmp_path / "ontheloop/checks"
+        checks_dir.mkdir(parents=True, exist_ok=True)
         lines = ["budgets:"]
         for k, v in entries.items():
             lines.append(f"  {k}: {v}")
-        (config_dir / "sloc_budgets.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (checks_dir / "sloc_budgets.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def test_oversized_unregistered_tests_file_fails(self, tmp_path: Path) -> None:
         """A tests/ file over 500 SLOC with no budget entry fails validate_sloc_limits."""

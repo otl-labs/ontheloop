@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from scripts.checks.hygiene import derived_list_rank as rank_mod
+from tests.fixtures.structural_registry import CLASS_TABLE
 
 LIST = "config/list.yaml"
 
@@ -61,9 +62,8 @@ def test_coupled_append_needs_a_named_new_file(tmp_path: Path) -> None:
     assert ranking.scores[LIST].coupled_appends == 2
 
 
-def test_size_pressure_multiplies_the_score(tmp_path: Path) -> None:
-    budgets = (
-        "budgets:\n  config/override.yaml: 4\n"
+def test_size_pressure_multiplies_the_score(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    classes = (
         "classes:\n"
         "  - {slug: generated, include: [], governed: false, limit: n/a}\n"
         "  - {slug: config, include: ['config/*.yaml'], governed: true, limit: 10}\n"
@@ -71,8 +71,9 @@ def test_size_pressure_multiplies_the_score(tmp_path: Path) -> None:
         "  - {slug: residual, include: [], governed: true, limit: 20}\n"
     )
     files = {
-        "config/structural_size_budgets.yaml": budgets,
-        "config/sloc_budgets.yaml": "budgets:\n  scripts/big.py: 4\n",
+        CLASS_TABLE: classes,
+        "ontheloop/checks/structural_size_budgets.yaml": "budgets:\n  config/override.yaml: 4\n",
+        "ontheloop/checks/sloc_budgets.yaml": "budgets:\n  scripts/big.py: 4\n",
         LIST: "rows:\n  seeded: 1\n  other: 2\n  # comment\n\n  third: 3\n",
         "config/override.yaml": "a: 1\nb: 2\n",
         "docs/plans/PLAN-x.yaml": "a: 1\n",
@@ -81,6 +82,7 @@ def test_size_pressure_multiplies_the_score(tmp_path: Path) -> None:
         "scripts/small.py": "a = 1\n",
     }
     repo = _repo(tmp_path / "r", files)
+    monkeypatch.setattr(rank_mod, "role", lambda _name: repo / CLASS_TABLE)
     _commit(repo, {"scripts/foo_new.py": "x\n", LIST: _append(repo, "  foo_new: 1")}, "coupled")
     paths = [LIST, "config/override.yaml", "docs/plans/PLAN-x.yaml", "notes/free.txt", "scripts/big.py", "scripts/small.py"]
     scores = rank_mod.rank(repo, paths, min_commits=1).scores
@@ -93,13 +95,14 @@ def test_size_pressure_multiplies_the_score(tmp_path: Path) -> None:
     assert rank_mod.size_pressure(repo, "config/missing.yaml") == 0.0
 
 
-def test_size_limit_without_budget_files(tmp_path: Path) -> None:
+def test_size_limit_without_budget_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rank_mod, "role", lambda _name: tmp_path / CLASS_TABLE)
     assert rank_mod.size_limit(tmp_path, "config/a.yaml") == 0
     assert rank_mod.size_limit(tmp_path, "scripts/a.py") == rank_mod.SLOC_LIMIT
     (tmp_path / "config").mkdir()
-    (tmp_path / "config/structural_size_budgets.yaml").write_text("classes:\n  - {slug: x, include: []}\n", encoding="utf-8")
+    (tmp_path / CLASS_TABLE).write_text("classes:\n  - {slug: x, include: []}\n", encoding="utf-8")
     assert rank_mod.size_limit(tmp_path, "config/a.yaml") == 0
-    (tmp_path / "config/structural_size_budgets.yaml").write_text("[unclosed\n", encoding="utf-8")
+    (tmp_path / CLASS_TABLE).write_text("[unclosed\n", encoding="utf-8")
     assert rank_mod.size_limit(tmp_path, "config/a.yaml") == 0
 
 

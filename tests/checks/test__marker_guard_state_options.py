@@ -315,7 +315,7 @@ def test_kind_rule_through_authorization_failure(tmp_path: Path, monkeypatch: py
 
 _SHIPPED, _OWN = "scripts/paths/roles.yaml", "ontheloop/paths/roles.yaml"
 _FORMER = "docs/contracts/path-roles.yaml"
-_HEAD_REL = "config/sloc_budgets.yaml"
+_HEAD_REL = "ontheloop/checks/sloc_budgets.yaml"
 
 
 def _role_table(rows: str, roots: str = "{project: project_root, instance: instance_root}") -> str:
@@ -324,7 +324,7 @@ def _role_table(rows: str, roots: str = "{project: project_root, instance: insta
 
 def test_registry_rel_resolves_each_locator() -> None:
     registry_rel = _marker_guard.registry_rel
-    assert registry_rel(_spec(rel_path="", role="sloc_budgets")) == "config/sloc_budgets.yaml"
+    assert registry_rel(_spec(rel_path="", role="sloc_budgets")) == "ontheloop/checks/sloc_budgets.yaml"
     assert registry_rel(_spec(rel_path="", contract="ports.yaml")) == "docs/contracts/ports.yaml"
     assert registry_rel(_spec()) == "config/opt_state.yaml"
     for broken in (_spec(rel_path=""), _spec(role="sloc_budgets"), _spec(rel_path="", role="plans", contract="ports.yaml")):
@@ -336,7 +336,7 @@ def test_registry_rel_resolves_each_locator() -> None:
     ("table", "expected", "tables"),
     [
         (_role_table("  sloc_budgets: {root: project, path: old/sloc.yaml, required: true}\n"), "old/sloc.yaml", [_OWN]),
-        (_role_table("  sloc_budgets: {root: instance, path: old/sloc.yaml, required: true}\n"), _HEAD_REL, [_OWN]),
+        (_role_table("  sloc_budgets: {root: instance, path: old/s.yaml, required: true}\n"), "ontheloop/old/s.yaml", [_OWN]),
         (_role_table("  plans: {root: project, path: docs/plans/, required: true}\n"), _HEAD_REL, [_OWN]),
         ("roots: [unterminated\n", _HEAD_REL, []),
         ("? [a, b]\n: 1\n", _HEAD_REL, []),
@@ -357,8 +357,8 @@ def test_base_read_follows_base_role_table(
         asked.append(rel)
         return table if rel == _SHIPPED else None if rel in (_OWN, _FORMER) else "a=strong\n"
 
-    head = fixture_project / "config" / "sloc_budgets.yaml"
-    head.parent.mkdir()
+    head = fixture_project / "ontheloop/checks/sloc_budgets.yaml"
+    head.parent.mkdir(parents=True)
     head.write_text("a=strong\n", encoding="utf-8")
     assert check_state_diff(spec, base_reader=reader) == []
     assert asked == [_SHIPPED, *tables, expected]

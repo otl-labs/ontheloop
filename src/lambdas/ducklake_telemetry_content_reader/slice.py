@@ -54,10 +54,10 @@ def _capped(payload: bytes, cap: int) -> tuple[str, int]:
     return text, elided
 
 
-def _item(row: dict[str, Any], values: dict[str, Any], cap: int) -> tuple[dict[str, Any], dict[str, int]]:
+def masked_item(row: dict[str, Any], cap: int) -> tuple[dict[str, Any], dict[str, int]]:
+    """(the row served masked, cut to *cap* bytes, its mask counts): the one shape every multi-row text verb serves."""
     ts = row["event_timestamp"]
     out: dict[str, Any] = {
-        "step": int(row["step"]),
         "session_id": row["session_id"],
         "producer": row["producer"],
         "event_id": row["event_id"],
@@ -119,7 +119,8 @@ def serve_slice(
         if out_rows and remaining_ms is not None and remaining_ms() < masked.MIN_REMAINING_MS:
             next_from, partial = _resume(row, out_rows)
             break
-        item, row_counts = _item(row, values, cap)
+        item, row_counts = masked_item(row, cap)
+        item = {"step": int(row["step"]), **item}
         size = len((item["text"] or "").encode("utf-8"))
         if out_rows and used + size > max_bytes:
             next_from, partial = _resume(row, out_rows)
