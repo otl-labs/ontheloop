@@ -12,7 +12,7 @@ import pytest
 import src.lambdas.ducklake_telemetry_content_reader.handler as h
 from src.common import ducklake_event_reads as ev
 from src.common import ducklake_runtime as rt
-from src.common.ducklake_content_read_verbs import CONTENT_READS
+from src.common.ducklake_content_read_verbs import CONTENT_READS, DEFAULT_PURPOSES
 from src.lambdas.ducklake_telemetry_content_reader import window_search
 from src.sensitive_values import mask
 
@@ -299,3 +299,69 @@ def test_day_outside_the_read_window_is_404_before_any_connection(wired: dict[st
     status, body = _call(day_from=_day(89), day_to=_day(83), pattern="needle")
     assert status == 200 and wired["opened"] == 1 and body["rows"][0]["days_searched"] == 7
     assert len(wired["bound"]) == 7
+
+
+_EVERY = list(DEFAULT_PURPOSES)
+_NO_RESULTS = [p for p in DEFAULT_PURPOSES if p != "tool_result"]
+
+
+def _window(monkeypatch: pytest.MonkeyPatch, rows_for: Any, **params: Any) -> tuple[dict[str, Any], list[list[str]]]:
+    """read_window over three days; rows_for(days ago) gives a day's rows. Returns the envelope and each day's purposes."""
+    asked: list[list[str]] = []
+    newest = datetime.now(timezone.utc).date() - timedelta(days=1)
+
+    def run_day(con: Any, day: datetime, values: dict[str, Any]) -> list[dict[str, Any]]:
+        asked.append(values["purposes"])
+        return rows_for((newest - day.date()).days)
+
+    monkeypatch.setattr(window_search, "run_day", run_day)
+    monkeypatch.setattr(ev, "require_production_pin", lambda: None)
+    result = window_search.read_window(
+        CONTENT_READS[_VERB],
+        {"day_from": _day(3), "day_to": _day(1), "pattern": "needle", **params},
+        {},
+        lambda: lambda query: query(None),
+        lambda: datetime.now(timezone.utc),
+    )
+    assert result is not None
+    ((envelope,), _) = result
+    return envelope, asked
+
+
+def _one_session_on_the_newest_day(ago: int) -> list[dict[str, Any]]:
+    return [_row("needle")] if ago == 0 else [_row(None, session_id=None)]
+
+
+def test_a_default_search_skips_tool_results_once_the_session_list_is_full(monkeypatch: pytest.MonkeyPatch) -> None:
+    envelope, asked = _window(monkeypatch, _one_session_on_the_newest_day, max_sessions=1)
+    assert asked == [_EVERY, _NO_RESULTS, _NO_RESULTS] and envelope["tool_results_skipped_days"] == 2
+    envelope, asked = _window(monkeypatch, lambda ago: [_row("needle", _SIDS[ago])], max_sessions=2)
+    assert asked == [_EVERY, _EVERY, _NO_RESULTS] and envelope["tool_results_skipped_days"] == 1
+    assert envelope["sessions_matched"] == 3 and envelope["truncated"] is True
+
+
+def test_a_search_that_names_purposes_reads_them_on_every_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    for named in (["response", "tool_result"], _EVERY):
+        envelope, asked = _window(monkeypatch, _one_session_on_the_newest_day, max_sessions=1, purposes=named)
+        assert asked == [named] * 3
+        assert envelope["tool_results_skipped_days"] == 0 and envelope["complete"] is True
+
+
+def test_a_skipped_day_makes_the_answer_incomplete(monkeypatch: pytest.MonkeyPatch) -> None:
+    envelope, _ = _window(monkeypatch, _one_session_on_the_newest_day, max_sessions=1)
+    assert envelope["truncated"] is False and envelope["next_day_to"] is None and envelope["unsearched_objects"] == 0
+    assert envelope["tool_results_skipped_days"] == 2 and envelope["complete"] is False
+
+
+def test_a_default_search_with_room_answers_as_before(monkeypatch: pytest.MonkeyPatch) -> None:
+    default, asked = _window(monkeypatch, _one_session_on_the_newest_day)
+    named, _ = _window(monkeypatch, _one_session_on_the_newest_day, purposes=_EVERY)
+    assert asked == [_EVERY] * 3 and default == named
+    assert default["tool_results_skipped_days"] == 0 and default["complete"] is True
+
+
+def test_read_window_binds_one_statement_per_day_with_that_days_purposes(wired: dict[str, Any]) -> None:
+    wired["rows"] = [_row("needle")]
+    status, body = _call(day_from=_day(3), day_to=_day(1), pattern="needle", max_sessions=1)
+    assert status == 200 and body["rows"][0]["tool_results_skipped_days"] == 2
+    assert [b["purposes"] for b in wired["bound"]] == [_EVERY, _NO_RESULTS, _NO_RESULTS]
