@@ -13,7 +13,8 @@ import pytest
 from scripts.ci import batch_alarm as ba
 from scripts.ci import unclosed_trailer as ut
 from scripts.ci.deploy_gate import Git
-from scripts.ops_portal.closing_record_gate import AWAITING_PROOF_TAG
+from src.lambdas.ducklake_writer import closure_record_gate
+from src.row_rules.closure_record import AWAITING_PROOF_TAG, control_segments
 from tests.fixtures.portal_gate import assert_portal_gate_clean
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -242,6 +243,13 @@ def test_reconcile_counts_each_outcome(tmp_path: Path, capsys: pytest.CaptureFix
     assert f"RECONCILE day={day} named=4 closed=1 alarmed=1 awaiting_proof=1 unaccounted=1" in out
     assert f"UNACCOUNTED rec-4 {shas[2]}" in out
     assert ut.main(["reconcile", "--day", day], reader=Reader(rows, [alarm("rec-2"), alarm("rec-4")]), git=git) == 0
+
+
+def test_writer_list_holds_the_assert_closed_prefix() -> None:
+    fields = run(census("rec-11"), [rec()]).calls[0][1]
+    argv = control_segments(fields["acceptance"])[0]
+    prefixes = closure_record_gate._prefixes("ops_recommendations", "full_tier_batch_alarm")
+    assert any(argv[: len(p)] == p and "--assert-closed" in p for p in prefixes)
 
 
 def test_build_closeout_does_not_wait_for_closure() -> None:

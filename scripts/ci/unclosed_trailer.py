@@ -16,11 +16,11 @@ from typing import Any, Callable, Iterable, Optional
 
 from scripts.ci import batch_range, trailer_range
 from scripts.ci.deploy_gate import Git
-from scripts.ops_portal.closing_record_gate import AWAITING_PROOF_TAG
 from scripts.ops_portal.closure_gate import bound_statuses
 from scripts.rec_episode import find_recs
 from scripts.rec_trailer import parse_resolves_trailer
 from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader
+from src.row_rules.closure_record import AWAITING_PROOF_TAG
 
 # A chosen grace period past the longest merge-to-covering-run-end seen, not a derived bound.
 OVERDUE_AFTER_S = 14400
