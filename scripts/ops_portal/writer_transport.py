@@ -133,6 +133,20 @@ def _cause_suffix(explain: Any, request_ids: list, started: float, text: str) ->
     return f"; {explain(request_ids, started)}" if explain is not None and request_ids and not typed else ""
 
 
+def _raise_closure_refusal(text: str) -> None:
+    """Raise the close gate's own exception when a 422 body is the writer refusing a closing record, so every caller that
+    names or holds a refused close treats the writer's answer like the client's. Any other body returns."""
+    try:
+        body = json.loads(text)
+    except ValueError:
+        return
+    if not isinstance(body, dict) or body.get("error_type") != "closure_record":
+        return
+    from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused, AwaitingProofRefused  # noqa: PLC0415
+
+    raise (AwaitingProofRefused if body.get("awaiting_proof") is True else AcceptanceVerdictRefused)(str(body.get("error")))
+
+
 def _ducklake_write(
     table: str,
     record: dict,
@@ -140,6 +154,8 @@ def _ducklake_write(
     action: str,
     profile: Optional[str] = None,
     idempotency_ulid: Optional[str] = None,
+    closure_record: Optional[dict] = None,
+    closing_sha: Optional[str] = None,
 ) -> dict:
     """Invoke the ducklake_writer Function URL (SigV4) for a production ops write. Loud-fail on error.
 
@@ -147,8 +163,9 @@ def _ducklake_write(
     'write_ops' (caller-keyed upsert: ETL backfill + test- probes), or 'update_ops' (update; the
     writer enforces the in-tx referential existence check). `idempotency_ulid` makes file_ops
     replay-safe, which is what licenses the transient-5xx retry below (Neon cold-resume): a retried
-    request returns the originally allocated id instead of double-filing. Maps the writer's
-    loud-fail status codes back to portal exceptions.
+    request returns the originally allocated id instead of double-filing. `closure_record` and `closing_sha` are
+    update_rec's closing record, sent beside the record for the writer to check in its own transaction. Maps the
+    writer's loud-fail status codes back to portal exceptions.
     """
     sink = os.environ.get(_SMOKE_SINK_ENV, "")
     smoke_id = os.environ.get(_SMOKE_ID_ENV, "")
@@ -167,9 +184,11 @@ def _ducklake_write(
 
     url = _resolve_writer_url(profile=profile)
     service, region = signing_scope(url, _AWS_REGION)
-    payload = {"action": action, "table": table, "record": _project_ops_record(table, record)}
+    payload: dict[str, Any] = {"action": action, "table": table, "record": _project_ops_record(table, record)}
     if idempotency_ulid is not None:
         payload["idempotency_ulid"] = idempotency_ulid
+    if closure_record is not None:
+        payload |= {"closure_record": closure_record, "closing_sha": closing_sha}
     body = json.dumps(payload)
     headers = {"Content-Type": "application/json", "X-Amz-Content-Sha256": hashlib.sha256(body.encode("utf-8")).hexdigest()}
     session = boto3.Session(profile_name=resolve_aws_profile(profile))
@@ -213,6 +232,7 @@ def _ducklake_write(
         if resp.status_code == 409:
             raise RuntimeError(f"ducklake_writer referential failure ({action} {table}): {last_text}")
         if resp.status_code == 422:
+            _raise_closure_refusal(last_full)
             raise ValueError(f"ducklake_writer schema-gate rejection ({action} {table}): {last_text}")
         if resp.status_code == 503 and '"occ_exhausted"' in last_text:
             # OCC budget exhaustion is stop-and-RCA (Decision 55), never blindly re-driven.

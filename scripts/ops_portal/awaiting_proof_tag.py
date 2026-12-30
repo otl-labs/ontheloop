@@ -18,7 +18,8 @@ import yaml
 
 from scripts import paths
 from scripts.checks.verification import proof_file
-from scripts.ops_portal.closure_gate import AWAITING_PROOF_TAG, bound_statuses
+from scripts.ops_portal.closing_record_gate import AWAITING_PROOF_TAG
+from scripts.ops_portal.closure_gate import bound_statuses
 from scripts.ops_portal.recs_by_tag import recs_by_tag
 from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader
 

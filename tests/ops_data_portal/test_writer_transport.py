@@ -400,3 +400,53 @@ class TestCiRcaSmokeSink:
         out = p._ducklake_write("ops_recommendations", {"status": "open", "title": "t"}, action="file_ops")
         assert out == {"key": "rec-9"}
         assert len(bodies) == 1
+
+
+class TestClosingRecordTransport:
+    """update_rec's closing record travels beside the row, and the writer's refusal comes back as the gate's own errors."""
+
+    def _write(self, monkeypatch, response: _FakeResp, **kwargs) -> list[dict]:
+        monkeypatch.setenv("DUCKLAKE_WRITER_URL", "https://writer.example")
+        bodies = _patch_writer_transport(monkeypatch, [response])
+        self.bodies = bodies
+        _writer_transport_mod._ducklake_write("ops_recommendations", {"id": "rec-1"}, action="update_ops", **kwargs)
+        return bodies
+
+    def test_the_record_and_sha_are_sent_only_when_supplied(self, monkeypatch) -> None:
+        record = {"rec_id": "rec-1", "verdict": "holds"}
+        (sent,) = self._write(monkeypatch, _FakeResp(200, {"ok": True}), closure_record=record, closing_sha="a" * 40)
+        assert (sent["closure_record"], sent["closing_sha"]) == (record, "a" * 40)
+        assert sent["record"] == {"id": "rec-1"}
+        (plain,) = self._write(monkeypatch, _FakeResp(200, {"ok": True}))
+        assert not {"closure_record", "closing_sha"} & set(plain)
+
+    def test_update_rec_hands_its_record_to_the_writer(self, monkeypatch) -> None:
+        import scripts.ops_data_portal as p
+        from scripts.ops_portal.closure_basis import attested_record_for
+        from tests.fixtures.ops_rec_rows import reader_rec_row
+
+        monkeypatch.setattr(p, "_fetch_rec_from_reader", lambda *a, **k: reader_rec_row(id="rec-1"))
+        monkeypatch.setattr(p, "_sync_table", lambda *a, **k: None)
+        calls: list[dict] = []
+        monkeypatch.setattr(p, "_ducklake_write", lambda table, record, **kw: calls.append(kw) or {"ok": True})
+        record = attested_record_for("rec-1", "ok-1", "satisfied")
+        p.update_rec("rec-1", {"status": "closed", "resolution": "r"}, acceptance_verdict=record)
+        assert (calls[0]["closure_record"], calls[0]["closing_sha"]) == (record, None)
+
+    @pytest.mark.parametrize("held", [True, False])
+    def test_a_refused_record_raises_the_gates_own_error(self, monkeypatch, held: bool) -> None:
+        from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused, AwaitingProofRefused
+
+        body = {"ok": False, "error_type": "closure_record", "awaiting_proof": held, "error": "rec-1: why " + "x" * 500}
+        with pytest.raises(AcceptanceVerdictRefused, match="rec-1: why x{500}") as refused:
+            self._write(monkeypatch, _FakeResp(422, body, json.dumps(body)))
+        assert isinstance(refused.value, AwaitingProofRefused) == held
+        assert len(self.bodies) == 1
+
+    @pytest.mark.parametrize("text", ["not json", "[]", '{"error_type": "row_rule"}'])
+    def test_any_other_422_stays_a_schema_rejection(self, monkeypatch, text: str) -> None:
+        from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused
+
+        with pytest.raises(ValueError, match="schema-gate rejection") as rejected:
+            self._write(monkeypatch, _FakeResp(422, None, text))
+        assert not isinstance(rejected.value, AcceptanceVerdictRefused)
