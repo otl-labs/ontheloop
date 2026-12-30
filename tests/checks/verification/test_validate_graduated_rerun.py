@@ -243,6 +243,36 @@ class TestSuiteCovered:
         row = {"check_id": "pin", "primitive_slot": "command_exit_zero", "check_spec": {"command": ["bash", "-c", script]}}
         assert rerun._static_verdict(row, tmp_path) is None
 
+    def _passed(self, node: str) -> dict:
+        command = ["bin/venv-python", "-m", "pytest", "-q", node]
+        return {
+            "primitive_slot": "command_output_matches",
+            "check_spec": {"command": command, "expected": "1 passed", "use_regex": True},
+        }
+
+    def test_passed_count_output_record_is_not_executed(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._suite(tmp_path)
+
+        def refuse(*args: object) -> tuple[bool, str]:
+            raise AssertionError("a suite-covered record was executed")
+
+        monkeypatch.setattr(rerun, "_run_record", refuse)
+        _record(tmp_path, "rec-count", **self._passed("tests/test_x.py::test_real"))
+        assert [(o.check_id, o.red) for o in rerun.evaluate(tmp_path)] == [("rec-count", False)]
+
+    def test_passed_count_stale_id_is_red(self, tmp_path: Path) -> None:
+        self._suite(tmp_path)
+        _record(tmp_path, "rec-stale", **self._passed("tests/test_x.py::test_gone"))
+        _listed(tmp_path, [])
+        failed = _run(tmp_path)
+        assert len(failed) == 1
+        assert "pinned test id does not resolve: tests/test_x.py::test_gone" in failed[0]
+
+    def test_passed_count_integration_pin_is_run(self, tmp_path: Path) -> None:
+        self._suite(tmp_path, "import pytest\n\n@pytest.mark.integration\ndef test_live(): pass\n")
+        row = {"check_id": "pin", **self._passed("tests/test_x.py::test_live")}
+        assert rerun._static_verdict(row, tmp_path) is None
+
 
 def _spy_mkdtemp(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     created: list[str] = []
