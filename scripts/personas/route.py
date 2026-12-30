@@ -22,6 +22,7 @@ from scripts.personas import (
     execute,
     gate_check,
     move_listing,
+    persona_index,
     plan_critic_carry,
     rescout,
     resolve_pr,
@@ -36,7 +37,7 @@ PLAN_SIZE_CAP = 512 * 1024
 COMPARE_LIMIT = 300
 MOVED_UNCHANGED = move_listing.MOVED_UNCHANGED
 SCOPE_CONTRACT = "docs/contracts/implement-scope-boundary.yaml"
-PERSONAS_CONTRACT = "docs/contracts/executor-personas.yaml"
+PERSONAS_CONTRACT = persona_index.INDEX_REL
 ROUTES = Path("prepared") / "routes.json"
 PLAN_INPUTS = "plan_inputs.json"
 CI_PATH = ".github/workflows/ci.yml"
@@ -123,7 +124,7 @@ def permitted_fields(root: Path) -> list[str]:
 
 
 def bound_personas(root: Path) -> set[str]:
-    data = yaml.safe_load((root / PERSONAS_CONTRACT).read_text(encoding="utf-8"))
+    data = persona_index.load(root)
     rows = data.get("personas") or []
     return {
         str(r["persona"])

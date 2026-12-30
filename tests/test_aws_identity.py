@@ -9,6 +9,7 @@ import pytest
 from botocore.exceptions import ClientError, NoCredentialsError, ProfileNotFound
 
 from scripts import aws_identity
+from scripts.aws_profile import AdminProfileRefused, admin_profile_names
 from scripts.ci.redaction_check import ACCOUNT_ID_SHAPE
 
 FROZEN = ("AK", "SK", "TOK")
@@ -125,3 +126,41 @@ def test_classifier_reads_the_message_without_botocore() -> None:
     with patch.dict(sys.modules, {"botocore": None, "botocore.exceptions": None}):
         assert aws_identity.is_credentials_unavailable(RuntimeError("Token has expired")) is True
         assert aws_identity.is_credentials_unavailable(RuntimeError("boom")) is False
+
+
+def test_profile_name_prints_the_resolved_name(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.delenv("AWS_ACCESS_KEY_ID", raising=False)
+    monkeypatch.delenv("AWS_LAMBDA_FUNCTION_NAME", raising=False)
+    monkeypatch.setenv("AWS_PROFILE", "someone")
+    assert aws_identity.main(["profile-name"]) == 0
+    assert capsys.readouterr().out == "someone\n"
+
+
+def test_profile_name_non_admin_refuses_an_admin_name(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("AWS_ACCESS_KEY_ID", raising=False)
+    monkeypatch.delenv("AWS_LAMBDA_FUNCTION_NAME", raising=False)
+    for admin in [name for listed in admin_profile_names() for name in (listed, f"{listed}\n")]:
+        monkeypatch.setenv("AWS_PROFILE", admin)
+        assert aws_identity.main(["profile-name", "--non-admin"]) == 1
+        out = capsys.readouterr()
+        assert out.out == ""
+        assert "AdminProfileRefused" in out.err and admin not in out.err
+    monkeypatch.setenv("AWS_PROFILE", "someone")
+    assert aws_identity.main(["profile-name", "--non-admin"]) == 0
+    assert capsys.readouterr().out == "someone\n"
+
+
+def test_profile_name_none_prints_an_empty_line(capsys: pytest.CaptureFixture[str]) -> None:
+    with patch.object(aws_identity, "resolve_aws_profile", return_value=None):
+        assert aws_identity.main(["profile-name"]) == 0
+    assert capsys.readouterr().out == "\n"
+
+
+def test_profile_name_failure_prints_the_class_only(capsys: pytest.CaptureFixture[str]) -> None:
+    with patch.object(aws_identity, "resolve_aws_profile", side_effect=AdminProfileRefused("secretname")):
+        assert aws_identity.main(["profile-name"]) == 1
+    out = capsys.readouterr()
+    assert out.out == ""
+    assert out.err == "profile-name failed: AdminProfileRefused\n"
