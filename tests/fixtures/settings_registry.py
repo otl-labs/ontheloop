@@ -27,6 +27,7 @@ _COPIED = (
     FILES,
     *ROLES,
     "docs/contracts/release-classification.yaml",
+    "config/release/classification_rows.yaml",
     "docs/contracts/executor-personas.yaml",
     "docs/contracts/inference-provider.yaml",
     "docs/contracts/decision-entry.yaml",

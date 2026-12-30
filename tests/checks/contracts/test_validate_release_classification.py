@@ -13,45 +13,13 @@ import yaml
 from scripts.checks import _common, registry
 from scripts.checks.contracts import _structural_assumptions
 from scripts.checks.contracts import validate_release_classification as mod
+from tests.fixtures.release_table import BUCKETS, CE, HOMES, RO, RSD, amended, judge_with_git, mk
 
-RO, CE, RSD = "repository_only", "core_engine", "release_schema_defaults"
-BUCKETS = {
-    b: {"ships": "x", "meaning": "y"}
-    for b in ("core_engine", "release_schema_defaults", "init_scaffold", "optional_profile", "repository_only")
-}
-EXACT = [".claude/commands/", ".claude/skills/", "docs/contracts/"]
-BASES = {
-    b: f"{b} meaning"
-    for b in (
-        "no_adopter_subject",
-        "repository_instance_data",
-        "dev_environment",
-        "operator_deployment",
-        "one_off",
-        "upstream_release_qa",
-    )
-}
-HOMES = {"settings": {"to": "s", "holds_settings": True}, "instance": {"to": "i", "holds_settings": False}}
 OK_REASON = {RO: "operator_deployment", "why": "x"}
 
 
 def split(parts: list[str], rec: str = "rec-1") -> dict[str, Any]:
     return {"split": parts, "rec": rec}
-
-
-def mk(dirs: dict, files: dict, pins: Any = None, exact: Any = None, **extra: Any) -> str:
-    body: dict[str, Any] = {
-        "buckets": BUCKETS,
-        "row_grammar": "g",
-        "exact_only": EXACT if exact is None else exact,
-        "pins": pins or {"split_max": 0, "candidate_max": 0},
-        "reason_bases": BASES,
-        "directories": dirs,
-        "files": files,
-        "destinations": {"homes": HOMES, "paths": {}},
-    }
-    body.update(extra)
-    return yaml.safe_dump(body, sort_keys=False)
 
 
 def run(tmp_path: Path, text: str, paths: list[str], base_text: str | None = None, **kw: Any) -> list[str]:
@@ -245,7 +213,8 @@ def test_pin_raise_against_base_fails(tmp_path: Path, monkeypatch: pytest.Monkey
     monkeypatch.setattr(_common, "status_diff_base", lambda root=None: "abc")
     monkeypatch.setattr(_common, "run", lambda cmd, **kw: SimpleNamespace(returncode=128, stdout=""))
     assert run(tmp_path, new_owner, paths) == []
-    monkeypatch.setattr(_common, "run", lambda cmd, **kw: SimpleNamespace(returncode=0, stdout=base))
+    shown = {f"abc:{mod.release_table.CONTRACT_REL}": SimpleNamespace(returncode=0, stdout=base)}
+    monkeypatch.setattr(_common, "run", lambda cmd, **kw: shown.get(cmd[-1], SimpleNamespace(returncode=128, stdout="")))
     assert len(run(tmp_path, new_owner, paths)) == 1
 
 
@@ -583,10 +552,6 @@ def shipping(rows: list[Any] | None = None) -> str:
     return mk(dirs, both, pins={"split_max": 1, "candidate_max": 1}, amendment_log=rows or [])
 
 
-def amended(*summaries: Any) -> list[dict[str, Any]]:
-    return [{"date": "2026-01-01", "semantic_break": False, "change_class": "correction", "summary": s} for s in summaries]
-
-
 def test_demoted_shipping_row_needs_a_reason(tmp_path: Path) -> None:
     def fallen(log: Any, base_log: list[Any] | None = None) -> list[str]:
         return run(tmp_path, mk({"src/": RO}, {}, amendment_log=log), FALLING, base_text=shipping(base_log))
@@ -617,3 +582,20 @@ def test_a_path_that_keeps_a_row_is_not_demoted(tmp_path: Path) -> None:
     assert len(bare) == 1 and "no reason for" in bare[0], "an override row answers to the reasons leg alone"
     assert run(tmp_path, reasoned(BOTH), PATHS, base_text=base) == []
     assert run(tmp_path, reasoned(BOTH), PATHS, base_text=mk({}, {})) == []
+
+
+@pytest.mark.parametrize("base_apart", [False, True])
+def test_a_row_change_needs_a_new_log_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base_apart: bool) -> None:
+    base = mk({"src/": CE, "tools/": RO}, {}, amendment_log=amended("rec-1: seeded."))
+    head = mk({"src/": "optional_profile", "tools/": RO}, {}, amendment_log=amended("rec-1: seeded."))
+    failed = judge_with_git(tmp_path, monkeypatch, base, head, base_apart=base_apart)
+    assert len(failed) == 1 and "logged: directories changed" in failed[0]
+
+
+def test_a_changed_reason_alone_needs_a_new_log_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    base, head = (
+        mk({"src/": CE, "tools/": RO}, {"src/a.py": {RO: "one_off", "why": why}}, amendment_log=amended("rec-1: seeded."))
+        for why in ("old", "new")
+    )
+    failed = judge_with_git(tmp_path, monkeypatch, base, head, base_apart=True)
+    assert len(failed) == 1 and "logged: files changed" in failed[0]

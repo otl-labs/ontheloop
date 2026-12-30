@@ -2,6 +2,66 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 328: The full tier may resolve, not re-run, a saved check that only matches a passed count over one plain pytest command (amends Decision 244 clause 1) (Decided)
+
+```yaml
+number: 328
+status: Decided
+decided_date: "2026-12-30"
+kind:
+  value: direction
+  justification: >-
+    Unclear, so direction (decision-kind.yaml tie_break): clause 1 drops an assertion from standing guards, which is the
+    operator's to allow (Decision 235 cl.1), and it amends an entry that has no kind and so reads as direction.
+amends: [244]
+plan: full-tier-row-names-main
+significance:
+  value: numbered_decision
+  justification: >-
+    It adds an exception to Decision 244 cl.1, and an earlier entry's clause changes only by Decision (Decision 276
+    cl.7). A docs/contracts/verification-registry.yaml note (considered) can describe the form, never excuse it from
+    the clause.
+```
+
+**Status:** Decided
+**Date:** 2026-12-30
+**Warehouse ID:** dec-328 (per Decision 84 backfill)
+
+**Problem:** Decision 244 cl.1 has the full tier re-run every saved check that is not a plain pytest call. 74 of them on
+2026-12-30 run one plain pytest command and only look for a count such as "3 passed", so each full run runs those tests
+twice, for about 70 seconds on four cores.
+
+**Intent:** The full tier runs a test once, and a saved check still proves that the tests it names exist.
+
+**Decision:**
+1. **One more form (amends 244 cl.1).** "Not a plain pytest call" may also leave out a record that runs one plain pytest
+   command and matches its output against nothing but a count of passed tests ("N passed", "\d+ passed" or "passed").
+   The same full run's test suite runs those tests, so the full tier may resolve the record's pinned test ids in place
+   of executing it. Its count is then not asserted: an exact count is not a standing guard (244 cl.4).
+2. **What stays.** A record with any other output pattern, or whose command does anything besides that one pytest call,
+   is executed. A pinned test id that no longer resolves fails the run. 244 cl.2 to cl.5 are unchanged.
+
+**Options considered:** Rewriting the 74 records as test selectors: rejected, it retires and replaces 74 live records for
+the same effect. Keeping the count: rejected, it is matched as a search pattern, so "3 passed" already accepts "13 passed".
+
+**Coverage (Decision 181 cl.2):** Covers: validate_graduated_rerun in the full tier, once rec-7732 builds it; until then
+every such record is still executed. Not covered: a pinned test that the suite skips or deselects, and fewer tests in a
+pinned class, file or parameter list; the record no longer notices either, unenforced by design.
+
+```yaml reversal-conditions
+decision: 328
+review_by: 2027-06-22
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: missed-by-resolving
+    kind: manual
+    description: "A defect reaches main that a record under clause 1 would have failed on had it been executed: re-decide clause 1."
+```
+
+**Related:** Decisions 176, 181, 235, 244, 254, 276; rec-7674, rec-7732, rec-7747, rec-7769.
+
+---
+
 ## Decision 327: A contract at its size budget may move the rows of its table, whole, to one data file that the same check reads and the same limits bind (amends Decision 275 clause 3 and Decision 166) (Decided)
 
 ```yaml
@@ -6677,6 +6737,8 @@ conditions:
 > **Amended by Decision 254 (2026-11-12):** Clause 1's red record on main is attributed by the culprit step: a whole-tree check that does not localise goes to the range commit whose diff touches its measured files, else to the whole range (Decision 254 cl.3). The "before handoff" leg follows cl.7.
 
 > **Amended by Decision 325 (2026-12-30):** Clause 1's red record fails the full tier on main only; its before-handoff leg ends, with no per-PR run in its place (Decision 325 cl.4).
+
+> **Amended by Decision 328 (2026-12-30):** Clause 1's "not a plain pytest call" may also leave out a record that runs one plain pytest command and matches only a passed count; the full tier resolves its pinned test ids instead (Decision 328 cl.1).
 
 ---
 
