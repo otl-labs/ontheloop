@@ -19,7 +19,7 @@ from typing import Any, Optional
 import yaml
 
 from scripts.checks.sloc.limit import SLOC_LIMIT
-from scripts.paths import role_rel
+from scripts.paths import role, role_rel
 
 GENERIC_STEMS = frozenset({"__init__", "README", "main", "index", "conftest"})
 _MARK = "\x1fC"
@@ -66,10 +66,11 @@ def _load(path: Path) -> Any:
 
 
 def _structural_limit(root: Path, rel: str) -> int:
-    data = _load(root / role_rel("structural_size_budgets"))
+    data = _load(role("structural_size_classes"))
     if not isinstance(data, dict):
         return 0
-    override = (data.get("budgets") or {}).get(rel)
+    rosters = _load(root / role_rel("structural_size_budgets"))
+    override = (rosters.get("budgets") or {}).get(rel) if isinstance(rosters, dict) else None
     if isinstance(override, int):
         return override
     for row in data.get("classes") or []:

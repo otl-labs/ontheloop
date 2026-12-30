@@ -159,7 +159,7 @@ def test_content_deploy_channel_paths_are_protected_owned_and_in_boundary() -> N
     assert det.ownership_violations(det.PROTECTED, head, caps) == []
     for path in CONTENT_DEPLOY_PATHS:
         assert any(path.startswith(p) for p in caps)
-        owned = "\n".join(line for line in head.splitlines() if path not in line)
+        owned = "\n".join(line for line in head.splitlines() if not det._owned(path, line))
         assert any(path in v for v in det.ownership_violations(det.PROTECTED, owned, caps))
 
 

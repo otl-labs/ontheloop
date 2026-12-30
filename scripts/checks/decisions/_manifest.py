@@ -134,4 +134,11 @@ ENTRIES: tuple[Entry, ...] = (
         pre=True,
         full_segment="full_after_lint",
     ),
+    Entry(
+        name="validate_shipped_decision_citations",
+        module="scripts.checks.decisions.validate_shipped_decision_citations",
+        # No pre_globs: any file a release ships may be in the diff.
+        pre=True,
+        full_segment="full_after_lint",
+    ),
 )

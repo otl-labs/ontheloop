@@ -13,8 +13,7 @@ terraform {
     }
   }
   backend "s3" {
-    # Region comes from an init-time -backend-config region (Decision 202 cl.4).
-    bucket       = "agent-platform-organization-tfstate"
+    # Bucket and region come from init-time -backend-config values (sittings/terraform_setup.sh; Decision 202 cl.4).
     key          = "terraform.tfstate"
     encrypt      = true
     use_lockfile = true

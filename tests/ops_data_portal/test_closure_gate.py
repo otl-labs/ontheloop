@@ -19,11 +19,18 @@ from datetime import datetime, timedelta, timezone
 import pytest
 import yaml
 
-from scripts.ops_portal.closure_basis import MONITOR_CLEARED, SYNTHETIC_PROBE, SYNTHETIC_PROBE_FINGERPRINT, attested_record_for
+from scripts.ops_portal.closing_record_gate import assert_acceptance_verdict, assert_closure_basis
+from scripts.ops_portal.closure_basis import (
+    CLOSURE_BASES,
+    MONITOR_CLEARED,
+    SYNTHETIC_PROBE,
+    SYNTHETIC_PROBE_FINGERPRINT,
+    attested_record_for,
+    basis_record_for,
+)
 from scripts.ops_portal.closure_gate import (
     ACCEPTANCE_VERDICTS,
     ARTIFACT_KINDS,
-    CLOSURE_BASES,
     FAILS,
     HOLDS,
     KIND_STRENGTH,
@@ -33,9 +40,6 @@ from scripts.ops_portal.closure_gate import (
     _fix_commit_touches,
     _fixture_kind_fact,
     _resolved_set,
-    assert_acceptance_verdict,
-    assert_closure_basis,
-    basis_record_for,
     changed_files,
     closure_stamps_applicable,
     is_escape_classified,

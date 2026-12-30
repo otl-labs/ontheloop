@@ -25,6 +25,7 @@ from typing import Any, Callable
 from src.common import ducklake_handler_errors as handler_errors
 from src.common import ducklake_runtime as rt
 from src.common.ducklake_metrics import log_invocation
+from src.lambdas.ducklake_writer.closure_record_gate import ClosureRecordError, write_scd2_guard
 from src.lambdas.ducklake_writer.smoke_actions import (
     _AlwaysCollidingConnection,  # noqa: F401 -- re-exported for direct test access (h._AlwaysCollidingConnection)
     _churn_one_single_write,  # noqa: F401 -- re-exported for direct test access (h._churn_one_single_write)
@@ -91,7 +92,8 @@ def action_write_ops(event: dict[str, Any], con: Any) -> dict[str, Any]:
     record = event.get("record") or {}
     _require_ops_table(table, direction="write")
     record["_contract_version"] = record.get("_contract_version", "1")
-    result = rt.write_scd2(con, record, table=table, metric_sink=rt.make_metric_sink())
+    guard = write_scd2_guard(str(table), record, event)
+    result = rt.write_scd2(con, record, table=table, metric_sink=rt.make_metric_sink(), **guard)
     return {
         "ok": True,
         "table": table,
@@ -140,13 +142,15 @@ def action_update_ops(event: dict[str, Any], con: Any) -> dict[str, Any]:
 
     The portal sends the FULL merged record (existing <- updates). The writer enforces the CD.33
     clause-8 / D-5 referential invariant in-transaction (require_exists=True): an update of an absent
-    merge key raises ReferentialError -> 409, never a silent create.
+    merge key raises ReferentialError -> 409, never a silent create. A write that ends a work item is checked against
+    `closure_record` and `closing_sha` in the same transaction (closure_record_gate.py -> 422 closure_record).
     """
     table = event.get("table")
     record = event.get("record") or {}
     _require_ops_table(table, direction="write")
     record["_contract_version"] = record.get("_contract_version", "1")
-    result = rt.write_scd2(con, record, table=table, require_exists=True, metric_sink=rt.make_metric_sink())
+    guard = write_scd2_guard(str(table), record, event)
+    result = rt.write_scd2(con, record, table=table, require_exists=True, metric_sink=rt.make_metric_sink(), **guard)
     return {
         "ok": True,
         "table": table,
@@ -351,6 +355,9 @@ def _handle(payload: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
         return _response(422, {"ok": False, "error_type": "schema_gate", "error": str(exc)})
     except rt.StatusTransitionError as exc:
         return _response(422, {"ok": False, "error_type": "status_transition", "error": str(exc)})
+    except ClosureRecordError as exc:
+        body = {"ok": False, "error_type": "closure_record", "awaiting_proof": exc.awaiting_proof, "error": str(exc)}
+        return _response(422, body)
     except rt.ReferentialError as exc:
         return _response(409, {"ok": False, "error_type": "referential", "error": str(exc)})
     except WriterActionError as exc:

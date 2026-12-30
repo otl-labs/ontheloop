@@ -12,8 +12,9 @@ Also carries escape_violations() -- the STATIC half of the escape-accountability
 (SGE-05). It answers "can this registry widen its own gate without anyone being
 accountable for it": E1 pins the residual floor, E2 pins every governed class ceiling to a
 per-slug mapping that lives in code rather than config, E3 makes every defer_to_incumbent
-entry attributable, and E4 keeps a frozen budget note coherent with the roster it
-annotates. The BASE-aware half of E4 (direction, un-freezing, newly-deferred) needs the
+entry attributable, E4 keeps a frozen budget note coherent with the roster it annotates,
+and E5 (_classify.rows_file_violations) holds a contract's rows file to its contract's
+limits. The BASE-aware half of E4 (direction, un-freezing, newly-deferred) needs the
 base-versus-current diff and therefore lives in budget_raises.py instead.
 
 Every leg returns a LEG-LABELLED message and never raises: a governed row carrying a
@@ -25,7 +26,13 @@ from __future__ import annotations
 
 from scripts.checks import _common, _marker_guard, registry
 from scripts.checks.structural import _byte_budget
-from scripts.checks.structural._classify import effective_lines, iter_measured_files, load_registry, longest_line
+from scripts.checks.structural._classify import (
+    effective_lines,
+    iter_measured_files,
+    load_registry,
+    longest_line,
+    rows_file_violations,
+)
 
 _RESIDUAL_SLUG = "residual"
 _RESIDUAL_LIMIT = 500
@@ -183,7 +190,7 @@ def escape_violations(reg: dict) -> list[str]:
     """Leg-labelled accountability violations for one loaded registry mapping.
 
     E1 residual floor, E2 per-slug class ceiling, E3 deferral accountability, E4 frozen
-    budget-note integrity. Every message is prefixed with its leg label so a verification
+    budget-note integrity, E5 contract rows files. Every message is prefixed with its leg label so a verification
     assertion can never be satisfied by a different leg than the one it claims to pin.
     """
     rows = reg.get("classes") or []
@@ -194,6 +201,7 @@ def escape_violations(reg: dict) -> list[str]:
         + _e2_class_ceilings(rows)
         + _e3_deferral_accountability(rows)
         + _e4_frozen_note_integrity(reg, rows)
+        + rows_file_violations(reg, _common.ROOT)
         + _byte_budget.e2_violations(rows)
         + _byte_budget.roster_violations(reg, _common.ROOT)
     )

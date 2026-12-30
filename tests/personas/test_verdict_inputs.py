@@ -12,10 +12,20 @@ from typing import Any
 
 import pytest
 
-from scripts.personas import app_token, critique_coupling, override, post_verdict, resolve_pr, route, verdict_inputs
+from scripts.personas import (
+    app_token,
+    critique_coupling,
+    github_client,
+    override,
+    post_verdict,
+    resolve_pr,
+    route,
+    verdict_inputs,
+)
 from scripts.personas.terraform_review import builder, handover
 from scripts.session import merge_checks
 from src.persona_hosts import image_pin
+from tests.personas import posting
 
 ROOT = Path(__file__).resolve().parents[2]
 REPO, HEAD, BASE, MOVED = "o/r", "a" * 40, "b" * 40, "c" * 40
@@ -97,11 +107,11 @@ def _check(persona: str, verdict: str = "PROCEED") -> dict[str, Any]:
 @pytest.fixture
 def github(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GitHub:
     @contextlib.contextmanager
-    def session(repo: str, env: Any = None) -> Iterator[str]:
+    def session(repo: str, app: int) -> Iterator[str]:
         yield "app-token"
 
     api = GitHub()
-    monkeypatch.setattr(resolve_pr, "_answer", api.answer)
+    monkeypatch.setattr(github_client, "_answer", api.answer)
     monkeypatch.setattr(app_token, "session", session)
     monkeypatch.setattr(override, "lookup", lambda *a: None)
     monkeypatch.setattr(post_verdict.execute, "schema_for", lambda *a: {"type": "object"})
@@ -117,7 +127,7 @@ def github(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GitHub:
 
 
 def _run_job() -> int:
-    return post_verdict.main([])
+    return posting.run_steps()
 
 
 def _event(**over: Any) -> None:
@@ -150,7 +160,7 @@ def test_the_checks_match_the_ones_the_first_jobs_files_give(github: GitHub, tmp
         with contextlib.chdir(work):
             setup()
             assert resolve_pr.main([]) == 0 and route.main([]) == 0
-            post_verdict.post_all(ROOT, Path.cwd(), REPO, "t")
+            posting.post_all(ROOT, Path.cwd(), REPO, "t")
             first, github.posted = github.posted, []
             for path in Path("prepared").iterdir():
                 path.unlink()
@@ -353,6 +363,7 @@ def test_an_override_is_proved_when_the_job_reads_its_inputs(
     github.pulls = [pull]
     approval = {"run_id": 5, "pr": 7, "head_sha": HEAD, "route": CODE, "check_run_id": 3, "ids_digest": "d"}
     approval |= {"approver": "op", "approved_at": "2026-12-01T00:00:00Z", "url": "https://example.test/5"}
+    title = f"persona-verdict-override 7 {HEAD} {CODE} 3 d"
     asked: list[Any] = []
     monkeypatch.setattr(override, "approval", lambda *a: approval if proven else None)
 
@@ -361,7 +372,9 @@ def test_an_override_is_proved_when_the_job_reads_its_inputs(
         return _override_body()
 
     monkeypatch.setattr(post_verdict, "plan_override", plan_override)
-    _event(event="workflow_dispatch", path=resolve_pr.OVERRIDE_WORKFLOW, head_sha=BASE, head_branch="main")
+    _event(
+        event="workflow_dispatch", path=resolve_pr.OVERRIDE_WORKFLOW, head_sha=BASE, head_branch="main", display_title=title
+    )
     assert _run_job() == 0
     assert _titles(github) == ({merge_checks.persona_check_name(CODE): "overridden"} if counts else {})
     assert len(asked) == int(counts)

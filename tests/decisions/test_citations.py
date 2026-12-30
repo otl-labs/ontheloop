@@ -6,7 +6,8 @@ import re
 
 import pytest
 
-from scripts.decisions.citations import by_otl_id, unread_citations
+from scripts.decisions import citations as citations_module
+from scripts.decisions.citations import by_otl_id, citations, unread_citations
 from scripts.decisions.ids import DecisionId
 
 
@@ -113,9 +114,19 @@ def test_unread_joiners_and_case_variants_are_named(text: str) -> None:
 
 _WORDS = ("to", "through", "thru", "until", "and/or", "and", "or", "nor", "plus", "as well as", "up to", "versus", "vs", "vs.")
 _SIGNS = ("&", "+", ";", ",", "-", "\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015", "\u2212", "..", "...")
+_SIGN_AND_WORD = (", and", ", or", "; to")
+_JOINERS = (*(f" {joiner} " for joiner in (*_WORDS, *_SIGNS, *_SIGN_AND_WORD)), " / #", " (and ")
 
 
-@pytest.mark.parametrize("joiner", [*(f" {word} " for word in (*_WORDS, *_SIGNS, ", and", ", or", "; to")), " / #", " (and "])
+def test_joiner_cases_cover_the_module_vocabulary() -> None:
+    after_sign = [case.split()[1] for case in _SIGN_AND_WORD]
+    for patterns, cases in ((citations_module._WORDS, _WORDS), (citations_module._AFTER_SIGN, after_sign)):
+        assert [p for p in patterns if not any(re.fullmatch(p, case) for case in cases)] == []
+    assert [p for p in citations_module._SIGN.split("|") if not any(re.fullmatch(p, sign) for sign in _SIGNS)] == []
+    assert {sign for sign in map(chr, range(0x10000)) if re.fullmatch(citations_module._SIGN, sign)} <= set("".join(_JOINERS))
+
+
+@pytest.mark.parametrize("joiner", _JOINERS)
 def test_every_joiner_is_refused_and_named_in_full(joiner: str) -> None:
     assert unread_citations(by_otl_id(f"see Decision 84{joiner}86 there")) == [f"otl-084{joiner}86"]
 
@@ -130,3 +141,12 @@ def test_the_otl_id_comes_from_the_id_parser(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(DecisionId, "__str__", lambda self: f"{self.issuer}_{self.number}")
     grammar = re.compile(r"(?P<issuer>otl)_(?P<number>\d+)(?P<clause>)")
     assert by_otl_id("per Decision 84", grammar=grammar) == "per otl_84"
+
+
+def test_citations_give_place_and_otl_form() -> None:
+    text = "per Decision 84 cl.2,\nand Decisions 85 and 86"
+    assert [(text[c.start : c.end], c.otl) for c in citations(text)] == [
+        ("Decision 84 cl.2", "otl-084#c2"),
+        ("Decisions 85 and 86", "otl-085 and otl-086"),
+    ]
+    assert list(citations("otl-084, decision 84")) == []

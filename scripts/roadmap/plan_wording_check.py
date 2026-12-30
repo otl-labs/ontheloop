@@ -21,6 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from scripts.paths import role_rel
 from scripts.roadmap import (
     approved_text,
     approved_words,
@@ -35,20 +36,18 @@ PRE_TIMEOUT_S = 900
 MEASURE_TIMEOUT_S = 120
 ATTRIBUTION_TIMEOUT_S = 600
 _BASELINE = wording_check_baseline.BASELINE
-_COMPANIONS = (
-    "config/prose_budgets.yaml",
-    "config/structural_size_budgets.yaml",
-    "docs/decisions-index.json",
-    _BASELINE,
-)
-_BUDGET_FILES = _COMPANIONS[:2]
-_INDEX = _COMPANIONS[2]
+_INDEX = "docs/decisions-index.json"
 _DECISIONS = "docs/DECISIONS.md"
 _MARKER = "# raise-approved: dec-"
 _MANIFEST = Path("logs/debug/selection-manifest.json")
 _VENV = ".venv"
 _ECHO_LINES = 20
 _VERBS = {"create": "creates", "modify": "modifies"}
+
+
+def _budget_files() -> tuple[str, str]:
+    return role_rel("prose_budgets"), role_rel("structural_size_budgets")
+
 
 Runner = Callable[[list[str], Path, int], "subprocess.CompletedProcess[str]"]
 
@@ -106,7 +105,7 @@ def _changed_paths(tree: Path) -> set[str]:
 
 
 def _check_scope(tree: Path, sidecar_files: set[str], admitted: frozenset[str] | set[str] = frozenset()) -> None:
-    stray = sorted(_changed_paths(tree) - sidecar_files - set(_COMPANIONS) - admitted)
+    stray = sorted(_changed_paths(tree) - sidecar_files - {*_budget_files(), _INDEX, _BASELINE} - admitted)
     if stray:
         raise CheckFailure(f"the scratch tree changes files outside the sidecar and its companions: {', '.join(stray)}")
 
@@ -132,7 +131,7 @@ def _keep_marked_lines(base_text: str, tree_text: str) -> str:
 
 
 def _reset_budget_changes(tree: Path, base: str) -> None:
-    for rel in _BUDGET_FILES:
+    for rel in _budget_files():
         path = tree / rel
         if path.exists():
             path.write_text(
@@ -152,7 +151,7 @@ def _budget_key_sizes(surfaces: dict[str, dict], sidecar_files: set[str]) -> dic
 
 
 def _lower_prose_budgets(tree: Path, sidecar_files: set[str], runner: Runner) -> None:
-    path = tree / "config/prose_budgets.yaml"
+    path = tree / role_rel("prose_budgets")
     if not path.exists():
         return
     code = "import json; from scripts.preflight.prose_context import measure_prose_context as m; print(json.dumps(m()))"

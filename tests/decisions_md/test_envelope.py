@@ -5,7 +5,7 @@ envelope, and the bare-`yaml` info-string boundary against Decision 133's monito
 ```yaml reversal-conditions stanza.
 
 Together with test_parse.py, this package gives scripts/decisions_md.py 100% per-file coverage
-(it carries no config/coverage_baseline.yaml entry).
+(it carries no ontheloop/checks/coverage_baseline.yaml entry).
 """
 
 from __future__ import annotations

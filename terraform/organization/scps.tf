@@ -113,6 +113,9 @@ resource "aws_organizations_policy" "baseline" {
   type    = "SERVICE_CONTROL_POLICY"
   content = local.baseline_policy_json
 
+  # The policy type is enabled on the Organization resource, which nothing here references (rec-5465).
+  depends_on = [aws_organizations_organization.this]
+
   lifecycle {
     precondition {
       condition     = length(local.baseline_policy_json) <= 5120

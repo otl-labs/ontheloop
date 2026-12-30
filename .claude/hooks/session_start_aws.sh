@@ -22,10 +22,6 @@ log() { printf '[session_start_aws] %s\n' "$*"; }
 
 REPO_ROOT="${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "$0")/../.." && pwd)}"
 
-# Profile resolution mirrors scripts/aws_profile.py: an explicit AWS_PROFILE wins,
-# otherwise default to agent_platform.
-PROFILE="${AWS_PROFILE:-agent_platform}"
-
 if [ ! -f "$HOME/.aws/config" ]; then
     log "WARNING: ~/.aws not materialised -- AWS calls will fail."
     log "  Fix: the cloud-env Setup script must write ~/.aws/config (see bin/setup-cloud-env.sh header)."
@@ -37,8 +33,14 @@ if [ ! -x "$REPO_ROOT/bin/venv-python" ] || ! "$REPO_ROOT/bin/venv-python" -c "i
     exit 0
 fi
 
-log "Verifying AWS profile '$PROFILE' (proxy-signed user)..."
-if out="$(cd "$REPO_ROOT" && "$REPO_ROOT/bin/venv-python" -m scripts.aws_identity caller-arn --profile "$PROFILE" 2>&1)"; then
+if LABEL="$(cd "$REPO_ROOT" && "$REPO_ROOT/bin/venv-python" -m scripts.aws_identity profile-name 2>/dev/null)"; then
+    LABEL="${LABEL:-default credential chain}"
+else
+    LABEL=unresolved
+fi
+
+log "Verifying AWS profile '$LABEL' (proxy-signed user)..."
+if out="$(cd "$REPO_ROOT" && "$REPO_ROOT/bin/venv-python" -m scripts.aws_identity caller-arn 2>&1)"; then
     if printf '%s\n' "$out" | grep -qE ':user/agent-platform-session$'; then
         log "OK: user/agent-platform-session"
         log "  Note: if calls still fail with AccessDenied, the user's grant is missing --"
@@ -49,16 +51,16 @@ if out="$(cd "$REPO_ROOT" && "$REPO_ROOT/bin/venv-python" -m scripts.aws_identit
             log "  Set it in the environment's env-var field (deploy-paths.yaml admin_out_of_band.agent_session_identity)."
         fi
     else
-        log "WARNING: '$PROFILE' did not resolve to user/agent-platform-session -- see bin/setup-cloud-env.sh header"
+        log "WARNING: '$LABEL' did not resolve to user/agent-platform-session -- see bin/setup-cloud-env.sh header"
         log "  (setup field and network secret) and deploy-paths.yaml admin_out_of_band.agent_session_identity."
     fi
 else
     diag="$(printf '%s\n' "$out" | grep -m1 '^caller-arn failed:')"
-    log "WARNING: could not read the identity of '$PROFILE':"
+    log "WARNING: could not read the identity of '$LABEL':"
     if [ -n "$diag" ]; then
         log "  $diag"
     else
-        log "  helper exited with no diagnostic line; rerun: bin/venv-python -m scripts.aws_identity caller-arn --profile $PROFILE"
+        log "  helper exited with no diagnostic line; rerun: bin/venv-python -m scripts.aws_identity caller-arn"
     fi
     log "  Check the environment's AWS network secret (the agent-platform-session key and its exact host list)"
     log "  and the setup field (bin/setup-cloud-env.sh header)."

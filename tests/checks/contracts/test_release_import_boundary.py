@@ -149,6 +149,17 @@ def test_edge_already_at_the_base_passes_and_cannot_return(repo: Repo) -> None:
     _one(repo.check(), "scripts.legacy", "scripts.own.tool")
 
 
+def test_a_base_with_a_rows_file_is_exported_with_it(repo: Repo) -> None:
+    repo.write(release_table.CONTRACT_REL, "pins: {}\n")
+    repo.write(release_table.ROWS_REL, f"exact_only: []\n{_TABLE}")
+    assert repo.check() == []
+    repo.commit()
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    assert repo.check() == []
+    repo.write("scripts/clean.py", f"from scripts.own import tool\n{_BODY}")
+    _one(repo.check(), "scripts.clean", "scripts.own.tool")
+
+
 def test_removing_one_edge_never_buys_another(repo: Repo) -> None:
     repo.write("scripts/legacy.py", _BODY)
     repo.write("scripts/clean.py", f"from scripts.own import tool\n{_BODY}")
@@ -484,3 +495,74 @@ def test_a_target_outside_the_linter_graph_is_seen(
     for rel, text in files.items():
         repo.write(rel, text)
     _one(repo.check(), importer, target)
+
+
+_PUB_ROWS = "files:\n  scripts/own/pub.py: core_engine\n  scripts/own/deep/pub.py: core_engine\n  tools/pub.py: core_engine\n"
+
+
+def _shipped_under(repo: Repo, package_init: str, text: str) -> None:
+    """A shipping module in each repository_only package, already at the base, and one package __init__.py."""
+    repo.rows("files:\n", _PUB_ROWS)
+    repo.write_all({"scripts/own/pub.py": "PUB = 1\n", "scripts/own/deep/pub.py": "", "tools/pub.py": "", package_init: text})
+    repo.rebase()
+
+
+@pytest.mark.parametrize(
+    ("package_init", "text", "target"),
+    [
+        ("scripts/own/__init__.py", "import scripts.own.pub\n", "scripts.own"),
+        ("scripts/own/__init__.py", "from scripts.own import pub\n", "scripts.own"),
+        ("scripts/own/__init__.py", "def f():\n    from scripts.own.pub import PUB\n", "scripts.own"),
+        ("scripts/own/__init__.py", "from scripts.own.deep import pub\n", "scripts.own"),
+        ("tools/__init__.py", "import tools.pub\n", "tools/__init__.py"),
+    ],
+)
+def test_a_repository_only_parent_package_is_an_edge(repo: Repo, package_init: str, text: str, target: str) -> None:
+    _shipped_under(repo, package_init, "READY = 1\n")
+    assert repo.check() == []
+    repo.write("scripts/clean.py", text)
+    _one(repo.check(), "scripts.clean", target)
+
+
+def test_parent_package_edges_at_the_base_pass_and_a_new_one_fails(repo: Repo) -> None:
+    _shipped_under(repo, "scripts/own/__init__.py", "READY = 1\n")
+    repo.write("scripts/clean.py", "from scripts.own import pub\n")
+    repo.rebase()
+    assert ("scripts.clean", "scripts.own") in rib.read_side(repo.path).edges
+    repo.write("scripts/clean.py", "from scripts.own import pub\nfrom scripts.own.deep import pub as deep\n")
+    assert repo.check() == []
+    repo.write(".claude/hooks/hook.py", "from scripts.own import pub\n")
+    _one(repo.check(), ".claude/hooks/hook.py", "scripts.own")
+
+
+@pytest.mark.parametrize(
+    ("text", "statement"),
+    [("", "__all__: list[str] = []\n"), ('\ufeff"""Only a docstring."""\n', "from __future__ import annotations\n")],
+)
+def test_a_parent_package_that_runs_nothing_is_no_edge_until_it_gains_a_statement(
+    repo: Repo, text: str, statement: str
+) -> None:
+    _shipped_under(repo, "scripts/own/__init__.py", text)
+    repo.write("scripts/clean.py", "from scripts.own import pub\n")
+    assert repo.check() == []
+    repo.rebase()
+    repo.write("scripts/own/__init__.py", text + statement)
+    found = sorted(f.split(" ships but imports ")[0].split(": ")[1] for f in repo.check())
+    assert found == ["scripts.clean", "scripts.own.deep.pub", "scripts.own.pub"]
+
+
+def test_a_new_shipped_module_under_a_repository_only_package_is_an_edge(repo: Repo) -> None:
+    repo.rows("files:\n", "files:\n  scripts/own/pub.py: core_engine\n  packages/dist/src/lib/__init__.py: repository_only\n")
+    repo.write_all({"scripts/own/__init__.py": "READY = 1\n", "packages/dist/src/lib/__init__.py": "READY = 1\n"})
+    repo.rebase()
+    repo.write("scripts/own/pub.py", "")
+    _one(repo.check(), "scripts.own.pub", "scripts.own")
+    repo.rebase()
+    repo.write("packages/dist/src/lib/sub/__init__.py", "")
+    _one(repo.check(), "packages/dist/src/lib/sub/__init__.py", "packages/dist/src/lib/__init__.py")
+
+
+def test_an_unreadable_parent_package_fails(repo: Repo) -> None:
+    repo.write("tools/__init__.py", "def broken(:\n")
+    failed = repo.check()
+    assert len(failed) == 1 and "this tree: SyntaxError" in failed[0], failed

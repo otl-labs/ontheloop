@@ -127,7 +127,7 @@ class TestLiveState:
         assert dc.roadmap_items_complete(items=["T4.22", "T4.23", "T4.24"], roadmap_path=_LIVE_ROADMAP) is False
 
 
-_LIVE_PORTS = Path(__file__).resolve().parent.parent / "docs" / "contracts" / "ports.yaml"
+_LIVE_PORTS = Path(__file__).resolve().parent.parent / "ontheloop" / "ports" / "build_status.yaml"
 
 
 def _write_ports(tmp_path: Path, statuses: list[str]) -> Path:
@@ -152,3 +152,10 @@ class TestPortsOpenCouplingFindings:
 
     def test_live_contract_evaluates_to_bool(self) -> None:
         assert isinstance(dc.ports_open_coupling_findings_exceed(10, contract_path=_LIVE_PORTS), bool)
+
+    def test_the_live_findings_are_read_when_no_path_is_given(self) -> None:
+        rows = yaml.safe_load(_LIVE_PORTS.read_text(encoding="utf-8"))["coupling_findings"]
+        opened = sum(1 for row in rows if row["status"] == "open")
+        assert opened > 0
+        assert dc.ports_open_coupling_findings_exceed(opened - 1) is True
+        assert dc.ports_open_coupling_findings_exceed(opened) is False

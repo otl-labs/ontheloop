@@ -16,7 +16,7 @@ R2: each such delegate script must be referenced by a test spawning it under the
     had its errexit-inheritance behaviour actually exercised.
 R3 (ratchet): every OTHER inline bash/sh body (non-output-producing, or an output-producing body
     that already fails R1) is measured by effective (non-blank, non-comment) line count and
-    checked against config/composite_action_body_baseline.yaml's `r3:` section. A live body that
+    checked against ontheloop/checks/composite_action_body_baseline.yaml's `r3:` section. A live body that
     exceeds its baseline's declared ceiling fails UNLESS that baseline entry carries an inline
     `# raise-approved: dec-NNN <reason>` marker (Decision 128 grammar) naming a real
     `## Decision NNN:` header whose body actually authorizes the entry (Decision 165
@@ -51,9 +51,9 @@ import yaml
 
 from scripts.checks import _common, _marker_guard, registry
 from scripts.checks.ci_guards import _workflow_shell_bodies
+from scripts.paths import role_rel
 
 _MANIFEST_GLOBS = ("action.yml", "action.yaml")
-_BASELINE_REL_PATH = "config/composite_action_body_baseline.yaml"
 
 _OUTPUT_VALUE_STEP_RE = re.compile(r"steps\.([A-Za-z0-9_-]+)\.outputs\.")
 
@@ -102,7 +102,7 @@ def _r3_mention_candidates(key: str) -> list[str]:
 
 
 _R3_SPEC = _marker_guard.RegistrySpec(
-    rel_path=_BASELINE_REL_PATH,
+    role="composite_action_body_baseline",
     token="raise-approved",
     gated_direction="up",
     extractor=_marker_guard.make_section_extractor("r3", token="raise-approved", value_type=int, require_reason=True),
@@ -240,7 +240,7 @@ def scan_repository() -> dict[str, Any]:
 
 
 def _load_baseline() -> dict[str, dict[str, Any]]:
-    path = _common.ROOT / _BASELINE_REL_PATH
+    path = _common.ROOT / role_rel("composite_action_body_baseline")
     if not path.exists():
         return {"r1": {}, "r3": {}}
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
@@ -274,7 +274,8 @@ def validate_composite_action_shell_bodies(failed: list[str]) -> None:
 
     bodies = _marker_guard.load_decision_bodies()
 
-    baseline_path = _common.ROOT / _BASELINE_REL_PATH
+    baseline_rel = role_rel("composite_action_body_baseline")
+    baseline_path = _common.ROOT / baseline_rel
     raw_baseline_text = baseline_path.read_text(encoding="utf-8") if baseline_path.exists() else ""
     r3_markers = _R3_SPEC.extractor(raw_baseline_text)
 
@@ -285,7 +286,7 @@ def validate_composite_action_shell_bodies(failed: list[str]) -> None:
     unrecognized_baseline_r1 = baseline_r1_keys - _R1_KNOWN_VIOLATORS
     if unrecognized_baseline_r1:
         violations.append(
-            f"R1: {_BASELINE_REL_PATH}'s r1 section carries {sorted(unrecognized_baseline_r1)}, which is "
+            f"R1: {baseline_rel}'s r1 section carries {sorted(unrecognized_baseline_r1)}, which is "
             f"NOT in the frozen known-violator set. The r1 section is strictly shrinking with NO marker "
             "escape (Decision 162) -- a third entry can only be added by editing this guard's own "
             "_R1_KNOWN_VIOLATORS constant in a reviewed code change, never by a config edit alone."
@@ -300,7 +301,7 @@ def validate_composite_action_shell_bodies(failed: list[str]) -> None:
             )
         elif key not in baseline_r1_keys:
             violations.append(
-                f"R1: {key} is a known violator but is missing from {_BASELINE_REL_PATH}'s r1 section -- "
+                f"R1: {key} is a known violator but is missing from {baseline_rel}'s r1 section -- "
                 "register it (or extract it and remove it from _R1_KNOWN_VIOLATORS in the same change)."
             )
         elif line_count > int(baseline["r1"][key]):
@@ -330,7 +331,7 @@ def validate_composite_action_shell_bodies(failed: list[str]) -> None:
         entry = baseline_r3.get(key)
         if entry is None:
             violations.append(
-                f"R3: {key} ({line_count} lines) has no {_BASELINE_REL_PATH} r3 entry -- register it "
+                f"R3: {key} ({line_count} lines) has no {baseline_rel} r3 entry -- register it "
                 "(with a `# raise-approved: dec-NNN <reason>` marker if intentionally large), or extract "
                 "it into a delegated script (Decision 162)."
             )

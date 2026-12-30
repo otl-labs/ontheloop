@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 import pytest
-import yaml
 
+from scripts.checks.contracts import _port_registry
 from src.telemetry.append import prepare_batch
 from src.turn_capture import litellm_producer as lp
 from src.turn_capture import litellm_transcripts as lt
@@ -179,7 +179,7 @@ def incremental_problems(adapter: Callable[..., Pass], name: str) -> list[str]:
 
 
 def test_registry_matches_the_suite():
-    ports = yaml.safe_load((ROOT / "docs/contracts/ports.yaml").read_text(encoding="utf-8"))["ports"]
+    ports = _port_registry.load(ROOT)["ports"]
     port = next(p for p in ports if p["id"] == "session_capture")
     implemented = {a["id"] for a in port["adapters"] if a["status"] == "implemented"}
     pending = {a["id"] for a in port["adapters"] if a["status"] == "pending"}
@@ -286,7 +286,7 @@ def test_oracle_is_pinned():
 
 
 def test_adapter_statefulness_is_declared():
-    ports = yaml.safe_load((ROOT / "docs/contracts/ports.yaml").read_text(encoding="utf-8"))["ports"]
+    ports = _port_registry.load(ROOT)["ports"]
     port = next(p for p in ports if p["id"] == "session_capture")
     implemented = {a["id"] for a in port["adapters"] if a["status"] == "implemented"}
     assert set(sc.STATEFUL) == implemented == set(ADAPTERS)

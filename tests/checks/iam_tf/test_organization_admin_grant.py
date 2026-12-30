@@ -14,6 +14,7 @@ from typing import Callable
 
 import pytest
 
+from tests.checks.iam_tf._organization_sittings import ENTRY_SCRIPTS, OTHER, World, run_sitting
 from tests.checks.iam_tf._platform_security_hcl import _attr, _resource_body, _resources, _strip_comments
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -246,6 +247,7 @@ def sid_set_problems(files: dict[str, str]) -> list[str]:
         "AccountCreate": {"organizations:CreateAccount"},
         "RootAudit": {"sts:AssumeRoot"},
         "TfvarsWrite": {"ssm:PutParameter"},
+        "WorkloadRoleProbe": {"iam:GetRole"},
         "SelfRole": {
             "iam:GetRole",
             "iam:TagRole",
@@ -262,6 +264,8 @@ def sid_set_problems(files: dict[str, str]) -> list[str]:
         got = _actions(by_sid.get(sid, {}))
         if set(got) != actions or len(got) != len(actions):
             problems.append(f"{sid} actions differ from its declared set")
+    if by_sid.get("WorkloadRoleProbe", {}).get("Resource") != f"arn:aws:iam::{_STAND_IN}:role/PlatformAdmin":
+        problems.append("WorkloadRoleProbe is not confined to role/PlatformAdmin")
     bucket = set(_actions(by_sid.get("BucketManage", {})))
     for refresh in ("s3:GetBucketAcl", "s3:GetBucketPolicy", "s3:GetBucketOwnershipControls", "s3:GetBucketTagging"):
         if refresh not in bucket:
@@ -404,6 +408,7 @@ _REDS: dict[str, tuple[Callable[[dict[str, str]], list[str]], Callable[[dict[str
             _ADMIN, '"organizations:UntagResource"', '"organizations:UntagResource", "organizations:EnableAWSServiceAccess"'
         ),
     ),
+    "workload probe widened": (sid_set_problems, _edit(_ADMIN, "role/PlatformAdmin", "role/*")),
     "tfvars grant widened": (grant_problems, _edit(_ADMIN, '"ssm:GetParameter"', '["ssm:GetParameter", "ssm:PutParameter"]')),
     "tfvars write widened resource": (
         grant_problems,
@@ -523,3 +528,11 @@ def test_red_case(label: str) -> None:
     mutated = mutate(base)
     assert mutated != base, f"red case {label!r} did not mutate anything"
     assert predicate(mutated) != [], f"red case {label!r} was not detected"
+
+
+def test_every_organization_block_checks_the_account_before_any_write(tmp_path: Path) -> None:
+    """rec-7724: in today's workload account, and with any number but the caller's typed, no script writes."""
+    for script in ENTRY_SCRIPTS:
+        for n, world in enumerate((World(typed=OTHER), World(probe="present"), World(probe="AccessDenied"))):
+            result = run_sitting(script, world, tmp_path / f"{script}-{n}")
+            assert result.code != 0 and result.writes == [], f"{script}: {result.writes}"

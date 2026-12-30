@@ -1,4 +1,4 @@
-"""Completeness and shape gate for docs/contracts/release-classification.yaml (rec-5563).
+"""Completeness and shape gate for docs/contracts/release-classification.yaml (rec-5563) and its rows file (rec-6719).
 
 Legs: (1) shape, (2) sorted, (3) completeness (every tracked or new untracked path resolves), (4) stale rows,
 (5) redundant rows, (6) pins equal the split and candidate row counts, and a pin rises against the base only when a
@@ -9,8 +9,9 @@ from destinations.homes, and a setting's current_home under config/ sits in a ho
 ships: every contract whose row is release_schema_defaults has a shipped form that names nothing of this repository's own,
 and (10) demoted: a base row of any other kind (a shipping bucket, a split or a candidate) does not leave a path to
 repository_only unless a new amendment_log row names that base row and the rec, plan or Decision behind it (rec-6029). Leg 10
-needs the diff base. It does not see a file that moves to another folder or a path that falls under an override row that states
-its reason, and it does not look the pointer up.
+does not see a file that moves to another folder or a path that falls under an override row that states its reason, and it does
+not look the pointer up. (11) logged: a change to the rows file adds an amendment_log row to the contract. Legs 10 and 11 need
+the diff base.
 The import leg is release_import_boundary.py; the wheel-contents leg is a later rec (rec-5593); the path-read leg is
 validate_file_location_roots' repository-path counter (scripts/checks/hygiene/_repo_paths.py), not this check. Against
 the diff base, the count of destinations entries outside `stays` never rises (rec-6331). Never raises.
@@ -62,6 +63,7 @@ DEMOTED_FIX = (
     "give the paths a row, or add an amendment_log row whose summary holds the old row's key and the rec, plan or Decision "
     "that settles it"
 )
+LOGGED_FIX = f"add a terse amendment_log row to {release_table.CONTRACT_REL} naming the plan or rec"
 DEST_FIX = "add it under one home in release-classification.yaml destinations.paths, Decision 301 cl.2"
 
 
@@ -351,24 +353,23 @@ def _redundant(table: Table) -> list[str]:
     return sorted(set(out))
 
 
+def _show(base: str, rel: str) -> str | None:
+    result = _common.run(["git", "show", f"{base}:{rel}"], capture_output=True, text=True, encoding="utf-8", cwd=_common.ROOT)
+    return result.stdout if result.returncode == 0 else None
+
+
 def _base_table(base_text: str | None) -> tuple[Table | None, str]:
-    text = base_text
+    text, rows = base_text, None
     if text is None:
         base = _common.status_diff_base()
         if base is None:
             return None, "no diff base"
-        result = _common.run(
-            ["git", "show", f"{base}:{release_table.CONTRACT_REL}"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            cwd=_common.ROOT,
-        )
-        if result.returncode != 0:
+        shown = _show(base, release_table.CONTRACT_REL)
+        if shown is None:
             return None, "contract absent at base"
-        text = result.stdout
+        text, rows = shown, _show(base, release_table.ROWS_REL)
     try:
-        table = release_table.loads(text, "base contract")
+        table = release_table.loads(text, "base contract", rows)
     except (ValueError, yaml.YAMLError):
         return None, "base contract fails to load"
     if not _valid_pins(table.data.get("pins")):
@@ -424,6 +425,21 @@ def _ruled(key: str, rows: list[Any]) -> bool:
     return False
 
 
+def _fresh_log_rows(table: Table, base: Table) -> list[Any]:
+    logs = [t.data.get("amendment_log") for t in (base, table)]
+    old, new = (log if isinstance(log, list) else [] for log in logs)
+    return [new[i] for i in _amendment_retention.pair_rows(old, new, {})[2]]
+
+
+def _unlogged(table: Table, base: Table) -> list[str]:
+    """Tables of the rows file that differ from the base with no new amendment_log row. A table that still holds its rows needs
+    no such leg: validate_contract_drift asks for the log row there, and it reads the contract alone."""
+    if not table.rows_apart:
+        return []
+    changed = [k for k in release_table.ROW_KEYS if table.data.get(k) != base.data.get(k)]
+    return changed if changed and not _fresh_log_rows(table, base) else []
+
+
 def _demoted(table: Table, base: Table, listed: list[str]) -> list[str]:
     """Base rows with a path that now falls to a bare repository_only row and that no new amendment_log row names."""
     overrides = set(_overrides(table))
@@ -436,9 +452,7 @@ def _demoted(table: Table, base: Table, listed: list[str]) -> list[str]:
         if now is None or now.bucket != REASONED or _row_key(table, path) in overrides:
             continue
         fallen.setdefault(_row_key(base, path), []).append(path)
-    logs = [t.data.get("amendment_log") for t in (base, table)]
-    old, new = (log if isinstance(log, list) else [] for log in logs)
-    fresh = [new[i] for i in _amendment_retention.pair_rows(old, new, {})[2]] if fallen else []
+    fresh = _fresh_log_rows(table, base) if fallen else []
     return [f"{k} ({len(ps)} path(s), such as {ps[0]})" for k, ps in sorted(fallen.items()) if not _ruled(k, fresh)]
 
 
@@ -462,7 +476,8 @@ def validate_release_classification(
         return
     problems = _shape(table)
     if problems:
-        failed.append(f"{name}: shape: " + "; ".join(problems) + f" (fix {release_table.CONTRACT_REL})")
+        where = f"{release_table.CONTRACT_REL} or {release_table.ROWS_REL}"
+        failed.append(f"{name}: shape: " + "; ".join(problems) + f" (fix {where})")
         registry.failure_detail([release_table.CONTRACT_REL])
         return
     detail: list[str] = []
@@ -503,7 +518,7 @@ def validate_release_classification(
         detail.append("ships")
     base, why = _base_table(base_text)
     if base is None:
-        print(f"  NOTE: pin-raise half, destinations count leg and demoted leg skipped ({why})")
+        print(f"  NOTE: pin-raise half, destinations count leg and the logged and demoted legs skipped ({why})")
     else:
         rise = _count_rise(table, base)
         if rise:
@@ -516,6 +531,10 @@ def validate_release_classification(
                 f"base: {', '.join(raised)} (join an existing rec, e.g. rec-5589 or rec-5591)"
             )
             detail += raised
+        unlogged = _unlogged(table, base)
+        if unlogged:
+            failed.append(f"{name}: logged: {', '.join(unlogged)} changed with no new amendment_log row ({LOGGED_FIX})")
+            detail.append("logged")
         demoted = _demoted(table, base, listed)
         if demoted:
             failed.append(

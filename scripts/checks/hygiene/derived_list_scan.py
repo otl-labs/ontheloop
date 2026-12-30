@@ -30,7 +30,7 @@ import yaml
 
 from scripts.checks._source_roots import SourceRoot, SourceRootsError, module_stem, require_source_roots
 from scripts.checks.hygiene import derived_list_rank
-from scripts.paths import current
+from scripts.paths import current, role_rel
 
 MIN_ENTRIES = 10
 MIN_TRIGGER_PATHS = 3
@@ -282,7 +282,7 @@ def _read(root: Path, rel: str) -> Optional[str]:
 
 
 def _generated(root: Path) -> set[str]:
-    text = _read(root, "config/structural_size_budgets.yaml")
+    text = _read(root, role_rel("structural_size_budgets"))
     try:
         data = yaml.load(text, Loader=_LOADER) if text else None
     except yaml.YAMLError:

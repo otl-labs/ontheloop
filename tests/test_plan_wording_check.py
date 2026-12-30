@@ -14,8 +14,8 @@ import yaml
 from scripts.roadmap import plan_wording_check as pwc
 from scripts.roadmap.plan_gate_rounds import GateRound
 
-_BUDGET = "config/prose_budgets.yaml"
-_STRUCT = "config/structural_size_budgets.yaml"
+_BUDGET = "ontheloop/checks/prose_budgets.yaml"
+_STRUCT = "ontheloop/checks/structural_size_budgets.yaml"
 _INDEX = "docs/decisions-index.json"
 _SKILL = ".claude/skills/demo/SKILL.md"
 _BUDGET_TEXT = (

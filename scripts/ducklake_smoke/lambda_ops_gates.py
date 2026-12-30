@@ -10,6 +10,7 @@ delegates to lambda_ec_gates.lambda_churn the same way (one canonical patch targ
 from __future__ import annotations
 
 import subprocess
+from typing import Any
 from uuid import uuid4
 
 from scripts.ducklake_smoke import core, lambda_ec_gates
@@ -162,6 +163,39 @@ def lambda_dormant_refusal(writer_url: str, *, profile: str | None = None, regio
     return len(cases)
 
 
+def lambda_closure_refusal(writer_url: str, reader_url: str, *, profile: str | None = None, region: str = "eu-west-2") -> None:
+    """A closing record that belongs to another rec must answer 422 closure_record and leave the probe row open.
+
+    The row is then closed with no record, the exemption a test- row holds, so a green run leaves no open probe behind.
+    """
+    key = f"test-cr-{uuid4().hex[:12]}"
+    base = {**ROW_RULES_BASE, "id": key}
+    closed = {**base, "status": "closed", "resolution": "Closed by the --lambda-row-rules gate."}
+    record = {"rec_id": "rec-999999999", "sha": "0" * 40, "acceptance_sha256": "0" * 64, "verdict": "holds"}
+
+    def send(action: str, row: dict[str, object], **fields: object) -> Any:
+        payload = {"action": action, "table": _ROW_RULES_TABLE, "record": row, **fields}
+        return core._sigv4_invoke(writer_url, payload, profile=profile, region=region)
+
+    core._ok_json(send("write_ops", base))
+    resp = send("update_ops", closed, closure_record=record, closing_sha="0" * 40)
+    read = core._ok_json(
+        core._sigv4_invoke(
+            reader_url, {"action": "read_ops_current", "table": _ROW_RULES_TABLE, "key": key}, profile=profile, region=region
+        )
+    )
+    core._ok_json(send("update_ops", closed))
+    kind = resp.json().get("error_type") if resp.status_code == 422 else None
+    if kind != "closure_record":
+        raise core.SmokeTestFailure(
+            f"LAMBDA_ROW_RULES FAIL: a close with another rec's record answered {resp.status_code} instead of 422 "
+            f"closure_record: {resp.text[:200]}"
+        )
+    stored = [row.get("status") for row in read.get("rows", [])]
+    if stored != ["open"]:
+        raise core.SmokeTestFailure(f"LAMBDA_ROW_RULES FAIL: the refused close left status {stored}, expected ['open']")
+
+
 def lambda_row_rules(*, profile: str | None = None, region: str = "eu-west-2") -> None:
     """rec-4158 plan B per-deploy gate: the deployed writer rejects each rule class and writes nothing.
 
@@ -220,9 +254,10 @@ def lambda_row_rules(*, profile: str | None = None, region: str = "eu-west-2") -
     if stored_rows():
         repair_and_fail("a rejected write left a row in current")
     dormant = lambda_dormant_refusal(writer_url, profile=profile, region=region)
+    lambda_closure_refusal(writer_url, reader_url, profile=profile, region=region)
     print(
         f"LAMBDA_ROW_RULES OK {len(ROW_RULES_CASES)} cases rejected 422 row_rule, nothing stored key={key}; "
-        f"{dormant} dormant (table, verb) cases refused 400"
+        f"{dormant} dormant (table, verb) cases refused 400; a close with another rec's record refused 422 closure_record"
     )
 
 

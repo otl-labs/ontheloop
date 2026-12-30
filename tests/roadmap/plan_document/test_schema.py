@@ -123,8 +123,16 @@ class TestSchemaVersion2:
         assert doc.tier_waiver == "conscious V2: comment-only .tf change"
 
     def test_v2_unsupported_version_still_rejected(self) -> None:
-        with pytest.raises(ValidationError, match="require handoff_policy"):
-            PlanDocument.model_validate(_mutate_v2(schema_version=3))
+        with pytest.raises(ValidationError, match="Unsupported schema_version"):
+            PlanDocument.model_validate(_mutate_v2(schema_version=99))
+
+
+@pytest.mark.parametrize("field", [{}, {"handoff_policy": None}], ids=["absent", "null"])
+@pytest.mark.parametrize("version", [3, 4, 5, 6, 7])
+def test_new_implementation_plan_needs_no_handoff_policy(version: int, field: dict) -> None:
+    doc = PlanDocument.model_validate(_mutate(schema_version=version, **field))
+    assert doc.plan_type == "IMPLEMENTATION"
+    assert doc.handoff_policy is None
 
 
 class TestSchemaVersion3:
@@ -143,15 +151,12 @@ class TestSchemaVersion3:
     @pytest.mark.parametrize(
         "policy",
         [
-            None,
             {"full_validation_required_before_commit": False, "timeout_disposition": "blocked"},
             {"full_validation_required_before_commit": True, "timeout_disposition": "warning"},
         ],
     )
     def test_invalid_implementation_policy_fails_closed(self, policy: object) -> None:
-        data = _mutate_v2(schema_version=3)
-        if policy is not None:
-            data["handoff_policy"] = policy
+        data = _mutate_v2(schema_version=3, handoff_policy=policy)
         with pytest.raises(ValidationError):
             PlanDocument.model_validate(data)
 
