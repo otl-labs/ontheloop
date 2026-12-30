@@ -9,6 +9,8 @@ from typing import Any
 
 import pytest
 
+from scripts.persona_contracts import findings_read
+from scripts.persona_contracts.findings_read import ReadError
 from scripts.personas.disposition import __main__ as cli
 from scripts.personas.disposition import derive, packets, screen
 from scripts.personas.dual_run import pairing, registration
@@ -420,25 +422,6 @@ def test_cli_write_phase_reads_titles_by_persona_and_refuses_gaps(tmp_path: Path
     assert "missing_normalised_title" in capsys.readouterr().err and not (tmp_path / "key-code_reviewer.json").exists()
 
 
-def test_retrying_fetch_row_retries_then_reports_a_failed_row(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("time.sleep", lambda _s: None)
-    seen: list[int] = []
-
-    def flaky(*_a: Any) -> Any:
-        seen.append(1)
-        if len(seen) < 3:
-            raise OSError("proxy")
-        return "text", {"ok": 1}
-
-    failures: list[str] = []
-    assert packets._retrying_fetch_row(flaky, failures)(None, "s1", "p", "e", 1) == ("text", {"ok": 1}) and failures == []
-
-    def dead(*_a: Any) -> Any:
-        raise OSError("proxy")
-
-    assert packets._retrying_fetch_row(dead, failures)(None, "s2", "p", "e", 1) == ("", {}) and failures == ["s2"]
-
-
 def test_in_session_title_skips_json_lines_and_matches_on_boundaries() -> None:
     text = "\n".join(
         [
@@ -454,21 +437,20 @@ def test_in_session_title_skips_json_lines_and_matches_on_boundaries() -> None:
 
 
 def test_in_session_reads_are_cached_per_day_and_skip_failed_days(tmp_path: Path) -> None:
-    calls: list[str] = []
-    failures: list[str] = []
+    calls: list[tuple[str, str | None]] = []
 
-    def original(_n: Any, _c: Any, day: str, _to: str) -> Any:
-        calls.append(day)
+    def original(_n: Any, _c: Any, day: str, _to: str, persona: str | None = None) -> Any:
+        calls.append((day, persona))
         if day == "2026-12-02":
-            failures.append("s")
+            raise ReadError("reader_busy")
         return [f"row-{day}"], {f"run-{day}": "fp"}
 
-    read = packets._cached_in_session(original, tmp_path, failures)
-    rows, subjects = read(None, None, "2026-12-01", "2026-12-02")
-    assert rows == ["row-2026-12-01", "row-2026-12-02"] and set(subjects) == {"run-2026-12-01", "run-2026-12-02"}
-    assert sorted(p.name for p in tmp_path.glob("*.pkl")) == ["insession-2026-12-01.pkl"]
-    read(None, None, "2026-12-01", "2026-12-02")
-    assert calls == ["2026-12-01", "2026-12-02", "2026-12-02"]
+    read = packets._cached_in_session(original, tmp_path)
+    with pytest.raises(ReadError):
+        read(None, None, "2026-12-01", "2026-12-02", "code-review")
+    assert sorted(p.name for p in tmp_path.glob("*.pkl")) == ["insession-code-review-2026-12-01.pkl"]
+    assert read(None, None, "2026-12-01", "2026-12-01", "code-review") == (["row-2026-12-01"], {"run-2026-12-01": "fp"})
+    assert calls == [("2026-12-01", "code-review"), ("2026-12-02", "code-review")]
 
 
 def test_title_reader_takes_claim_text_after_a_marker_line() -> None:
@@ -555,3 +537,26 @@ def test_tells_reads_lookup_ids_as_whole_tokens(tmp_path: Path) -> None:
     _cards(tmp_path, gloss="the ab12 row misses a guard")
     key_with("ab12:scope[a]")
     assert any("finding_id" in h for h in screen.tells(tmp_path))
+
+
+def test_in_session_texts_use_the_listing_and_the_shared_final_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    listed: list[tuple[str, str]] = []
+    asked: list[list[str]] = []
+
+    def runs(_named: Any, key: str, day: str) -> list[dict[str, Any]]:
+        listed.append((key, day))
+        return [
+            {"entity_ref": "toolu_1", "session_id": "s1", "transcript_row_count": 2},
+            {"entity_ref": "toolu_2", "session_id": "s2", "transcript_row_count": 0},
+        ]
+
+    def final(_content: Any, ids: list[str]) -> dict[str, Any]:
+        asked.append(ids)
+        return {i: findings_read.FinalText(f"text-{i}", "e", False) for i in ids}
+
+    monkeypatch.setattr(findings_read, "in_session_runs", runs)
+    monkeypatch.setattr(findings_read, "final_texts", final)
+    texts = packets.InSessionTexts(None, None, {"code-review"}, ("2026-12-01", "2026-12-01"), tmp_path)
+    assert (texts.text("toolu_1"), texts.text("toolu_2"), texts.text("toolu_9")) == ("text-s1", None, None)
+    assert listed == [("code-review", "2026-12-01")] and asked == [["s1"]]
+    assert len(list(tmp_path.glob("*.txt"))) == 1
