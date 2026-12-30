@@ -1,0 +1,97 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: organization-in-its-own-account
+intent: >-
+  The company Organization is managed by a new, workload-free account, as Decision 252 cl.2 requires, so that SIT and
+  today's account can later join it as members that its policies reach (rec-7724). Every operator block refuses to write
+  in any other account.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-organization-in-its-own-account.yaml
+phase: >-
+  T2.57 (SIT tier stood up), rec-7724. No exit criterion closes: c12 and c13 (rec-5065, rec-5066) need this first.
+closes_criteria: []
+amends: []
+introduces: []
+cites: [dec:252, dec:256, dec:202, dec:237, dec:283, dec:290]
+scope:
+  - file: terraform/organization/main.tf
+    action: Modify
+    purpose: >-
+      The root now serves the new management account only. The s3 backend drops its literal bucket; each block passes the
+      per-account name at init. The old account's root stays as last applied, reached only at a pinned earlier commit by
+      the later plans (rec-7723, rec-7725, rec-7726).
+  - file: terraform/organization/state_bucket.tf
+    action: Modify
+    purpose: The state bucket is named per account and region (agent-platform-organization-tfstate-<account>-<region>), as the trail bucket is, because the old global name stays with today's account.
+  - file: terraform/organization/organization.tf
+    action: Modify
+    purpose: An import block adopts the Organization the operator created in the console at sign-up, so AWS's seven-day age rule starts counting before this plan is built.
+  - file: terraform/organization/variables.tf
+    action: Modify
+    purpose: organization_id, no default, passed by the blocks from describe-organization; never committed.
+  - file: terraform/organization/accounts.tf
+    action: Modify
+    purpose: aws_organizations_account.sit keeps its body and gains count = 0, so no apply here can create a second SIT account; rec-7725 replaces the count with an import.
+  - file: terraform/organization/scps.tf
+    action: Modify
+    purpose: The baseline policy depends on the Organization resource (rec-5465, the race that broke the first apply on 2026-11-20).
+  - file: terraform/organization/policies/organization_admin.json.tftpl
+    action: Modify
+    purpose: The two state-bucket ARNs follow the per-account name; one new read, iam:GetRole on role/PlatformAdmin alone, lets the account check prove the workload role is absent. No other grant changes.
+  - file: terraform/organization/sittings/account_check.sh
+    action: Create
+    purpose: >-
+      The one account check every block runs before any write. The operator types the expected account number, held out of
+      band, at a prompt that does not echo; it must equal the caller's account. Independently, GetRole on PlatformAdmin
+      must answer NoSuchEntity: success or AccessDenied stops the block, so today's account fails even when its own
+      number is typed. Prints ACCOUNT_OK, WRONG_ACCOUNT or WORKLOAD_ACCOUNT, never a number.
+  - file: terraform/organization/sittings/seed.sh
+    action: Create
+    purpose: The one-time root seed (operator user, group, role), from the November block, behind the account check.
+  - file: terraform/organization/sittings/preplan.sh
+    action: Create
+    purpose: The pre-merge read-only plan and its one bucket create, from the November block, behind the account check.
+  - file: terraform/organization/sittings/apply.sh
+    action: Create
+    purpose: The post-merge apply of the plan whose digest, tree and tfvars version match the pre-merge run, with read-backs, behind the account check.
+  - file: terraform/organization/sittings/alarm_proof.sh
+    action: Create
+    purpose: The live alarm proof (read-only), behind the account check.
+  - file: terraform/organization/CLAUDE.md
+    action: Modify
+    purpose: The sitting order points at sittings/, states the account check and the pinned commit of the old root, within its present byte budget.
+  - file: terraform/organization/AGENTS.md
+    action: Modify
+    purpose: The same text as CLAUDE.md.
+  - file: tests/checks/iam_tf/test_organization_admin_grant.py
+    action: Modify
+    purpose: rec-7724's acceptance node, plus the pinned bucket ARNs and the one new read.
+  - file: tests/checks/iam_tf/test_organization_sittings.py
+    action: Create
+    purpose: Runs each script against a stub aws on PATH; a wrong number, a present PlatformAdmin or a denied read stops with no write call recorded.
+  - file: tests/checks/iam_tf/test_organization_baseline.py
+    action: Modify
+    purpose: rec-5465's node; the SIT account is either count 0 or imported, never created; the backend names no bucket.
+  - file: docs/DECISIONS.md
+    action: Modify
+    purpose: A dated Update on Decision 252 (approved wording).
+  - file: docs/contracts/deploy-paths.yaml
+    action: Modify
+    purpose: organization_provisioning names that Update (approved wording).
+  - file: docs/contracts/account-credential-inventory.yaml
+    action: Modify
+    purpose: AWS-12's ledger gains a row that corrects the 2026-11-20 one and records the new account.
+bundled_recommendations: [rec-7724, rec-5465]
+followon_recs: []
+infrastructure_dependencies:
+  - terraform/organization is admin-only; the operator applies it from AWS CloudShell in the new account (Decision 256 cl.3). Nothing under terraform/personal or terraform/bootstrap changes.
+acceptance_criteria:
+  - No sitting script makes a write call before the account check passes.
+context:
+  - "DRAFT for the decision scout; the verification plan is written after the operator's sign-off."
+  - "Old root: today's account keeps its Organization, trail and admin lane untouched until rec-7723, rec-7725 and rec-7726. Its state bucket and state are not read or written here."
+  - "Trail: the new account gets its own account trail from the existing trail.tf. It records only that account's events, so it duplicates nothing; the final organisation-trail layout stays with rec-5059."
+  - "The operator creates the Organization in the console at sign-up: a new out-of-Terraform act, which Decision 252's Update must name."
