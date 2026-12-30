@@ -1,19 +1,6 @@
 ---
-# Class B Lambda verb contract for the ducklake_maintenance Lambda (singleton catalog maintenance).
-# Authored at status: provisional_v0 under the CD.25 pre-codegen contract ratification ritual
-# (roadmap tier_item T1.12, Class B wave). CD.16 ratified (dec-1086); the Lambda is deployed (T2.18).
-#
-# This is the maintenance contract the T1.12 roadmap intent already re-grounded onto ducklake_maintenance
-# (per T2.18). It is NOT a public AGENT surface: every verb is either EventBridge-scheduled or
-# human-invoked over 443 via `aws lambda invoke` (an AWS_IAM Function URL exists for smoke-gate invokes
-# but no scheduled/operational verb depends on it). Documented here so the closed-boundary maintenance
-# verb surface carries the same ratified-contract guarantees as the writer/reader. CD.33 / Decision 81 /
-# Decision 91 ratified the writer/reader/maintenance split.
-#
-# Authored against the shipped scripts/contracts_schema.py + scripts/contracts.py loader (NOT the
-# INTENT worked examples). Verb surface read from src/lambdas/ducklake_maintenance/handler.py dispatch;
-# the scheduled-vs-operational split is grounded in terraform/personal/ducklake_maintenance.tf
-# EventBridge rules (all ENABLED).
+# Class B Lambda verb contract for the ducklake_maintenance Lambda (T1.12, T2.18).
+# Not a public agent surface. CD.33 / Decision 81 / Decision 91 ratified the writer/reader/maintenance split.
 contract:
   id: ducklake_maintenance
   class: B
@@ -27,8 +14,8 @@ contract:
     (catalog_reinit, restore_drill, catalog_stats, reconcile_columns, reconcile_partitions,
     rewrite_partition_layout, provision_telemetry_login, provision_catalog_owner,
     provision_telemetry_catalog) are human-invoked over 443 via `aws lambda
-    invoke`; all but the last three target the PRODUCTION catalog with explicit data_path + meta_schema
-    event params (no-arg invokes refused), and the last three take only closed confirm tokens.
+    invoke`; all but the last three take explicit data_path + meta_schema event params (no-arg invokes
+    refused), and the last three take only closed confirm tokens.
     The scheduled path is agent-free (CD.33 cl.5 / Decision 81 cl.6); an ADMIN-container
     agent may invoke reconcile_partitions / rewrite_partition_layout only under explicit human
     direction (Decision 204), per docs/contracts/ducklake-partition-remediation.yaml's procedure,
@@ -60,7 +47,7 @@ contract:
       - "ADMIN-container agent, human-directed only (reconcile_partitions / rewrite_partition_layout, Decision 204; provision_telemetry_login, Decision 213 cl.5; provision_catalog_owner and provision_telemetry_catalog, Decision 230; never catalog_stats or ensure_catalog_indexes)"
     admin_only_features:
       - "Human-invoked operational actions are PlatformAdmin-only by invocation path (aws lambda invoke), not by an in-handler ARN check; the boundary is IAM-role scoping."
-      - "catalog_reinit: the only CATALOG-STRUCTURE destructive action (meta-schema drop + reinit, IRREVERSIBLE); requires confirm=<meta_schema> and an explicit s3:// data_path (no production default). NB: gc is separately DATA-FILE destructive (see audit_invariants)."
+      - "catalog_reinit: the only CATALOG-STRUCTURE destructive action (meta-schema drop + reinit, IRREVERSIBLE); requires confirm=<meta_schema> and an explicit s3:// data_path; scratch catalogues only. NB: gc is separately DATA-FILE destructive (see audit_invariants)."
       - "restore_drill: DR gate on an isolated scratch meta-schema (production-safe; non-destructive to live catalogs)."
       - "reconcile_columns: ALTER TABLE ADD COLUMN only (never DROP); non-destructive; requires explicit data_path + meta_schema."
       - "catalog_stats: read-only catalog-metadata footprint (psycopg2 metadata read; ATTACH-free; requires explicit meta_schema); human-invoked only, emits its metrics only for the ops catalog (Decision 230)."
@@ -83,20 +70,13 @@ contract:
   provisional_v0:
     authored_at: "2026-06-22"
     authored_via: >-
-      PLAN-ratify-class-b-lambda-verb-contracts (T1.12 Class B wave); Step 10 multi-perspective
-      critique + merge to main.
+      PLAN-ratify-class-b-lambda-verb-contracts (T1.12 Class B wave).
     rationale: >-
-      Class B contracts start provisional_v0 (INTENT Part 6A/6B). Maintenance is scheduled/low-volume,
-      so an invocation-count trigger is not meaningful; the stagger is a 90-day clock only (INTENT
-      Part 6B: lambda-maintenance trigger is "90 days only").
+      Class B contracts start provisional_v0 (INTENT Part 6A/6B). Maintenance is low-volume, so the trigger is a 90-day clock only.
     first_production_invocation_date: "2026-06-22"
     surfacing_note: >-
-      The time-based alarm is LIVE: session_preflight._scan_provisional_contracts computes
-      days_since_first_production_invocation deterministically from first_production_invocation_date
-      (via scripts.contracts_enforcement.default_provisional_metrics) and surfaces this contract in
-      provisional_contracts_due once the threshold below is met -- no credentials, no warehouse reads.
-      Maintenance has no traffic condition; it is fully live on the 90-day clock.
-      check_re_ratification_trigger schema-validates this trigger block in CI.
+      session_preflight._scan_provisional_contracts surfaces this contract in provisional_contracts_due from
+      first_production_invocation_date; 90-day clock only. check_re_ratification_trigger validates the trigger block in CI.
     re_ratification_trigger:
       first_of:
         - "days_since_first_production_invocation >= 90"
@@ -266,25 +246,36 @@ verbs:
   catalog_reinit:
     payload_schema_ref: >-
       event envelope {action: "catalog_reinit", data_path (s3://), meta_schema, confirm}. OPERATIONAL
-      (human-invoked) break-glass: drop the squatting meta-schema + re-initialize at data_path.
-      DESTRUCTIVE + IRREVERSIBLE; requires confirm == meta_schema.
+      (human-invoked) break-glass: drop a scratch or smoke meta-schema + re-initialize at data_path.
+      DESTRUCTIVE + IRREVERSIBLE; requires confirm == meta_schema. meta_schema is exactly ducklake_smoke, ducklake_restore_drill or ducklake_canary_rehearsal (the closed scratch set); any other value is refused before any connection.
     response_codes:
       200: "reinitialized; body {ok, meta_schema, data_path, dropped_existing, reinitialized}"
-      500: "DuckLakeRuntimeError: missing/non-s3 data_path, missing meta_schema, or confirm mismatch / VersionMismatchError"
+      500: "DuckLakeRuntimeError: missing/non-s3 data_path, missing meta_schema, confirm mismatch, or not a scratch catalogue / VersionMismatchError"
     typed_errors:
-      runtime: "missing s3:// data_path, missing meta_schema, or confirm-guard mismatch (500)"
+      runtime: "missing s3:// data_path, missing meta_schema, confirm-guard mismatch, or not a scratch catalogue (500)"
       version_mismatch: "DuckDB/extension version mismatch (500)"
   restore_drill:
     payload_schema_ref: >-
       event envelope {action: "restore_drill", scratch_meta?, scratch_data_path?, probe_id?}.
       OPERATIONAL (human-invoked) DR gate: pg_dump(custom)->pg_restore round-trip + read-your-write on
-      an isolated scratch meta-schema. Requires the pgclient layer (pg_dump/pg_restore).
+      an isolated scratch meta-schema. Requires the pgclient layer (pg_dump/pg_restore). scratch_meta (default ducklake_restore_drill) is held to catalog_reinit's rule: only a scratch catalogue.
     response_codes:
       200: "restore verified; body {ok, scratch_meta, probe_id, restored, pg_version}"
-      500: "CatalogDrError (pg_dump/pg_restore non-zero or read-your-write failed; Decision 55 stop) OR DuckLakeRuntimeError (e.g. invalid scratch_meta identifier)"
+      500: "CatalogDrError (pg_dump/pg_restore non-zero or read-your-write failed; Decision 55 stop) OR DuckLakeRuntimeError (scratch_meta not a scratch catalogue)"
     typed_errors:
       catalog_dr: "pg_dump/pg_restore failure or read-your-write mismatch; stops the cutover (500)"
-      runtime: "invalid scratch_meta identifier or runtime loud-fail (500)"
+      runtime: "scratch_meta not a scratch catalogue, or runtime loud-fail (500)"
+  clone_catalog:
+    payload_schema_ref: >-
+      event envelope {action: "clone_catalog", branch_host, data_path (s3://)}. OPERATIONAL (canary rehearsal, Decision 100): read-only ATTACH of ducklake_ops on a branch of this project's own database.
+      branch_host is a lower-case host name under the last two labels of the owner DSN's host; a port, a trailing dot, an address or another domain is refused before any connection. The connection is the owner login with channel_binding=require.
+    response_codes:
+      200: "read; body {ok, meta_schema, branch_host, cloned}"
+      500: "CatalogDrError: missing or refused branch_host, missing data_path, or an empty read / DuckLakeRuntimeError (ATTACH) / VersionMismatchError"
+    typed_errors:
+      catalog_dr: "branch_host or data_path refused, or an empty read (500)"
+      runtime: "ATTACH failure, a refused channel binding included (500)"
+      version_mismatch: "DuckDB/extension version mismatch (500)"
   catalog_stats:
     payload_schema_ref: >-
       event envelope {action: "catalog_stats", meta_schema, ops_table_filter?}. OPERATIONAL
@@ -431,13 +422,14 @@ audit_invariants:
   - "Singleton: reserved_concurrent_executions=1 enforces a single concurrent maintenance run (Decision 81 cl.6)."
   - "The scheduled path is agent-free (CD.33 cl.5 / Decision 81 cl.6); an ADMIN-container agent may invoke reconcile_partitions / rewrite_partition_layout only under explicit human direction, confirming each mutation (Decision 204 -- see docs/contracts/ducklake-partition-remediation.yaml's procedure for the agent-led run), and provision_telemetry_login likewise (Decision 213 cl.5 -- deploy-paths.yaml admin_out_of_band.scoped_login_provisioning); provision_catalog_owner and provision_telemetry_catalog are the fourth and fifth carve-outs (Decision 230 -- admin_out_of_band.production_catalog_provisioning), while catalog_stats and ensure_catalog_indexes stay human-invoked only."
   - "Stats index (Decision 214 cl.2): only ensure_catalog_indexes and catalog_reinit build it; provision_telemetry_catalog never does."
-  - "Scheduled merge/gc/hot_merge operate on the SMOKE catalog (ducklake_smoke); merge_ops and gc_ops are ALSO EventBridge-scheduled (every 6h / weekly respectively) but target the PRODUCTION catalog (ducklake_ops) with data_path+meta_schema supplied by the EventBridge target -- gc_ops's rule is ENABLED (gc-ops-baseline-gate-and-schedule-enable). The human-invoked operational actions (catalog_reinit/restore_drill/catalog_stats/reconcile_columns/reconcile_partitions/rewrite_partition_layout) target production via explicit params and refuse no-arg invokes; provision_telemetry_login, provision_catalog_owner and provision_telemetry_catalog take only closed confirm tokens and are non-destructive to data."
+  - "Scheduled merge/gc/hot_merge operate on the SMOKE catalog (ducklake_smoke); merge_ops and gc_ops are ALSO EventBridge-scheduled (every 6h / weekly respectively) but target the PRODUCTION catalog (ducklake_ops) with data_path+meta_schema supplied by the EventBridge target -- gc_ops's rule is ENABLED (gc-ops-baseline-gate-and-schedule-enable). The human-invoked operational actions (catalog_reinit/restore_drill/catalog_stats/reconcile_columns/reconcile_partitions/rewrite_partition_layout) take explicit params and refuse no-arg invokes; provision_telemetry_login, provision_catalog_owner and provision_telemetry_catalog take only closed confirm tokens and are non-destructive to data."
   - "GC (both gc and gc_ops) is guarded by the fail-closed G1-G4 guard set (reachability, retention floor, catalog sanity, an absolute per-pass deletion bound); a G1/G2/G3 trip raises DuckLakeMaintenanceError, emits MaintenanceBreakerTrip=1, and deletes nothing, while a G4 over-budget pass defers the whole destructive step instead. The forced-trip breaker_probe action (out of contract scope) exists to prove G1. gc_ops additionally runs an INDEPENDENT post-pass safety check (referenced_missing against a real storage listing, plus a value-scanning read-path re-read) that G1-G4 do not perform, because gc_ops's live set is UNIVERSAL (every table, no policy input) rather than scoped by maintenance_policy."
-  - "Three destructive paths exist: catalog_reinit is CATALOG-STRUCTURE destructive (meta-schema drop + reinit; confirm=<meta_schema>-guarded; IRREVERSIBLE); gc / gc_ops are DATA-FILE destructive (snapshot expiry + orphan-file deletion on the happy path), guarded by the G1-G4 guard set, not a confirm token (gc_ops additionally supports dry_run=true); and rewrite_partition_layout is ROW-PRESERVING but DATA-FILE destructive until snapshot expiry (the legacy-scheme files are superseded, not deleted), confirm=<table>-guarded, history tables only (Decision 204)."
+  - "Three destructive paths exist: catalog_reinit is CATALOG-STRUCTURE destructive (meta-schema drop + reinit; confirm=<meta_schema>-guarded; IRREVERSIBLE; scratch catalogues only); gc / gc_ops are DATA-FILE destructive (snapshot expiry + orphan-file deletion on the happy path), guarded by the G1-G4 guard set, not a confirm token (gc_ops additionally supports dry_run=true); and rewrite_partition_layout is ROW-PRESERVING but DATA-FILE destructive until snapshot expiry (the legacy-scheme files are superseded, not deleted), confirm=<table>-guarded, history tables only (Decision 204)."
   - "maintenance_policy governs PER-TABLE-SCOPED verbs only -- its production consumers are merge_ops (including its rewrite_current_deletes resolution, Decision 266), reconcile_partitions and rewrite_partition_layout (Decision 204); gc_ops NEVER reads it or calls scope.resolve_scope, because a catalog-wide destructive verb takes no policy cell (filtering its live set would narrow what the guards can SEE, never what gets deleted)."
   - "Telemetry catalog maintenance (Decision 236 cl.5): its own alarms read only the MetaSchema=ducklake_telemetry series; the ops series stays undimensioned and receives no telemetry datapoint. Failure alarms: ducklake-maintenance-function-failures (a crashed, timed-out or dropped run), ducklake-maintenance-gc-ops-stuck and ducklake-telemetry-gc-stuck (GcDrainCutoffDays -1: nothing deleted), ducklake-maintenance-merge-ops-failed. G4 headroom: weekly dead files are about 7 x D against G4_MAX_DELETE_FILES 20,000, and above about 2,850 files a day every pass drains partially (GcDeferredFiles, Decision 193). Neon storage growth is detected by the stats-rows alarm on the dominant catalog table and egress driver (Decision 88 cl.1(iii)); no compute cap is claimed for storage (Decision 214 cl.3 caps compute; its Terraform limit is pending under rec-4220)."
   - "An unknown `action` returns 400 with the sorted action allow-list (dispatcher-level; not a per-verb outcome)."
 amendment_log:
+  - {date: "2026-12-30", semantic_break: true, change_class: accepted_values_narrow, summary: "PLAN-maintenance-function-own-database: catalog_reinit and restore_drill take scratch catalogues only; clone_catalog verb."}
   - {date: "2026-12-27", semantic_break: false, change_class: governance_note_add, summary: "PLAN-transcript-file-compression (rec-7439): merge_ops writes transcripts as zstd."}
   - {date: "2026-12-23", semantic_break: false, change_class: governance_note_add, summary: "PLAN-maintenance-failure-alarms (rec-3908, rec-4117): four failure alarms."}
   - {date: "2026-12-23", semantic_break: false, change_class: governance_note_add, summary: "PLAN-telemetry-merge-memory (rec-6752, rec-6665): merge_ops writes telemetry_transcripts in bounded files."}
