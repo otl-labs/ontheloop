@@ -155,8 +155,8 @@ Applies only when the plan's `verification_tier` is V3. Apply the [v3 evidence] 
 docs/contracts/personas/code_reviewer.yaml word for word, read at origin/main
 (`git show origin/main:docs/contracts/personas/code_reviewer.yaml`), as the Actions lane reads its rules from main:
 it covers steps marked after_merge, admin-only roots and the merge-applied terraform/personal case (the
-trusted plan comment for the PR head). Read its change_evidence as this PR's body and comments with each author's
-association and login, head_sha as the PR head, and review_guidance as deploy-paths.yaml admin_out_of_band
+trusted plan comment for the PR head). Read its change_evidence as this PR's body and comments by recorded
+authors and the workflow bot, head_sha as the PR head, and review_guidance as deploy-paths.yaml admin_out_of_band
 (admin_out_of_band.pre_merge_live_plan for admin-only roots) plus review_input.py's merge_applied block, both also
 read at origin/main. A finding it raises is High (drives `Verdict: REVISE`). Skip for V1/V2-tier plans.
 

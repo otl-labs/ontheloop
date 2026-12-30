@@ -57,7 +57,7 @@ _DEFAULT_SANCTION_ROWS = {
     },
     "roadmap_liveness_baseline_shrink": {
         "trigger": {"kind": "scope_contains_file", "file": "docs/ROADMAP-PLATFORM.yaml"},
-        "sanctions": {"path_template": "config/roadmap_liveness_baseline.yaml"},
+        "sanctions": {"path_template": "ontheloop/roadmap/liveness_baseline.yaml"},
         "prohibited_field_edits": [],
     },
     "declared_directory_move": _LIVE_MOVE_ROW,

@@ -11,6 +11,8 @@ under write_time_exemptions keyed by the rule's kind.
 
 from __future__ import annotations
 
+import copy
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
@@ -40,9 +42,36 @@ class DeclaredRule:
 _SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
-def parse_yaml(text: str) -> Any:
-    """yaml.safe_load through libyaml when the build has it (the contract tree is parsed hundreds of times per run)."""
+PARSE_MEMORY_ON = True  # off only in tests that count loader constructions
+_PARSE_MEMORY_MAX = 8192  # one fast-tier run reads about 4,300 distinct documents
+# The values held here are never handed out, so no caller can change what a later caller receives.
+_parse_memory: OrderedDict[tuple[type, str], Any] = OrderedDict()
+
+
+def clear_parse_memory() -> None:
+    _parse_memory.clear()
+
+
+def _load(text: str) -> Any:
     return yaml.load(text, Loader=_SAFE_LOADER)  # noqa: S506 -- a safe loader, chosen for speed
+
+
+def parse_yaml(text: str) -> Any:
+    """yaml.safe_load through libyaml when the build has it, parsing each distinct text once per process: the
+    contract and plan files are read hundreds of times per run. Every caller gets its own copy."""
+    if not PARSE_MEMORY_ON or type(text) is not str:
+        return _load(text)
+    key = (_SAFE_LOADER, text)
+    if key in _parse_memory:
+        kept = _parse_memory[key]
+    else:
+        kept = _parse_memory[key] = _load(text)
+        if len(_parse_memory) > _PARSE_MEMORY_MAX:
+            _parse_memory.popitem(last=False)
+    try:
+        return copy.deepcopy(kept)
+    except RecursionError:  # the loader accepts nesting deeper than a copy can walk
+        return _load(text)
 
 
 def load_yaml(path: Path) -> dict[str, Any]:

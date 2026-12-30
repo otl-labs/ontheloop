@@ -226,7 +226,8 @@ def test_checkout_without_persist_credentials_false(wfs) -> None:
 def test_unowned_script_and_unowned_action(wfs, real_codeowners) -> None:
     _job(wfs, "plan")["steps"].append({"run": "python3 -I scripts/ci/unowned.py"})
     _job(wfs, "plan")["steps"].append({"uses": "./.github/actions/unowned"})
-    out = v.check_owned_and_isolated(wfs, real_codeowners)
+    listed = "\n".join(line for line in real_codeowners.splitlines() if not line.startswith("/.github/actions/ "))
+    out = v.check_owned_and_isolated(wfs, listed)
     assert any("scripts/ci/unowned.py" in x for x in out)
     assert any(".github/actions/unowned" in x for x in out)
 

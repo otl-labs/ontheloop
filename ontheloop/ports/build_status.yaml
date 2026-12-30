@@ -1,0 +1,219 @@
+# What this repository has built of each port in docs/contracts/ports.yaml, and its cross-port coupling findings (Decision 212
+# cl.3). That contract's `semantics` defines every field here; path role port_build_status. Each port and adapter of the
+# contract has exactly one entry. Reader: scripts/checks/contracts/_port_registry.py, which joins the two files;
+# validate_ports_contract holds the joined registry to its rules.
+ports:
+  run_persona:
+    adapters:
+      litellm: {status: implemented, location: src/persona_backends/}
+      claude_cli: {status: pending, owning_item: T4.27}
+      codex_cli: {status: pending, owning_item: "T4.27:c14"}
+    conformance_suite: {status: pending, owning_item: "T4.27:c7"}
+  persona_compute_host:
+    adapters:
+      local_container: {status: implemented, location: src/persona_hosts/local_container/}
+      github_actions_shell: {status: pending, owning_item: "T4.2:c8"}
+      fargate: {status: pending, owning_item: "T4.15:c12"}
+      sandbox_runtime: {status: pending, owning_item: "T4.34:c1"}
+      sandbox_runtime_windows: {status: pending, owning_item: "T4.34:c1"}
+    oracle: {status: present}
+    conformance_suite: {status: present, path: tests/persona_hosts/conformance_suite.py}
+  ops_verbs:
+    adapters:
+      in_process: {status: pending, owning_item: T4.23}
+      function_url: {status: implemented, location: src/common/ducklake_reader_client.py}
+    oracle: {status: pending}
+    conformance_suite: {status: pending, owning_item: "T4.23:c4"}
+  work_item_storage:
+    adapters:
+      ducklake_local: {status: pending, owning_item: "T4.23:c5"}
+      ducklake: {status: implemented, location: scripts/ops_data_portal.py}
+    oracle: {status: pending}
+    conformance_suite: {status: pending, owning_item: "T4.23:c16"}
+  catalog:
+    adapters:
+      local_file: {status: pending, owning_item: "T4.23:c2"}
+      neon_postgres: {status: implemented, location: src/common/ducklake_runtime.py}
+    oracle: {status: pending}
+    conformance_suite: {status: pending, owning_item: "T4.23:c16"}
+  table_data:
+    adapters:
+      local_directory: {status: pending, owning_item: "T4.23:c2"}
+      s3: {status: implemented, location: src/common/ducklake_runtime.py}
+    oracle: {status: pending}
+    conformance_suite: {status: pending, owning_item: "T4.23:c16"}
+  content_blobs:
+    adapters:
+      local_directory: {status: pending, owning_item: "T4.23:c7"}
+      s3: {status: implemented, location: src/common/ducklake_telemetry_blobstore.py}
+    oracle: {status: pending}
+    conformance_suite: {status: pending, owning_item: "T4.23:c16"}
+  orchestration_host:
+    adapters:
+      local_interpreter: {status: pending, owning_item: T4.22}
+      step_functions: {status: pending, owning_item: T4.1}
+    oracle: {status: pending, owning_item: T4.20}
+    conformance_suite: {status: pending, owning_item: T4.20}
+  verdict_plane:
+    adapters:
+      github_actions: {status: implemented, location: .github/workflows/ci.yml}
+      verdict_app: {status: pending, owning_item: "T4.2:c9"}
+    conformance_suite: {status: pending, owning_item: "T4.24:c14"}
+  change_surface:
+    adapters:
+      github: {status: pending, owning_item: T4.1}
+    conformance_suite: {status: pending, owning_item: "T4.24:c14"}
+  secrets:
+    adapters:
+      environment: {status: pending, owning_item: "T4.24:c2"}
+      aws_ssm_parameter_store: {status: implemented, location: src/common/ducklake_runtime.py}
+    oracle: {status: pending}
+    conformance_suite: {status: pending, owning_item: "T4.24:c14"}
+  scheduling:
+    adapters:
+      local_cron: {status: pending, owning_item: "T4.24:c4"}
+      github_cron: {status: implemented, location: .github/workflows/}
+      eventbridge: {status: implemented, location: terraform/personal/ducklake_maintenance.tf}
+    oracle: {status: pending}
+    conformance_suite: {status: pending, owning_item: "T4.24:c14"}
+  session_capture:
+    adapters:
+      claude_code_transcript: {status: implemented, location: src/turn_capture/record_turn.py}
+      litellm_events: {status: implemented, location: src/turn_capture/litellm_producer.py}
+      claude_code_otel: {status: pending, owning_item: rec-6055}
+    oracle: {status: present, owning_item: dec-300}
+    conformance_suite: {status: present, path: tests/turn_capture/test_session_capture_conformance.py}
+  human_approval:
+    adapters:
+      github_environment: {status: implemented, location: scripts/roadmap/approved_text_github.py}
+    conformance_suite: {status: pending, owning_item: rec-6265}
+
+coupling_findings:
+  - id: PC-01
+    ports: [ops_verbs, persona_compute_host]
+    location: scripts/ops_portal/writer_transport.py
+    description: >-
+      The function_url ops_verbs adapter authenticates every call by SigV4 against an AWS_IAM Function URL or, where
+      OTL_OPS_VERBS_TRANSPORT=execute_api selects it (agent environments, whose proxy cannot sign the Function URL
+      hosts), against its named route on the AWS_IAM REST API in front of it (terraform/bootstrap/agent_ducklake_api.tf),
+      each signed for its own service and region (src/common/ducklake_reader_client.py,
+      scripts/ops_portal/writer_transport.py), so its caller must run on a compute host holding an AWS identity. Held by
+      Decision 84 I-1's closed reader/writer boundary as plan A amends it; Decision 200 clauses 1-2's tenancy
+      enforcement (tenant_id from the caller's authenticated identity) is a property of the function_url adapter of
+      ops_verbs, enforced at the telemetry writer's edge (src/lambdas/ducklake_telemetry_writer/handler.py builds the
+      caller principal from the signed identity of whichever path delivered the call, Decision 213). CallerPrincipal is
+      the internal type that edge hands the shared registration code; the in_process adapter supplies kind configured
+      (Decision 184 cl.2, Decision 212 cl.3), so no port row is added (Decision 212 cl.6). The registration verbs are
+      not in ops_verbs' provisional required_verbs today; whether they join the port is owed with T4.23:c4's
+      in_process oracle. scripts/telemetry_capture/transport.py is a further function_url client of the telemetry writer
+      (status-returning), verify.py of the telemetry reader's verification verbs (and through scripts.rec_episode the ops
+      portal), capture_warning.py is a further function_url client of the ops reader and portal, the same module family's
+      scripts/telemetry_capture/read_route.py of the telemetry reader (event-verb reads route by
+      /agent-platform/ducklake/telemetry_catalog to the telemetry reader's own Function URL only, Decision 236 cl.2; its
+      content route, Decision 239, has no API route), and scripts/telemetry_capture/ci_pass.py and scripts/personas/telemetry_send.py and scripts/personas/transcript_ingest.py (the ingest_staged_transcripts call; through transport.py,
+      under a CI role) of the telemetry writer, so no port row is added; scripts/telemetry_verify/compare.py takes its
+      compared columns and roles from the field_semantics path-role file, presuming that projection equals the
+      deployed reader's (the coupling PC-07 records for the portal). In agent environments the egress proxy refuses a signed
+      body over 1 MiB without X-Amz-Content-Sha256 (502), so transport.py and writer_transport.py send that header. scripts/run_persona.py starts scripts/agent_sdk/mcp_server.py, a further function_url client of the ops and telemetry readers, for a litellm run whose contract names warehouse_read, and hands it the AWS_, DUCKLAKE_ and OTL_ variables and the proxy and CA-bundle variables, so such a run needs a host holding an AWS identity with a reader grant (Decision 263 clause 2 gives the persona-verdict role none today); no port row is added.
+    status: accepted
+    owning_item: dec-084
+  - id: PC-02
+    ports: [verdict_plane, change_surface]
+    location: dec-184
+    description: >-
+      Decision 184 clause 3 fixes GitHub Actions as the verdict plane in all modes and Decision 205 clause 2 makes the verdict a check run read from the Checks API on any host, which presumes GitHub as the change surface; no non-GitHub change surface can carry a verdict.
+    status: accepted
+    owning_item: dec-184
+  - id: PC-03
+    ports: [persona_compute_host, change_surface]
+    location: dec-205
+    description: >-
+      The github_actions_shell persona_compute_host adapter exists only because a GitHub-originated
+      repository event triggers a verdict persona on Actions (Decision 205 clause 1), so it presumes
+      change_surface's github adapter; no non-GitHub change surface can drive it.
+    status: accepted
+    owning_item: dec-205
+  - id: PC-04
+    ports: [work_item_storage, ops_verbs]
+    location: scripts/ops_data_portal.py
+    description: >-
+      The implemented ducklake work_item_storage adapter (scripts/ops_data_portal.py) reads and
+      writes work items only through the function_url ops_verbs adapter, so DuckLake-on-Neon
+      work-item storage presumes the cloud ops_verbs transport. Held by Decision 84's Single Portal Invariant.
+    status: accepted
+    owning_item: dec-084
+  - id: PC-05
+    ports: [content_blobs, ops_verbs]
+    location: src/telemetry_client/blob_delivery.py
+    description: >-
+      The claim-check grant protocol is realised for the s3 adapter only: the producer helper
+      (src/telemetry_client/blob_delivery.py) consumes presigned_put grants alone and presumes the s3 adapter behind the
+      function_url begin_blobs verb. Until the local_directory adapter adds its own grant kind, the free-tier local plane
+      cannot store a payload above 64 KiB.
+    status: open
+    owning_item: "T4.23:c7"
+  - id: PC-06
+    ports: [content_blobs, ops_verbs]
+    location: src/common/ducklake_event_content.py
+    description: >-
+      transcript_content is registered in EVENT_READS but served by neither the shared nor the telemetry reader (Decision
+      236 cl.3). The masked content reader serves transcript text through its own verbs (Decision 239), and its masked.py
+      consumes the same content_blobs s3 adapter through ducklake_event_content.BLOB_STORE, so the coupling covers the
+      content reader too (Decision 212). Its code builds the s3 adapter directly from
+      TELEMETRY_BLOB_ROOT, so the free-tier local plane cannot serve an object row's bytes until the local_directory adapter
+      and an adapter selection exist. The s3 adapter's get_blob is implemented; the verbs stay provisional until T4.23:c16.
+    status: open
+    owning_item: "T4.23:c7"
+  - id: PC-07
+    ports: [work_item_storage, ops_verbs]
+    location: scripts/ops_portal/write_validators.py
+    description: >-
+      The portal's pre-check (gate_write) imports the DuckLake writer's pure gate modules and reads the repository's
+      field_semantics.yaml, so it presumes the repository projection equals the deployed one. Between a contract merge
+      and its deploy the two differ in either direction: a narrowing makes the pre-check stricter (it refuses early what
+      the deployed writer still accepts, which Decision 210 cl.4 intends), and an added accepted value or other widening
+      makes it looser (the deployed writer still refuses, authoritatively, so no invalid row is written; the caller sees
+      the writer's 422).
+    status: accepted
+    owning_item: dec-210
+  - id: PC-08
+    ports: [persona_compute_host, orchestration_host]
+    location: dec-229
+    description: >-
+      The fargate persona_compute_host adapter's run_image assumes a launcher holding an AWS identity with ecs:RunTask
+      and iam:PassRole on the executor task role. With no orchestration_host adapter present, the interim coordinator
+      (an interactive CC-web session or the /overseer, Decision 229 clause 1) supplies it as the operator's PlatformDev,
+      launcher only. That coordinator is not an orchestration_host adapter and executes no loop definition (Decision 185
+      clause 1); the step_functions adapter later becomes the port's second caller under its own execution role (T4.1).
+    status: accepted
+    owning_item: dec-229
+  - id: PC-09
+    ports: [work_item_storage, orchestration_host, change_surface]
+    location: docs/contracts/ops_recommendations.yaml
+    description: >-
+      The work-item record and the loop's identifiers name a GitHub pull request: the ducklake work_item_storage
+      adapter's record carries execution_pr_url (docs/contracts/ops_recommendations.yaml); the persona and loop
+      identifiers carry a pull-request number (T4.31 c2, T4.2's plan_agent tuple, T4.1's node identifiers, T4.9a c2, c7
+      and c9, the correlation ids of T4.9 and CD.38, T4.16 c3); the plan projection keeps pr_number (T4.5 c4); and
+      telemetry_sessions carries pr_url (docs/contracts/telemetry_sessions.yaml, named as a pointer only: that frozen
+      contract is not edited here). T4.33 c6's Q&A receipts cite a pull request as a pointer, like pr_url.
+      So work-item storage and the orchestration host presume change_surface's github
+      adapter. Accepted while the repository bootstraps (Decision 234 clause 4): core surfaces specified after Decision
+      234 reference a generic change id, never a pull request number (T4.19 c6 owns the rule for loop identifiers), and
+      the work-item target model (T4.23 c6) is where that id lands; re-decided when fully local adopter work starts in
+      earnest or demand forces local versioning (Decision 234's forge-or-local-versioning condition).
+    status: accepted
+    owning_item: dec-234
+  - {id: PC-10, ports: [change_surface, verdict_plane], location: .claude/hooks/merge_gate.py, status: open, owning_item: "T4.2:c9", description: "The merge gate's persona leg accepts only a persona-verdict/<persona> check run on the exact head and persona-verdict-gate, from the verdict App gates.verdict_app.app_id names (Decision 271, 311 cl.2; T4.32 c4); another verdict plane needs its own identity (T4.2 c9)."}
+  - {id: PC-11, ports: [scheduling, verdict_plane], location: config/lambda/scheduled_workflow_dispatcher/schedules.yaml, status: accepted, owning_item: dec-297, description: "Both scheduling adapters start work through GitHub Actions: github_cron through each workflow's on.schedule, eventbridge through the workflow_dispatch API with a GitHub App token (Decision 267). Each presumes verdict_plane's github_actions adapter runs the workflows the register (the port's declarative input, chosen by ports.scheduling.adapter) names; a local_cron adapter or another verdict plane needs its own dispatch path. Accepted while those loops are GitHub Actions workflows."}
+  - {id: PC-12, ports: [verdict_plane, persona_compute_host, secrets], location: .github/workflows/persona-verdict.yml, status: accepted, owning_item: dec-263, description: "The shell reads the inference keys, so the litellm adapter assumes no AWS identity (Decision 263 clause 4); scripts/personas/egress_launcher.py's key-adding proxy keeps the key out of the persona process; every compute host must too (open: rec-5555, rec-5556)."}
+  - {id: PC-13, ports: [persona_compute_host, verdict_plane], location: src/turn_capture/, status: open, owning_item: "T4.15:c15", description: "The litellm producer roots a github_actions_shell or local host-run sidecar (LL-1); a fargate run has none: it DEFERS."}
+  - {id: PC-14, ports: [verdict_plane, secrets], location: scripts/personas/app_token.py, status: accepted, owning_item: dec-273, description: "The post job's check identity rests on an OIDC assume and an SSM key read on the secrets port's AWS adapter (Decision 273)."}
+  - {id: PC-15, ports: [persona_compute_host, run_persona], location: src/persona_backends/repo_read.py, status: open, owning_item: "T4.15:c12", description: "A read_tree contract assumes the host mounts each named tree read-only at /trees/<name>; the launcher and local_container do (conformance_suite.py::test_named_tree_is_mounted_read_only); fargate and both sandbox_runtime adapters are open."}
+  - {id: PC-16, ports: [session_capture, run_persona], location: src/turn_capture/litellm_producer.py, status: accepted, owning_item: dec-300, description: "litellm_events reads the litellm run_persona backend's schema-2 events file (src/persona_backends/events.py) and its content.jsonl, whose lines are {seq, turn, revision, message} (PLAN-persona-content-log); its mapper spans litellm_producer.py, litellm_tools.py and litellm_transcripts.py, relying also on the backend's tool-reply wording (the 'error:' and 'refused:' prefixes) and content.jsonl's replies numbered at turn N+1, the adapter reading its runtime's session evidence (Decision 300 cl.1, beside cl.2's events file); another run_persona backend needs its own session_capture adapter (Decision 300 cl.2)."}
+  - {id: PC-17, ports: [content_blobs, persona_compute_host], location: src/common/ducklake_telemetry_staged_store.py, status: accepted, owning_item: dec-304, description: "read_staged reads one rows-doc object that is not content-addressed, outside the blob root, under a key grammar (src/telemetry/staging.py) that presumes the github_actions persona_compute_host stages it; list_staged and probe_staged stay s3-adapter operations for the rec-6170 sweep; T4.23 c7's local_directory adapter has no staging area (Decision 304)."}
+  - {id: PC-18, ports: [content_blobs, ops_verbs], location: scripts/personas/transcript_ingest.py, status: open, owning_item: "T4.23:c7", description: "The sweep reaches staged objects only through the content_blobs s3 adapter (PC-17's StagedStore, built by make_staging_store and rooted at the staging prefix, not BlobRoot.from_env's telemetry-blobs root) and hands their identity to the writer's ops_verbs ingest_staged_transcripts verb, which reads them through the same adapter (PC-06's precedent shape, Decision 212 cl.3). The fence-effect guard is meaningful only on the s3 adapter (probe_staged maps S3's 403 context to its token; a local adapter has no bucket policy to probe), and the sweep lists the staging prefix with the CI branch role's existing s3:ListBucket (keys are content-free, rec-6081)."}
+  - {id: PC-19, ports: [persona_compute_host, session_capture, content_blobs], location: scripts/personas/transcript_stage.py, status: open, owning_item: rec-6172, description: "The github_actions compute host puts transcript bytes to S3 directly through keyed_run.put_staged, bypassing the content_blobs adapter, under Decision 303's staging transport; rec-6172's storage port retires it; this run job, not the session_capture adapter, delivers the litellm_events adapter's transcript rows, through the staging prefix to the writer verb; another compute host needs its own delivery (Decision 212 cl.3)."}
+  - {id: PC-20, ports: [verdict_plane, ops_verbs], location: scripts/ops_portal/trailer_run_verdict.py, status: accepted, owning_item: dec-184, description: "A verdict-bound hand close reads its Decision 201 record from the github_actions verdict_plane adapter's run artifacts (one day kept); that record gates an ops_verbs write (update_rec close), so ops_verbs is the companion port; another verdict plane needs its own record source (Decision 212 cl.3). No verb is added: verbs_status is provisional."}
+  - {id: PC-21, ports: [human_approval, change_surface, verdict_plane], location: scripts/roadmap/approved_text_github.py, status: accepted, owning_item: dec-310, description: "github_environment reads Environment approval runs of approved-text-approval.yml (scripts/roadmap/approved_text_github.py) and persona-verdict-override.yml (scripts/personas/override.py, its persona-verdict-override Environment), Actions workflows dispatched on the GitHub repository that hosts the change, so it presumes change_surface's github adapter and verdict_plane's github_actions adapter; another change surface or verdict plane needs its own human_approval adapter (Decision 310 cl.3 and cl.5)."}
+  - {id: PC-22, ports: [persona_compute_host, session_capture, ops_verbs], location: scripts/personas/local_run.py, status: open, owning_item: rec-6172, description: "The local_container compute host's runs are delivered by this wrapper, not by the session_capture adapter: it maps the host's output directory with the litellm_events adapter and sends every row to the writer's append_telemetry under the caller's own identity (PC-19's sibling; src/persona_hosts may not import scripts, so the host CLI cannot send); delivery stays with ops_verbs, outside the capture verb (Decision 300 cl.1); another compute host needs its own (Decision 212 cl.3)."}

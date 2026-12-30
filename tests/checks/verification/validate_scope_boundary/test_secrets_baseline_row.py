@@ -2,7 +2,7 @@
 secrets_baseline_regeneration sanction row's scope_file_in_secrets_baseline trigger kind.
 
 Eight arms, one per branch -- neither validate_scope_boundary.py nor this module carries a
-config/coverage_baseline.yaml entry, so validate_test_coverage holds both to the 100% per-file
+ontheloop/checks/coverage_baseline.yaml entry, so validate_test_coverage holds both to the 100% per-file
 floor. Fixture baselines carry EMPTY results values (e.g. {"results": {"scripts/x.py": []}}) so
 no fixture literal can trip the real detect-secrets hook and make this module itself a baseline
 key.

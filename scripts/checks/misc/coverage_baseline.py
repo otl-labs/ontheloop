@@ -15,13 +15,13 @@ correctly after the relocation (the patch mutates the attribute on that module o
 attribute lookup on the same object sees the patched value; a `from ... import name` binding
 would not).
 
-A changed file WITHOUT a config/coverage_baseline.yaml entry keeps DEFAULT_COVERAGE_PCT
+A changed file WITHOUT an ontheloop/checks/coverage_baseline.yaml entry keeps DEFAULT_COVERAGE_PCT
 (Decision 48 V2 row, narrowed by forward reference in the carrying Decision); a file WITH an
 entry passes iff measured >= that entry's threshold. Lowering an entry, or registering a new
 sub-100 entry, requires an inline `# baseline-lowered: dec-NNN <reason>` marker naming a real
 `## Decision NNN:` header whose body actually authorizes the entry (Decision 165 marker-guard
 consolidation upgraded this from existence to authorization) -- raises and removals are always
-unrestricted. When config/coverage_baseline.yaml does not exist at origin/main (e.g. the
+unrestricted. When ontheloop/checks/coverage_baseline.yaml does not exist at origin/main (e.g. the
 seeding PR itself), the guard SKIPs rather than treating "missing base" as "empty base"
 (mirrors scripts.checks._marker_guard.default_base_reader's contract).
 
@@ -56,8 +56,8 @@ from typing import Callable, Optional
 import yaml
 
 from scripts.checks import _common, _marker_guard, _process_group, registry
+from scripts.paths import role_rel
 
-_BASELINE_REL_PATH = "config/coverage_baseline.yaml"
 DEFAULT_COVERAGE_PCT = 100.0
 
 # Not raised to fit a slow target: rec-4370 owns runtime drift from causes other than the YAML
@@ -73,8 +73,8 @@ COVERAGE_CORE = "sysmon"
 
 
 def load_baseline(path=None) -> dict[str, float]:
-    """Load {repo-relative path: baseline pct} from config/coverage_baseline.yaml."""
-    p = path or (_common.ROOT / _BASELINE_REL_PATH)
+    """Load {repo-relative path: baseline pct} from ontheloop/checks/coverage_baseline.yaml."""
+    p = path or (_common.ROOT / role_rel("coverage_baseline"))
     if not p.exists():
         return {}
     data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
@@ -105,7 +105,7 @@ def measure_and_check(source_files: list, *, root, map_source_to_test, is_empty_
     """
     pcts: dict = {}
     errors: list = []
-    baseline_table = load_baseline(root / _BASELINE_REL_PATH)
+    baseline_table = load_baseline(root / role_rel("coverage_baseline"))
 
     for source_path in source_files:
         try:
@@ -205,7 +205,7 @@ def measure_and_check(source_files: list, *, root, map_source_to_test, is_empty_
         pcts[key] = pct
 
         # "sub-threshold" is decided by the load_baseline/compare pair, never by "has missing
-        # lines" -- config/coverage_baseline.yaml carries live sub-100 entries that legitimately
+        # lines" -- ontheloop/checks/coverage_baseline.yaml carries live sub-100 entries that legitimately
         # PASS, so gating on missing-lines presence would newly redden every one of them. Printed
         # (never appended to `errors`) -- scripts/test_coverage_checker.py:443 unpacks the 2-tuple
         # and its own check_per_file_coverage() separately appends its own baseline-aware message
@@ -222,7 +222,7 @@ def measure_and_check(source_files: list, *, root, map_source_to_test, is_empty_
 
 
 _SPEC = _marker_guard.RegistrySpec(
-    rel_path=_BASELINE_REL_PATH,
+    role="coverage_baseline",
     token="baseline-lowered",
     gated_direction="down",
     extractor=_marker_guard.make_flat_extractor("baseline-lowered", value_type=float),
@@ -236,7 +236,7 @@ def validate_coverage_baseline_edits(
     failed: list[str],
     base_reader: Optional[Callable[[str], Optional[str]]] = None,
 ) -> None:
-    """Fail on an unauthorized config/coverage_baseline.yaml lowering, new sub-100 entry, or a
+    """Fail on an unauthorized ontheloop/checks/coverage_baseline.yaml lowering, new sub-100 entry, or a
     currently-committed marker that no longer authorizes its entry."""
     print(f"\n=== {_SPEC.label} ===")
     violations = _marker_guard.check_diff(_SPEC, base_reader=base_reader) + _marker_guard.check_present_markers(_SPEC)
@@ -249,6 +249,6 @@ def validate_coverage_baseline_edits(
     else:
         print("No unauthorized coverage baseline lowering or new sub-100 registration.")
 
-    current_path = _common.ROOT / _SPEC.rel_path
+    current_path = _common.ROOT / _marker_guard.registry_rel(_SPEC)
     entries_examined = len(_SPEC.extractor(current_path.read_text(encoding="utf-8"))) if current_path.exists() else 0
     registry.examined(entries_examined, unit="baseline_entries")

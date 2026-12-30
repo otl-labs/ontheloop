@@ -289,6 +289,7 @@ class TestPathRolesGlob:
             "scripts/paths/roles.yaml",
             "ontheloop/paths/roles.yaml",
             "docs/contracts/release-classification.yaml",
+            "config/release/classification_rows.yaml",
             "docs/decisions-index.json",
         ],
     )

@@ -1,0 +1,321 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: owner-approval-covers-the-diff
+intent: >-
+  The operator's approval on GitHub covers a pull request's diff. On every file with an owner in .github/CODEOWNERS, a later
+  change to the diff ends the approval, and bringing the branch up to date with main without changing the diff keeps it
+  (Decision 323 clause 2, rec-7651). GitHub's own ruleset holds the rule, and a live test on a pull request proves it.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-owner-approval-covers-the-diff.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7651 (Medium, ws-agents-in-github), the work Decision 323's Coverage names
+  for clause 2. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:144, dec:248, dec:256, dec:283, dec:307, dec:323, dec:83]
+amends: []
+introduces: []
+scope:
+  - file: terraform/github/repo.tf
+    action: Modify
+    purpose: >-
+      In github_repository_ruleset.main_protection's pull_request block, dismiss_stale_reviews_on_push = true; no other
+      argument changes. The comment above the block is replaced by the text in execution_steps step 2: it names Decision 323
+      clause 2 for the new value, and keeps the ruleset frozen (rec-4624) but for an update the operator accepts, which reads
+      the two keys provider 6.13.0 does not model back against their rows in settings_coverage.yaml.
+  - file: tests/checks/iam_tf/test_terraform_github_owner_approval.py
+    action: Create
+    purpose: >-
+      test_a_later_change_ends_the_operators_approval reads repo.tf's main_protection block with
+      tests/fixtures/terraform_hcl_blocks.find_resource_block, drops comment lines, and asserts that enforcement is active,
+      there is one pull_request block, and require_code_owner_review and dismiss_stale_reviews_on_push are both the literal
+      true. test_the_rule_fails_without_either_key runs the same predicate over the real file with each key set to false,
+      removed or commented out (six pytest parameters) and expects a failure naming the key.
+bundled_recommendations: [rec-7651]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One repository setting changes; nothing takes items from a source and acts on each.
+infrastructure_dependencies:
+  - >-
+    GitHub ruleset main-protection (id 17117072), one argument. The CI apply refuses a ruleset change
+    (terraform_github_apply_gate.py, Decision 248), so the operator applies it once from AWS CloudShell with the block in
+    execution_steps step 5, after the merge.
+  - >-
+    The build pull request edits terraform/github, which has an owner in CODEOWNERS, so it waits for the operator's review
+    on GitHub.
+  - >-
+    The merge starts terraform-github-apply.yml. When its preview ends before the CloudShell block runs, its apply job waits
+    for the operator in tf-gated-apply; they approve it after the block has succeeded, and it plans no change and ends green
+    (TF_GITHUB_APPLY_NOTHING). When the block runs first, the preview plans no change, the apply job is skipped and the run
+    ends green unasked. Either green run shows that main and GitHub agree. Approved before the block, the job ends red with
+    TF_GITHUB_APPLY_RULESET_REFUSED and writes nothing; a dispatch from main after the block then ends green.
+  - >-
+    An update of the ruleset sends only the keys the provider models. dismissal_restriction and
+    require_extra_approval_for_unattributed_changes are read before and after it, and a changed one is set back on the
+    ruleset page by the operator (settings_coverage.yaml rows ruleset.*, rec-4624).
+acceptance_criteria:
+  - The main-protection ruleset on GitHub ends an owner's approval when a later push changes the pull request's diff, and terraform/github/repo.tf states it.
+  - A test fails when either the code owner's review or the ending of an approval is switched off in repo.tf.
+  - "Covers: the pull_request block of main_protection in repo.tf with each key written as the literal true. Not covered: a key set through a variable or an expression (the test fails and asks for the literal), and another ruleset."
+  - Every other setting of the ruleset reads the same on GitHub before and after the apply.
+  - On a live pull request, the operator's approval stands after a rebase and after a merge of main that leave the diff the same, and ends when a line is added.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The ruleset in repo.tf asks for the code owner's review and ends it when the diff changes later.
+    command: bin/venv-python -m pytest tests/checks/iam_tf/test_terraform_github_owner_approval.py::test_a_later_change_ends_the_operators_approval -q
+    expected: exit 0; red before (the test file does not exist)
+    expected_literals:
+      - 1 passed
+    fix_if: the assertion names a key that is not the literal true; correct repo.tf, never the assertion
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: owner-approval-ends-on-a-later-change
+  - step: 2
+    phase: pre-deploy
+    action: The predicate refuses each key when it is false, removed or commented out.
+    command: bin/venv-python -m pytest tests/checks/iam_tf/test_terraform_github_owner_approval.py::test_the_rule_fails_without_either_key -q
+    expected: exit 0; six cases pass
+    expected_literals:
+      - 6 passed
+    fix_if: a case does not raise; the predicate is too weak
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: It tests step 1's own predicate, which graduates; a second standing entry would guard the same file twice.
+  - step: 3
+    phase: pre-deploy
+    action: The other tests of this root pass unchanged. Its formatting and validation are the required terraform-validate check's (Decision 119).
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/iam_tf/test_terraform_github_import_blocks.py tests/checks/iam_tf/test_validate_github_settings_coverage.py
+      tests/test_terraform_github_apply_gate.py tests/test_terraform_hcl_screen.py -q
+    expected: exit 0, no failures
+    fix_if: a standing test fails; fix repo.tf, never the test
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Standing suites; no new guard.
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      Full validation, met by main's full run that covers the merge (Decision 325 cl.5). The build does not run it in the
+      session; its row reads expected until that run has ended, then names the run.
+    command: bin/venv-python -m scripts.validate
+    expected: exit 0 on main's covering run
+    fix_if: any check fails; fix the changed files, never the check
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and main runs this tier on its own.
+  - step: 5
+    phase: post-deploy
+    action: >-
+      On the build pull request's pushed head, the read-only plan run (terraform-github-plan) succeeds and its comment shows
+      the ruleset as the only changed resource.
+    command: |-
+      R=repos/otl-labs/ontheloop; export H=$(git rev-parse HEAD); PR=$(gh api "$R/commits/$H/pulls" --jq '.[0].number') &&
+      gh api "$R/issues/$PR/comments?per_page=100" --jq '[.[].body | select(contains("terraform/github PR-time plan") and contains(env.H))] | last // empty' > /tmp/tfgh-plan.md &&
+      grep -qF "$H" /tmp/tfgh-plan.md && grep -E '^\| github_' /tmp/tfgh-plan.md && test "$(grep -cE '^\| github_' /tmp/tfgh-plan.md)" = 1 &&
+      grep -qE '^\| github_repository_ruleset\.main_protection \| update \|.*rules' /tmp/tfgh-plan.md && grep -oE 'https://github.com/otl-labs/ontheloop/actions/runs/[0-9]+' /tmp/tfgh-plan.md | head -1 && echo RULESET_ONLY
+    expected: prints the one table row, the run's URL and RULESET_ONLY
+    fix_if: >-
+      no comment names the pushed head yet: wait for that run to end. Another resource is listed: stop, because the CloudShell block refuses a plan with anything else in it. Report the row
+      to the coordinator
+    hermetic: false
+  - step: 6
+    phase: post-deploy
+    after_merge: true
+    after_merge_reason: The operator applies the ruleset from main's merged code (Decision 283), so nothing can be read before the merge.
+    after_merge_due_days: 7
+    action: >-
+      After the operator's CloudShell block printed RULESET_APPLIED, OTHER_SETTINGS_SAME and POST_PLAN_EXIT=0, and they
+      approved the apply run if one waits, the run of the build's merge commit is green and the live rule reads as intended.
+      Evidence is that run's URL.
+    command: |-
+      R=repos/otl-labs/ontheloop; test -n "$MERGE_SHA" &&
+      gh api "$R/actions/workflows/terraform-github-apply.yml/runs?head_sha=$MERGE_SHA" --jq '.workflow_runs[0] | "\(.conclusion) \(.html_url)"' | grep '^success ' &&
+      gh api "$R/rulesets/17117072" --jq '[.rules[] | select(.type == "pull_request") | .parameters | [.dismiss_stale_reviews_on_push, .require_code_owner_review, .require_last_push_approval, .required_approving_review_count, .required_review_thread_resolution, .dismissal_restriction.enabled, .require_extra_approval_for_unattributed_changes]] | tojson' | grep -qxF '[[true,true,false,0,false,false,true]]' && echo LIVE_RULE_OK
+    expected: prints success with the run's URL, then LIVE_RULE_OK
+    fix_if: >-
+      the run is red with TF_GITHUB_APPLY_RULESET_REFUSED (approved before the block): dispatch terraform-github-apply from
+      main after the block. One of the last two values differs: the operator sets it back on the ruleset page (its row's
+      ui_path), then read again. The read is refused, or one of the last two reads null because GitHub no longer serves the
+      key: the operator reads both on the ruleset page, and the proof row says so
+    hermetic: false
+  - step: 7
+    phase: post-deploy
+    after_merge: true
+    after_merge_reason: The rule is live only after the apply in step 6.
+    after_merge_due_days: 14
+    action: >-
+      On the test pull request of execution_steps step 7, a rebase and then a merge of main, each leaving the diff the same,
+      keep the operator's approval. Run the command after each of the two pushes, once GitHub shows the new head. Evidence is
+      the pull request comment that records both outputs and names the merge commit.
+    command: |-
+      R=repos/otl-labs/ontheloop; test -n "$TEST_PR" && test -n "$APPROVED_SHA" && HEAD_NOW=$(gh api "$R/pulls/$TEST_PR" --jq .head.sha) && test "$HEAD_NOW" != "$APPROVED_SHA" &&
+      git fetch -q origin main "$HEAD_NOW" && git cat-file -e "$APPROVED_SHA^{commit}" &&
+      d() { git diff -U0 "$(git merge-base origin/main "$1")" "$1" | grep -E '^(diff|[+-])'; } && test -n "$(d "$HEAD_NOW")" && test "$(d "$APPROVED_SHA")" = "$(d "$HEAD_NOW")" && echo SAME_DIFF &&
+      gh api "$R/pulls/$TEST_PR/reviews" --jq '[.[] | select(.user.login == "benjamin-blake")] | last | "\(.state) approved=\(.commit_id[0:8])"' | grep '^APPROVED ' && echo "APPROVAL_KEPT head=$HEAD_NOW"
+    expected: each run prints SAME_DIFF, the review's state and APPROVAL_KEPT with a new head
+    fix_if: >-
+      cat-file fails: this clone lacks the approved commit; run the step in the clone that pushed it, or fetch the sha
+      first. The review reads DISMISSED while SAME_DIFF printed. That is a result, not a fault to work around - record a FAIL row owned by
+      a new rec and bring the operator the choice between keeping the setting and a check of our own (their 2026-12-30 answer)
+    hermetic: false
+  - step: 8
+    phase: post-deploy
+    after_merge: true
+    after_merge_reason: The rule is live only after the apply in step 6.
+    after_merge_due_days: 14
+    action: >-
+      On the same pull request, with the operator's approval standing and every required check green, one more pushed line
+      ends the approval, and GitHub blocks the merge once the new head's required checks are green. Evidence is the pull request comment that
+      records the output and names the merge commit.
+    command: |-
+      R=repos/otl-labs/ontheloop; test -n "$TEST_PR" && gh api "$R/pulls/$TEST_PR/reviews" --jq '[.[] | select(.user.login == "benjamin-blake")] | last | .state' | grep -x DISMISSED &&
+      H=$(gh api "$R/pulls/$TEST_PR" --jq .head.sha) && gh api "$R/commits/$H/check-runs?per_page=100" --jq '[.check_runs[] | select(.name == "pr-validate" or .name == "terraform-validate") | .conclusion] | tojson' | grep -qxF '["success","success"]' &&
+      gh api "$R/pulls/$TEST_PR" --jq .mergeable_state | grep -x blocked && echo "APPROVAL_ENDED head=$H"
+    expected: prints DISMISSED, blocked and APPROVAL_ENDED with the new head
+    fix_if: >-
+      the review still reads APPROVED, or the merge is not blocked with the required checks green - the setting does not hold the rule here;
+      record a FAIL row owned by a new rec and bring it to the operator
+    hermetic: false
+test_obligations:
+  - source: terraform/github/repo.tf
+    behavior: main's ruleset asks for the code owner's review and ends it when a later push changes the diff
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_terraform_github_owner_approval.py::test_a_later_change_ends_the_operators_approval
+    red_green_expectation: red before (no such test file), green after
+constraints:
+  - One argument of the ruleset changes. Required checks, bypass actors, required_approving_review_count and require_last_push_approval stay as they are (Decision 83; repo.tf's comments still carry Decision 144's number for two of them).
+  - No agent applies Terraform or edits a setting; the operator runs the block and approves the run (Decisions 248, 256 cl.3 and 283).
+  - .github/CODEOWNERS is not edited. rec-6357 and rec-7631 give files their owner; the setting follows whatever the file lists.
+  - terraform/github/CLAUDE.md and docs/DECISIONS.md are gated wording and stay unchanged.
+  - The test pull request is never merged. It is closed after step 8.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator, project thread, 2026-12-30 14:04Z: the approval is of the diff, not of one head; a rebase needs no new approval, adding to the pull request does. 14:08Z, decision card: 'GitHub's setting, tested live', which starts this plan."
+  - "Reading of Decision 323 clause 2: a change to the pull request is a change to its diff, so a rebase that leaves the diff the same is no later change. Decision 323 rejected 'an approval that later pushes keep' because the operator would approve something other than what merges; here the same diff merges. The operator's ruling settles this reading and the reach to every owned path; it is recorded here, in rec-7651 and in repo.tf's comment."
+  - "Why GitHub's setting and not a check in the gate's code: GitHub enforces it (Decision 307 cl.4), it adds no code to the gate (Decision 323 cl.3), and it needs no order with rec-7652, rec-7618 or rec-7710. It covers every owned path, not the gate's list alone."
+  - "GitHub's documentation (available-rules-for-rulesets, read 2026-12-30): approvals are dismissed 'when commits are pushed that affect the diff in the pull request'. It does not name a rebase; community answer 12876 (2023) says a rebase and a conflict-free merge keep the approval, and one 2024 user report says otherwise. UNPROVEN until step 7."
+  - "UNPROVEN until step 8: that a dismissed owner approval blocks the merge with required_approving_review_count 0."
+  - "Provider integrations/github 6.13.0 is locked and is the newest release (registry read 2026-12-30). It does not model dismissal_restriction (live: disabled, no actors) or require_extra_approval_for_unattributed_changes (live: true). repo.tf's comment asked that the ruleset wait for a release that does (rec-4624); the operator accepted reading them back instead for this update (card, 2026-12-30). Decision 245 cl.5's freeze and rec-4624 stay for any other. GitHub documents the second as on by default."
+  - "V3 resolution: steps 1, 2, 3 and 5 before the merge; step 4 is main's covering run; steps 6 to 8 need the operator's apply, so they are after_merge rows in docs/plans/proof/owner-approval-covers-the-diff.yaml, and rec-7651 closes on the proof pull request."
+  - "Prototype on main a029ae0f: the setting, the comment and the test; tests/checks/iam_tf, the apply gate and the HCL screen suites, 2131 passed."
+  - "red_overlap on 85200832: blocked on rec-7630 (rule slo_breached). This line is the logged deferral of /plan Step 8 (red-main-recovery.yaml): rec-7630 is a known failure this plan neither causes nor repairs, tracked by rec-7548."
+  - "Decision-scout round 1 FLAGS_FOUND. CITE 83, 248, 256, 283, 307, 323. Decisions triaged: 275 of 275. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.9 5/5. WARN Decision 325 cl.5: adopted (step 4). NOTE Decision 323 and NOTE Decision 245 cl.5: the operator's 2026-12-30 answers, noted above."
+  - "Step 6's read runs under the agent's login: on 2026-12-30 it returned every key the step reads. The two settings_coverage.yaml rows name provider 6.12.1; the locked 6.13.0 is the same on both keys, so the new comment names no version and the rows stay."
+  - "rec-6294 (the required gate check) needs a ruleset apply of its own later; this plan neither waits for it nor carries it."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:b70dff8847e0916d47db7d62cd51d4ad06840eda3170f3e64b9509b34b5bc2d2"}
+  - {gate: plan-critique, round: 1, verdict: REVISE, blocking: 2, nits: 3, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/163333941273", findings: [{id: "5d:verification_plan/step_3", severity: blocking, origin: judgement, anchor: "verification_plan[step=3].command", subject: "the local terraform fmt has no binary in a routine build session", disposition: fixed}, {id: "6:verification_plan/step_3", severity: blocking, origin: judgement, anchor: "verification_plan[step=3]", subject: "Decision 119's rule for local terraform steps; the terraform half is removed and left to terraform-validate", disposition: fixed}, {id: "5d:rollback", severity: nit, origin: judgement, anchor: "rollback", subject: "the block's plan check accepts only the forward change", disposition: fixed}, {id: "5c:verification_plan/step_6", severity: nit, origin: judgement, anchor: "verification_plan[step=6]", subject: "the live read names no login and no answer for a missing key", disposition: fixed}, {id: "5b:scope/terraform/github/repo.tf", severity: nit, origin: mechanical, anchor: "scope[0].purpose", subject: "the settings_coverage.yaml rows still name provider 6.12.1", disposition: fixed}]}
+  - {gate: plan-critique, round: 2, verdict: REVISE, blocking: 1, nits: 5, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/163345174416", findings: [{id: "5d:verification_plan/step=5", severity: blocking, origin: judgement, anchor: "verification_plan[step=5].command", subject: "the command read every plan comment of the pull request; it now reads the last one that names the pushed head", disposition: fixed}, {id: "5d:verification_plan/step=7", severity: nit, origin: judgement, anchor: "verification_plan[step=7].command", subject: "the approved commit is read from the local clone, with a remedy when it is absent", disposition: fixed}, {id: "5d:infrastructure_dependencies", severity: nit, origin: judgement, anchor: "infrastructure_dependencies[2]", subject: "both orders of the preview and the block end green", disposition: fixed}, {id: "5d:verification_plan/step=2.expected_literals", severity: nit, origin: judgement, anchor: "verification_plan[step=2].expected_literals", subject: "the six cases are pytest parameters", disposition: fixed}, {id: "5b:scope/terraform/github/repo.tf", severity: nit, origin: mechanical, anchor: "scope[0].purpose", subject: "the new comment names no provider version", disposition: fixed}, {id: "6:intent", severity: nit, origin: judgement, anchor: "intent", subject: "Decision 83 needs no new note: its owner rule already covers every owned path, the bypass is unchanged, and its 2026-12-29 note records Decision 323", disposition: disputed}]}
+  - {gate: plan-critique, round: 3, verdict: PROCEED, blocking: 0, nits: 9, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/163351833144", findings: [{id: "5d:verification_plan/step=6", severity: nit, origin: judgement, anchor: "verification_plan[step=6].command", subject: "if GitHub refuses the read for otl-labs-agent, record the refusal in the proof row; never loosen the read", disposition: build-note}, {id: "5d:verification_plan/step=8", severity: nit, origin: judgement, anchor: "verification_plan[step=8].command", subject: "mergeable_state can read unknown just after a push: read it again a few times until it is not unknown, then judge the result", disposition: build-note}, {id: "5d:verification_plan/step=7", severity: nit, origin: judgement, anchor: "verification_plan[step=7].action", subject: "if main has not moved by the due date, record the merge-of-main half as UNPROVEN with a due date in the proof row; do not leave it silent", disposition: build-note}, {id: "12c:verification_plan/step=6", severity: nit, origin: judgement, anchor: "verification_plan[step=6].fix_if", subject: "POST_PLAN_EXIT other than 0 means GitHub and main still differ: do not run the block again; take the marker lines to the coordinator", disposition: build-note}, {id: "12o:verification_plan/step=3", severity: nit, origin: judgement, anchor: "verification_plan[step=3].graduation_waiver_reason", subject: "reason in full: a whole-file re-run of four standing suites, so a registry row would repeat them", disposition: build-note}, {id: "12o:verification_plan/step=2", severity: nit, origin: judgement, anchor: "verification_plan[step=2].graduation_waiver_reason", subject: "reason in full: these cases test the test's own predicate and run whenever its file changes; no registry row", disposition: build-note}, {id: "5c:execution_steps/7", severity: nit, origin: judgement, anchor: "execution_steps[7]", subject: "open the test pull request, and push to it, as otl-labs-agent; benjamin-blake is the one who approves it", disposition: build-note}, {id: "6:intent", severity: nit, origin: judgement, anchor: "intent", subject: "leave docs/DECISIONS.md unchanged; a dated note on the reach to every owned path is the operator's to ask for", disposition: build-note}, {id: "5b:context/cites", severity: nit, origin: mechanical, anchor: "cites", subject: "read Decision 325 cl.5 with the cited Decisions; step 4 rests on it", disposition: build-note}]}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Create tests/checks/iam_tf/test_terraform_github_owner_approval.py and see step 1 fail.
+  - |-
+    In terraform/github/repo.tf set dismiss_stale_reviews_on_push = true in main_protection's pull_request block, and replace
+    the comment above that block with:
+
+        # The live rule also serves dismissal_restriction (disabled) and
+        # require_extra_approval_for_unattributed_changes (true), organisation-repository keys that
+        # the locked provider does not model: an update of this ruleset sends only the modelled keys and can
+        # reset both. Until a release models them, change this ruleset only when the operator accepts the
+        # update, and after it read both back against their rows in
+        # config/change_surface/github/settings_coverage.yaml (rec-4624; T4.21 c10 needs the dismissal
+        # restriction managed here).
+        # dismiss_stale_reviews_on_push = true (Decision 323 clause 2, rec-7651): the code owner approves
+        # a pull request's diff, and a later push that changes the diff ends that approval.
+  - >-
+    Execute Verification Plan steps 1, 2, 3 and 5 -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA
+    (Decision 55). The graduation walk writes step 1's registry shard; the graduated_registry_shard sanction covers it.
+  - >-
+    Ask the operator to review the build pull request on GitHub (terraform/github has an owner), then merge it with
+    scripts.session.merge_pr. The merge carries no Resolves trailer (post-merge-proof.yaml trailer).
+  - |-
+    After the merge, hand the operator this block for AWS CloudShell, signed in as `platform-breakglass` (Decision 248 cl.5), with MERGE_SHA filled in, and ask them to approve the
+    terraform-github-apply run, if one waits, only once it has printed POST_PLAN_EXIT=0. The block stops before any write unless the
+    plan holds exactly this one change. They report the marker lines only.
+
+    bash -euo pipefail <<'RULESET'
+    set +x
+    unset GITHUB_TOKEN GITHUB_OWNER GITHUB_ORGANIZATION TF_VAR_github_token TF_LOG TF_LOG_PROVIDER
+    MERGE_SHA='<agent fills>'
+    export AWS_REGION=eu-west-2 CHECKPOINT_DISABLE=1
+    W="$(mktemp -d)"
+    cd "$W"
+    git init -q repo
+    git -C repo fetch -q --depth 1 https://github.com/otl-labs/ontheloop.git "$MERGE_SHA"
+    git -C repo checkout -q FETCH_HEAD
+    D="$W/repo/terraform/github"
+    TFV="$(tr -d '[:space:]' < repo/config/terraform-version)"
+    case "$(uname -m)" in x86_64) ARCH=amd64 ;; aarch64) ARCH=arm64 ;; *) echo UNSUPPORTED_ARCH; exit 1 ;; esac
+    curl -fsSLO "https://releases.hashicorp.com/terraform/${TFV}/terraform_${TFV}_linux_${ARCH}.zip"
+    curl -fsSLO "https://releases.hashicorp.com/terraform/${TFV}/terraform_${TFV}_SHA256SUMS"
+    grep " terraform_${TFV}_linux_${ARCH}.zip\$" "terraform_${TFV}_SHA256SUMS" | sha256sum -c - >/dev/null
+    unzip -o -q "terraform_${TFV}_linux_${ARCH}.zip" -d "$W/bin"
+    TF="$W/bin/terraform"
+    echo TERRAFORM_OK
+    b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+    APP_JSON="$(aws secretsmanager get-secret-value --secret-id agent-platform-terraform-github-apply-app --query SecretString --output text)"
+    APP_ID="$(printf '%s' "$APP_JSON" | jq -er .app_id)"
+    INST_ID="$(printf '%s' "$APP_JSON" | jq -er .installation_id)"
+    NOW="$(date +%s)"
+    JH="$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)"
+    JP="$(printf '{"iat":%d,"exp":%d,"iss":%d}' "$((NOW - 60))" "$((NOW + 540))" "$APP_ID" | b64url)"
+    JS="$(printf '%s.%s' "$JH" "$JP" | openssl dgst -sha256 -sign <(printf '%s' "$APP_JSON" | jq -er .private_key) -binary | b64url)"
+    unset APP_JSON
+    TF_VAR_github_token="$(printf 'Authorization: Bearer %s\n' "$JH.$JP.$JS" | curl -fsS -X POST -H @- -H 'Accept: application/vnd.github+json' -d '{"repositories":["ontheloop"],"permissions":{"administration":"write","metadata":"read","actions":"read"}}' "https://api.github.com/app/installations/$INST_ID/access_tokens" | jq -er .token)"
+    export TF_VAR_github_token
+    unset JH JP JS NOW
+    gh_get() { printf 'Authorization: Bearer %s\n' "$TF_VAR_github_token" | curl -fsS -H @- "https://api.github.com$1"; }
+    trap 'printf "Authorization: Bearer %s\n" "$TF_VAR_github_token" | curl -fsS -o /dev/null -X DELETE -H @- https://api.github.com/installation/token && echo TOKEN_REVOKED; rm -rf "$W"' EXIT
+    echo TOKEN_OK
+    TF_VAR_gated_apply_reviewer_user_ids="[$(gh_get /users/benjamin-blake | jq -er .id)]"
+    export TF_VAR_gated_apply_reviewer_user_ids
+    settings() { gh_get /repos/otl-labs/ontheloop/rulesets/17117072 | jq -eS '{name, target, enforcement, conditions, bypass_actors, rules: (.rules | sort_by(.type) | map(if .type == "pull_request" then .parameters |= del(.dismiss_stale_reviews_on_push) else . end))}'; }
+    settings > "$W/before.json"
+    "$TF" -chdir="$D" init -input=false -lockfile=readonly >/dev/null
+    "$TF" -chdir="$D" plan -input=false -out=ruleset.tfplan >/dev/null
+    "$TF" -chdir="$D" show -json ruleset.tfplan | jq -e '
+      [.resource_changes[]? | select((.change.actions | join(",")) as $a | $a != "no-op" and $a != "read")]
+      | length == 1 and (.[0]
+        | .address == "github_repository_ruleset.main_protection" and .change.actions == ["update"]
+        and .change.before.rules[0].pull_request[0].dismiss_stale_reviews_on_push == false
+        and ((.change.before | del(.etag) | .rules[0].pull_request[0].dismiss_stale_reviews_on_push = true) == (.change.after | del(.etag))))' >/dev/null || { echo PLAN_HOLDS_MORE_THAN_THIS_CHANGE; exit 1; }
+    echo PLAN_IS_THIS_ONE_CHANGE
+    "$TF" -chdir="$D" apply -input=false -no-color ruleset.tfplan >/dev/null
+    echo RULESET_APPLIED
+    settings > "$W/after.json"
+    if cmp -s "$W/before.json" "$W/after.json"; then echo OTHER_SETTINGS_SAME; else echo OTHER_SETTINGS_CHANGED; diff "$W/before.json" "$W/after.json" || true; fi
+    rc=0
+    "$TF" -chdir="$D" plan -input=false -lock=false -detailed-exitcode >/dev/null || rc=$?
+    echo "POST_PLAN_EXIT=$rc"
+    RULESET
+  - >-
+    OTHER_SETTINGS_CHANGED names what an update reset. If it is one of the two keys the provider does not model, give the
+    operator its settings_coverage.yaml row's page and value to set back; anything else goes to the coordinator. Then run
+    Verification Plan step 6.
+  - >-
+    Test pull request: from the builder's own branch, under the agent's login (Decision 307 cl.3; a pull request the owner opens needs no review of theirs), restarted on main one or more commits behind its tip, add one comment
+    line to tests/checks/test__marker_guard.py (it has an owner) and open a pull request titled "test: owner approval on the
+    diff, never merge". When its required checks are green, ask the operator to approve it once and not to merge it, and
+    note the approved head as APPROVED_SHA. Rebase onto main's tip and push with a lease, then step 7. Bring main in with
+    GitHub's update-branch once main has moved again, then step 7 a second time. Add a second comment line, push, and run
+    step 8 when the checks are green. If step 7 failed, ask the operator for one more approval before the second line. Post
+    one comment on the pull request with the printed outputs and the merge commit's sha, then close it unmerged.
+  - >-
+    Open the proof pull request docs/plans/proof/owner-approval-covers-the-diff.yaml with one row per step 6, 7 and 8. When
+    every row is PASS it carries the Resolves trailer for rec-7651.
+  - 'Report: what was implemented, verification results, the marker lines and the test pull request''s comment'
+rollback: >-
+  Set the argument back to false in a pull request the operator reviews, and apply it with the same block after the agent
+  swaps the two values in its plan check, which as written accepts only the change to true. Until that lands the operator can clear the box on the ruleset page; approvals already
+  ended are given again, never restored.

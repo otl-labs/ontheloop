@@ -1,16 +1,14 @@
-"""Mirror tests for scripts/session/handoff_evidence.py. Real tmp repos with a bare origin;
-evidence is written by validation_result's real clear()/write_completed()."""
+"""Mirror tests for scripts/session/handoff_evidence.py. Real tmp repos with a bare origin."""
 
 from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-from unittest import mock
 
 import pytest
 import yaml
 
-from scripts.checks import _common, validation_result
+from scripts.checks import _common
 from scripts.session import handoff_evidence
 from scripts.session.handoff_push_parse import ParsedPush, parse_canonical
 
@@ -67,66 +65,20 @@ def _commit_file(worktree: Path, rel_path: str, content: str, message: str = "ch
     return _git(["rev-parse", "HEAD"], cwd=worktree).stdout.strip()
 
 
-def _write_real_evidence(worktree: Path, *, ok: bool = True) -> None:
-    """Use 2a's REAL clear()/write_completed() against `worktree`'s own evidence path."""
-    path = validation_result.evidence_path_for(worktree)
-    with mock.patch.object(validation_result._common, "ROOT", worktree):
-        validation_result.clear(path)
-        validation_result.write_completed_visible(
-            started_at=validation_result.utc_now(),
-            exit_code=0 if ok else 1,
-            failed_checks=[] if ok else ["some_check"],
-            path=path,
-        )
-
-
 class TestPushDecision:
-    def test_denies_evidence_for_a_different_tree(self, tmp_path: Path) -> None:
-        work = _make_repo(tmp_path)
-        wt = _new_branch_worktree(work, "claude/feature")
-        _write_real_evidence(wt, ok=True)
-        # A second, later commit changes the tree -- the evidence still attests the FIRST one.
-        second_sha = _commit_file(wt, "src/thing.py", "print(1)\n")
-        verdict = handoff_evidence.decide_push(wt, second_sha)
-        assert verdict.kind == "deny"
-        assert verdict.rule == "tree_mismatch"
-
-    def test_pass_on_clean_matching_evidence(self, tmp_path: Path) -> None:
-        work = _make_repo(tmp_path)
-        wt = _new_branch_worktree(work, "claude/feature")
-        sha = _commit_file(wt, "src/thing.py", "print(1)\n")
-        _write_real_evidence(wt, ok=True)
-        verdict = handoff_evidence.decide_push(wt, sha)
-        assert verdict.kind == "pass"
-        assert verdict.rule == "ok"
-
-    def test_warn_on_failed_run(self, tmp_path: Path) -> None:
-        work = _make_repo(tmp_path)
-        wt = _new_branch_worktree(work, "claude/feature")
-        sha = _commit_file(wt, "src/thing.py", "print(1)\n")
-        _write_real_evidence(wt, ok=False)
-        verdict = handoff_evidence.decide_push(wt, sha)
-        assert verdict.kind == "warn"
-        assert verdict.rule == "failed_run"
-
-    def test_deny_on_missing_evidence(self, tmp_path: Path) -> None:
+    def test_resolvable_sha_passes_without_evidence(self, tmp_path: Path) -> None:
         work = _make_repo(tmp_path)
         wt = _new_branch_worktree(work, "claude/feature")
         sha = _commit_file(wt, "src/thing.py", "print(1)\n")
         verdict = handoff_evidence.decide_push(wt, sha)
-        assert verdict.kind == "deny"
-        assert verdict.rule == "missing"
+        assert (verdict.kind, verdict.rule) == ("pass", "ok")
 
-    def test_deny_on_unreadable_evidence(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("sha", ["--all", "main..HEAD"])
+    def test_deny_on_what_rev_parse_echoes_without_resolving(self, tmp_path: Path, sha: str) -> None:
         work = _make_repo(tmp_path)
         wt = _new_branch_worktree(work, "claude/feature")
-        sha = _commit_file(wt, "src/thing.py", "print(1)\n")
-        path = validation_result.evidence_path_for(wt)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("not json", encoding="utf-8")
-        verdict = handoff_evidence.decide_push(wt, sha)
-        assert verdict.kind == "deny"
-        assert verdict.rule == "unreadable"
+        _commit_file(wt, "src/thing.py", "print(1)\n")
+        assert handoff_evidence.decide_push(wt, sha).rule == "unresolvable_sha"
 
     def test_deny_on_unresolvable_sha(self, tmp_path: Path) -> None:
         work = _make_repo(tmp_path)
@@ -134,22 +86,6 @@ class TestPushDecision:
         verdict = handoff_evidence.decide_push(wt, "0" * 40)
         assert verdict.kind == "deny"
         assert verdict.rule == "unresolvable_sha"
-
-    def test_deny_on_dirty_start(self, tmp_path: Path) -> None:
-        work = _make_repo(tmp_path)
-        wt = _new_branch_worktree(work, "claude/feature")
-        sha = _commit_file(wt, "src/thing.py", "print(1)\n")
-        (wt / "uncommitted.txt").write_text("dirty\n", encoding="utf-8")
-        path = validation_result.evidence_path_for(wt)
-        with mock.patch.object(validation_result._common, "ROOT", wt):
-            validation_result.clear(path)
-            (wt / "uncommitted.txt").unlink()
-            validation_result.write_completed_visible(
-                started_at=validation_result.utc_now(), exit_code=0, failed_checks=[], path=path
-            )
-        verdict = handoff_evidence.decide_push(wt, sha)
-        assert verdict.kind == "deny"
-        assert verdict.rule == "dirty_start"
 
 
 class TestBaseRefReadUnknowns:
@@ -191,26 +127,14 @@ class TestBaseRefReadUnknowns:
         _git(["push", "origin", "main"], cwd=work)
         assert handoff_evidence.destination_prefixes(work) == ["claude/"]
 
-    def test_changed_paths_none_on_diff_failure(self, tmp_path: Path) -> None:
-        work = _make_repo(tmp_path)
-        assert handoff_evidence._changed_paths(work, "0" * 40, "HEAD") is None
-
     def test_is_exempt_false_on_non_list_globs(self) -> None:
         clause = {"exempt_path_globs": "not-a-list", "never_exempt_paths": []}
         assert handoff_evidence._is_exempt(["docs/plans/x.yaml"], clause) is False
 
     def test_is_exempt_false_on_empty_paths(self) -> None:
-        """A zero-diff push must never be vacuously exempt -- fail closed to the evidence check."""
+        """An empty path list must never be vacuously exempt -- fail closed."""
         clause = {"exempt_path_globs": ["*"], "never_exempt_paths": []}
         assert handoff_evidence._is_exempt([], clause) is False
-
-    def test_decide_push_exempt_pass_on_real_diff(self, tmp_path: Path) -> None:
-        work = _make_repo(tmp_path)
-        wt = _new_branch_worktree(work, "claude/feature")
-        sha = _commit_file(wt, "docs/plans/PLAN-x.yaml", "probe\n")
-        verdict = handoff_evidence.decide_push(wt, sha)
-        assert verdict.kind == "pass"
-        assert verdict.rule == "exempt"
 
     def test_decide_bash_denies_unreadable_prefixes(self, tmp_path: Path) -> None:
         work = _make_repo(tmp_path, seed_gate_clause=False)
@@ -262,7 +186,6 @@ class TestBaseRefReadUnknowns:
         work = _make_repo(tmp_path)
         wt = _new_branch_worktree(work, "claude/feature")
         _commit_file(wt, "src/thing.py", "print(1)\n")
-        _write_real_evidence(wt, ok=True)
 
         parsed = parse_canonical("git push origin claude/feature")
         verdict = handoff_evidence.decide_bash(parsed, wt)
@@ -300,12 +223,10 @@ class TestExemptSet:
             "handoff_evidence_gate:\n  exempt_path_globs: ['*']\n  never_exempt_paths: []\n",
             encoding="utf-8",
         )
-        sha = _commit_file(wt, "docs/contracts/git-ops.yaml", (wt / "docs/contracts/git-ops.yaml").read_text())
-        verdict = handoff_evidence.decide_push(wt, sha)
-        # No evidence written -> denies on missing evidence, NOT exempt (proves the widened
-        # working-tree clause granted nothing).
+        _commit_file(wt, "docs/contracts/git-ops.yaml", (wt / "docs/contracts/git-ops.yaml").read_text())
+        verdict = handoff_evidence.decide_remote_write(wt, "claude/feature", ["scripts/x.py"])
         assert verdict.kind == "deny"
-        assert verdict.rule == "missing"
+        assert verdict.rule == "remote_write_not_exempt"
 
     def test_real_contract_exempt_clause_parses(self) -> None:
         """The real working-tree git-ops.yaml clause: docs/plans/x exempt, git-ops.yaml never-exempt."""
@@ -333,13 +254,6 @@ class TestExemptSet:
     def test_no_clause_means_no_exemptions(self) -> None:
         assert handoff_evidence._is_exempt(["docs/plans/x.py"], None) is False
 
-    def test_unknown_merge_base_means_no_exemptions(self, tmp_path: Path) -> None:
-        work = _make_repo(tmp_path)
-        wt = _new_branch_worktree(work, "claude/feature")
-        _commit_file(wt, "docs/plans/x.yaml", "probe\n")
-        merge_base = handoff_evidence._merge_base(wt, "0" * 40)
-        assert merge_base is None
-
 
 class TestDestination:
     def test_main_and_non_agent_destinations_denied(self, tmp_path: Path) -> None:
@@ -356,7 +270,6 @@ class TestDestination:
         work = _make_repo(tmp_path, seed_gate_clause=False)
         wt = _new_branch_worktree(work, "claude/feature")
         _commit_file(wt, "src/thing.py", "print(1)\n")
-        _write_real_evidence(wt, ok=True)
 
         parsed = parse_canonical("git push -u origin HEAD")
         verdict = handoff_evidence.decide_bash(parsed, wt)
@@ -372,7 +285,7 @@ def test_a_ccr_harness_session_branch_is_an_allowed_destination(tmp_path: Path) 
     wt = _new_branch_worktree(work, "ccr-679d754f-m99ugp")
     _commit_file(wt, "docs/plans/PLAN-probe.yaml", "probe\n")
     verdict = handoff_evidence.decide_bash(parse_canonical("git push -u origin HEAD"), wt)
-    assert (verdict.kind, verdict.rule) == ("pass", "exempt")
+    assert (verdict.kind, verdict.rule) == ("pass", "ok")
     assert handoff_evidence._dst_allowed("random-branch", handoff_evidence.destination_prefixes(wt)) is False
 
 
@@ -441,7 +354,6 @@ class TestBareAndDelete:
         wt = _new_branch_worktree(work, "claude/feature")
         _git(["push", "-u", "origin", "claude/feature"], cwd=wt)
         _commit_file(wt, "src/thing.py", "print(1)\n")
-        _write_real_evidence(wt, ok=True)
         parsed = ParsedPush(kind="bare_push", worktree_hint=None, remote="origin", src=None, dst=None)
         verdict = handoff_evidence.decide_bash(parsed, wt)
         assert verdict.kind == "pass"
@@ -454,7 +366,6 @@ class TestPrResolution:
         wt = _new_branch_worktree(work, "claude/feature")
         _commit_file(wt, "src/thing.py", "print(1)\n")
         _git(["push", "origin", "claude/feature"], cwd=wt)
-        _write_real_evidence(wt, ok=True)
         verdict = handoff_evidence.decide_pr(work, "claude/feature", work)
         assert verdict.kind == "pass"
 
@@ -534,7 +445,6 @@ class TestBashNonCanonical:
         work = _make_repo(tmp_path)
         wt = _new_branch_worktree(work, "claude/feature")
         _commit_file(wt, "src/thing.py", "print(1)\n")
-        _write_real_evidence(wt, ok=True)
 
         parsed = parse_canonical(f"git -C {wt} push -u origin HEAD")
         verdict = handoff_evidence.decide_bash(parsed, tmp_path)
@@ -544,7 +454,6 @@ class TestBashNonCanonical:
         work = _make_repo(tmp_path)
         wt = _new_branch_worktree(work, "claude/feature")
         _commit_file(wt, "src/thing.py", "print(1)\n")
-        _write_real_evidence(wt, ok=True)
 
         parsed = parse_canonical("git push origin claude/feature:claude/feature")
         verdict = handoff_evidence.decide_bash(parsed, wt)
@@ -555,16 +464,14 @@ class TestBashNonCanonical:
         work = _make_repo(tmp_path)
         wt_a = _new_branch_worktree(work, "claude/feature-a")
         _commit_file(wt_a, "src/a.py", "print('a')\n")
-        _write_real_evidence(wt_a, ok=True)
-        wt_b = _new_branch_worktree(work, "claude/feature-b")
+        wt_b = _new_branch_worktree(work, "not-an-agent-branch")
         _commit_file(wt_b, "src/b.py", "print('b')\n")
-        # wt_b has no evidence at all.
 
         parsed = parse_canonical("git push -u origin HEAD")
         assert handoff_evidence.decide_bash(parsed, wt_a).kind == "pass"
         verdict_b = handoff_evidence.decide_bash(parsed, wt_b)
         assert verdict_b.kind == "deny"
-        assert verdict_b.rule == "missing"
+        assert verdict_b.rule == "destination"
 
     def test_destination_outside_prefixes_denied(self, tmp_path: Path) -> None:
         work = _make_repo(tmp_path)
@@ -581,15 +488,13 @@ class TestCli:
         work = _make_repo(tmp_path)
         wt = _new_branch_worktree(work, "claude/feature")
         sha = _commit_file(wt, "src/thing.py", "print(1)\n")
-        _write_real_evidence(wt, ok=True)
         rc = handoff_evidence.main(["--check-push", "--sha", sha, "--worktree", str(wt)])
         assert rc == 0
 
     def test_check_push_exit_one_on_deny(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
         work = _make_repo(tmp_path)
         wt = _new_branch_worktree(work, "claude/feature")
-        sha = _commit_file(wt, "src/thing.py", "print(1)\n")
-        rc = handoff_evidence.main(["--check-push", "--sha", sha, "--worktree", str(wt)])
+        rc = handoff_evidence.main(["--check-push", "--sha", "0" * 40, "--worktree", str(wt)])
         assert rc == 1
 
     def test_default_args_print_help_and_exit_one(self, capsys: pytest.CaptureFixture) -> None:

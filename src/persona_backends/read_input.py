@@ -43,12 +43,13 @@ def _int(arguments: dict[str, Any], key: str, default: int) -> int:
     return value
 
 
-def _lines(lines: list[str], arguments: dict[str, Any]) -> list[str]:
+def _lines(lines: list[str], arguments: dict[str, Any]) -> tuple[list[str], tuple[int, int] | None]:
     total = len(lines)
     start = _int(arguments, "start", 1)
     end = min(_int(arguments, "end", max(total, 1)), total)
     out: list[str] = []
     used = 0
+    last = 0
     for number in range(start, end + 1):
         row = f"{number}: {lines[number - 1]}"
         used += len(row.encode("utf-8")) + 1
@@ -56,7 +57,8 @@ def _lines(lines: list[str], arguments: dict[str, Any]) -> list[str]:
             out.append(f"[truncated: next line {number} of {total}]")
             break
         out.append(row)
-    return out
+        last = number
+    return out, ((start, last) if last else None)
 
 
 def _search(lines: list[str], arguments: dict[str, Any]) -> list[str]:
@@ -71,24 +73,31 @@ def _search(lines: list[str], arguments: dict[str, Any]) -> list[str]:
 
 
 def serve(arguments_json: str, blobs: dict[str, Any]) -> str:
+    return serve_recorded(arguments_json, blobs)[0]
+
+
+def serve_recorded(arguments_json: str, blobs: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+    """The tool text, and for a lines call that served at least one line the row {blob, start, end} of what it served."""
     try:
         arguments = json.loads(arguments_json or "{}")
     except json.JSONDecodeError as exc:
-        return f"error: arguments are not valid JSON ({exc.msg})"
+        return f"error: arguments are not valid JSON ({exc.msg})", None
     if not isinstance(arguments, dict):
-        return "error: arguments must be a JSON object"
+        return "error: arguments must be a JSON object", None
     name = arguments.get("blob")
     if not isinstance(name, str) or name not in blobs:
-        return f"error: blob {name!r} is not declared"
+        return f"error: blob {name!r} is not declared", None
     mode = arguments.get("mode")
     lines = blob_text(blobs[name]).split("\n")
+    served = None
     try:
         if mode == "lines":
-            body = _lines(lines, arguments)
+            body, served = _lines(lines, arguments)
         elif mode == "search":
             body = _search(lines, arguments)
         else:
-            return "error: mode must be lines or search"
+            return "error: mode must be lines or search", None
     except ValueError as exc:
-        return f"error: {exc}"
-    return "\n".join([*body, f"[{name}: {len(lines)} lines]"])
+        return f"error: {exc}", None
+    row = None if served is None else {"blob": name, "start": served[0], "end": served[1]}
+    return "\n".join([*body, f"[{name}: {len(lines)} lines]"]), row

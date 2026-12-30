@@ -95,7 +95,7 @@ class TestAccountingBaseline:
 
     def test_baseline_file_in_scope_or_unbaselined_check_is_clean(self, tmp_path: Path) -> None:
         fx.write_baseline(tmp_path, ["validate_thing"])
-        plan = fx.make_plan((_MODULE, "Modify", "p"), ("config/check_accounting_baseline.yaml", "Modify", "p"))
+        plan = fx.make_plan((_MODULE, "Modify", "p"), ("ontheloop/checks/accounting_baseline.yaml", "Modify", "p"))
         assert _derive(tmp_path, plan).gating == []
         fx.write_baseline(tmp_path, ["validate_other"])
         assert _derive(tmp_path, fx.make_plan((_MODULE, "Modify", "p"))).gating == []
@@ -138,13 +138,13 @@ class TestHeadroom:
     @pytest.mark.parametrize(("lines", "near"), [(94, False), (95, False), (96, True)])
     def test_near_cap_boundary_is_exactly_five_percent(self, tmp_path: Path, lines: int, near: bool) -> None:
         fx.write(tmp_path, "scripts/big.py", "x = 1\n" * lines)
-        fx.write_yaml(tmp_path, "config/sloc_budgets.yaml", {"budgets": {"scripts/big.py": 100}})
+        fx.write_yaml(tmp_path, "ontheloop/checks/sloc_budgets.yaml", {"budgets": {"scripts/big.py": 100}})
         result = _derive(tmp_path, fx.make_plan(("scripts/big.py", "Modify", "p")), report=True)
         assert ("NEAR_CAP" in result.advisory[0]) is near
 
     def test_prose_row_carries_the_ratchet_note(self, tmp_path: Path) -> None:
         fx.write(tmp_path, "AGENTS.md", "abc")
-        fx.write_yaml(tmp_path, "config/prose_budgets.yaml", {"S1": {"AGENTS.md": 3}})
+        fx.write_yaml(tmp_path, "ontheloop/checks/prose_budgets.yaml", {"S1": {"AGENTS.md": 3}})
         result = _derive(tmp_path, fx.make_plan(("AGENTS.md", "Modify", "p")), report=True)
         assert "NEAR_CAP" in result.advisory[0] and "ratchet" in result.advisory[0]
 

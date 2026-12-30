@@ -277,7 +277,7 @@ def test_convergence_write_mechanism_holds_its_subkeys_and_the_unlatch_paths() -
 
 
 def test_no_waiver_remains_for_144_over_92() -> None:
-    waivers = _load("config/decision_supersession_waivers.yaml")
+    waivers = _load("ontheloop/decisions/supersession_waivers.yaml")
     rows = waivers if isinstance(waivers, list) else next(v for v in waivers.values() if isinstance(v, list))
     assert not [r for r in rows if r.get("superseder") == 144 and r.get("victim") == 92]
 

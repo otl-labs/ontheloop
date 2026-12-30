@@ -225,3 +225,25 @@ def test_classes_are_separate_episodes() -> None:
     only_stale = Portal()
     run(rec, only_stale, [open_rec("batch_aborted", f"class=batch_aborted aborted=h1 run={URL}")])
     assert [c["context"].split()[0] for _, c in only_stale.calls] == ["class=last_green_stale"]
+
+
+def test_main_runs_both_halves_when_one_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ran: list[str] = []
+
+    def half(name: str, fails: bool):
+        def run_half(*args: Any, **kwargs: Any) -> str:
+            ran.append(name)
+            if fails:
+                raise RuntimeError(name)
+            return "none"
+
+        return run_half
+
+    monkeypatch.setattr(ba, "_read_census", lambda: None)
+    for first, second, raised in ((True, False, "act"), (False, True, "unclosed"), (True, True, "act")):
+        ran.clear()
+        monkeypatch.setattr(ba, "act", half("act", first))
+        monkeypatch.setattr(ba, "act_unclosed", half("unclosed", second))
+        with pytest.raises(RuntimeError, match=raised):
+            ba.main(["--record", str(tmp_path / "absent.json")])
+        assert ran == ["act", "unclosed"]

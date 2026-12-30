@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Alert once on every terraform/personal difference made outside Terraform (rec-4631); it never turns the record red.
 
-A difference is a resource_drift entry whose attributes differ, null and empty counting as equal. Two kinds are routine:
-the attributes a code deploy moves on a Lambda, and a role's own copy of its inline policies while it equals the policies
-Terraform manages for that role. Everything else alerts, an entry the check cannot read included. The metric goes first
-and the private seen object last, so a failed run alerts again. The log carries attribute names and addresses without
-instance keys, never a value or a digest (Decision 238 cl.4).
+A difference is a resource_drift entry whose attributes differ, null and empty counting as equal. Three kinds are routine:
+the attributes a code deploy moves on a Lambda, a role's own copy of its inline policies while it equals the policies
+Terraform manages for that role, and an alarm's metric queries when only an unset period reads back as 0. Everything else
+alerts, an entry the check cannot read included. The metric goes first and the private seen object last, so a failed run
+alerts again. The log carries attribute names and addresses without instance keys, never a value or a digest (Decision 238
+cl.4).
 """
 
 from __future__ import annotations
@@ -48,6 +49,12 @@ def _managed_policies(module: dict[str, Any], role: str) -> list[dict[str, Any]]
     return rows + [row for child in module.get("child_modules", []) for row in _managed_policies(child, role)]
 
 
+def _queries(rows: list[dict[str, Any]]) -> list[str]:
+    """An alarm's metric queries in any order, their own period of 0 read as unset: CloudWatch accepts no period below 1."""
+    unset = ({**row, "period": None} if type(row["period"]) is int and row["period"] == 0 else row for row in rows)
+    return sorted(json.dumps(_bare(row), sort_keys=True) for row in unset)
+
+
 def _routine(entry: dict[str, Any], plan: dict[str, Any]) -> frozenset[str]:
     """The attribute names of this entry that a routine change explains."""
     if entry["type"] == "aws_lambda_function":
@@ -57,13 +64,21 @@ def _routine(entry: dict[str, Any], plan: dict[str, Any]) -> frozenset[str]:
         managed = _managed_policies(plan["prior_state"]["values"]["root_module"], role["name"])
         if _policies(role["inline_policy"]) == _policies(managed):
             return frozenset({"inline_policy"})
+    if entry["type"] == "aws_cloudwatch_metric_alarm":
+        change = entry["change"]
+        if _queries(change["before"]["metric_query"]) == _queries(change["after"]["metric_query"]):
+            return frozenset({"metric_query"})
     return frozenset()
+
+
+def _update(address: str, names: set[str], after: dict[str, Any]) -> tuple[Any, str]:
+    return [address, {n: after.get(n) for n in names}], f"{normalise_address(address)}: {', '.join(sorted(names))}"
 
 
 def unexpected_drift(plan: dict[str, Any]) -> dict[str, str]:
     """Digest to "address: attribute names" of each difference no routine change explains. Raises on a non-plan."""
-    entries = plan.get("resource_drift", [])
-    if "format_version" not in plan or not isinstance(entries, list):
+    entries = plan.get("resource_drift", []) if isinstance(plan, dict) else None
+    if not isinstance(entries, list) or "format_version" not in plan:
         raise ValueError("not a Terraform plan")
     found = {}
     for entry in entries:
@@ -73,11 +88,12 @@ def unexpected_drift(plan: dict[str, Any]) -> dict[str, str]:
             if change["actions"] == ["update"]:
                 before, after = change["before"], change["after"]
                 names = {n for n in {*before, *after} if _bare(before.get(n)) != _bare(after.get(n))}
-                names -= _routine(entry, plan) if names else names
+                if names:
+                    subject, label = _update(address, names, after)  # what is alerted if a routine rule cannot read the entry
+                    names -= _routine(entry, plan)
                 if not names:
                     continue
-                subject = [address, {n: after.get(n) for n in names}]
-                label = f"{normalise_address(address)}: {', '.join(sorted(names))}"
+                subject, label = _update(address, names, after)
             else:
                 subject, label = [address, change["actions"]], f"{normalise_address(address)}: {'/'.join(change['actions'])}"
         except (AttributeError, KeyError, TypeError, ValueError):

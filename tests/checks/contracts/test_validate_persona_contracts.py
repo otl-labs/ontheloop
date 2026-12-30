@@ -318,3 +318,20 @@ def test_check_refuses_bad_wrap_up(tree: Path) -> None:
         tree, lambda c: c["budget"].__setitem__("wrap_up", {"notice_turns_left": 3, "stop_tools_turns_left": 1}), rerender=True
     )
     assert not [f for f in _run(tree) if "wrap_up" in f]
+
+
+def test_check_refuses_bad_whole_reads(tree: Path) -> None:
+    def bad(contract: dict[str, Any]) -> None:
+        contract["budget"]["whole_reads"] = [{"blob": "absent", "headings": ["## "], "verdicts": ["PROCEED"]}]
+
+    edit_contract(tree, bad, rerender=True)
+    assert any("whole_reads blob 'absent'" in f for f in _run(tree))
+
+    def good(contract: dict[str, Any]) -> None:
+        blob = next(c.split(":", 1)[1] for c in contract["capabilities"] if c.startswith("read_input:"))
+        verdict = contract["output_schema"]["properties"]["verdict"]["enum"][0]
+        contract["budget"]["whole_reads"] = [{"blob": blob, "headings": ["## "], "verdicts": [verdict]}]
+        contract["failure_outputs"].append({"id": "changes_unread", "meaning": "A result came before every line was read."})
+
+    edit_contract(tree, good, rerender=True)
+    assert not [f for f in _run(tree) if "whole_reads" in f]

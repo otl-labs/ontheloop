@@ -566,3 +566,15 @@ class TestInPlaceAndExemptionWiring:
         )
         out = capsys.readouterr().out
         assert "clause 6" in out and "has no approved sidecar" in out
+
+    @pytest.mark.parametrize(("row", "needle"), [("s", ""), ("other", "only shrinks")])
+    def test_the_base_list_is_read_at_the_base_role_path(self, tmp_path: Path, capsys, row: str, needle: str) -> None:
+        root = make_root(tmp_path, "", exempt="exempt_sidecars:\n- {slug: s, title: Persona entry}\n")
+        role = "decision_options_exemptions: {root: project, path: old/exempt.yaml, required: true}"
+        base = {
+            "docs/contracts/decision-entry.yaml": FULL,
+            "scripts/paths/roles.yaml": f"roots: {{project: project_root}}\nroles:\n  {role}\n",
+            "old/exempt.yaml": f"exempt_sidecars:\n- {{slug: {row}, title: Persona entry}}\n",
+        }
+        assert bool(_run(root, base_text_reader=lambda r, rel: base.get(rel))) is bool(needle)
+        assert needle in capsys.readouterr().out

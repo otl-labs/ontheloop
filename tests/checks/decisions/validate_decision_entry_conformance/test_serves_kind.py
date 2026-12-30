@@ -22,7 +22,7 @@ metadata_envelope:
   number_assignment: Assigned at implementation.
   field_shapes:
     serves:
-      resolves_against: docs/contracts/north-star.yaml
+      resolves_against: north-star
 significance:
   routing:
     numbered_decision: A durable commitment.

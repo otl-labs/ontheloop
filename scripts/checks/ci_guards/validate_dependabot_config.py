@@ -49,7 +49,7 @@ Filesystem-only: no subprocess, no network, matching every sibling ci_guards mod
 
 Decision 170 (MANDATORY declaration obligation): calls registry.examined() on every reachable exit
 path -- this is a NEW check, so it cannot be grandfathered into
-config/check_accounting_baseline.yaml (frozen _BASELINE_SEED; validate_check_accounting rejects an
+ontheloop/checks/accounting_baseline.yaml (frozen _BASELINE_SEED; validate_check_accounting rejects an
 undeclared new check outright).
 """
 

@@ -2,11 +2,11 @@
 
 These implement the non-check scaffolding steps referenced by
 scripts/checks/registry.py's pre_sequence()/full_sequence() (lint, precommit,
-dependency health, DQ freshness, verifier-coverage report, budget-breach/bypass
-rec filing, and the unit-test command builder); the terraform gate lives in
-scripts/checks/_terraform.py, and the pytest-diff heavy-dependency-deferral machinery lives in
-scripts/checks/_pytest_diff.py (Decision 128 decompose-by-default extraction) -- both are
-re-exported here for facade back-compat. They stay outside the check registry (no @register
+dependency health, verifier-coverage report and the unit-test command builder); the budget
+assertion lives in scripts/checks/_budget_assertion.py, this repository's own steps in
+scripts/checks/_repository_steps.py, and the pytest-diff heavy-dependency-deferral machinery in
+scripts/checks/_pytest_diff.py (Decision 128 decompose-by-default extraction), re-exported here
+for facade back-compat. They stay outside the check registry (no @register
 decorator, not a `validate_*(failed)` uniform check signature in every case) but outside
 scripts/validate.py too, so the CLI entrypoint stays thin. scripts/validate.py imports and
 re-exports all of these for back-compat (`patch("validate.<name>")` / `from scripts.validate
@@ -17,13 +17,9 @@ from __future__ import annotations
 
 import importlib.util
 import os
-import re
 import sys
-import time
-from pathlib import Path
 
 from scripts.checks import _common, _precommit_scope, registry, validation_result
-from scripts.checks._budget_recs import _file_budget_breach_rec, _file_budget_bypass_rec  # noqa: F401
 from scripts.checks._precommit_scope import _PRECOMMIT_CONFIG_PATH, _precommit_global_inputs  # noqa: F401
 from scripts.checks._pytest_diff import (  # noqa: F401
     _PYTEST_FLAGS,
@@ -44,19 +40,10 @@ from scripts.checks._pytest_diff import (  # noqa: F401
     run_pytest_diff,
 )
 from scripts.checks._source_roots import source_dirs
-from scripts.checks._terraform import (  # noqa: F401
-    _TERRAFORM_ROOTS,
-    _TRANSIENT_INIT_SIGNATURES,
-    _terraform_init_with_retry,
-    run_terraform_checks,
-    run_terraform_creds_free,
-)
 
 # Transient Claude API error signatures; parity with _is_transient() in scripts/ci/claude_p_retry.sh.
 # Distinct from _TRANSIENT_INIT_SIGNATURES (terraform registry 5xx). Decision 73, Decision 92.
 _TRANSIENT_CLAUDE_SIGNATURES: tuple[str, ...] = ("500", "502", "503", "API Error: 5", "Internal server error", "overloaded")
-
-_DQ_FRESHNESS_SECONDS = 3600  # 1 hour
 
 
 def precommit_scope(files: list[str], base_ref: str = "origin/main") -> _precommit_scope.PrecommitScope:
@@ -190,14 +177,6 @@ def run_lint_checks(failed: list[str], files: list[str] | None = None) -> None:
     validation_result.record_scaffold_outcome("run_lint_checks", before, failed)
 
 
-def _mirror_budget_notice_to_summary(title: str, message: str) -> None:
-    """Print a budget-gate notice and mirror it to CI's step summary (Decision 153). No rec, no exit."""
-    print(message)
-    if summary_path := os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(summary_path, "a", encoding="utf-8") as f:
-            f.write(f"\n## {title}\n\n{message}\n")
-
-
 def _build_unit_test_cmd() -> list[str]:
     """Return the pytest command for the 'Unit tests + coverage' step.
 
@@ -252,97 +231,6 @@ def run_dependency_checks() -> None:
         _common.run(["pip", "list", "--outdated"], cwd=_common.ROOT)
     except FileNotFoundError:
         print("Could not check outdated packages.")
-
-
-# Named module-level credential-unavailability classifier (Decision 155/170), mirroring
-# scripts.ops_portal.reader_transient.is_reader_unavailable's isinstance-guarded-by-ImportError
-# plus message-fallback shape. botocore's credential exception TYPES are not reliably importable
-# at classify time (tests/validate/test_scaffold_gates.py stubs sys.modules["boto3"] with a bare
-# MagicMock precisely because boto3 -- and transitively botocore -- may be absent there), so the
-# isinstance tier degrades to nothing under that condition and the message-pattern tier carries
-# the discrimination instead. Deliberately narrow: this classifier decides whether ONE exception
-# means "credentials unavailable" -- it must never launder an unrelated bug (a real defect in
-# profile resolution or the STS call) into a silent skip.
-_CREDENTIAL_UNAVAILABLE_MESSAGE_RE = re.compile(
-    r"(token (has )?expired|profile.*(not found|could not be found)|unable to locate credentials|"
-    r"no credentials|unauthorized.*sso|token.*retriev|expiredtoken)",
-    re.IGNORECASE,
-)
-
-
-def _is_credentials_unavailable(exc: BaseException) -> bool:
-    """True iff `exc` indicates AWS credentials are unavailable (expired/missing SSO token, an
-    unresolvable profile, or an STS ExpiredToken response) -- the Decision 57 auto-invoke's own
-    stated precondition, never a genuine bug elsewhere in the credential-check path."""
-    try:
-        import botocore.exceptions as _botocore_exceptions  # noqa: PLC0415
-
-        if isinstance(exc, _botocore_exceptions.ClientError):
-            return exc.response.get("Error", {}).get("Code") == "ExpiredToken"
-        credential_types = (
-            _botocore_exceptions.NoCredentialsError,
-            _botocore_exceptions.ProfileNotFound,
-            _botocore_exceptions.UnauthorizedSSOTokenError,
-            _botocore_exceptions.TokenRetrievalError,
-        )
-        if isinstance(exc, credential_types):
-            return True
-    except ImportError:
-        pass
-    return bool(_CREDENTIAL_UNAVAILABLE_MESSAGE_RE.search(str(exc)))
-
-
-def _ensure_fresh_dq_body(failed: list[str], dq_file: Path) -> None:
-    if dq_file.exists():
-        age_seconds = time.time() - dq_file.stat().st_mtime
-        if age_seconds <= _DQ_FRESHNESS_SECONDS:
-            print(f"DQ cache fresh ({age_seconds / 60:.1f}m old) -- skipping data_quality_runner.")
-            registry.skipped("DQ cache fresh -- runner not needed")
-            return
-        print(f"DQ cache stale ({age_seconds / 3600:.1f}h old) -- re-running data_quality_runner.")
-    else:
-        print("DQ cache missing -- running data_quality_runner.")
-
-    try:
-        import boto3
-
-        from scripts.aws_profile import resolve_aws_profile
-
-        profile = resolve_aws_profile()
-        boto3.Session(profile_name=profile).client("sts", region_name="eu-west-2").get_caller_identity()
-    except Exception as exc:  # noqa: BLE001 -- discrimination is the point; see constraint 5a.
-        if _is_credentials_unavailable(exc):
-            print(
-                "AWS credentials not available -- skipping data_quality_runner auto-invoke. "
-                "Ensure AWS credentials are configured to enable DQ refresh (Decision 57)."
-            )
-            registry.skipped(f"AWS credentials unavailable: {type(exc).__name__}")
-        else:
-            print(f"FAIL: unexpected error checking AWS credentials: {type(exc).__name__}: {exc}")
-            failed.append(f"Ensure fresh DQ results: unexpected credential-check error ({type(exc).__name__}: {exc})")
-        return
-
-    registry.examined(1, unit="dq_refresh_invocations")
-    _common.invoke_step("Data quality runner", [_common.PYTHON, "-m", "scripts.data_quality_runner"], failed)
-
-
-def ensure_fresh_dq_results(failed: list[str]) -> None:
-    """Auto-invoke data_quality_runner if logs/debug/dq-latest.json is missing or stale.
-
-    Called during the presubmit tier so the DQ verifier sees fresh data instead
-    of SKIPPING on staleness or absence.
-
-    Decision 57: when credentials are unavailable, prints an actionable message and skips rather
-    than crashing. Decision 170: wrapped in registry.outcome_scope so this scaffold's declared
-    outcome (skip / examined / undeclared-turned-failed) is harvested into the run's accounting
-    evidence alongside every registered check's.
-    """
-    print("\n=== Ensure fresh DQ results ===")
-    dq_file = _common.ROOT / "logs" / "debug" / "dq-latest.json"
-    before = len(failed)
-    with registry.outcome_scope("ensure_fresh_dq", kind="scaffold"):
-        _ensure_fresh_dq_body(failed, dq_file)
-    validation_result.record_scaffold_outcome("ensure_fresh_dq", before, failed)
 
 
 def run_coverage_check(changed_files: list[str] | None = None) -> None:

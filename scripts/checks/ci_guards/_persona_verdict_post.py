@@ -1,9 +1,10 @@
 """The post-job pins validate_persona_verdict_chain calls (PLAN-persona-verdict-app-post; Decision 271 cl.4, Decision 273).
 
 post is the one job that holds the verdict App token: in the persona-verdict-app Environment, behind the block-mode filter,
-it builds every check body first and then mints, posts and revokes. It carries exactly its pinned condition, needs,
-permissions and step sequence; packages reach it only as the hash-locked wheelhouse; the floor, switch and final-check rules
-stay in _persona_verdict_floor (applied to every covered job), so this helper pins only their places in post's sequence.
+its work-out step builds every check body and its post step then mints, posts and revokes. It carries exactly its pinned
+condition, needs, permissions and step sequence; packages reach it only as the hash-locked wheelhouse; the floor,
+switch and final-check rules stay in _persona_verdict_floor (applied to every covered job), so this helper pins only their
+places in post's sequence.
 Across .github/workflows/ no other job names the App Environment and no other file holds the App role name; that fence is
 advisory in --pre (the chain check's pre_globs match only persona-verdict*.yml) and binding in the full tier.
 Imports nothing from scripts/personas/.
@@ -36,8 +37,8 @@ APP_ROLE = "agent-platform-github-ci-persona-verdict-app"
 W = f"{VERDICT}: post job"
 CONDITION = "!cancelled()"
 NEEDS = ["prepare", "run", "run-fallback", "keyprep"]
-PERMISSIONS = {"checks": "read", "contents": "read", "actions": "read", "id-token": "write"}
-VERBS = ["egress-floor", "egress-self-check", "post", "egress-self-check"]
+PERMISSIONS = {"checks": "read", "contents": "read", "pull-requests": "read", "actions": "read", "id-token": "write"}
+VERBS = ["egress-floor", "egress-self-check", "work-out", "post", "egress-self-check"]
 SEQUENCE = (
     "filter",
     "checkout",
@@ -47,22 +48,21 @@ SEQUENCE = (
     "setup-python",
     "wheels",
     "install",
-    "prepared",
     "results",
     "results-fallback",
+    "work-out",
     "post",
     "final-check",
 )
 # The attempt that last ran the uploading job; empty when it did not run, so the name matches no artifact (rec-6362).
 RUN_RESULTS = "persona-verdict-results-${{ needs.run.outputs.results_attempt }}"
 FALLBACK_RESULTS = "persona-verdict-results-fallback-${{ needs.run-fallback.outputs.results_attempt }}"
-ARTIFACTS = {"persona-verdict-prepared", RUN_RESULTS, FALLBACK_RESULTS, WHEELS}
-OPTIONAL = {"persona-verdict-prepared", RUN_RESULTS, FALLBACK_RESULTS}
-POST_ENV = {
-    "GH_TOKEN": "${{ github.token }}",
-    "AWS_ACCOUNT_ID": ACCOUNT_ENV,
-    "PERSONA_AWS_REGION": REGION_ENV,
-    "PERSONA_FALLBACK_RESULT": "${{ needs.run-fallback.result }}",
+ARTIFACTS = {RUN_RESULTS, FALLBACK_RESULTS, WHEELS}
+OPTIONAL = {RUN_RESULTS, FALLBACK_RESULTS}
+DOWNLOAD_INPUTS = {"name", "path"}
+STEP_ENV = {
+    "work-out": {"GH_TOKEN": "${{ github.token }}", "PERSONA_FALLBACK_RESULT": "${{ needs.run-fallback.result }}"},
+    "post": {"AWS_ACCOUNT_ID": ACCOUNT_ENV, "PERSONA_AWS_REGION": REGION_ENV},
 }
 MKDIR = 'mkdir -p "$RUNNER_TEMP/work"'
 
@@ -79,7 +79,6 @@ def _kind(step: dict[str, Any]) -> str:
         name = _map(step.get("with")).get("name")
         kinds = {
             WHEELS: "wheels",
-            "persona-verdict-prepared": "prepared",
             RUN_RESULTS: "results",
             FALLBACK_RESULTS: "results-fallback",
         }
@@ -92,8 +91,8 @@ def _kind(step: dict[str, Any]) -> str:
         return "final-check" if str(step.get("if", "")).strip() == "always()" else "self-check"
     if run == PIP_INSTALL:
         return "install"
-    if run == RUN_PREFIX + "post":
-        return "post"
+    if run in (RUN_PREFIX + "work-out", RUN_PREFIX + "post"):
+        return run.removeprefix(RUN_PREFIX)
     return "other"
 
 
@@ -107,9 +106,27 @@ def _job_problems(job: dict[str, Any]) -> list[str]:
         out.append(f"{W} does not name exactly the {ENVIRONMENT} Environment")
     if job.get("permissions") != PERMISSIONS:
         out.append(f"{W} permissions are not exactly {PERMISSIONS}")
-    for key in ("continue-on-error", "container", "services", "uses"):
+    for key in ("continue-on-error", "container", "services", "uses", "env", "defaults"):
         if key in job:
             out.append(f"{W} sets {key}")
+    return out
+
+
+def _artifact_problems(step: dict[str, Any]) -> list[str]:
+    out: list[str] = []
+    action, artifact = str(step.get("uses", "")).split("@", 1)[0], _map(step.get("with")).get("name")
+    if action == "actions/upload-artifact":
+        out.append(f"{W} uploads {artifact!r}")
+    if action == "actions/download-artifact":
+        if artifact not in ARTIFACTS:
+            out.append(f"{W} downloads {artifact!r}")
+        if set(_map(step.get("with"))) != DOWNLOAD_INPUTS:
+            out.append(f"{W} download of {artifact} does not take exactly name and path")
+    coe = "continue-on-error" in step
+    if coe and not (action == "actions/download-artifact" and artifact in OPTIONAL and step["continue-on-error"] is True):
+        out.append(f"{W} has a step with continue-on-error other than the results and fallback results downloads")
+    if not coe and artifact in OPTIONAL:
+        out.append(f"{W} download of {artifact} lacks continue-on-error: true")
     return out
 
 
@@ -129,31 +146,17 @@ def _step_problems(job: dict[str, Any]) -> list[str]:
             out.append(f"{W} has a run: step without an id")
         if any(DOCKER_TOKEN.search(line) for line in _logical_lines(str(step.get("run", "")))):
             out.append(f"{W} runs a docker command")
-        action, artifact = uses.split("@", 1)[0], _map(step.get("with")).get("name")
-        if action == "actions/upload-artifact":
-            out.append(f"{W} uploads {artifact!r}")
-        if action == "actions/download-artifact" and artifact not in ARTIFACTS:
-            out.append(f"{W} downloads {artifact!r}")
-        coe = "continue-on-error" in step
-        if coe and not (action == "actions/download-artifact" and artifact in OPTIONAL and step["continue-on-error"] is True):
-            out.append(
-                f"{W} has a step with continue-on-error other than the prepared, results and fallback results downloads"
-            )
-        if not coe and artifact in OPTIONAL:
-            out.append(f"{W} download of {artifact} lacks continue-on-error: true")
+        out.extend(_artifact_problems(step))
     pips = [_run(s) for s in steps if "pip " in str(s.get("run", ""))]
     if pips != [PIP_INSTALL]:
         out.append(f"{W} pip lines are not exactly the keyed offline install")
     verbs = [_verb(s) for s in steps if _verb(s) is not None]
     if verbs != VERBS:
         out.append(f"{W} run.py verbs are not exactly {VERBS}")
-    if "post" not in kinds:
-        return out
-    env = _map(steps[kinds.index("post")].get("env"))
-    if set(env) != set(POST_ENV) | {"PERSONA_SNAPSHOT"} or any(env.get(k) != v for k, v in POST_ENV.items()):
-        out.append(
-            f"{W} post step env is not exactly GH_TOKEN, AWS_ACCOUNT_ID, PERSONA_AWS_REGION and PERSONA_SNAPSHOT as pinned"
-        )
+    for kind, want in STEP_ENV.items():
+        env = _map(steps[kinds.index(kind)].get("env")) if kind in kinds else {"PERSONA_SNAPSHOT": "", **want}
+        if set(env) != set(want) | {"PERSONA_SNAPSHOT"} or any(env.get(k) != v for k, v in want.items()):
+            out.append(f"{W} {kind} step env is not exactly {sorted(want)} and PERSONA_SNAPSHOT as pinned")
     return out
 
 

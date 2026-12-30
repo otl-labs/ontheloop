@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, NoCredentialsError, ProfileNotFound
 
 from scripts import aws_identity
 from scripts.ci.redaction_check import ACCOUNT_ID_SHAPE
@@ -27,14 +28,14 @@ def test_identity_call_uses_profile_session() -> None:
     client.get_caller_identity.return_value = {"Arn": ROLE_ARN}
     session.client.return_value = client
     with (
-        patch.object(aws_identity.boto3, "Session", return_value=session) as session_cls,
-        patch.object(aws_identity.boto3, "client") as client_fn,
+        patch("boto3.Session", return_value=session) as session_cls,
+        patch("boto3.client") as client_fn,
     ):
         assert aws_identity.caller_arn("agent_platform") == ROLE_ARN
     assert session_cls.call_args.kwargs == {"profile_name": "agent_platform"}
     client_fn.assert_not_called()
     assert session.client.call_args.args == ("sts",)
-    assert session.client.call_args.kwargs == {"config": aws_identity._IDENTITY_CONFIG}
+    assert session.client.call_args.kwargs == {"config": aws_identity._identity_config()}
 
 
 def test_profile_none_uses_default_chain(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -43,7 +44,7 @@ def test_profile_none_uses_default_chain(monkeypatch: pytest.MonkeyPatch) -> Non
     client = MagicMock()
     client.get_caller_identity.return_value = {"Arn": ROLE_ARN}
     session.client.return_value = client
-    with patch.object(aws_identity.boto3, "Session", return_value=session) as session_cls:
+    with patch("boto3.Session", return_value=session) as session_cls:
         aws_identity.caller_arn(None)
     assert session_cls.call_args.kwargs == {"profile_name": None}
 
@@ -51,7 +52,7 @@ def test_profile_none_uses_default_chain(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_no_credentials_raises() -> None:
     session = MagicMock()
     session.get_credentials.return_value = None
-    with patch.object(aws_identity.boto3, "Session", return_value=session):
+    with patch("boto3.Session", return_value=session):
         with pytest.raises(RuntimeError):
             aws_identity.caller_arn("agent_platform")
 
@@ -90,7 +91,37 @@ def test_cli_generic_error_prints_type_only(capsys: pytest.CaptureFixture[str]) 
 
 
 def test_identity_config_is_bounded() -> None:
-    cfg = aws_identity._IDENTITY_CONFIG
+    cfg = aws_identity._identity_config()
     assert cfg.connect_timeout == 5
     assert cfg.read_timeout == 10
     assert cfg.retries == {"max_attempts": 2}
+
+
+def test_probe_asks_sts_with_the_resolved_profile(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(aws_identity, "resolve_aws_profile", lambda: "someone")
+    with patch("boto3.Session") as session_cls:
+        aws_identity.probe_credentials()
+    session_cls.assert_called_once_with(profile_name="someone")
+    session_cls.return_value.client.assert_called_once_with("sts", region_name="eu-west-2")
+    session_cls.return_value.client.return_value.get_caller_identity.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    ("exc", "unavailable"),
+    [
+        (ClientError({"Error": {"Code": "ExpiredToken"}}, "GetCallerIdentity"), True),
+        (ClientError({"Error": {"Code": "AccessDenied", "Message": "no credentials"}}, "GetCallerIdentity"), False),
+        (NoCredentialsError(), True),
+        (ProfileNotFound(profile="absent"), True),
+        (RuntimeError("Token has expired"), True),
+        (RuntimeError("boom"), False),
+    ],
+)
+def test_only_missing_credentials_read_as_unavailable(exc: Exception, unavailable: bool) -> None:
+    assert aws_identity.is_credentials_unavailable(exc) is unavailable
+
+
+def test_classifier_reads_the_message_without_botocore() -> None:
+    with patch.dict(sys.modules, {"botocore": None, "botocore.exceptions": None}):
+        assert aws_identity.is_credentials_unavailable(RuntimeError("Token has expired")) is True
+        assert aws_identity.is_credentials_unavailable(RuntimeError("boom")) is False

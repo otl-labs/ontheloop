@@ -91,7 +91,7 @@ def _classification(table: RoleTable, root: Path, base_rel: dict[str, str], loca
             continue
         own = rows.resolve(rel)
         if own is None:
-            out.append(f"{_LABEL}: role {role.name} path {rel} is unclassified in release-classification.yaml")
+            out.append(f"{_LABEL}: role {role.name} path {rel} is unclassified in {release_table.ROWS_REL}")
             continue
         candidates = [(rel, own)]
         if role.path.endswith("/"):

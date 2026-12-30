@@ -17,7 +17,12 @@ from pathlib import Path
 from scripts.ci_rca import coverage, filing
 
 SMOKE_WORKFLOW = ".github/workflows/ci-rca-smoke.yml"
-_STAGE_TARGETS = ("/tmp/ci-rca-failed.log", "/tmp/ci-rca-jobs.json", "/tmp/ci-rca-log-evidence.json")
+_STAGE_TARGETS = (
+    "/tmp/ci-rca-failed.log",
+    "/tmp/ci-rca-jobs.json",
+    "/tmp/ci-rca-log-evidence.json",
+    "/tmp/ci-rca-range.json",
+)
 
 
 def _warn(message: str) -> None:

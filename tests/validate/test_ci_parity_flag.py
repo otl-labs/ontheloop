@@ -27,7 +27,7 @@ def _drive_main(monkeypatch: pytest.MonkeyPatch, pre_sequence_stub, argv: list[s
         patch("scripts.checks._common.get_changed_files", return_value=[]),
         patch("scripts.checks._common.run", side_effect=_pre_mock_run),
         patch.object(registry, "pre_sequence", return_value=pre_sequence_stub(checks=())),
-        patch("validate._file_budget_bypass_rec"),
+        patch("scripts.checks._budget_assertion._file_budget_bypass_rec"),
         patch("time.monotonic", side_effect=itertools.chain([0.0], itertools.repeat(60.0))),
         pytest.raises(SystemExit) as exc_info,
     ):

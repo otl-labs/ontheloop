@@ -47,7 +47,18 @@ PR_TYPES = ["opened", "ready_for_review", "reopened", "synchronize"]
 MKDIR = 'mkdir -p "$RUNNER_TEMP/work"'
 RUN_PREFIX = 'python3 -I "$GITHUB_WORKSPACE/main/scripts/personas/run.py" '
 VERBS = frozenset(
-    {"resolve", "route", "fetch", "review-context", "materialise", "post", "wake", "inference-smoke", "key-refusal"}
+    {
+        "resolve",
+        "route",
+        "fetch",
+        "review-context",
+        "materialise",
+        "work-out",
+        "post",
+        "wake",
+        "inference-smoke",
+        "key-refusal",
+    }
 )
 REGION_ACTION = "./.github/actions/aws-region"
 KEYED_ENVIRONMENTS = frozenset({"smoke", "run", "run-fallback", "post"})
@@ -59,7 +70,7 @@ JOB_PERMISSIONS: dict[str, dict[str, str]] = {
     "prepare": {"contents": "read", "pull-requests": "read", "actions": "read", "checks": "read"},
     "run": {"contents": "read", "id-token": "write"},
     "run-fallback": {"contents": "read", "id-token": "write"},
-    "post": {"checks": "read", "contents": "read", "actions": "read", "id-token": "write"},
+    "post": {"checks": "read", "contents": "read", "pull-requests": "read", "actions": "read", "id-token": "write"},
     "wake": {"contents": "read", "actions": "read", "checks": "read", "pull-requests": "write"},
     "keyprep": {"contents": "read"},
     "smoke": {"contents": "read", "id-token": "write"},

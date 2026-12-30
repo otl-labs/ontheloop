@@ -2,7 +2,7 @@
 sanction row's scope_file_is_prose_gated trigger kind.
 
 One arm per branch of _prose_ratchet_sanction; neither validate_scope_boundary.py nor this module
-carries a config/coverage_baseline.yaml entry, so validate_test_coverage holds both to the 100%
+carries an ontheloop/checks/coverage_baseline.yaml entry, so validate_test_coverage holds both to the 100%
 per-file floor.
 """
 
@@ -23,7 +23,7 @@ from .conftest import (
     validate_scope_boundary,
 )
 
-_REGISTRY = "config/prose_budgets.yaml"
+_REGISTRY = "ontheloop/checks/prose_budgets.yaml"
 _S4_PATH = ".claude/skills/planning/SKILL.md"
 _ROW = {
     "implementing_plan_bookkeeping": _DEFAULT_SANCTION_ROWS["implementing_plan_bookkeeping"],
@@ -54,7 +54,7 @@ def _build(
     (repo / "CLAUDE.md").write_text(claude_md, encoding="utf-8")
     (repo / "AGENTS.md").write_text("y", encoding="utf-8")
     _write_plan(repo, slug, _scope(*scope), declared=False)
-    (repo / "config").mkdir()
+    (repo / _REGISTRY).parent.mkdir(parents=True)
     if base_registry is not None:
         (repo / _REGISTRY).write_text(base_registry, encoding="utf-8")
     base_sha = _commit_all(repo, "base")

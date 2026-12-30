@@ -8,6 +8,7 @@ from typing import Any
 
 import yaml
 
+from scripts.checks.contracts import _port_registry
 from scripts.checks.contracts._structural_assumptions import load_structural_assumptions
 from scripts.checks.contracts._telemetry_field_owners import load_owners
 from scripts.settings.current_homes import load_current_homes
@@ -91,7 +92,7 @@ def test_project_configuration_carries_the_ci_allow_list_row_and_the_new_pin_rea
 
 
 def test_ports_name_ci_pass_and_record_the_adapter_assumption() -> None:
-    doc = load("ports.yaml")
+    doc = _port_registry.load()
     pc01 = next(c for c in doc["coupling_findings"] if c["id"] == "PC-01")
     assert "scripts/telemetry_capture/ci_pass.py" in pc01["description"]
     sa06 = next(a for a in load_structural_assumptions() if a["id"] == "SA-06")

@@ -2,7 +2,7 @@
 shared-budget, Decision 131 -- carries its own fixtures, imports only from the source module).
 
 validate_test_coverage measures THIS FILE ALONE against the source module (no
-config/coverage_baseline.yaml entry exists for scripts/checks/verification/**, so the threshold is
+ontheloop/checks/coverage_baseline.yaml entry exists for scripts/checks/verification/**, so the threshold is
 100%): every defensive branch of run_bounded (the happy path, the timeout-kill path and the
 BaseException-kill path) is covered here -- the shared kill-and-reap it calls is covered by
 tests/checks/test__process_group.py -- alongside the pure telemetry helpers and the deadline-

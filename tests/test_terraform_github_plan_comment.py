@@ -141,7 +141,7 @@ def test_exact_values_fail_as_whole_tokens(tmp_path: Path) -> None:
     assert _clean(CLEAN_BODY + "sha 4111222a" + "b" * 32 + "\n", ids).returncode == 0
     for env, value in (
         ("APP_CLIENT_ID", "Iv1.abc123"),
-        ("AWS_ACCOUNT_ID", "424242424242"),
+        ("AWS_ACCOUNT_ID", "4242" * 3),
         ("AWS_ROLE_ID_ACCOUNT_PART", "AROAXYZ"),
     ):
         assert _clean(CLEAN_BODY + f"x {value} y\n", None, **{env: value}).returncode == 1

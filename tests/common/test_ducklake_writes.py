@@ -264,6 +264,15 @@ def test_write_scd2_ops_require_exists_skips_unknown_vocab():
     assert any(sql.startswith("MERGE INTO") for sql, _ in con.executed)
 
 
+def test_write_scd2_hands_the_stored_row_to_the_callers_check():
+    con, seen = (
+        FakeCon(created_lookup=[{"created_timestamp": datetime(2026, 4, 1, tzinfo=timezone.utc), "status": "open"}]),
+        [],
+    )
+    rt.write_scd2(con, ops_rec_record(), table="ops_recommendations", check_stored=seen.append)
+    assert [row["status"] for row in seen] == ["open"]
+
+
 def test_write_scd2_no_dag_table_select_omits_status():
     """A table with no declared DAG (ops_decisions) does not select status on the require_exists fetch."""
     con = FakeCon(created_lookup=[(datetime(2026, 1, 1, tzinfo=timezone.utc),)])

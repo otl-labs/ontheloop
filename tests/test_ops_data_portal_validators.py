@@ -185,13 +185,15 @@ def test_producer_side_rules_follow_the_contract_exemptions(tmp_path: Path, clea
     real = contract_rules.declared_rules
     _write_validators._producer_params.cache_clear()
     with patch.object(contract_rules, "declared_rules", lambda table: real(table, contracts_dir=contracts)):
-        gate_write("ops_recommendations", lone_grep, insert=True)
+        with pytest.raises(ValueError, match="not closable for source") as closable:
+            gate_write("ops_recommendations", lone_grep, insert=True)
+    assert "does not discriminate" not in str(closable.value)
     _write_validators._producer_params.cache_clear()
 
     with patch.object(
         _write_validators,
         "_producer_handlers",
-        return_value={"acceptance_lint": lambda *a: None, "glossary_lint": lambda *a: None},
+        return_value=dict.fromkeys(("acceptance_lint", "acceptance_closable", "glossary_lint"), lambda *a: None),
     ):
         with pytest.raises(ValueError, match="array_element_reference.*fails closed"):
             gate_write("ops_recommendations", ops_rec_fields(), insert=True)
@@ -335,7 +337,7 @@ def test_automatable_override_warning(caplog):
         "title": "Test boundary recommendation",
         "file": "scripts/llm/client.py",  # boundary file -> compute_automatable returns False
         "context": long_context,
-        "acceptance": "grep -q 'pattern' scripts/llm/client.py && grep -q 'other' scripts/llm/client.py",
+        "acceptance": "bin/venv-python -m pytest tests/test_boundary.py::test_override -q",
         "effort": "S",
         "priority": "Low",
         "source": "manual",
@@ -471,7 +473,9 @@ def _without_leg(semantics: dict[str, Any], column: str, leg: str) -> dict[str, 
             field["sql_type"] = "VARCHAR"
         return mutated
     if leg == "acceptance_lint":
-        field["write_time_exemptions"].pop(leg)
+        # acceptance_closable (rec-6322) refuses every input this leg does, so both go; its own test proves it alone.
+        for kind in (leg, "acceptance_closable"):
+            field["write_time_exemptions"].pop(kind)
         return mutated
     field.pop(leg)
     field.get("exclude_before", {}).pop(leg, None)

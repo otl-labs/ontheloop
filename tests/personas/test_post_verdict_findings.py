@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from scripts.personas import app_token, findings_record, override, post_verdict, rescout, resolve_pr
+from tests.personas import posting
 
 ROOT = Path(__file__).resolve().parents[2]
 SHA = "e" * 40
@@ -26,7 +27,7 @@ PERMISSIVE = {"type": "object"}
 @pytest.fixture(autouse=True)
 def _setup(monkeypatch: pytest.MonkeyPatch) -> None:
     @contextlib.contextmanager
-    def session(repo: str, env: Any = None) -> Iterator[str]:
+    def session(repo: str, app: int) -> Iterator[str]:
         yield "app-token"
 
     monkeypatch.setattr(app_token, "session", session)
@@ -62,7 +63,7 @@ def _run(tmp: Path, monkeypatch: pytest.MonkeyPatch, route: str, out: Any, **ext
     (work / "results" / f"{route}.json").write_text(json.dumps(record))
     bodies: list[Any] = []
     monkeypatch.setattr(resolve_pr, "request", lambda m, u, t, b=None, accept="": (bodies.append(b), (201, CREATED))[1])
-    post_verdict.post_all(ROOT, work, "o/r", "t")
+    posting.post_all(ROOT, work, "o/r", "t")
     return bodies[0]["output"]
 
 
