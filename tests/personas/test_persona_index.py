@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from scripts.paths.roles import PathRoleError
 from scripts.persona_contracts.schema import load_index
 from scripts.personas import execute, persona_index, resolve_pr, route
 
@@ -38,7 +39,9 @@ def test_the_join_restores_every_moved_value() -> None:
     shipped, own = _parts()
     index = persona_index.join(shipped, own)
     assert index["personas"][-len(own["personas"]) :] == own["personas"]
-    assert len(index["personas"]) == len(shipped["personas"]) + len(own["personas"])
+    names = [row["persona"] for row in index["personas"]]
+    assert names == [row["persona"] for row in (*shipped["personas"], *own["personas"])]
+    assert len(names) == len(set(names))
     assert index["fixture_kind"]["personas"] == ["canary_persona"]
     assert index["apply_verdict_personas"] == ["terraform_plan_reviewer"]
     assert _implementation(index, "implement_agent") == {"status": "pending", "owning_item": "T4.15:c14"}
@@ -89,6 +92,12 @@ def test_a_misfit_is_refused(change: Callable[[dict[str, Any], dict[str, Any]], 
         persona_index.join(shipped, own)
 
 
+def test_a_role_table_without_the_role_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(persona_index, "rel_in_table", lambda *_: None)
+    with pytest.raises(PathRoleError, match=persona_index.INSTANCE_ROLE):
+        persona_index.rels()
+
+
 def test_a_project_with_no_part_of_its_own_has_the_shipped_personas(tmp_path: Path) -> None:
     root = _tree(tmp_path, SHIPPED)
     shipped, _ = _parts()
@@ -118,9 +127,10 @@ def test_the_module_loads_without_pydantic_or_a_project(tmp_path: Path) -> None:
         f"import sys; sys.modules['pydantic'] = None; sys.path.insert(0, {str(ROOT)!r})\n"
         "from pathlib import Path\n"
         "from scripts.personas import persona_index\n"
-        f"print(len(persona_index.load(Path({str(ROOT)!r}))['personas']))\n"
+        f"print(*(row['persona'] for row in persona_index.load(Path({str(ROOT)!r}))['personas']))\n"
     )
     done = subprocess.run(
         [sys.executable, "-I", "-c", code], cwd=tmp_path, env={}, capture_output=True, text=True, check=False
     )
-    assert (done.returncode, done.stdout.strip()) == (0, "7"), done.stderr
+    assert done.returncode == 0, done.stderr
+    assert {"plan_critic", "canary_persona"} <= set(done.stdout.split())

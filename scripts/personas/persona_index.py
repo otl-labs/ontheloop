@@ -17,7 +17,7 @@ import yaml
 
 from scripts.paths import contract_rel
 from scripts.paths.at_ref import rel_in_table
-from scripts.paths.roles import shipped_roles
+from scripts.paths.roles import PathRoleError, shipped_roles
 from scripts.paths.roots import files
 
 INDEX_REL = contract_rel("executor-personas.yaml")
@@ -29,7 +29,8 @@ _OWNED = {"personas", "capabilities"}
 def rels() -> tuple[str, str]:
     """The two parts' paths in any tree, shipped first. Needs no active project: callers pass the root they trust."""
     own = rel_in_table(shipped_roles(), INSTANCE_ROLE, PurePosixPath(files().project_file).parent.as_posix())
-    assert own is not None, INSTANCE_ROLE
+    if own is None:
+        raise PathRoleError(f"the shipped role table has no row {INSTANCE_ROLE}")
     return INDEX_REL, own
 
 
