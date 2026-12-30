@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts.decisions_md import iter_decision_sections
 from tests.fixtures.decision_entry import authored_bytes, cap_bytes, decision_entry, live_block
 
 pytestmark = pytest.mark.unit
@@ -118,7 +119,7 @@ def test_sit_roadmap_items() -> None:
     assert status["c1"] == "met" and status["c2"] == "met"
 
 
-_PROMOTION_HEADING = re.compile(r"^## Decision (\d+): A batch that passes its full tests and SIT's checks goes to PROD", re.M)
+_PROMOTION_TITLE = "A batch that passes its full tests and SIT's checks goes to PROD"
 
 
 def _flat(text: str) -> str:
@@ -127,9 +128,9 @@ def _flat(text: str) -> str:
 
 def test_promotion_to_prod_needs_no_operator_approval() -> None:
     text = _decisions_text()
-    match = _PROMOTION_HEADING.search(text)
-    assert match is not None, "the promotion Decision heading must exist"
-    number = int(match.group(1))
+    numbers = [int(m.group(1)) for m, block in iter_decision_sections(text) if _PROMOTION_TITLE in block.splitlines()[0]]
+    assert len(numbers) == 1, "exactly one promotion Decision heading must exist"
+    number = numbers[0]
     envelope = _envelope(decision_entry(text, number))
     assert envelope["number"] == number and envelope["status"] == "Decided"
     assert envelope["amends"] == [24, 249, 252, 254, 296] and envelope["kind"]["value"] == "direction"
