@@ -189,6 +189,9 @@ def _base_side(root: Path, base: str) -> Side:
     if shown.returncode != 0:
         raise BoundaryError(f"{LINTER_REL} cannot be read")
     wanted = [":(glob)**/*.py", LINTER_REL, release_table.CONTRACT_REL]
+    rows = _common.run(["git", "cat-file", "-e", f"{base}:{release_table.ROWS_REL}"], capture_output=True, cwd=root)
+    if rows.returncode == 0:
+        wanted.append(release_table.ROWS_REL)
     packed = _common.run(["git", "archive", "--format=tar", base, "--", *wanted], capture_output=True, cwd=root)
     if packed.returncode != 0:
         raise BoundaryError("the tree cannot be exported")

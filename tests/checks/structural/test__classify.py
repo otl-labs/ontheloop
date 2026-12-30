@@ -11,7 +11,7 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-from scripts.checks.structural import _classify
+from scripts.checks.structural import _classify, size_limits
 from scripts.paths import role, role_rel, use_project
 from tests.fixtures.project_root import make_fixture_project, with_own_roles
 from tests.fixtures.structural_registry import write_registry
@@ -274,3 +274,78 @@ class TestCompose:
         _clear_cache()
         with use_project(root), pytest.raises(ValueError, match="must each be a mapping"):
             _classify.load_registry()
+
+
+class TestContractRows:
+    ROWS, OWNER = "config/rows.yaml", "docs/contracts/full.yaml"
+
+    def _judge(self, root: Path, registry: dict) -> list[str]:
+        for rel, text in (
+            (self.ROWS, "a: 1\n"),
+            (self.OWNER, f"rows are in {self.ROWS}\n"),
+            ("docs/contracts/b.yaml", "b: 1\n"),
+        ):
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(text, encoding="utf-8")
+        return _classify.rows_file_violations(registry, root)
+
+    def test_a_rows_file_is_measured_as_the_contracts_class(self, tmp_path: Path) -> None:
+        root = with_own_roles(make_fixture_project(tmp_path))
+        write_registry(root, _REGISTRY_YAML + f"contract_rows:\n  {self.ROWS}: {self.OWNER}\n")
+        _clear_cache()
+        with use_project(root):
+            assert _classify.classify_path(self.ROWS, text="# GENERATED -- DO NOT EDIT\n") == "contracts"
+            assert _classify.classify_path("config/other.yaml", text="") == "config"
+
+    @pytest.mark.parametrize("value", [ROWS, "5", "[]"])
+    def test_a_roster_that_is_no_mapping_lists_no_file(self, tmp_path: Path, value: str) -> None:
+        root = with_own_roles(make_fixture_project(tmp_path))
+        write_registry(root, _REGISTRY_YAML + f"contract_rows: {value}\n")
+        _clear_cache()
+        with use_project(root):
+            assert _classify.classify_path(self.ROWS, text="") == "config"
+
+    def test_one_named_rows_file_per_contract_passes(self, tmp_path: Path) -> None:
+        assert self._judge(tmp_path, {"contract_rows": {self.ROWS: self.OWNER}}) == []
+        assert self._judge(tmp_path, {}) == []
+
+    @pytest.mark.parametrize(
+        ("registry", "said"),
+        [
+            ({"contract_rows": [ROWS]}, "must be a mapping"),
+            ({"contract_rows": ROWS}, "must be a mapping"),
+            ({"contract_rows": []}, "must be a mapping"),
+            ({"contract_rows": None}, "must be a mapping"),
+            ({"contract_rows": {ROWS: 5}}, "both text"),
+            ({"contract_rows": {ROWS: [OWNER]}}, "both text"),
+            ({"contract_rows": {5: OWNER, ROWS: OWNER}}, "both text"),
+            ({"contract_rows": {"config/gone.yaml": OWNER}}, "names no data file"),
+            ({"contract_rows": {"docs/contracts/b.yaml": OWNER}}, "names no data file"),
+            ({"contract_rows": {ROWS: OWNER}, "exclusions": {"suffixes": [".yaml"]}}, "the exclusions skip"),
+            ({"contract_rows": {ROWS: "docs/contracts/b.yaml"}}, "no contract that names this file"),
+            ({"contract_rows": {ROWS: "docs/contracts/gone.yaml"}}, "no contract that names this file"),
+            ({"contract_rows": {ROWS: ROWS}}, "no contract that names this file"),
+            ({"contract_rows": {ROWS: OWNER, "config/second.yaml": OWNER}}, "already has the rows file"),
+            ({"contract_rows": {ROWS: OWNER}, "budgets": {ROWS: 501}}, "also sits in `budgets`"),
+            (
+                {"contract_rows": {ROWS: OWNER}, "classes": [{"slug": "a"}, {"slug": "b", "defer_to_incumbent": {ROWS: {}}}]},
+                "also sits in `defer_to_incumbent`",
+            ),
+            ({"contract_rows": {ROWS: OWNER}, "long_line_budgets": {ROWS: 2001}}, "also sits in `long_line_budgets`"),
+        ],
+    )
+    def test_each_way_round_the_limits_fails(self, tmp_path: Path, registry: dict, said: str) -> None:
+        found = self._judge(tmp_path, registry)
+        assert any(said in line for line in found) and all(line.startswith("E5: ") for line in found)
+
+    def test_the_size_check_runs_this_leg(self) -> None:
+        found = size_limits.escape_violations({"classes": [{"slug": "residual"}], "contract_rows": {"config/gone.yaml": "x"}})
+        assert any(line.startswith("E5: contract_rows `config/gone.yaml`") for line in found)
+
+    def test_the_relief_text_names_the_step_before_the_raise(self) -> None:
+        table = yaml.safe_load(role("structural_size_classes").read_text(encoding="utf-8"))
+        text = next(row for row in table["classes"] if row["slug"] == "contracts")["relief_valve"]
+        steps = [
+            text.index(step) for step in ("compact amendment_log", "second subject", "contract_rows", "a loud cited raise")
+        ]
+        assert steps == sorted(steps)

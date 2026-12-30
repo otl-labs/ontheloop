@@ -343,6 +343,7 @@ ENTRIES: tuple[Entry, ...] = (
             "docs/contracts/project-configuration.yaml",
             "docs/contracts/path-roles.yaml",
             "docs/contracts/release-classification.yaml",
+            "config/release/classification_rows.yaml",
             "role:decisions_index",
             "docs/contracts/executor-personas.yaml",
             "ontheloop/*.yaml",

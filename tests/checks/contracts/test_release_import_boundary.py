@@ -149,6 +149,17 @@ def test_edge_already_at_the_base_passes_and_cannot_return(repo: Repo) -> None:
     _one(repo.check(), "scripts.legacy", "scripts.own.tool")
 
 
+def test_a_base_with_a_rows_file_is_exported_with_it(repo: Repo) -> None:
+    repo.write(release_table.CONTRACT_REL, "pins: {}\n")
+    repo.write(release_table.ROWS_REL, f"exact_only: []\n{_TABLE}")
+    assert repo.check() == []
+    repo.commit()
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    assert repo.check() == []
+    repo.write("scripts/clean.py", f"from scripts.own import tool\n{_BODY}")
+    _one(repo.check(), "scripts.clean", "scripts.own.tool")
+
+
 def test_removing_one_edge_never_buys_another(repo: Repo) -> None:
     repo.write("scripts/legacy.py", _BODY)
     repo.write("scripts/clean.py", f"from scripts.own import tool\n{_BODY}")

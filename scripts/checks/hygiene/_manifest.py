@@ -155,6 +155,7 @@ ENTRIES: tuple[Entry, ...] = (
             "packages/ontheloop-py/src/*.py",
             "tests/*.py",
             "docs/contracts/release-classification.yaml",
+            "config/release/classification_rows.yaml",
             "docs/contracts/structural-assumptions.yaml",
             "scripts/paths/roles.yaml",
             "ontheloop/paths/roles.yaml",
