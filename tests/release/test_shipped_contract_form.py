@@ -60,7 +60,7 @@ def _source(name: str) -> str:
 
 
 def _emptied(data: dict[str, Any]) -> dict[str, Any]:
-    out = {k: [] if k in ("amendment_log", "previous_versions") else v for k, v in data.items()}
+    out: dict[str, Any] = {k: [] if k in ("amendment_log", "previous_versions") else v for k, v in data.items()}
     if isinstance(data.get("fields"), dict):
         out["fields"] = {
             k: {**v, "amendment_log": []} if isinstance(v, dict) and "amendment_log" in v else v
