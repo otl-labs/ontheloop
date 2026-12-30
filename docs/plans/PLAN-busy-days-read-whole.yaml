@@ -24,9 +24,11 @@ scope:
       New runs_between(page, runs_path, start, end): every run created in [start, end), newest first. page(path) is the
       caller's own GET and answers one page's rows and total_count, so each caller keeps its own errors. One query for the
       range; when the listing's total_count or the rows read reach RESULT_CAP (1,000) the range is halved and each half asked,
-      down to one second (created_at's grain). A one-second range at the cap, or a listing that ends short of its
+      down to one second (created_at's grain). A half is a whole number of seconds, so no second is asked for twice or left
+      out. A one-second range at the cap, or a listing that ends short of its
       total_count, raises the new ListingIncomplete, so no run is dropped in silence. The created filter of a whole UTC day
-      stays the bare date the comparison sends today, any other range is start..end minus one second. RESULT_CAP moves here.
+      ([midnight, next midnight)) stays the bare date the comparison sends today, any other range is start..end minus one
+      second. RESULT_CAP moves here.
       list_window and created_slices are unchanged.
   - file: scripts/persona_contracts/findings_read.py
     action: Modify
@@ -39,18 +41,20 @@ scope:
   - file: scripts/personas/telemetry_send_reconcile.py
     action: Modify
     purpose: >-
-      window_rows reads [t0, t1] through runs_between instead of fixed 6-hour slices, and turns ListingIncomplete into
+      window_rows reads [t0, t1], both ends included as today, as runs_between(page, path, t0, t1 plus one second) instead of
+      fixed 6-hour slices, and turns ListingIncomplete into
       ReadFailed. SLICE and the module's own PAGE, PAGE_CAP and RESULT_CAP go; _collect, which reads job and sweep listings,
       uses run_listing's constants. transcript_ingest_reconcile.py calls window_rows and needs no edit.
     new_imports: [scripts.personas.run_listing]
   - file: tests/personas/test_run_listing.py
     action: Modify
-    purpose: The four nodes of runs_between named in test_obligations; no existing node changes.
+    purpose: The four nodes of runs_between that verification step 1 names; the halving node also splits an odd number of seconds. No existing node changes.
   - file: tests/persona_contracts/test_findings_read.py
     action: Modify
     purpose: >-
       test_a_day_over_the_listing_cap_is_read_whole (rec-7798's acceptance), over tests/personas/telemetry_send_fakes.py's
-      GitHub listing, which serves the cap as GitHub does. test_read_actions_lists_per_day_and_guards_total_count takes the
+      GitHub listing, which serves the cap as GitHub does; github_runs answers request(method, path, token), so the node wraps
+      it as a GET of one path. The file stands at 447 of 500 SLOC and at 460 on the prototype. test_read_actions_lists_per_day_and_guards_total_count takes the
       cap from run_listing; its assertions stay.
 bundled_recommendations: [rec-7798]
 followon_recs: []
@@ -92,7 +96,7 @@ verification_plan:
     command: |
       bin/venv-python - <<'PY'
       from datetime import UTC, datetime, timedelta
-      import json
+      import json, os
       from scripts.persona_contracts import findings_read as fr
       from scripts.personas import telemetry_send_reconcile as rec
       start = datetime(2026, 12, 23, tzinfo=UTC)
@@ -100,7 +104,7 @@ verification_plan:
       base = f"/repos/{fr.DEFAULT_REPO}/actions/workflows/{fr.WORKFLOW}/runs"
       served = sum(json.loads(fr._github_get(f"{base}?created={p}&per_page=1&page=1")[1])["total_count"] for p in parts)
       day = [r["id"] for r in fr.day_runs(fr._github_get, fr.DEFAULT_REPO, "2026-12-23")]
-      window = [r["id"] for r in rec.window_rows(fr.DEFAULT_REPO, "", start, start + timedelta(days=1, seconds=-1))]
+      window = [r["id"] for r in rec.window_rows(fr.DEFAULT_REPO, os.environ.get("GH_TOKEN", ""), start, start + timedelta(days=1, seconds=-1))]
       assert served > 1000 and len(day) == len(set(day)) == served and window == day, (served, len(day), len(window))
       print("BUSY_DAY_READ_WHOLE", served)
       PY
@@ -126,16 +130,16 @@ verification_plan:
     graduation_waiver_reason: A regression sweep over whole test files that CI's own selection already runs.
   - step: 4
     phase: pre-deploy
-    action: The full tier.
-    command: bin/venv-python -m scripts.checks.validation_result --verify-head
-    expected: met by main's run that covers the merge (handoff_policy, Decision 325 cl.5); never run in the session
+    action: The full tier passes on main's run that covers the merge (handoff_policy, Decision 325 cl.5); never run in the session.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0; the row reads expected until that run ends, then names its run id
     fix_if: main's run that covers the merge is red on this change; fix forward
     hermetic: false
     graduation: waive
     graduation_waiver_reason: The aggregate validate entry point; graduating it would recurse the harness into its own registry.
 test_obligations:
   - source: scripts/personas/run_listing.py
-    behavior: a range at the cap is halved and read whole, each run once; one second at the cap or a short listing is an error
+    behavior: a range at the cap is halved and read whole, each run once, with no second asked for twice or left out
     verification_step: 1
     test_selector: tests/personas/test_run_listing.py::test_a_range_at_the_cap_is_halved_until_each_part_fits
     red_green_expectation: red before (runs_between is absent), green after
@@ -145,7 +149,7 @@ test_obligations:
     test_selector: tests/persona_contracts/test_findings_read.py::test_a_day_over_the_listing_cap_is_read_whole
     red_green_expectation: red before (ReadError listing_not_complete), green after
   - source: scripts/personas/telemetry_send_reconcile.py
-    behavior: a window over 1,000 runs is listed whole and one second at the cap is a failed read
+    behavior: a window over 1,000 runs is listed whole, each run once
     verification_step: 1
     test_selector: tests/personas/test_telemetry_send_reconcile.py::test_window_over_one_thousand_runs_is_listed_in_full
     waiver_reason: Behaviour is kept while its own slicing goes, so the node is green before and after; step 2 compares both callers live.
@@ -158,6 +162,7 @@ context:
   - "Decision-scout round 1 (head 60020a6c) NO_FLAGS. CITE: 215 (a read is complete or says it is not), 250 (a reconcile that cannot read its source is red), 298. Decisions triaged: 277 of 277. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves NS.6 3/5: the evidence for a persona flip stops failing on busy days and still refuses a partial listing."
   - "Approach signed off by the operator on 2026-12-30 22:35Z (decision card, option One shared reader): the comparison and the reconciles read busy ranges through one reader."
   - "Measured on the prototype, 2026-12-30: 2026-12-23 lists 1,064 runs, each once, in 13 calls and 16 s, where main raises listing_not_complete; 2026-12-16 (125 runs) and 2026-12-27 (980) give the same rows in the same order and the same number of calls as main."
+  - "Step 2's day stays readable: on 2026-12-30 GitHub still listed ci.yml runs of 2026-06-30, six months old, so 2026-12-23 is not near its limit. If it ever lists 1,000 or fewer, take the newest day over 1,000."
   - "Prototype, outside the repository: /mnt/project-files/persona-comparison-speed-rec-6636/rec-7798/PROTOTYPE.diff, on main b9ed0a2b. The fast tier (validate --pre, 2,177 tests) passes on it but for the scout row this plan then lacked."
   - "Why list_window stays: the hourly sweeps and the dispatcher check read an open-ended window ending now, under a time budget, and answer an incomplete listing instead of raising. Moving them is a change to live alarms with no defect behind it."
   - "Reset sources: this edit of findings_read.py resets the decision_scout row's calibration once, which has not started. run_listing.py is not a reset source, as github_reads.py is not: both decide how a listing is asked for, never how a run is judged, and a listing that is not whole raises."
@@ -172,6 +177,23 @@ gate_rounds:
     round: 1
     verdict: NO_FLAGS
     scout_input_fingerprint: "v1:f7274d3059ef910dc6377e5b3a017d30fbb0afac53661db078a646f11eafb71c"  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 9
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/163639005748"
+    findings:
+      - {id: "5d:verification_plan[step=4]", severity: blocking, origin: mechanical, anchor: "verification_plan[step=4]", subject: "Step 4 names the full tier (scripts.validate), which validate_handoff_full_tier asks of every plan with a handoff_policy.", disposition: fixed}
+      - {id: "5d:verification_plan[step=2]", severity: nit, origin: judgement, anchor: "verification_plan[step=2]", subject: "Step 2 passes the session's GH_TOKEN to window_rows.", disposition: fixed}
+      - {id: "5d:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "The scope states the one second added to t1 and which range is sent as a bare date.", disposition: fixed}
+      - {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "The scope states that a half is whole seconds, and the halving node splits an odd range.", disposition: fixed}
+      - {id: "5d:scope[3].purpose", severity: nit, origin: mechanical, anchor: "scope[3].purpose", subject: "The scope points at step 1 for the four nodes.", disposition: fixed}
+      - {id: "5d:scope[4].purpose", severity: nit, origin: mechanical, anchor: "scope[4].purpose", subject: "The scope says the fake is wrapped as a GET of one path.", disposition: fixed}
+      - {id: "12n:scope[4].file", severity: nit, origin: mechanical, anchor: "scope[4].file", subject: "The scope names the test file's size now and on the prototype, 460 of 500.", disposition: fixed}
+      - {id: "12c-1:test_obligations[2]", severity: nit, origin: judgement, anchor: "test_obligations[2]", subject: "The behaviour names only what its node asserts.", disposition: fixed}
+      - {id: "12c-1:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "The behaviour names only what its node asserts.", disposition: fixed}
+      - {id: "10:verification_plan[step=2]", severity: nit, origin: judgement, anchor: "verification_plan[step=2]", subject: "The context measures how long GitHub keeps listing runs and says what to do if the day ages out.", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
