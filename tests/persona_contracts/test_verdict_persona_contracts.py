@@ -217,6 +217,23 @@ def test_code_reviewer_reads_trees_under_its_budget():
     assert rule in skill
 
 
+def test_code_reviewer_names_the_recorded_author_rule() -> None:
+    sentence = (
+        "Authors: change_evidence holds text only from authors the project records and from the workflow bot; "
+        "the bot's text proves nothing, except (d)'s trusted plan comment from the login review_guidance names."
+    )
+    contract = _load(PERSONAS["code_reviewer"][0])
+    rendered = (ROOT / PERSONAS["code_reviewer"][1]).read_text(encoding="utf-8")
+    skill = (ROOT / PERSONAS["code_reviewer"][2]).read_text(encoding="utf-8")
+    assert sentence in " ".join(contract["prompt_template"].split())
+    assert sentence in " ".join(rendered.split())
+    assert "comments by recorded authors and the workflow bot" in " ".join(skill.split())
+    description = contract["input_schema"]["properties"]["change_evidence"]["description"]
+    assert "authors the project records" in description and "the workflow bot" in description
+    for text in (contract["prompt_template"], rendered, skill, description):
+        assert "association" not in text
+
+
 def test_decision_scout_declares_read_tree() -> None:
     contract = _load(PERSONAS["decision_scout"][0])
     assert "read_tree:main" in contract["capabilities"]
