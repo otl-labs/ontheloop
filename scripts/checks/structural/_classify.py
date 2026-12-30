@@ -176,6 +176,14 @@ def _rows_files(reg: dict) -> dict:
     return entries if isinstance(entries, dict) else {}
 
 
+def _names(root: Path, contract: str, rel: str) -> bool:
+    """Whether `contract` is a contract whose text holds `rel` itself, not only a longer path that contains it."""
+    owner = root / contract
+    if not (contract.startswith(f"{CONTRACTS_REL}/") and owner.is_file()):
+        return False
+    return bool(re.search(rf"(?<![\w./-]){re.escape(rel)}(?![\w/-]|\.\w)", owner.read_text(encoding="utf-8")))
+
+
 def rows_file_violations(reg: dict, root: Path) -> list[str]:
     """E5: a `contract_rows` entry maps one data file outside docs/contracts/ to the contract that names it, one file per
     contract. The file is measured as that class, and no roster raises it: `byte_budgets` keys can only name contracts."""
@@ -191,12 +199,16 @@ def rows_file_violations(reg: dict, root: Path) -> list[str]:
         if not (isinstance(rel, str) and isinstance(contract, str)):
             violations.append(f"{label}: `{contract}` -- an entry is a rows file's path and its contract's path, both text.")
             continue
-        if rel.startswith(f"{CONTRACTS_REL}/") or not (root / rel).is_file():
+        try:
+            data_file = not rel.startswith(f"{CONTRACTS_REL}/") and (root / rel).is_file()
+            named = _names(root, contract, rel)
+        except (OSError, UnicodeDecodeError) as exc:
+            violations.append(f"{label}: `{contract}` -- one of the two cannot be read ({type(exc).__name__}).")
+            continue
+        if not data_file:
             violations.append(f"{label} names no data file outside {CONTRACTS_REL}/.")
         if _is_excluded(rel, reg.get("exclusions") or {}):
             violations.append(f"{label} is a file the exclusions skip -- it would go unmeasured.")
-        owner = root / contract
-        named = contract.startswith(f"{CONTRACTS_REL}/") and owner.is_file() and rel in owner.read_text(encoding="utf-8")
         if not named:
             violations.append(f"{label}: `{contract}` is no contract that names this file.")
         if contract in taken:

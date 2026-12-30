@@ -206,3 +206,10 @@ def test_a_lost_rows_file_is_an_error_and_never_an_empty_table(tmp_path: Path) -
     put(tmp_path, rt.CONTRACT_REL, "pins: {}\n")
     with pytest.raises(OSError, match="classification_rows"):
         rt.load(tmp_path / rt.CONTRACT_REL)
+
+
+def test_a_relative_contract_path_still_reads_the_rows_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    put(tmp_path, rt.CONTRACT_REL, "pins: {}\n")
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(OSError, match="classification_rows"):
+        rt.load(Path(rt.CONTRACT_REL))

@@ -146,10 +146,10 @@ def holds_rows(text: str) -> bool:
 
 def load(path: Path | None = None) -> Table:
     target = path if path is not None else _common.ROOT / CONTRACT_REL
-    text = target.read_text(encoding="utf-8")
-    if not target.as_posix().endswith(f"/{CONTRACT_REL}"):
+    text, full = target.read_text(encoding="utf-8"), target.absolute()
+    if full.parts[-3:] != Path(CONTRACT_REL).parts:
         return loads(text, str(target))
-    rows = target.parents[2] / ROWS_REL
+    rows = full.parents[2] / ROWS_REL
     if not rows.is_file() and holds_rows(text):
         return loads(text, str(target))
     return loads(text, str(target), rows.read_text(encoding="utf-8"))

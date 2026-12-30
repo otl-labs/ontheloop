@@ -284,9 +284,11 @@ class TestContractRows:
             (self.ROWS, "a: 1\n"),
             (self.OWNER, f"rows are in {self.ROWS}\n"),
             ("docs/contracts/b.yaml", "b: 1\n"),
+            ("docs/contracts/longer.yaml", f"{self.ROWS}.bak, old/{self.ROWS} and {self.ROWS}-2\n"),
         ):
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             (root / rel).write_text(text, encoding="utf-8")
+        (root / "docs/contracts/binary.yaml").write_bytes(b"\xff\xfe")
         return _classify.rows_file_violations(registry, root)
 
     def test_a_rows_file_is_measured_as_the_contracts_class(self, tmp_path: Path) -> None:
@@ -325,6 +327,10 @@ class TestContractRows:
             ({"contract_rows": {ROWS: "docs/contracts/b.yaml"}}, "no contract that names this file"),
             ({"contract_rows": {ROWS: "docs/contracts/gone.yaml"}}, "no contract that names this file"),
             ({"contract_rows": {ROWS: ROWS}}, "no contract that names this file"),
+            ({"contract_rows": {ROWS: "docs/contracts/longer.yaml"}}, "no contract that names this file"),
+            ({"contract_rows": {ROWS: "docs/contracts/binary.yaml"}}, "cannot be read"),
+            ({"contract_rows": {ROWS: "docs/contracts/" + "a" * 5000}}, "cannot be read"),
+            ({"contract_rows": {"a" * 5000: OWNER}}, "cannot be read"),
             ({"contract_rows": {ROWS: OWNER, "config/second.yaml": OWNER}}, "already has the rows file"),
             ({"contract_rows": {ROWS: OWNER}, "budgets": {ROWS: 501}}, "also sits in `budgets`"),
             (
