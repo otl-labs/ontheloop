@@ -75,6 +75,13 @@ def test_the_actions_lane_names_the_results_artifact_by_attempt() -> None:
     assert "persona-verdict-results-fallback-<attempt> artifact's `plan_critic.json`" in lane
 
 
+def test_the_actions_lane_wakes_where_verdicts_land() -> None:
+    lane = _flat(".claude/commands/plan.md").split("### Actions critique lane (T4.29 c5)", 1)[1].split("Note: this gate", 1)[0]
+    assert "on a self-wake at 11, 14, 20 and 30 minutes after the push" in lane
+    assert "ending at the first wake on which that check has completed" in lane
+    assert "at 10, 20 and 30 minutes" not in lane
+
+
 def test_the_actions_lane_retries_a_missing_verdict_with_a_full_rerun() -> None:
     lane = _flat(".claude/commands/plan.md").split("### Actions critique lane (T4.29 c5)", 1)[1].split("Note: this gate", 1)[0]
     assert (
