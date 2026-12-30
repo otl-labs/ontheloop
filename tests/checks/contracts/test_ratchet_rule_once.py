@@ -55,9 +55,9 @@ def _spec_rel(spec: Any) -> str:
 
 
 def _role_rel(role: str) -> str:
-    from scripts.paths import role_table  # noqa: PLC0415
+    from scripts.paths import role_rel  # noqa: PLC0415
 
-    return str(role_table()[role].path)
+    return role_rel(role)
 
 
 def _row_file(row: dict[str, Any]) -> str:
@@ -87,6 +87,7 @@ def _restating(lines: list[str]) -> list[str]:
 
 def test_ratchet_rows_resolve() -> None:
     from scripts.checks import registry  # noqa: PLC0415
+    from scripts.paths import role as _role  # noqa: PLC0415
     from scripts.paths import role_table  # noqa: PLC0415
 
     table = _ratchets()
@@ -96,7 +97,7 @@ def test_ratchet_rows_resolve() -> None:
     tokens = _grammar()["tokens"]
     checks = registry.all_checks()
     roles = role_table()
-    structural = yaml.safe_load((ROOT / _role_rel("structural_size_budgets")).read_text(encoding="utf-8"))
+    structural = yaml.safe_load(_role("structural_size_classes").read_text(encoding="utf-8"))
     for row in table["rows"]:
         default = row["default"]
         if "specs" in row:
@@ -114,7 +115,7 @@ def test_ratchet_rows_resolve() -> None:
             continue
         if "#" in default:
             role, _, key = default.partition("#")
-            assert role == "structural_size_budgets" and key in structural, row["id"]
+            assert role == "structural_size_classes" and key in structural, row["id"]
         else:
             value = _resolve(default)
             assert isinstance(value, (int, float)) and not isinstance(value, bool), row["id"]
@@ -199,17 +200,17 @@ def test_header_writers_emit_the_pointer(tmp_path: Path, monkeypatch: pytest.Mon
     from scripts.checks.sloc import sloc_limits  # noqa: PLC0415
     from scripts.checks.typing import mypy_baseline  # noqa: PLC0415
 
-    sloc_text = (ROOT / "config/sloc_budgets.yaml").read_text(encoding="utf-8")
+    sloc_text = (ROOT / "ontheloop/checks/sloc_budgets.yaml").read_text(encoding="utf-8")
     assert sloc_text.startswith(sloc_limits._BUDGETS_HEADER)
     assert "ratchets row sloc_budgets" in sloc_limits._BUDGETS_HEADER
-    mypy_text = (ROOT / "config/mypy_baseline.yaml").read_text(encoding="utf-8")
+    mypy_text = (ROOT / "ontheloop/checks/mypy_baseline.yaml").read_text(encoding="utf-8")
     assert mypy_text.split("entries:\n")[0] + "entries:\n" == mypy_baseline._BASELINE_HEADER
     assert "ratchets row mypy_baseline" in mypy_baseline._BASELINE_HEADER
-    (tmp_path / "config").mkdir()
+    (tmp_path / "ontheloop/checks").mkdir(parents=True)
     monkeypatch.setattr(sloc_limits._common, "ROOT", tmp_path)
     monkeypatch.setattr(sloc_limits, "iter_gated_py_files", lambda: iter(()))
     sloc_limits._update_sloc_budgets()
-    written = (tmp_path / "config" / "sloc_budgets.yaml").read_text(encoding="utf-8")
+    written = (tmp_path / "ontheloop/checks/sloc_budgets.yaml").read_text(encoding="utf-8")
     assert written == sloc_limits._BUDGETS_HEADER + "budgets: {}\n"
     mypy_baseline._write_baseline(tmp_path / "mypy.yaml", {"a.py": 1})
     assert (tmp_path / "mypy.yaml").read_text(encoding="utf-8") == mypy_baseline._BASELINE_HEADER + "  a.py: 1\n"

@@ -159,7 +159,7 @@ def test_markers_disposition_a_candidate(tmp_path: Path) -> None:
 def test_generated_files_are_skipped(tmp_path: Path) -> None:
     files = _shapes()
     body = _yaml_map("workflows", WORKFLOWS, "{tier: x}")
-    files["config/structural_size_budgets.yaml"] = "generated_pinned:\n  - config/pinned.yaml\n"
+    files["ontheloop/checks/structural_size_budgets.yaml"] = "generated_pinned:\n  - config/pinned.yaml\n"
     files["config/pinned.yaml"] = body
     files["config/bannered.yaml"] = "# GENERATED -- DO NOT EDIT\n" + body
     got = _classes(_repo(tmp_path / "r", files))
@@ -168,9 +168,9 @@ def test_generated_files_are_skipped(tmp_path: Path) -> None:
 
 
 def test_generated_roster_that_is_unreadable_or_malformed_skips_nothing(tmp_path: Path) -> None:
-    files = {"config/structural_size_budgets.yaml": "generated_pinned: [unclosed\n"}
+    files = {"ontheloop/checks/structural_size_budgets.yaml": "generated_pinned: [unclosed\n"}
     assert scan_mod._generated(_repo(tmp_path / "a", files)) == set()
-    files = {"config/structural_size_budgets.yaml": "generated_pinned: not-a-list\n"}
+    files = {"ontheloop/checks/structural_size_budgets.yaml": "generated_pinned: not-a-list\n"}
     assert scan_mod._generated(_repo(tmp_path / "b", files)) == set()
     assert scan_mod._generated(tmp_path / "missing") == set()
 

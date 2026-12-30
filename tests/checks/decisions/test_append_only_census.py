@@ -76,8 +76,8 @@ class _Repo:
         (docs / "DECISIONS.md").write_text(live, encoding="utf-8")
         (docs / "DECISIONS_ARCHIVE.md").write_text(archive, encoding="utf-8")
         if ledger is not None:
-            (self.root / "config" / "agent").mkdir(parents=True, exist_ok=True)
-            (self.root / "config" / "agent" / "decision_census.yaml").write_text(ledger, encoding="utf-8")
+            (self.root / "ontheloop/decisions").mkdir(parents=True, exist_ok=True)
+            (self.root / "ontheloop/decisions/census.yaml").write_text(ledger, encoding="utf-8")
         _git(self.root, "add", "-A")
         _git(self.root, "commit", "-q", "-m", subject)
         return _git(self.root, "rev-parse", "HEAD")
@@ -252,7 +252,7 @@ class TestWiring:
             "scripts/checks/registry.py",
             "scripts/checks/decisions/append_only_census.py",
             "scripts/checks/decisions/append_only_census_recs.py",
-            "config/agent/decision_census.yaml",
+            "ontheloop/decisions/census.yaml",
             "requirements.txt",
             ".github/workflows/decision-census.yml",
         }
@@ -300,7 +300,7 @@ class TestWiring:
         assert "validate_decision_append_only" in tax["function_to_category"]
 
     def test_ledger_holds_both_1568_rows(self) -> None:
-        ledger = yaml.safe_load((_ROOT / "config/agent/decision_census.yaml").read_text(encoding="utf-8"))
+        ledger = yaml.safe_load((_ROOT / "ontheloop/decisions/census.yaml").read_text(encoding="utf-8"))
         rows = {(r["merge"][:8], r["decision"]) for r in ledger["acknowledged"]}
         assert {("660d5b54", 65), ("660d5b54", 210)} <= rows
 
@@ -407,7 +407,7 @@ def test_anchor_fixture_and_ledger_resolve_through_the_commit_map(
     built = _rewritten_history(tmp_path, monkeypatch)
     assert not built.resolves(built.old[0]) and not built.resolves(built.old[1])
     digest = census_mod.census(built.root).findings[0].digest
-    ledger = built.root / "config" / "agent" / "decision_census.yaml"
+    ledger = built.root / "ontheloop/decisions/census.yaml"
     ledger.parent.mkdir(parents=True)
     ledger.write_text(_ledger((built.old[1], 2, digest)), encoding="utf-8")
     result = census_mod.census(built.root)

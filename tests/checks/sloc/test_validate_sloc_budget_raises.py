@@ -11,9 +11,9 @@ class TestValidateSlocBudgetRaises:
     """Tests for validate_sloc_budget_raises() -- Decision 128 SLOC budget-raise guardrail."""
 
     def _write_current(self, tmp_path: Path, body: str) -> None:
-        config_dir = tmp_path / "config"
-        config_dir.mkdir(exist_ok=True)
-        (config_dir / "sloc_budgets.yaml").write_text(body, encoding="utf-8")
+        checks_dir = tmp_path / "ontheloop/checks"
+        checks_dir.mkdir(parents=True, exist_ok=True)
+        (checks_dir / "sloc_budgets.yaml").write_text(body, encoding="utf-8")
 
     def _write_decisions(self, tmp_path: Path, decision_numbers: list[int], mentions: dict[int, str] | None = None) -> None:
         docs_dir = tmp_path / "docs"
@@ -160,10 +160,10 @@ class TestExaminedDeclaration:
         assert failed == []
         assert decl is not None
         assert decl.kind == "skipped"
-        assert decl.reason == "config/sloc_budgets.yaml not found"
+        assert decl.reason == "ontheloop/checks/sloc_budgets.yaml not found"
 
     def test_unreachable_base_declares_skipped(self, tmp_path: Path) -> None:
-        _write(tmp_path, "config/sloc_budgets.yaml", "budgets:\n  scripts/heavy.py: 800\n")
+        _write(tmp_path, "ontheloop/checks/sloc_budgets.yaml", "budgets:\n  scripts/heavy.py: 800\n")
         _write(tmp_path, "docs/DECISIONS.md", "")
         failed, decl = _declared(tmp_path, None)
         assert failed == []
@@ -175,7 +175,9 @@ class TestExaminedDeclaration:
         )
 
     def test_unreachable_base_still_fails_on_unauthorized_present_marker(self, tmp_path: Path) -> None:
-        _write(tmp_path, "config/sloc_budgets.yaml", "budgets:\n  scripts/heavy.py: 800  # raise-approved: dec-102 x\n")
+        _write(
+            tmp_path, "ontheloop/checks/sloc_budgets.yaml", "budgets:\n  scripts/heavy.py: 800  # raise-approved: dec-102 x\n"
+        )
         _write(tmp_path, "docs/DECISIONS.md", "## Decision 102: Some title (Decided)\n")
         failed, decl = _declared(tmp_path, None)
         assert len(failed) == 1
@@ -187,7 +189,7 @@ class TestExaminedDeclaration:
 
     def test_clean_registry_counts_every_current_entry(self, tmp_path: Path) -> None:
         body = "budgets:\n  scripts/a.py: 600\n  scripts/b.py: 700\n  scripts/c.py: 520\n"
-        _write(tmp_path, "config/sloc_budgets.yaml", body)
+        _write(tmp_path, "ontheloop/checks/sloc_budgets.yaml", body)
         _write(tmp_path, "docs/DECISIONS.md", "")
         failed, decl = _declared(tmp_path, body)
         assert failed == []
@@ -200,7 +202,7 @@ class TestExaminedDeclaration:
         )
 
     def test_failing_diff_still_declares_examined_count(self, tmp_path: Path) -> None:
-        _write(tmp_path, "config/sloc_budgets.yaml", "budgets:\n  scripts/a.py: 900\n  scripts/b.py: 700\n")
+        _write(tmp_path, "ontheloop/checks/sloc_budgets.yaml", "budgets:\n  scripts/a.py: 900\n  scripts/b.py: 700\n")
         _write(tmp_path, "docs/DECISIONS.md", "")
         failed, decl = _declared(tmp_path, "budgets:\n  scripts/a.py: 600\n  scripts/b.py: 700\n")
         assert len(failed) == 1
@@ -209,7 +211,7 @@ class TestExaminedDeclaration:
         assert decl.count == 2
 
     def test_empty_registry_declares_vacuous(self, tmp_path: Path) -> None:
-        _write(tmp_path, "config/sloc_budgets.yaml", "budgets: {}\n")
+        _write(tmp_path, "ontheloop/checks/sloc_budgets.yaml", "budgets: {}\n")
         _write(tmp_path, "docs/DECISIONS.md", "")
         failed, decl = _declared(tmp_path, "budgets:\n  scripts/a.py: 600\n")
         assert failed == []
@@ -221,7 +223,7 @@ class TestExaminedDeclaration:
         )
 
     def test_live_registry_examines_every_entry(self) -> None:
-        live = (Path(__file__).resolve().parents[3] / "config" / "sloc_budgets.yaml").read_text(encoding="utf-8")
+        live = (Path(__file__).resolve().parents[3] / "ontheloop/checks/sloc_budgets.yaml").read_text(encoding="utf-8")
         registry.pop_declaration()
         failed: list[str] = []
         validate_sloc_budget_raises(failed, base_reader=lambda _rel: live)

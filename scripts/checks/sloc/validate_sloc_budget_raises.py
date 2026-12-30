@@ -1,7 +1,7 @@
 """SLOC budget-raise guardrail (Decision 128, amends Decision 102; upgraded to authorization
 by the Decision 165 marker-guard consolidation).
 
-A `config/sloc_budgets.yaml` entry increase, or a brand-new >500-SLOC registration, is a
+An `ontheloop/checks/sloc_budgets.yaml` entry increase, or a brand-new >500-SLOC registration, is a
 deliberate trade against model-portability (large files degrade comprehension on lower-tier
 models) and must be loud and Decision-cited, not a frictionless one-line YAML edit. This check
 diffs the registry against origin/main and retroactively re-scans every currently-committed
@@ -40,7 +40,7 @@ def validate_sloc_budget_raises(
     failed: list[str],
     base_reader: Optional[Callable[[str], Optional[str]]] = None,
 ) -> None:
-    """Fail on an unauthorized config/sloc_budgets.yaml increase, new >500 registration, or a
+    """Fail on an unauthorized ontheloop/checks/sloc_budgets.yaml increase, new >500 registration, or a
     currently-committed marker that no longer authorizes its entry.
 
     Declares skipped when the registry file is absent or origin/main is unreachable (the diff leg's
