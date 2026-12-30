@@ -305,3 +305,78 @@ class TestSmokeMarker:
         monkeypatch.delenv("CI_RCA_SMOKE_SINK", raising=False)
         f = _write(tmp_path, "FILED: rec-7\nFILED: smoke-42\n")
         assert extract_filed_rec_id(f) == "rec-7"
+
+
+# rec-2028: the public job log carries four fields of the result envelope, each in a fixed shape.
+def _summary_main(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *args: str
+) -> tuple[dict[str, object], str]:
+    monkeypatch.setattr(sys, "argv", ["filing", *args])
+    main()
+    out = capsys.readouterr()
+    (line,) = out.out.splitlines()
+    return json.loads(line), out.err
+
+
+def test_summary_keeps_four_fields_and_nothing_else(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    envelope = {
+        "type": "result",
+        "subtype": "error_max_turns",
+        "is_error": True,
+        "num_turns": 30,
+        "session_id": "abc",
+        "result": "FILED: rec-1 environment",
+        "permission_denials": [{"tool_name": "Bash", "tool_use_id": "t1", "tool_input": {"command": "ls"}}],
+    }
+    path = str(_write(tmp_path, json.dumps(envelope)))
+    expected = {
+        "subtype": "error_max_turns",
+        "is_error": True,
+        "num_turns": 30,
+        "permission_denials": [{"tool_name": "Bash"}],
+    }
+    for flags in (["--summary"], ["--all", "--summary"]):
+        summary, err = _summary_main(monkeypatch, capsys, *flags, path)
+        assert summary == expected and list(summary) == list(expected)
+        assert err == ""
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "expected"),
+    [
+        ("subtype", "two words", "unrecognised"),
+        ("permission_denials", [{"tool_name": "a/b"}], [{"tool_name": "unrecognised"}]),
+        ("permission_denials", [{"tool_name": "123456789012"}], [{"tool_name": "unrecognised"}]),
+        ("permission_denials", [1], [{"tool_name": "unrecognised"}]),
+        ("permission_denials", "Bash", []),
+        ("num_turns", "7", None),
+        ("num_turns", 123456789012, None),
+        ("num_turns", True, None),
+        ("is_error", "false", None),
+    ],
+)
+def test_summary_replaces_values_outside_the_allowed_shapes(
+    field: str,
+    value: object,
+    expected: object,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    summary, _ = _summary_main(monkeypatch, capsys, "--summary", str(_write(tmp_path, json.dumps({field: value}))))
+    assert summary[field] == expected
+
+
+@pytest.mark.parametrize("content", [None, "plain text\n{not json", "[1, 2]"])
+def test_summary_of_a_file_that_is_no_envelope(
+    content: str | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = tmp_path / "absent.json" if content is None else _write(tmp_path, content)
+    summary, err = _summary_main(monkeypatch, capsys, "--summary", str(path))
+    assert summary == {"subtype": "unreadable", "is_error": None, "num_turns": None, "permission_denials": []}
+    assert err == ""
