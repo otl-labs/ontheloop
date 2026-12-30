@@ -370,5 +370,6 @@ def test_a_run_with_something_to_say_goes_on(
 
 
 def test_a_failed_prepare_leaves_the_later_jobs_as_they_were() -> None:
+    facts = {"needs.prepare.result": "failure"}  # no output is written: each condition is as it was before the output existed
+    assert [name for name in LATER_JOBS if _holds(JOBS[name]["if"], facts)] == ["post", "wake"]
     assert _started({}) == list(LATER_JOBS)
-    assert _holds(JOBS["post"]["if"], {}) and _holds(JOBS["wake"]["if"], {})
