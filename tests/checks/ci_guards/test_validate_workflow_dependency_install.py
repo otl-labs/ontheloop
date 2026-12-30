@@ -13,9 +13,11 @@ scripts.dependency_graph closure walk rather than a synthetic stand-in:
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 import yaml
 
 from scripts.checks import registry
@@ -41,6 +43,14 @@ def _write_workflow(tmp_path: Path, name: str, text: str) -> None:
     workflows = tmp_path / ".github" / "workflows"
     workflows.mkdir(parents=True, exist_ok=True)
     (workflows / name).write_text(text, encoding="utf-8")
+
+
+def _write_recorded_versions(root: Path) -> None:
+    """The files an install reads its versions from: one pinned requirements file and the local package's metadata."""
+    (root / "requirements.txt").write_text("pyyaml==6.0.5\n", encoding="utf-8")
+    package = root / "packages" / "ontheloop-py"
+    package.mkdir(parents=True, exist_ok=True)
+    (package / "pyproject.toml").write_text('[project]\nname = "ontheloop"\ndependencies = []\n', encoding="utf-8")
 
 
 def _workflow(job_steps: str, job_id: str = "job") -> str:
@@ -283,10 +293,11 @@ class TestAccountingDeclaration:
         assert failed
 
     def test_pass_branch_prints_a_distinct_message_and_declares_examined(self, tmp_path: Path, capsys) -> None:
-        steps = _step("Install deps", "pip install pyyaml -e packages/ontheloop-py") + _step(
+        steps = _step("Install deps", "pip install pyyaml -c requirements.txt -e packages/ontheloop-py") + _step(
             "Run probe", f"python -m {_NEEDS_INSTALL}"
         )
         _write_workflow(tmp_path, "w.yml", _workflow(steps))
+        _write_recorded_versions(tmp_path)
         with patch(f"{_MODULE}._workflow_shell_bodies._common.ROOT", tmp_path):
             with registry.outcome_scope("validate_workflow_dependency_install"):
                 failed: list[str] = []
@@ -297,6 +308,19 @@ class TestAccountingDeclaration:
         assert failed == []
         out = capsys.readouterr().out
         assert "PASS: every third-party-needing invocation has a preceding same-job install" in out
+        assert "dependency-install guard: enforced over 1 job(s)" in out
+
+    def test_an_unrecorded_install_takes_the_pass_line_away(self, fixture_project: Path, capsys) -> None:  # noqa: F811
+        steps = _step("Install deps", "pip install pyyaml -e packages/ontheloop-py") + _step(
+            "Run probe", f"python -m {_NEEDS_INSTALL}"
+        )
+        _write_workflow(fixture_project, "w.yml", _workflow(steps))
+        _write_recorded_versions(fixture_project)
+        failed: list[str] = []
+        validate_workflow_dependency_install(failed)
+        out = capsys.readouterr().out
+        assert len(failed) == 1 and ": pyyaml " in failed[0]
+        assert "PASS:" not in out
         assert "dependency-install guard: enforced over 1 job(s)" in out
 
     def test_vacuous_branch_declares_zero_and_is_distinct(self, tmp_path: Path, capsys) -> None:
@@ -318,15 +342,64 @@ class TestAccountingDeclaration:
 def test_a_job_that_imports_the_package_without_installing_it_fails(fixture_project: Path) -> None:  # noqa: F811
     """rec-6815: the registered check itself refuses the job, and passes once the install names the package."""
     run = _step("run", f"python -m {_NEEDS_INSTALL}")
+    _write_recorded_versions(fixture_project)
+    recorded = "pip install pyyaml -c requirements.txt"
     results = {}
-    for install in ("pip install pyyaml", "pip install pyyaml -e packages/ontheloop-py"):
+    for install in (recorded, f"{recorded} -e packages/ontheloop-py"):
         _write_workflow(fixture_project, "w.yml", _workflow(_step("install", install) + run))
         failed: list[str] = []
         validate_workflow_dependency_install(failed)
         results[install] = failed
 
-    assert "imports the ontheloop package" in results["pip install pyyaml"][0]
-    assert results["pip install pyyaml -e packages/ontheloop-py"] == []
+    assert "imports the ontheloop package" in results[recorded][0]
+    assert len(results[recorded]) == 1
+    assert results[f"{recorded} -e packages/ontheloop-py"] == []
+
+
+_COUNT_RE = re.compile(r"recorded package versions: enforced over (\d+) pip install\(s\)")
+_ACTION = "runs:\n  using: composite\n  steps:\n    - shell: bash\n      run: {install}\n"
+
+
+@pytest.mark.parametrize(
+    ("path", "text"),
+    [
+        (".github/workflows/w.yml", _workflow(_step("install", "{install}"))),
+        (".github/actions/a/action.yml", _ACTION),
+        ("scripts/ci/x.sh", "#!/usr/bin/env bash\n{install}\n"),
+    ],
+    ids=["workflow", "composite-action", "scripts-ci-shell"],
+)
+def test_an_install_at_an_unrecorded_version_fails_the_check(
+    fixture_project: Path,  # noqa: F811
+    capsys: pytest.CaptureFixture[str],
+    path: str,
+    text: str,
+) -> None:
+    """rec-7594: the registered check names the file and the package, on each surface, and passes the recorded form."""
+    _write_recorded_versions(fixture_project)
+    (fixture_project / ".github" / "workflows").mkdir(parents=True)
+    (fixture_project / path).parent.mkdir(parents=True, exist_ok=True)
+    results = {}
+    for install in ("pip install requests", "pip install pyyaml -c requirements.txt"):
+        (fixture_project / path).write_text(text.format(install=install), encoding="utf-8")
+        failed: list[str] = []
+        validate_workflow_dependency_install(failed)
+        results[install] = failed
+        assert _COUNT_RE.findall(capsys.readouterr().out) == ["1"]
+
+    (violation,) = results["pip install requests"]
+    assert violation.startswith(f"recorded package versions: {path}") and ": requests " in violation
+    assert results["pip install pyyaml -c requirements.txt"] == []
+
+
+def test_every_live_install_takes_a_recorded_version(capsys: pytest.CaptureFixture[str]) -> None:
+    """rec-7594: the registered check reads the live installs; more than 50, so it cannot pass by finding none."""
+    failed: list[str] = []
+    validate_workflow_dependency_install(failed)
+    (installs,) = _COUNT_RE.findall(capsys.readouterr().out)
+
+    assert failed == []
+    assert int(installs) > 50
 
 
 def test_every_live_job_that_runs_moving_code_installs_the_package() -> None:

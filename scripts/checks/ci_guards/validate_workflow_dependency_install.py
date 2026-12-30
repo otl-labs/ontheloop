@@ -42,6 +42,10 @@ on the non-vacuous branch (N = distinct (workflow, job) pairs carrying at least 
 invocation), a DIFFERENT literal on the vacuous branch -- load-bearing output, not cosmetic
 (VP step 3 asserts on the former to prove the guard examined something real, not nothing).
 
+RECORDED VERSIONS (rec-7594): every pip install takes each package at a version this repository records. The rule and
+its reader are scripts/ci/recorded_versions.py; this check runs it over the workflows, the local composite actions and
+scripts/ci/*.sh, and prints "recorded package versions: enforced over N pip install(s)".
+
 Deferred to rec-3989: the grammar covers MODULE invocation (`-m scripts.X`) only -- a file-path or
 heredoc invocation shape is invisible to it. Benign today; forward under-enforcement only.
 """
@@ -58,6 +62,7 @@ from scripts import dependency_graph
 from scripts.checks import registry
 from scripts.checks._source_roots import require_source_roots, resolve_module
 from scripts.checks.ci_guards import _package_install, _workflow_shell_bodies
+from scripts.ci import recorded_versions
 from scripts.paths import current
 
 _INVOCATION_MARKERS: tuple[str, ...] = (
@@ -86,6 +91,12 @@ _FAILURE_TEMPLATE = (
     "third-party distribution (scripts.dependency_graph closure). Add a `pip install <pkgs>`, "
     "`pip install -r requirements*.txt`, or `python -m venv` + `.venv/bin/pip install` step in the same "
     "job, at or before this step."
+)
+
+
+_UNRECORDED_TEMPLATE = (
+    "recorded package versions: {line} -- no file of this repository records the version this pip install takes. "
+    "Name the package with == in a requirements file and install with `-c` or `-r` that file, without --upgrade."
 )
 
 
@@ -262,22 +273,30 @@ def check_workflow_dependency_installs() -> tuple[list[str], int]:
     return violations, examined_jobs
 
 
+def check_recorded_versions() -> tuple[list[str], int]:
+    """(violations, pip installs read) over the same root the workflow scan reads."""
+    found, installs = recorded_versions.unrecorded_installs(Path(_workflow_shell_bodies._common.ROOT))
+    return [_UNRECORDED_TEMPLATE.format(line=line) for line in found], installs
+
+
 @registry.register("validate_workflow_dependency_install", owner="platform")
 def validate_workflow_dependency_install(failed: list[str]) -> None:
     """Every `.github/workflows/` job step invoking `-m scripts.X` where X's first-party import
     closure needs a third-party distribution must have a dependency install at or before it, in
-    the same job. See module docstring."""
+    the same job, and every pip install takes a version this repository records. See module docstring."""
     print("\n=== workflow dependency-install guard ===")
     violations, examined_jobs = check_workflow_dependency_installs()
     package_violations, package_jobs = _package_install.check_package_installs(_blank_shell_comments)
-    for violation in [*violations, *package_violations]:
+    version_violations, installs = check_recorded_versions()
+    for violation in [*violations, *package_violations, *version_violations]:
         print(f"  FAIL: {violation}")
         failed.append(violation)
+    print(f"  recorded package versions: enforced over {installs} pip install(s)")
     if examined_jobs == 0:
         print("  dependency-install guard: no script-invoking job found in .github/workflows/")
         registry.examined(0, unit="jobs")
         return
-    if not violations and not package_violations:
+    if not violations and not package_violations and not version_violations:
         print(f"  PASS: every third-party-needing invocation has a preceding same-job install ({examined_jobs} job(s))")
     print(f"  dependency-install guard: enforced over {examined_jobs} job(s)")
     print(f"  ontheloop package install: enforced over {package_jobs} job(s)")
