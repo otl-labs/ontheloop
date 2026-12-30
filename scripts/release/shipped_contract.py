@@ -31,7 +31,7 @@ from scripts.checks import registry
 from scripts.checks._source_roots import SourceRootsError, require_source_roots
 from scripts.checks.contracts import release_table
 from scripts.decisions.citations import by_otl_id, unread_citations
-from scripts.decisions.ids import IdGrammarError, load_id_grammar
+from scripts.decisions.ids import GRAMMAR_CONTRACT, load_id_grammar
 from scripts.paths import CONTRACTS_REL, ProjectPaths, contract, contract_rel, current
 
 HISTORY = ("amendment_log", "previous_versions", "fields.*.amendment_log")
@@ -111,11 +111,23 @@ class NotShippable(ValueError):
     """The contract has no shipped form as it stands."""
 
 
+def _plain(node: Any, above: tuple[int, ...] = ()) -> bool:
+    """Whether the walks below can follow the value: no set, no pair list, nothing that holds itself or nests past 50."""
+    if isinstance(node, set | tuple) or id(node) in above or len(above) > 50:
+        return False
+    items = node.values() if isinstance(node, dict) else node if isinstance(node, list) else ()
+    return all(_plain(value, (*above, id(node))) for value in items)
+
+
 def _parse(name: str, text: str) -> dict[str, Any]:
     try:
         data = contract_rules.parse_yaml(text)
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, ValueError) as exc:  # YAML reads 2026-13-45 as a date, and that is a plain ValueError
         raise NotShippable(f"{name}: {exc}") from exc
+    except Exception as exc:  # a tag such as !!bool or !!int raises whatever its constructor trips on
+        raise NotShippable(f"{name}: cannot be read as YAML ({exc!r})") from exc
+    if not _plain(data):
+        raise NotShippable(f"{name}: holds a set, a pair list or a value nested past 50 or inside itself")
     if not isinstance(data, dict) or not isinstance(data.get("contract"), dict):
         raise NotShippable(f"{name}: no contract header, so not a contract")
     return data
@@ -135,10 +147,11 @@ def _sites(node: Any, parts: tuple[str, ...], at: str = "") -> Iterator[tuple[An
 
 
 def _stray_history(node: Any, at: str = "") -> Iterator[str]:
+    """Where a list or a mapping stands under a history key. A plain string there is content."""
     items = node.items() if isinstance(node, dict) else enumerate(node) if isinstance(node, list) else ()
     for key, value in items:
         path = f"{at}.{key}" if at else str(key)
-        if key in _HISTORY_KEYS and isinstance(value, list) and value:
+        if key in _HISTORY_KEYS and isinstance(value, dict | list) and value:
             yield path
         else:
             yield from _stray_history(value, path)
@@ -161,8 +174,12 @@ def _deployed(active: ProjectPaths) -> re.Pattern[str]:
     try:
         listed = contract_rules.parse_yaml(contract("public-identity.yaml", active).read_text(encoding="utf-8"))
         names = [n for row in listed["frozen_identifiers"]["families"] for n in row["family"].split(", ")]
-    except (yaml.YAMLError, KeyError, TypeError, AttributeError, ValueError) as exc:
+    except Exception as exc:  # the file, its YAML and its shape each fail in their own way
         raise NotShippable(f"public-identity.yaml: frozen_identifiers.families cannot be read ({exc!r})") from exc
+    if not names or not all(
+        re.search(r"[^\W_]", name) for name in names
+    ):  # a name without a letter or digit would match everywhere
+        raise NotShippable("public-identity.yaml: frozen_identifiers.families holds no name, or an empty one")
     return re.compile("|".join(map(_family, names)))
 
 
@@ -269,6 +286,7 @@ def _otl_cited(name: str, node: Any, ids: re.Pattern[str], samples: dict[str, st
 
 
 def shipped_form(name: str, text: str) -> str:
+    """The contract's text as an adopter gets it. Raises NotShippable, naming the file at fault, when there is none."""
     data = _parse(name, text)
     own = [path for spec in OWN_BLOCKS.get(name, ()) for _h, _k, path in _sites(data, tuple(spec.split(".")))]
     if own:
@@ -291,7 +309,11 @@ def shipped_form(name: str, text: str) -> str:
     samples = {
         path: kept for spec, kept in SAMPLES.get(name, {}).items() for _h, _k, path in _sites(data, tuple(spec.split(".")))
     }
-    data = _otl_cited(name, data, load_id_grammar(), samples)
+    try:
+        ids = load_id_grammar()
+    except Exception as exc:  # the loader raises IdGrammarError, but a bad date or tag gets past it
+        raise NotShippable(f"{GRAMMAR_CONTRACT}: id_grammar cannot be used ({exc})") from exc
+    data = _otl_cited(name, data, ids, samples)
     return yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=120)
 
 
@@ -303,7 +325,10 @@ def _shipped(name: str, active: ProjectPaths, table: release_table.Table) -> str
     row = table.resolve(contract_rel(name))
     if not _ships(row):
         raise NotShippable(release_table.describe(contract_rel(name), row) + ": only a release_schema_defaults contract ships")
-    form = shipped_form(name, contract(name, active).read_text(encoding="utf-8"))
+    try:
+        form = shipped_form(name, contract(name, active).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as exc:
+        raise NotShippable(f"{name}: {exc}") from exc
     named = own_names(form, table, active, name=name)
     if named:
         raise NotShippable(f"{name}: " + "; ".join(named))
@@ -327,6 +352,4 @@ def unshippable(table: release_table.Table, listed: Iterable[str], paths: Projec
                 _shipped(name, active, table)
             except NotShippable as exc:
                 out.append(str(exc))
-            except (OSError, UnicodeDecodeError, IdGrammarError) as exc:
-                out.append(f"{name}: {exc}")
     return out
