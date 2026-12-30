@@ -657,8 +657,11 @@ def test_contract_without_wrap_up_sends_no_notice_and_no_marker():
 
 
 def test_a_whole_reads_contract_holds_a_result_until_the_blob_is_read(tmp_path):
-    from tests.persona_backends.test_litellm_backend_whole_reads import NOTES, _contract
-
+    data = yaml.safe_load(fakes.FIXTURE.read_text(encoding="utf-8"))
+    data["budget"]["whole_reads"] = [{"blob": "notes", "headings": ["## "], "verdicts": ["PROCEED"]}]
+    data["failure_outputs"].append({"id": "changes_unread", "meaning": "A result came before every line was read."})
+    shutil.copytree(fakes.PROMPT.parent, tmp_path / "rendered")
+    (tmp_path / "fixture_persona.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
     script = [tool({"blob": "notes", "mode": "lines", "end": 1}), final(), final()]
-    result, _ = drive(T(script), fakes.good_input(NOTES), contract=_contract(tmp_path))
+    result, _ = drive(T(script), contract=tmp_path / "fixture_persona.yaml")
     assert result["failure"] == "changes_unread"
