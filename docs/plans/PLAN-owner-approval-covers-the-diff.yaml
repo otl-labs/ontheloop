@@ -32,7 +32,7 @@ scope:
       tests/fixtures/terraform_hcl_blocks.find_resource_block, drops comment lines, and asserts that enforcement is active,
       there is one pull_request block, and require_code_owner_review and dismiss_stale_reviews_on_push are both the literal
       true. test_the_rule_fails_without_either_key runs the same predicate over the real file with each key set to false,
-      removed or commented out (six cases) and expects a failure naming the key.
+      removed or commented out (six pytest parameters) and expects a failure naming the key.
 bundled_recommendations: [rec-7651]
 followon_recs: []
 item_outcomes:
@@ -47,10 +47,11 @@ infrastructure_dependencies:
     The build pull request edits terraform/github, which has an owner in CODEOWNERS, so it waits for the operator's review
     on GitHub.
   - >-
-    The merge starts terraform-github-apply.yml, whose apply job waits for the operator in tf-gated-apply. They approve it
-    only after the CloudShell block has succeeded. The job then plans no change and ends green
-    (TF_GITHUB_APPLY_NOTHING), which is the evidence that main and GitHub agree. Approved earlier, it ends red with
-    TF_GITHUB_APPLY_RULESET_REFUSED and writes nothing; a dispatch after the block repeats it.
+    The merge starts terraform-github-apply.yml. When its preview ends before the CloudShell block runs, its apply job waits
+    for the operator in tf-gated-apply; they approve it after the block has succeeded, and it plans no change and ends green
+    (TF_GITHUB_APPLY_NOTHING). When the block runs first, the preview plans no change, the apply job is skipped and the run
+    ends green unasked. Either green run shows that main and GitHub agree. Approved before the block, the job ends red with
+    TF_GITHUB_APPLY_RULESET_REFUSED and writes nothing; a dispatch from main after the block then ends green.
   - >-
     An update of the ruleset sends only the keys the provider models. dismissal_restriction and
     require_extra_approval_for_unattributed_changes are read before and after it, and a changed one is set back on the
@@ -113,13 +114,13 @@ verification_plan:
       On the build pull request's pushed head, the read-only plan run (terraform-github-plan) succeeds and its comment shows
       the ruleset as the only changed resource.
     command: |-
-      R=repos/otl-labs/ontheloop; H=$(git rev-parse HEAD); PR=$(gh api "$R/commits/$H/pulls" --jq '.[0].number') &&
-      gh api "$R/issues/$PR/comments?per_page=100" --jq '.[] | select(.body | contains("terraform/github PR-time plan")) | .body' > /tmp/tfgh-plan.md &&
+      R=repos/otl-labs/ontheloop; export H=$(git rev-parse HEAD); PR=$(gh api "$R/commits/$H/pulls" --jq '.[0].number') &&
+      gh api "$R/issues/$PR/comments?per_page=100" --jq '[.[].body | select(contains("terraform/github PR-time plan") and contains(env.H))] | last // empty' > /tmp/tfgh-plan.md &&
       grep -qF "$H" /tmp/tfgh-plan.md && grep -E '^\| github_' /tmp/tfgh-plan.md && test "$(grep -cE '^\| github_' /tmp/tfgh-plan.md)" = 1 &&
       grep -qE '^\| github_repository_ruleset\.main_protection \| update \|.*rules' /tmp/tfgh-plan.md && grep -oE 'https://github.com/otl-labs/ontheloop/actions/runs/[0-9]+' /tmp/tfgh-plan.md | head -1 && echo RULESET_ONLY
     expected: prints the one table row, the run's URL and RULESET_ONLY
     fix_if: >-
-      another resource is listed; stop, because the CloudShell block refuses a plan with anything else in it. Report the row
+      no comment names the pushed head yet: wait for that run to end. Another resource is listed: stop, because the CloudShell block refuses a plan with anything else in it. Report the row
       to the coordinator
     hermetic: false
   - step: 6
@@ -129,7 +130,7 @@ verification_plan:
     after_merge_due_days: 7
     action: >-
       After the operator's CloudShell block printed RULESET_APPLIED, OTHER_SETTINGS_SAME and POST_PLAN_EXIT=0, and they
-      approved the waiting apply run, the run of the build's merge commit is green and the live rule reads as intended.
+      approved the apply run if one waits, the run of the build's merge commit is green and the live rule reads as intended.
       Evidence is that run's URL.
     command: |-
       R=repos/otl-labs/ontheloop; test -n "$MERGE_SHA" &&
@@ -153,12 +154,13 @@ verification_plan:
       the pull request comment that records both outputs and names the merge commit.
     command: |-
       R=repos/otl-labs/ontheloop; test -n "$TEST_PR" && test -n "$APPROVED_SHA" && HEAD_NOW=$(gh api "$R/pulls/$TEST_PR" --jq .head.sha) && test "$HEAD_NOW" != "$APPROVED_SHA" &&
-      git fetch -q origin main "$APPROVED_SHA" "$HEAD_NOW" &&
+      git fetch -q origin main "$HEAD_NOW" && git cat-file -e "$APPROVED_SHA^{commit}" &&
       d() { git diff -U0 "$(git merge-base origin/main "$1")" "$1" | grep -E '^(diff|[+-])'; } && test -n "$(d "$HEAD_NOW")" && test "$(d "$APPROVED_SHA")" = "$(d "$HEAD_NOW")" && echo SAME_DIFF &&
       gh api "$R/pulls/$TEST_PR/reviews" --jq '[.[] | select(.user.login == "benjamin-blake")] | last | "\(.state) approved=\(.commit_id[0:8])"' | grep '^APPROVED ' && echo "APPROVAL_KEPT head=$HEAD_NOW"
     expected: each run prints SAME_DIFF, the review's state and APPROVAL_KEPT with a new head
     fix_if: >-
-      the review reads DISMISSED while SAME_DIFF printed. That is a result, not a fault to work around - record a FAIL row owned by
+      cat-file fails: this clone lacks the approved commit; run the step in the clone that pushed it, or fetch the sha
+      first. The review reads DISMISSED while SAME_DIFF printed. That is a result, not a fault to work around - record a FAIL row owned by
       a new rec and bring the operator the choice between keeping the setting and a check of our own (their 2026-12-30 answer)
     hermetic: false
   - step: 8
@@ -203,11 +205,12 @@ context:
   - "Prototype on main a029ae0f: the setting, the comment and the test; tests/checks/iam_tf, the apply gate and the HCL screen suites, 2131 passed."
   - "red_overlap on 85200832: blocked on rec-7630 (rule slo_breached). This line is the logged deferral of /plan Step 8 (red-main-recovery.yaml): rec-7630 is a known failure this plan neither causes nor repairs, tracked by rec-7548."
   - "Decision-scout round 1 FLAGS_FOUND. CITE 83, 248, 256, 283, 307, 323. Decisions triaged: 275 of 275. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.9 5/5. WARN Decision 325 cl.5: adopted (step 4). NOTE Decision 323 and NOTE Decision 245 cl.5: the operator's 2026-12-30 answers, noted above."
-  - "Step 6's read runs under the agent's login: on 2026-12-30 it returned every key the step reads. The two settings_coverage.yaml rows still name provider 6.12.1; 6.13.0 is the same on both keys, and the rows are left as they are."
+  - "Step 6's read runs under the agent's login: on 2026-12-30 it returned every key the step reads. The two settings_coverage.yaml rows name provider 6.12.1; the locked 6.13.0 is the same on both keys, so the new comment names no version and the rows stay."
   - "rec-6294 (the required gate check) needs a ruleset apply of its own later; this plan neither waits for it nor carries it."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:b70dff8847e0916d47db7d62cd51d4ad06840eda3170f3e64b9509b34b5bc2d2"}
   - {gate: plan-critique, round: 1, verdict: REVISE, blocking: 2, nits: 3, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/163333941273", findings: [{id: "5d:verification_plan/step_3", severity: blocking, origin: judgement, anchor: "verification_plan[step=3].command", subject: "the local terraform fmt has no binary in a routine build session", disposition: fixed}, {id: "6:verification_plan/step_3", severity: blocking, origin: judgement, anchor: "verification_plan[step=3]", subject: "Decision 119's rule for local terraform steps; the terraform half is removed and left to terraform-validate", disposition: fixed}, {id: "5d:rollback", severity: nit, origin: judgement, anchor: "rollback", subject: "the block's plan check accepts only the forward change", disposition: fixed}, {id: "5c:verification_plan/step_6", severity: nit, origin: judgement, anchor: "verification_plan[step=6]", subject: "the live read names no login and no answer for a missing key", disposition: fixed}, {id: "5b:scope/terraform/github/repo.tf", severity: nit, origin: mechanical, anchor: "scope[0].purpose", subject: "the settings_coverage.yaml rows still name provider 6.12.1", disposition: fixed}]}
+  - {gate: plan-critique, round: 2, verdict: REVISE, blocking: 1, nits: 5, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/163345174416", findings: [{id: "5d:verification_plan/step=5", severity: blocking, origin: judgement, anchor: "verification_plan[step=5].command", subject: "the command read every plan comment of the pull request; it now reads the last one that names the pushed head", disposition: fixed}, {id: "5d:verification_plan/step=7", severity: nit, origin: judgement, anchor: "verification_plan[step=7].command", subject: "the approved commit is read from the local clone, with a remedy when it is absent", disposition: fixed}, {id: "5d:infrastructure_dependencies", severity: nit, origin: judgement, anchor: "infrastructure_dependencies[2]", subject: "both orders of the preview and the block end green", disposition: fixed}, {id: "5d:verification_plan/step=2.expected_literals", severity: nit, origin: judgement, anchor: "verification_plan[step=2].expected_literals", subject: "the six cases are pytest parameters", disposition: fixed}, {id: "5b:scope/terraform/github/repo.tf", severity: nit, origin: mechanical, anchor: "scope[0].purpose", subject: "the new comment names no provider version", disposition: fixed}, {id: "6:intent", severity: nit, origin: judgement, anchor: "intent", subject: "Decision 83 needs no new note: its owner rule already covers every owned path, the bypass is unchanged, and its 2026-12-29 note records Decision 323", disposition: disputed}]}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -222,7 +225,7 @@ execution_steps:
 
         # The live rule also serves dismissal_restriction (disabled) and
         # require_extra_approval_for_unattributed_changes (true), organisation-repository keys that
-        # provider 6.13.0 does not model: an update of this ruleset sends only the modelled keys and can
+        # the locked provider does not model: an update of this ruleset sends only the modelled keys and can
         # reset both. Until a release models them, change this ruleset only when the operator accepts the
         # update, and after it read both back against their rows in
         # config/change_surface/github/settings_coverage.yaml (rec-4624; T4.21 c10 needs the dismissal
@@ -237,7 +240,7 @@ execution_steps:
     scripts.session.merge_pr. The merge carries no Resolves trailer (post-merge-proof.yaml trailer).
   - |-
     After the merge, hand the operator this block for AWS CloudShell, signed in as `platform-breakglass` (Decision 248 cl.5), with MERGE_SHA filled in, and ask them to approve the
-    waiting terraform-github-apply run only once it has printed POST_PLAN_EXIT=0. The block stops before any write unless the
+    terraform-github-apply run, if one waits, only once it has printed POST_PLAN_EXIT=0. The block stops before any write unless the
     plan holds exactly this one change. They report the marker lines only.
 
     bash -euo pipefail <<'RULESET'
