@@ -10,7 +10,11 @@ import os
 import subprocess
 from typing import Any, Callable, Optional
 
-from scripts.convergence_health.approvals import _make_github_caller, find_stuck_gated_approvals
+from scripts.convergence_health.approvals import (
+    _make_github_caller,
+    find_stuck_gated_approvals,
+    find_unfinished_apply,
+)
 from scripts.convergence_health.assess import assess_health
 from scripts.convergence_health.code_drift import ducklake_stale_functions, prod_stale_functions
 from scripts.convergence_health.escalate import over_threshold
@@ -60,7 +64,12 @@ def main_assert_converged(
 
         stuck = find_stuck_gated_approvals(gh_caller=_caller)
         git_failures: list[str] = []
-        verdict = assess_health(record, stuck_approvals=stuck, git_runner=git_runner or _recording_git_runner(git_failures))
+        verdict = assess_health(
+            record,
+            stuck_approvals=stuck,
+            git_runner=git_runner or _recording_git_runner(git_failures),
+            unfinished_apply=lambda: find_unfinished_apply(gh_caller=_caller),
+        )
         if api_errors or git_failures:
             print(f"{_UNMEASURABLE}: {[str(e) for e in api_errors] + git_failures}")
             return 2

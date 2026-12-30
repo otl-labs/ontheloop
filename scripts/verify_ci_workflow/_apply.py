@@ -86,13 +86,12 @@ def _check_terraform_apply_concurrency() -> None:
     )
 
 
-# rec-2847 part (c), narrowed to reconcile.yml's red-recovery topology. The six DEP-10
+# rec-2847 part (c), narrowed to reconcile.yml's red-recovery topology. The five DEP-10
 # fresh-replan fallthrough steps.
 _RECOVERY_FALLTHROUGH_STEP_IDS = (
     "replan",
     "guard_fresh",
     "review_fresh",
-    "apply_fresh",
     "upload_fresh_plan_sha256",
     "store_fresh_plan",
 )
