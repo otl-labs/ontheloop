@@ -43,6 +43,7 @@ class TestOneDiffRead:
     def repo(self, tmp_path, monkeypatch):
         module = importlib.import_module("scripts.checks.roadmap.validate_plan_documents")
         approved_text = importlib.import_module("scripts.roadmap.approved_text")
+        sidecar_reads = importlib.import_module("scripts.checks.roadmap._plan_sidecar_reads")
         (tmp_path / "docs/plans/approved").mkdir(parents=True)
         for slug in self._SLUGS:
             (tmp_path / approved_text.sidecar_rel(slug)).write_text(_sidecar(slug), encoding="utf-8")
@@ -63,7 +64,7 @@ class TestOneDiffRead:
         monkeypatch.setattr(approved_text, "sidecar_state", recorder)
 
         def hold():
-            monkeypatch.setattr(module, "_run_read", {})
+            monkeypatch.setattr(sidecar_reads, "_held", {})
 
         class Repo:
             root = tmp_path
@@ -163,12 +164,13 @@ class TestOneDiffRead:
     @pytest.mark.parametrize("raises", [False, True])
     def test_no_read_is_held_after_the_run(self, repo, monkeypatch, raises):
         module = importlib.import_module("scripts.checks.roadmap.validate_plan_documents")
+        sidecar_reads = importlib.import_module("scripts.checks.roadmap._plan_sidecar_reads")
         plans = repo.root / "docs/plans"
         (plans / "PLAN-kept.yaml").write_text("x: 1\n", encoding="utf-8")
         held: list[bool] = []
 
         def spy(*args):
-            held.append(module._run_read is not None)
+            held.append(sidecar_reads._held is not None)
             if raises:
                 raise RuntimeError("boom")
             return set()
@@ -180,4 +182,4 @@ class TestOneDiffRead:
         else:
             module.validate_plan_documents([], plans_dir=plans)
         assert held == [True]
-        assert module._run_read is None
+        assert sidecar_reads._held is None
