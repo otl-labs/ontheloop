@@ -1,0 +1,209 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: saved-pytest-checks-read-as-suite-covered
+intent: >-
+  The full run stops re-running saved checks whose only content is pytest tests the same run's unit suite already runs (rec-7674): a saved
+  check that wraps plain pytest commands in bash -c, or that matches a pytest command's passed count, is read as covered by the suite and only
+  has its test ids resolved, as a plain pytest saved check is today. About 196 pytest processes leave every full run.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-saved-pytest-checks-read-as-suite-covered.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7674 (Medium), filed 2026-12-29 from the operator's direction to stop testing twice. No
+  criterion is claimed.
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/verification/_graduated_rerun_nodes.py
+    action: Modify
+    new_imports: []
+    purpose: >-
+      New function pytest_arg_lists(row): the pytest argument lists of a suite-covered record, else None. It returns one list for the two
+      shapes read today (test_selector; command_exit_zero whose argv is exactly [bin/venv-python|python, -m, pytest, ...]) and adds two shapes.
+      (1) command_exit_zero whose argv is exactly [bash, -c, script], where the script, split on && and on newlines, holds only segments that
+      shlex-split to [bin/venv-python|python, -m, pytest, ...] and no segment holds any of the characters | < > $ ` ; ( ) { } * ? ~ # or a
+      backslash: one list per segment. (2) command_output_matches whose argv is exactly [bin/venv-python|python, -m, pytest, ...] and whose
+      expected, whatever use_regex says, fully matches the passed-count pattern (an optional count that is digits or the two-character
+      regex token for digits followed by a plus, an optional space, then the word passed). In the two new shapes every argument that
+      starts with a dash must be -q, --no-cov or a member of _VALUED_FLAGS; any other flag returns None.
+  - file: scripts/checks/verification/validate_graduated_rerun.py
+    action: Modify
+    new_imports: []
+    purpose: >-
+      _static_verdict reads nodes.pytest_arg_lists(row) in place of _pytest_args, which is removed with _PYTEST_HEADS. A record is RUN when the
+      function returns None or when any of its lists can select an integration-marked test; otherwise it is suite-covered, red when any list
+      holds an unresolved node id (the first one is named), green when none does. The module docstring's SUITE-COVERED sentence names the two
+      added shapes. Nothing else in the module changes.
+  - file: tests/checks/verification/test__graduated_rerun_nodes.py
+    action: Modify
+    purpose: >-
+      New class TestPytestArgLists: each accepted shape returns its lists; each refused form returns None (a pipe, a redirect, a variable, a
+      semicolon, a leading cd or environment assignment, a non-pytest segment, an unbalanced quote, a flag outside the allowed set, an
+      expected that is not a passed-count pattern, a bash argv of any length other than three).
+  - file: tests/checks/verification/test_validate_graduated_rerun.py
+    action: Modify
+    purpose: >-
+      New class TestSuiteCovered (the record is not executed; a stale id in any segment is red; an integration-marked pin in any segment is
+      RUN). TestRerun::test_shell_wrapped_pytest_is_run keeps its name and both assertions; its first row's script gains a pipe (python -m
+      pytest tests/test_x.py::test_gone | cat), which is the shell-wrapped form that still runs. The saved check
+      graduated-rerun-serial-confirm pins that test by name, so the name stays.
+  - file: docs/contracts/verification-registry.yaml
+    action: Modify
+    purpose: >-
+      The STANDING paragraph's sentence on what validate_graduated_rerun re-runs says which pytest-only shapes count as covered by the suite
+      (the two added here beside the plain call), and that a passed-count expectation is not kept as a standing assertion (Decision 244
+      cl.4). One amendment_log row.
+bundled_recommendations: [rec-7674]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    The check classifies each saved record as covered or run inside one validator pass; no record is taken from a queue, and the
+    examined count stays every live record.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    A command_exit_zero saved check whose command is bash -c over one or more plain pytest commands joined by && or newlines is not
+    executed by validate_graduated_rerun: it is green when every pinned test id resolves and red, naming the id, when one does not.
+  - >-
+    A command_output_matches saved check over a plain pytest command whose expected is a passed-count pattern is treated the same way; its
+    count is no longer asserted (operator approval 2026-12-30, thread message cmsg_01DE2cGfmCsT1URMgE9SxkYhQ6JqbVJPr4MXKuvh5nF15j; Decision
+    244 cl.4 already holds an exact count to be one-time evidence).
+  - >-
+    A saved check stays executed when its script holds anything besides plain pytest commands, when a flag outside -q, --no-cov and
+    _VALUED_FLAGS appears, when its expected is not a passed-count pattern, or when any of its arguments can select an integration-marked
+    test.
+  - 'Covers: argv exactly [bash, -c, script] with every segment (split on && or a newline) shlex-splitting to [bin/venv-python or python, -m, pytest, ...], flags limited to -q, --no-cov and _VALUED_FLAGS; and command_output_matches over argv [bin/venv-python or python, -m, pytest, ...] with expected fully matching an optional count, an optional space and the word passed. Not covered, so still executed: sh or another shell, bash with other options, a segment holding | < > $ ` ; ( ) { } * ? ~ # or a backslash, an environment assignment or cd before pytest, python3 or an absolute interpreter path, timeout or another wrapper before pytest, any other flag, any other expected text. Not checked for a covered record: that the pinned test is not skipped or deselected in the suite, and how many tests a file, class or parametrized id selects.'
+  - >-
+    On the tree at build time the check reports the same red set as main (every red record listed in known_red.yaml, none new, no listed
+    record turned green), and fewer records are executed than on main by the number the two added shapes cover (196 at main 431597e7).
+  - TestRerun::test_shell_wrapped_pytest_is_run keeps its name; no other existing test or assertion in the two test files changes.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The two added shapes are read as suite-covered and never executed; the first selector is rec-7674's acceptance test.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/verification/test_validate_graduated_rerun.py::TestSuiteCovered::test_bash_wrapped_plain_pytest_record_is_not_executed
+      tests/checks/verification/test_validate_graduated_rerun.py::TestSuiteCovered::test_passed_count_output_record_is_not_executed
+      tests/checks/verification/test_validate_graduated_rerun.py::TestSuiteCovered::test_stale_id_in_any_segment_is_red
+      tests/checks/verification/test_validate_graduated_rerun.py::TestSuiteCovered::test_integration_pin_in_any_segment_is_run
+    expected: >-
+      exit 0, four tests pass. Red before: on main the class does not exist, so pytest exits 4.
+    fix_if: a covered record reaches _run_record, a stale id reads green, or an integration-marked pin reads covered
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: saved-pytest-checks-read-as-suite-covered
+  - step: 2
+    phase: pre-deploy
+    action: Every refused form still returns None, and the kept shell-wrapped test still shows a piped script is executed.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/verification/test__graduated_rerun_nodes.py::TestPytestArgLists
+      tests/checks/verification/test_validate_graduated_rerun.py::TestRerun::test_shell_wrapped_pytest_is_run
+    expected: >-
+      exit 0. Red before: on main the class TestPytestArgLists does not exist, so pytest exits 4.
+    fix_if: a script with other shell, an unlisted flag or a non-count expected is read as covered
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: saved-pytest-checks-refused-forms-still-run
+  - step: 3
+    phase: pre-deploy
+    action: On the real tree the red set is unchanged and the executed count falls; both test files pass whole.
+    command: |-
+      set -e
+      bin/venv-python -m pytest -q tests/checks/verification/test_validate_graduated_rerun.py tests/checks/verification/test__graduated_rerun_nodes.py tests/checks/verification/test_validate_graduated_rerun_plan_readers.py
+      bin/venv-python - <<'PY'
+      from pathlib import Path
+      import yaml
+      from scripts.checks.verification import _graduated_rerun_nodes as nodes
+      from scripts.checks.verification import validate_graduated_rerun as rerun
+      from scripts.verification_graduation import load_entries
+      root = Path(".").resolve()
+      rows = load_entries(root)
+      executed = [r for r in rows if rerun._static_verdict(r, root) is None]
+      covered_new = [
+          r for r in rows
+          if rerun._static_verdict(r, root) is not None
+          and (r.get("primitive_slot") == "command_output_matches" or (r.get("check_spec") or {}).get("command", [""])[0] == "bash")
+      ]
+      static_red = sorted(o.check_id for r in rows if (o := rerun._static_verdict(r, root)) is not None and o.red)
+      listed = {e["check_id"] for e in yaml.safe_load((root / rerun.known_red_rel()).read_text(encoding="utf-8"))["entries"]}
+      print(f"live={len(rows)} executed={len(executed)} newly_covered={len(covered_new)} static_red_unlisted={sorted(set(static_red) - listed)}")
+      assert len(covered_new) >= 150, "the added shapes cover far fewer records than measured at plan time (196)"
+      assert not set(static_red) - listed, "a newly covered record has an unresolved id"
+      assert not {r["check_id"] for r in covered_new} & listed, "a listed known-red record became covered"
+      PY
+    expected: >-
+      exit 0 and one line whose newly_covered is about 196 and whose static_red_unlisted is empty (at main 431597e7: live 2250, executed 753
+      before, 557 after).
+    fix_if: an unlisted static red appears, a known-red record is among the newly covered, or the count is far below the measured one
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Moment claim about the live record set, which later saved checks change; steps 1 and 2 carry the durable regression.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: >-
+      exit 0, the validation result attests the current HEAD's tree, and the Graduated record re-run line reports the same red and listed
+      counts as main's latest full run with 0 load-sensitive.
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and steps 1 and 2 carry the durable regression.
+test_obligations:
+  - source: scripts/checks/verification/_graduated_rerun_nodes.py
+    behavior: pytest_arg_lists accepts exactly the four shapes and refuses every other form
+    verification_step: 2
+    test_selector: tests/checks/verification/test__graduated_rerun_nodes.py::TestPytestArgLists
+    red_green_expectation: red before (the class and the function do not exist), green after
+  - source: scripts/checks/verification/validate_graduated_rerun.py
+    behavior: a record of an added shape is not executed, is red on a stale id and is RUN on an integration-marked pin
+    verification_step: 1
+    test_selector: tests/checks/verification/test_validate_graduated_rerun.py::TestSuiteCovered::test_bash_wrapped_plain_pytest_record_is_not_executed
+    red_green_expectation: red before (on main the wrapped record returns None from _static_verdict and is executed), green after
+constraints:
+  - >-
+    Only the five scope files and the two graduation shards under ontheloop/verification_registry/entries/ change. No saved check
+    (ontheloop/verification_registry/entries/*.yaml) is edited, retired or added to known_red.yaml; needing that is a plan defect.
+  - >-
+    The widening is by closed lists only (the two shapes, the character list, the flag list, the passed-count pattern). When in doubt a
+    record stays executed.
+  - No test is removed or renamed. The one changed input (the pipe in test_shell_wrapped_pytest_is_run) is recorded in this plan's weakening_dispositions as planned-change citing acceptance_criteria[0] if the surfacer lists it.
+  - RECORD_TIMEOUT_S, the pool size, the serial confirm and the known-red rules do not change.
+  - Both scripts stay under 500 SLOC and under their registered budgets, by keeping the parser compact, never by a raise (Decision 128).
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Measured 2026-12-29/30 at main 92f10bc4 and 431597e7 (rec-7674 context): 2250 live records, 753 executed, 198 of them pytest-only (124 bash -c wrappers, 74 passed-count output matches); the 198 took 210 s and the other 2052 took 294 s in a 4-cpu session container; the whole check takes about 6 min of each full run on the runner (run 52586971744)."
+  - "Prototype of the rule over the live records (431597e7): 196 become covered (124 command_exit_zero, 72 command_output_matches), 0 can select an integration test, 0 have an unresolved id, none is on known_red.yaml; flags seen: -q (196), --no-cov (8), -k (1). The 2 of 74 left executed have an expected that is not a bare passed count."
+  - "Why shell-wrapped records were executed until now: PLAN-graduated-records-standing-rerun (rec-4831) chose exact argv only as the conservative first cut; its test test_shell_wrapped_pytest_is_run pinned that. This plan narrows the executed set by closed lists and keeps the test for the mixed-shell case."
+  - "rec-4885 (flag values read as node ids) is why a flag outside the allowed set returns None here; it stays open for the plain argv shape."
+  - "validate_graduated_rerun_plan_readers calls evaluate(select=...) and inherits the rule; its tests are in step 3."
+  - "The unit suite that covers these tests: testpaths = [tests] with -m 'not integration' (pyproject.toml; scripts/checks/_scaffolding.py); every converted record's paths are under tests/."
+  - "Operator: asked to stop testing twice 2026-12-29 (cmsg_01DE2cGfmCsT1URMgE9SxkYh8TZqSxJZbaFN8e17iwWqyA); scope shown in thread message cmsg_01DE2cGfmCsT1URMgE9SxkYh3ZsAdBMFTPRqanwX8zRAZZ, including the lost passed-count assertion; 'please write the plan' 2026-12-30 00:10Z."
+  - "Kept as they are: the graduated shards naming the two test files (graduated-red-detail-reaches-rca-bundle, graduated-red-names-failing-test, graduated-rerun-child-rg-absent, graduated-rerun-known-red-strict, graduated-rerun-node-ids-resolve, graduated-rerun-unlisted-red-fails, graduated-rerun-serial-confirm); every test they name stays, with its name."
+  - "Selection: breadth_waived expected, declared here (5 paths select 241 tests; test half 208 to 791 s). red_overlap: blocked on rec-7630 (slo_breached, shares no file); deferral: rec-7630 is a known failure this plan neither causes nor repairs, tracked by rec-7548."
+  - "docs/plans/PLAN-shipped-contracts-name-shipped-ones.yaml (unbuilt) also scopes docs/contracts/verification-registry.yaml; whichever builds second rebases. Re-check with plan_obligations on the build's tree."
+  - "Decision-scout verdict + CITE list (verbatim decision ids): pending round 1."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Add TestPytestArgLists and TestSuiteCovered and change the one input of test_shell_wrapped_pytest_is_run; see the new tests fail on the unchanged scripts.
+  - scripts/checks/verification/_graduated_rerun_nodes.py gains pytest_arg_lists; validate_graduated_rerun.py reads it and loses _pytest_args and _PYTEST_HEADS.
+  - docs/contracts/verification-registry.yaml STANDING sentence and amendment_log row; then the two graduation shards.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7674; read it back as closed.
+  - 'Report: what was implemented, verification results, and the executed-record count before and after'
+rollback: Revert the build commit. No stored data changes; the records are executed again.
