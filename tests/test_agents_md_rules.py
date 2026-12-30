@@ -40,7 +40,9 @@ def test_three_working_rules_for_new_work_are_stated() -> None:
     for line in (
         "- **Workflows and text:** a new workflow never acts on the text of a pull request, issue or comment.",
         "- **Approvals:** code that reads a person's approval reads it through the `human_approval` port.",
-        "- **Instructions:** instructions to agents live in AGENTS.md, CLAUDE.md, `.claude/`, `docs/contracts/` and `ontheloop/guidance/`, "
-        "never among a folder's code or test files.",
+        (
+            "- **Instructions:** instructions to agents live in AGENTS.md, CLAUDE.md, `.claude/`, `docs/contracts/` and "
+            "`ontheloop/guidance/`, never among a folder's code or test files."
+        ),
     ):
         assert flat.count(line) == 1, line
