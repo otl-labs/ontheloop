@@ -29,6 +29,7 @@ from scripts.personas import (
 from scripts.personas.terraform_review import builder, handover
 from src.persona_hosts import image_pin
 from src.telemetry import staging
+from tests.personas import posting
 
 ROOT = Path(__file__).resolve().parents[2]
 REPO, HEAD, BASE = "o/r", "a" * 40, "b" * 40
@@ -287,7 +288,7 @@ def test_its_run_is_captured_in_full(world: dict[str, Any], tmp_path: Path, monk
 
 def test_the_check_names_the_plan_code_and_purpose_it_judged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     @contextlib.contextmanager
-    def session(repo: str, env: Any = None) -> Iterator[str]:
+    def session(repo: str, app: int) -> Iterator[str]:
         yield "app-token"
 
     monkeypatch.setattr(app_token, "session", session)
@@ -318,7 +319,7 @@ def test_the_check_names_the_plan_code_and_purpose_it_judged(tmp_path: Path, mon
     bodies: list[Any] = []
     created = json.dumps({"id": 1, "app": {"id": APP_ID}}).encode()
     monkeypatch.setattr(resolve_pr, "request", lambda m, u, t, b=None, accept="": (bodies.append(b), (201, created))[1])
-    post_verdict.post_all(ROOT, tmp_path, REPO, "t")
+    posting.post_all(ROOT, tmp_path, REPO, "t")
     (body,) = [b for b in bodies if b and b.get("name") == f"persona-verdict/{PERSONA}"]
     assert body["conclusion"] == "failure" and body["output"]["title"] == "verdict REVISE"
     assert body["output"]["summary"].startswith("Verdict: REVISE. `The queue") and "is open.`" in body["output"]["summary"]

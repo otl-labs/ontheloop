@@ -2,6 +2,170 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 326: Agents may read the last rows agents wrote in up to 50 sessions of one day in one masked call (amends Decision 239 clauses 1, 2 and 4) (Decided)
+
+```yaml
+number: 326
+status: Decided
+decided_date: "2026-12-29"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 1 widens what transcript text one call serves to agents, to whole rows of up to 50 sessions; undone,
+    that read stops being served.
+amends: [239]
+serves: [NS.5]
+plan: transcript-last-rows-read
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: it changes three ratified clauses of Decision 239. A dated note on 239 (amendment_forms, considered) cannot
+    widen a ratified clause, and ducklake_telemetry_content_reader.yaml (considered) holds the verb's fields and caps,
+    not which transcript text agents may be served.
+```
+
+**Status:** Decided
+**Date:** 2026-12-29
+**Warehouse ID:** dec-326 (per Decision 84 backfill)
+
+**Problem:** To compare two reviewers, an agent needs the final answer of every run of one of them, often a hundred a
+day. No read returns whole rows from more than one session tree (Decision 239 cl.1; Decision 321's search returns
+snippets), each read scans the day's files again, and the reader runs one read at a time, so most of the time goes on
+repeating the same scan.
+
+**Intent:** The evidence that decides which reviewer to trust can be read in minutes, with no unmasked text served.
+
+**Decision:**
+1. **Last rows of many sessions (amends 239 cl.1).** The content reader also serves the last rows the agent itself
+   wrote, its responses and tool calls, in each of up to 50 sessions the caller names by id. The sessions all started on
+   one UTC day inside cl.4's 90 days, a call takes at most ten rows from each, and it serves no session's child sessions
+   unless they are named too. It stays a closed verb with no caller SQL, and its text budget is the one a session tree
+   read has.
+2. **Masked first (amends 239 cl.2).** Every row is masked whole before it is cut to size. The result carries the masked
+   text's hash and never the raw content_sha256: beside masked text, a raw hash lets a caller confirm a guessed short
+   value (rec-6482 owns the other verbs). The rest of cl.2 stands.
+3. **Whole or named.** A session is served whole or listed as not served, an id with no stored transcript is listed as
+   not found, and a row that was cut says how many bytes were left out. None of these ever reads as a session with no
+   answer.
+4. **Access log (amends 239 cl.4).** The line names every session asked for, in place of one session.
+
+**Options considered:** More reads at once: rejected by the operator, it repeats the same scans over more database
+connections. Keeping each day's rows together by session (rec-7439): goes ahead on its own, it makes each read cheaper
+but leaves one read per run. Serving whole sessions many at a time: rejected, it serves text no one asked for.
+
+**Coverage (Decision 181 cl.2):** cl.1 -- test_last_rows_equal_each_sessions_own_slice,
+test_last_rows_param_errors_are_400_without_echo and test_last_rows_outside_the_read_window_are_404_before_any_connection;
+cl.2 -- test_each_row_is_masked_whole_before_the_cut_and_carries_no_raw_hash; cl.3 --
+test_a_session_is_served_whole_or_named_as_unserved, test_a_cut_row_says_how_many_bytes_were_left_out and
+test_unknown_sessions_and_conflicted_keys_are_named_per_session; cl.4 -- test_last_rows_read_logs_every_session_asked_for.
+
+```yaml reversal-conditions
+decision: 326
+review_by: 2027-06-27
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: day-too-slow
+    kind: manual
+    description: "One call for 50 sessions of one day no longer fits the function's time limit: re-decide clause 1's bound."
+  - id: no-reader-left
+    kind: manual
+    description: "The reviewer comparison no longer reads transcripts this way and nothing else does: remove the verb."
+```
+
+**Related:** Decisions 84, 181, 239 (amended), 270, 272, 279, 321; rec-7444, rec-6636, rec-7439, rec-6482.
+
+---
+
+## Decision 325: No push needs a local full run -- the fast tier gates a pull request, main's batched run is each merge's full run, and the per-PR GitHub full run is not built (amends Decisions 163, 203, 217, 226, 244, 245, 254 and 281) (Decided)
+
+```yaml
+number: 325
+status: Decided
+decided_date: "2026-12-30"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 3 takes the step Decision 254 cl.7 kept behind a later operator-approved Decision, without the 30 days
+    of measures that clause asked for, and the reversal conditions leave going back to the operator alone.
+amends: [163, 203, 217, 226, 244, 245, 254, 281]
+plan: no-local-full-run-before-push
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes ratified clauses (163 pt.3, 203 cl.1, 254 cl.7) that change only by an entry (Decision 276 cl.7), and
+    254 cl.7 names a Decision as the only route. A docs/contracts/git-ops.yaml note (considered) can record the
+    hand-off sequence, never remove the obligation.
+```
+
+**Status:** Decided
+**Date:** 2026-12-30
+**Warehouse ID:** dec-325 (per Decision 84 backfill)
+
+**Problem:** A change's full tier runs twice: 25 to 60 minutes in the session container before every push (Decision
+163 pt.3, Decision 203), then on main after merge (Decision 254 cl.1). Decision 254 cl.7 would first add a third
+placement, rec-5019's run on every ready pull request at about one 30-minute job each, and reach the fast tier as the
+only presubmit after 30 days of measuring that run. Waiting on test runs is now the slowest part of every build, and
+job slots are what CI is short of. What the local run catches was never recorded
+(docs/plans/reports/REPORT-last-green-batched-full-tier-design.md section 3.6).
+
+**Intent:** Each change is checked by the fast tier before it merges and by the full tier after, both on GitHub; no
+session runs the full tier to be allowed to push.
+
+**Decision:**
+1. **No local full run (amends 163 pt.3, 203 cl.1).** No agent push, pull request or remote write needs evidence that
+   the full tier ran in the session. Decision 203's gate stays for what it refuses by destination and form (cl.2,
+   cl.4), for a remote write of other than exempt paths, and with no agent override (cl.3). A session may still run
+   the full tier to diagnose; nothing waits on it. Relaxing this gate is the operator's, by approving this entry
+   (Decision 307 cl.4, Decision 235).
+2. **What gates a merge and what covers it.** A pull request merges on PR CI's fast tier (Decision 281 cl.1) and the merge
+   gate's other legs (Decisions 245 and 264). Main's batched run (Decision 254 cl.1) is each merge's full run. A red
+   there is repaired forward (Decisions 226 and 254) and never blocks merging.
+3. **The per-PR full run is not built (amends 254 cl.7).** rec-5019 closes as superseded. This entry is the later
+   Decision clause 7 names for leaving the fast tier the only presubmit. It is taken on the operator's choice of
+   2026-12-30, without clause 7's 30 days of measures, because the run they would measure is never built.
+4. **Clauses that named the run before handoff.** 226 cl.2's fast lane runs the failing tests and the fast tier. 244
+   cl.1's red record fails the full tier on main only. 217 cl.2's gate for a resolved conflict is PR CI's fast tier on
+   the rebased head. 245 cl.4's residual lapses, since no head carries a local attestation. 281 cl.1's full tier runs
+   after merge and in Main Canary, not before hand-off.
+5. **What plans and AGENTS.md still say.** 163 pt.2's check, the plan field handoff_policy and the Full row of
+   AGENTS.md's two-tier table stay until rec-7747 changes them; until then this entry governs.
+   Until then a plan's full-tier verification step is met by main's run that covers the merge; no build runs it in
+   the session, and its row reads expected until that run has ended and names the run after.
+6. **One read.** rec-7748 reads main's full runs for the 14 days before and the 14 days after the build that carries
+   this entry: the share that end red, and red occupancy, with each red's cause. The measure informs and the operator
+   decides (Decision 235).
+
+**Rationale:** The local run and main's run execute the same checks on nearly the same tree; the second exists because
+merges interleave. With runs batched and a red no longer blocking merges (Decision 254), a failure the fast tier
+misses costs one forward fix on main, while the local run costs every push 25 to 60 minutes and every rebase a repeat.
+
+**Options considered:** rec-5019's run on every ready pull request: rejected, it moves the same cost onto job slots.
+Keeping the local run for code and exempting wording-only pushes: rejected, most of the wait stays. Waiting for 30 days
+of measures first: rejected, they measure a run nobody wants built.
+
+**Coverage (Decision 181 cl.2):** Covers: agent pushes, pull-request creation and remote writes through the gated
+tools. Not covered: scripts/session/postflight.py --auto, which still runs the full tier before its push (rec-7747);
+a person's own push, which the gate never saw; Terraform apply, which runs on push (Decision 254 cl.5) and can now
+apply a change the full tier later fails, with the fast tier and the apply guards before it.
+
+```yaml reversal-conditions
+decision: 325
+review_by: 2027-03-31
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: main-red-too-often
+    kind: manual
+    description: "Over rec-7748's 14 days after the build, red occupancy on main is above 0.34 (Decision 254's Problem figure) or more than one completed full run in five ends red: re-decide, and the first candidate is rec-5019's run on GitHub, not the local one."
+  - id: red-reaches-production
+    kind: manual
+    description: "A change the full tier fails reaches a production deploy: re-decide clause 2 before anything else."
+```
+
+**Related:** Decisions 163, 203, 217, 226, 235, 244, 245, 249, 254, 264, 281, 307; rec-5019, rec-5109, rec-5640, rec-7747,
+rec-7748.
+
+---
+
 ## Decision 324: Outside contributions help build the engine here -- the operator accepts each idea before its pull request and approves each change's exact version, and areas open one at a time (amends Decision 205 cl.2, 235 cl.1, 296 cl.3 and 311 cl.2) (Decided)
 
 ```yaml
@@ -3632,6 +3796,8 @@ conditions:
 **Related:** Decisions 73, 135 and 153 (superseded), 182, 205, 208, 217, 226, 247, 249, 252 and 254 (carried
 forward), 44, 55, 60, 72, 80, 117, 149, 159, 163, 177, 276, 278; rec-5445.
 
+> **Amended by Decision 325 (2026-12-30):** Clause 1's full tier runs after merge on batches of main and in Main Canary; its run before hand-off ends, and Decision 254 cl.7's per-PR run does not replace it (Decision 325 cl.4).
+
 ---
 
 ## Decision 280: Persona guidance is the value of a slot the persona contract declares, filled at the base ref by a provider registered for the slot, and never text in the hash-pinned prompt (Decided)
@@ -5607,6 +5773,8 @@ conditions:
 
 > **Update (2026-12-08):** Cl.9's cl.1 and cl.3 row is split (rec-5107). rec-5501 (PLAN-batched-main-validate-vehicle) builds cl.1's group, prev step, recorded range and alarms and cl.4's push_context_base leg, after rec-5987 makes the diff-aware full-tier checks range-correct; its serialised main-validate narrows the trailer binding's missed-rec residual to a re-run attempt, run in its own group, that aborts after a covering run's census read it as started. Main Canary's head skip is rec-5969, after the canary red rec-5936. rec-5502 builds cl.3's culprit job, ci-rca's anchor, pull-request lookup and selection manifest on the recorded range, ci.yml's workflow_dispatch trigger and the dispatch re-diagnosis; rec-5503 builds cl.3's revert-PR opener. Until rec-5502 lands, a multi-commit red's file is ci-rca's pick among the range's commits, and its failing nodes' files still feed cl.6's overlap test.
 
+> **Amended by Decision 325 (2026-12-30):** Clause 7's per-PR GitHub run (rec-5019) is not built, and Decision 325 is the later Decision that clause names: the fast tier is the only presubmit now, on the operator's choice of 2026-12-30 and without the 30 days of measures, which had that run to measure. Decision 203's gate keeps its destination and form refusals as clause 7 said (Decision 325 cl.3).
+
 ---
 
 ## Decision 253: The DuckLake catalog moves to RDS PostgreSQL -- SIT is born on it, PROD follows once SIT's reset has rehearsed the restore, and SIT's instance runs only while a pipeline uses it (amends Decisions 107 and 214) (Decided)
@@ -6362,6 +6530,8 @@ conditions:
 
 > **Update (2026-12-19, PLAN-gh-merge-gate):** Clause 1 also covers a merge sent with scripts.session.merge_pr, which runs this gate on the same inputs before it sends the REST merge or auto-merge call. A Bash or Monitor command whose text names a plain merge (gh pr merge, a pulls/N/merge or auto-merge path, or a GraphQL merge mutation) is refused and pointed at that command. A merge whose command text hides those words, or code outside the hooks' sight, is not stopped; Decision 307 binds it (owners in its clause 7).
 
+> **Amended by Decision 325 (2026-12-30):** Clause 4's residual lapses: no head carries a local full-tier attestation, so an updated head is no exception (Decision 325 cl.4).
+
 ---
 
 ## Decision 244: Graduated verification records are standing regression guards the full tier re-runs, behind a shrink-only known-red list; a claim that later work makes false stays one-time evidence (Decided)
@@ -6419,6 +6589,8 @@ conditions:
 ```
 
 > **Amended by Decision 254 (2026-11-12):** Clause 1's red record on main is attributed by the culprit step: a whole-tree check that does not localise goes to the range commit whose diff touches its measured files, else to the whole range (Decision 254 cl.3). The "before handoff" leg follows cl.7.
+
+> **Amended by Decision 325 (2026-12-30):** Clause 1's red record fails the full tier on main only; its before-handoff leg ends, with no per-PR run in its place (Decision 325 cl.4).
 
 ---
 
@@ -6782,6 +6954,8 @@ conditions:
 > **Amended by Decision 270 (2026-11-17):** Clause 1's reader is reached on the DuckLake API's telemetry/content route by agent-platform-session, with no Function URL; clause 4's line names the caller from the delivering path; clause 5's lock is DenyTelemetryContentChange with a boundary-free deploy role; clause 7's fence exception is the execution role telemetry-content-reader.
 
 > **Amended by Decision 321 (2026-12-26):** Clause 1 also allows a masked search for one phrase across the sessions of up to seven days; clause 2's raw content_sha256 is left out of that search's results; clause 4's line names that search's first and last day in place of a session.
+
+> **Amended by Decision 326 (2026-12-29):** Clause 1 also allows a masked read of the last rows agents wrote in up to 50 named sessions of one UTC day; clause 2's raw content_sha256 is left out of that read's results; clause 4's line names every session asked for in place of one.
 ---
 
 ## Decision 238: No agent-controlled identity reads Terraform state or saved plans -- the speculative plan runs from main's workflow on pull_request_target under a dedicated environment- and workflow-bound role and shows names only (amends Decisions 92 and 144) (Decided)
@@ -7818,6 +7992,8 @@ conditions:
 
 > **Amended by Decision 314 (2026-12-23):** Clause 5's class key is the failing check alone and its threshold counts separate failures; code files the class-level rec when a class comes back, no single red owes a preventive_action, a red with no key is never counted, and the tally does not wait for rec-4428 (Decision 314 cl.1-5).
 
+> **Amended by Decision 325 (2026-12-30):** Clause 2's fast lane runs the failing tests and the fast tier, not the full tier, before its pull request; main's next batched run covers the repair. The Rationale's sentence that a build reaching handoff during a red still needs a green full tier no longer holds (Decision 325 cl.4).
+
 ---
 
 ## Decision 225: CI identities hold no IAM grant on PlatformDev or PlatformAdmin (elects Decision 180 reversal condition (a)'s re-narrow ahead of its trigger; amends Decision 180 clauses 1-2) (Decided)
@@ -8420,6 +8596,8 @@ CD.37.
 > **Amended by Decision 229 (2026-10-19):** Clause 8's T4.25 c1 pointer and its Coverage home (cl.8 T4.25) are now T4.30's flip (T4.25 is reserved); its pre-merge scout means every plan PR head SHA is covered by a scout verdict over an identical scout-input fingerprint (T4.32 c4); never sampled.
 
 > **Amended by Decision 307 (2026-12-17):** Clause 3's "interactive sessions keep the operator's identity" and its free-tier token sentence no longer hold: every agent acts on GitHub under its own non-admin identity, an agent App where the runtime can use one and its own write-role login where a harness takes only a user login; the one non-bypass executor App stands (Decision 307 cl.1-3).
+
+> **Amended by Decision 325 (2026-12-30):** Clause 2's structural handoff gate for a resolved conflict is PR CI's fast tier on the rebased head; no local full tier runs on the rebased tree (Decision 325 cl.4).
 
 ---
 
@@ -9292,6 +9470,8 @@ live (Decision 67 reversal) -- re-derive the per-push cost basis.
 > **Amended by Decision 247 (2026-11-02):** Reversal condition (e) reads as the Decision 185 loop going live (T4.2): the legacy executor never returns.
 
 > **Amended by Decision 254 (2026-11-12):** Once rec-5019's per-PR GitHub full tier is live, the gate drops its local full-tier evidence requirement and keeps its destination and canonical-form refusals; that run's check gates readiness or merge (Decision 254 cl.7). Reversal condition (c) fires then.
+
+> **Amended by Decision 325 (2026-12-30):** Clause 1's evidence requirement ends: the gate no longer asks whether the pushed tree was validated. Its refusals by destination and form (clauses 2 and 4), its refusal of a remote write of other than exempt paths, and clause 3's no agent override stay. Clause 5's validated-but-red and unproven-evidence residuals lapse (Decision 325 cl.1).
 
 ---
 
@@ -12129,6 +12309,8 @@ The fast (`--pre`) tier's diff-scoped design (Decision 73) is deliberately narro
 **Related:** Decision 48 (executor autonomy calibration -- the judgment-required-vs-hard-wall framing this Decision's point 1 generalizes), Decision 60 (static-key recovery is non-fatal but non-negotiable -- a prior instance of the same enforcement-shape distinction), Decision 73 (the two-tier presubmit model this Decision amends in the forward direction only), Decision 128 (decompose-by-default / raise-approved marker grammar -- the same "remove the exception path" instrument applied to SLOC budgets), Decision 132 (verification-graduation obligation -- this plan's VP steps 3-8, 11-12, 14 graduate into the registry per that Decision's mechanism), Decision 148 (hermetic:true default for narrow deterministic pre-deploy steps, restored and relied on by this plan's own VP steps), Decision 150 (significance bar this entry clears), Decision 153 (fast-tier budget -- the reason this obligation is scoped to the full tier and not promoted into `--pre`), Decision 159 (coverage-baseline grandfather is one-time, not precedent -- the framing this Decision's Problem section relies on when explaining why rec-2965's debt is paid rather than baselined), Decision 161 (mypy downward-ratchet -- a sibling instance of a structurally-unskippable obligation this Decision's principle also describes).
 
 > **Amended by Decision 254 (2026-11-12):** Once rec-5019's per-PR GitHub full tier is live, it replaces point 3's pre-handoff local run, and point 2's validate_handoff_full_tier check is rec-5019's to retire or re-point (Decision 254 cl.7). Where Decisions 217 cl.2, 226 cl.2 and 245 cl.4 name the pre-handoff full tier, they read as that run. Retiring that run too needs a later operator-approved Decision.
+
+> **Amended by Decision 325 (2026-12-30):** Point 3's pre-handoff local run ends and no per-PR GitHub run replaces it: no push needs a local full run. Point 2's validate_handoff_full_tier check, the handoff_policy plan field and the Full row of AGENTS.md's two-tier table stay until rec-7747 changes them; a plan's full-tier step is met by main's run covering the merge. Point 1's principle is unchanged (Decision 325 cl.1, cl.5).
 
 ## Decision 162: A composite-action shell body producing a consumed step output must be a thin adapter to a testable script, ratcheted against reintroducing rec-2923's defect class (Decided)
 

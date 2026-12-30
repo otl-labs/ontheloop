@@ -316,6 +316,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/roadmap/approved_text_github.py",
             "scripts/repo_identity.py",
             "scripts/personas/resolve_pr.py",
+            "scripts/personas/github_client.py",
             "scripts/personas/execute.py",
             "scripts/personas/override.py",
             "scripts/personas/shown_text.py",

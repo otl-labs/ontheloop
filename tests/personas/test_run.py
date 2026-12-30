@@ -30,6 +30,7 @@ ALLOWED = {
     "keyed_reads": set(),
     "transcript_stage": {"boto3", "botocore", "jsonschema", "yaml", "src"},
     "post_verdict": {"yaml", "jsonschema", "pydantic", *APP_TOKEN_ALLOWED},
+    "verdict_poster": {*APP_TOKEN_ALLOWED},
     "app_token": APP_TOKEN_ALLOWED,
     "wake": {"yaml"},
     "egress_probe": set(),
@@ -90,7 +91,7 @@ def test_main_root_is_derived_from_the_file_and_goes_first(monkeypatch: pytest.M
         run.importlib, "import_module", lambda name: type("M", (), {"main": staticmethod(lambda a: called.append(name) or 0)})
     )
     assert run.main(["post"]) == 0
-    assert sys.path[0] == str(ROOT) and called == ["scripts.personas.post_verdict"]
+    assert sys.path[0] == str(ROOT) and called == ["scripts.personas.verdict_poster"]
     assert sys.path.count(str(ROOT)) == 1
 
 

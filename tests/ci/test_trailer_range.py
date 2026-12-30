@@ -251,6 +251,17 @@ def test_close_groups_holds_junit_recs_and_mirrors_to_summary(
     assert marker in summary.read_text(encoding="utf-8")
 
 
+def test_close_groups_quiet_prints_no_marker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    for covers in (False, None):
+        doc = {"ids": ["rec-15", "rec-14"], "entries": [{"rec_id": "rec-15", "route": "junit"}], "covers": covers}
+        assert tr.close_groups(doc, "head", announce=False) == [("head", ["rec-14"])]
+    assert capsys.readouterr().out == "" and not summary.exists()
+
+
 def test_covering_names_first_started_commit_and_moves_past_aborted(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     shas = make_chain(tmp_path, ["c0", "c1", "c2"])
     api = FakeApi({shas[0]: "started", shas[1]: "skipped", shas[2]: "started"})
