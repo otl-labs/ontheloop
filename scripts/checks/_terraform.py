@@ -3,9 +3,8 @@ credential-needing drift check (Decision 104 sibling-module extraction from
 scripts/checks/_scaffolding.py).
 
 This module owns the terraform concern exclusively so scripts/checks/_scaffolding.py's non-check
-CLI orchestration stays under the SLOC ratchet (Decision 102) without touching
-scripts/validate.py, which continues to import these symbols (now re-exported by
-_scaffolding's facade block). Decision 119: CC-web's outbound proxy scopes github.com to
+CLI orchestration stays under the SLOC ratchet (Decision 102); scripts/validate.py reaches it
+through scripts/checks/_repository_steps.py. Decision 119: CC-web's outbound proxy scopes github.com to
 repo-scoped API calls, so `terraform init` of a root using a third-party (github.com-hosted)
 provider permanently 403s fetching the provider's authentication checksums -- a PERMANENT
 condition, never added to _TRANSIENT_INIT_SIGNATURES. _is_proxy_blocked_init stays a narrow

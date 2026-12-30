@@ -115,7 +115,7 @@ def test_clean_run_and_terraform_only_print_no_marker(monkeypatch: pytest.Monkey
         failed.append("terraform label")
 
     with (
-        patch("validate.run_terraform_creds_free", side_effect=fail_terraform),
+        patch("scripts.checks._terraform.run_terraform_creds_free", side_effect=fail_terraform),
         patch("scripts.checks._common.run", side_effect=_pre_mock_run),
         pytest.raises(SystemExit) as exc,
     ):
