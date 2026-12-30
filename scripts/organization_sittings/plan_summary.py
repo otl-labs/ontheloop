@@ -18,7 +18,8 @@ def _changed(change: dict) -> list[str]:
 
 
 def summary(plan: dict) -> list[str]:
-    rows = [r for r in plan["resource_changes"] if r["change"]["actions"] != ["no-op"] or r["change"].get("importing")]
+    # An unchanged resource is listed as no-op and dropped here; Terraform omits the key only when it lists nothing.
+    rows = [r for r in plan.get("resource_changes", []) if r["change"]["actions"] != ["no-op"] or r["change"].get("importing")]
     counts = collections.Counter(f"{_kind(r['change'])} {r['type']}" for r in rows)
     lines = [f"COUNT {n} {kind}" for kind, n in sorted(counts.items())]
     lines += [

@@ -264,6 +264,8 @@ def sid_set_problems(files: dict[str, str]) -> list[str]:
         got = _actions(by_sid.get(sid, {}))
         if set(got) != actions or len(got) != len(actions):
             problems.append(f"{sid} actions differ from its declared set")
+    if by_sid.get("WorkloadRoleProbe", {}).get("Resource") != f"arn:aws:iam::{_STAND_IN}:role/PlatformAdmin":
+        problems.append("WorkloadRoleProbe is not confined to role/PlatformAdmin")
     bucket = set(_actions(by_sid.get("BucketManage", {})))
     for refresh in ("s3:GetBucketAcl", "s3:GetBucketPolicy", "s3:GetBucketOwnershipControls", "s3:GetBucketTagging"):
         if refresh not in bucket:
@@ -406,6 +408,7 @@ _REDS: dict[str, tuple[Callable[[dict[str, str]], list[str]], Callable[[dict[str
             _ADMIN, '"organizations:UntagResource"', '"organizations:UntagResource", "organizations:EnableAWSServiceAccess"'
         ),
     ),
+    "workload probe widened": (sid_set_problems, _edit(_ADMIN, "role/PlatformAdmin", "role/*")),
     "tfvars grant widened": (grant_problems, _edit(_ADMIN, '"ssm:GetParameter"', '["ssm:GetParameter", "ssm:PutParameter"]')),
     "tfvars write widened resource": (
         grant_problems,

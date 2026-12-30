@@ -29,7 +29,7 @@ def main(fixture: str, plan: str) -> int:
     if bad or set(patterns) != named:
         print("MISMATCH", bad, sorted(named ^ set(patterns)))
         return 1
-    print(f"FILTERS_OK {len(patterns)} patterns x {len(events)} events")
+    print(f"FILTERS OK {len(patterns)} patterns x {len(events)} events")
     return 0
 
 

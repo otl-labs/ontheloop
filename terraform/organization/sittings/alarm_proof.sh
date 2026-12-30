@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Read-only alarm proof, run in the OrganizationAdmin role session after the operator confirmed the e-mail subscription.
 set -o pipefail
+umask 077
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/account_check.sh"
 . "$HERE/terraform_setup.sh"

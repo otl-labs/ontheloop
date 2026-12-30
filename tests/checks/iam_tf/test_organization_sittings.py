@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -63,6 +64,8 @@ def test_seed_creates_the_admin_lane(tmp_path: Path) -> None:
 def test_every_script_is_an_entry_or_a_sourced_part() -> None:
     names = {p.name for p in SITTINGS.glob("*.sh")}
     assert names == set(ENTRY_SCRIPTS) | {"account_check.sh", "terraform_setup.sh"}
+    for name in ENTRY_SCRIPTS:
+        assert "\numask 077\n" in (SITTINGS / name).read_text(encoding="utf-8"), name
 
 
 def test_plan_summary_prints_counts_and_no_value(tmp_path: Path) -> None:
@@ -91,6 +94,13 @@ def test_plan_summary_prints_counts_and_no_value(tmp_path: Path) -> None:
     assert re.fullmatch(r"PLAN_DIGEST [0-9a-f]{64}", out[3]) and len(out) == 4
 
 
+@pytest.mark.parametrize(
+    "plan", [{"resource_changes": [{"address": "a.b", "type": "a", "change": {"actions": ["no-op"]}}]}, {}]
+)
+def test_plan_summary_reads_a_plan_with_no_change(plan: dict) -> None:
+    assert plan_summary.summary(plan) == [f"PLAN_DIGEST {hashlib.sha256(b'').hexdigest()}"]
+
+
 def _filter_files(tmp_path: Path, must_match: list[str]) -> tuple[str, str]:
     fixture, plan = tmp_path / "events.json", tmp_path / "plan.json"
     fixture.write_text(json.dumps({"events": [{"name": "e1", "event": {}, "must_match": must_match}]}), encoding="utf-8")
@@ -100,9 +110,12 @@ def _filter_files(tmp_path: Path, must_match: list[str]) -> tuple[str, str]:
 
 
 @pytest.mark.parametrize(("matched", "code"), [(True, 0), (False, 1)])
-def test_filter_check_reports_a_mismatch(matched: bool, code: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_filter_check_reports_a_mismatch(
+    matched: bool, code: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
     monkeypatch.setattr(filter_check, "matches", lambda pattern, event: matched)
     assert filter_check.main(*_filter_files(tmp_path, ["f1"])) == code
+    assert capsys.readouterr().out.startswith("FILTERS OK " if matched else "MISMATCH ")
 
 
 def test_filter_check_refuses_a_plan_without_a_named_filter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
