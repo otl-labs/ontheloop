@@ -8,7 +8,8 @@ empty lists, so the strict models that require the key still load the file, OWN_
 The Loop's decisions are cited by otl id (otl-294#c4), since an adopter's own are dec ids; SAMPLES stay as written. A
 shipped form is build output: never write one into the tree, where the lost-row guard reads the history.
 
-own_names does not judge paths outside bin/, tests/ and the declared source roots: those are cross-references, not code an
+own_names reads the path or file name of a contract as well, and finds each that does not ship. It does not judge other paths
+outside bin/, tests/ and the declared source roots: those are cross-references, not code an
 adopter would run. Before such a path, ./ or one shell expansion ($ROOT/) stands for the project root; any other folder makes
 it a path elsewhere, which is not read. A path with a wildcard or a placeholder is judged by the folder before the first one,
 and one with `*` also by each file row it matches: all of them have to ship.
@@ -84,6 +85,15 @@ MENTIONED = frozenset(
     ("glossary.yaml", path, "this repository")
     for path in ("terms.this_repository.written", "terms.this_repository.do_not_use_for", "anti_patterns.2")
 )
+# Pointers to a contract that does not ship in wording only an approval can change (rec-7288): (contract, path, target). One
+# that is no longer there is refused, so the list only shrinks.
+PENDING = frozenset(
+    {
+        ("decision-entry.yaml", "significance.routing.cd_state_flip", "candidate-decision-ratification.yaml"),
+        ("decision-kind.yaml", "semantics", "approval-routing.yaml"),
+        ("decision-kind.yaml", "semantics", "north-star.yaml"),
+    }
+)
 # What reads as the adopter's own, or as nothing, in an adopter's repository. A Decision is not here: it has an otl form.
 _OWN_NAMES = (
     ("a recommendation", re.compile(r"\brec-\d+\b")),
@@ -103,6 +113,7 @@ _OPEN = r"\*|\{[\w,]*\}|<[\w-]+>"
 _PATH_REST = rf"(?:[./-]|{_OPEN})*\w(?:[\w./-]|{_OPEN})*(?<![./-])"
 # What stands for the project root before a path: ./, or one shell expansion. A named folder there is another folder.
 _AT_ROOT = re.compile(r"(?<![\w./-])(?:\.|\$\w+|\$\{[^{}]*\}|\$\([^()]*\))/$")
+_CONTRACT_FILE = re.compile(rf"(?<![\w.$-])({re.escape(CONTRACTS_REL)}/)?((?:[\w-]+/)*[\w-]+\.(?:yaml|txt))(?![\w-])(?!\.\w)")
 _HISTORY_KEYS = frozenset(spec.rsplit(".", 1)[-1] for spec in HISTORY)
 _SHIPS = "release_schema_defaults"
 
@@ -239,10 +250,21 @@ def _code_pattern(project_root: Path) -> re.Pattern[str]:
     return re.compile(rf"(?<![\w.-])(?:(?:{paths})/{_PATH_REST}|(?:{dotted})(?:\.[a-z_]\w*)+)")
 
 
-def _code_names(value: str, code: re.Pattern[str]) -> list[str]:
-    """The paths and dotted names of repository code in a value: each stands alone or straight after the project root."""
-    found = [(m.group(), value[: m.start()]) for m in code.finditer(value)]
-    return [name for name, before in found if not before.endswith("/") or _AT_ROOT.search(before)]
+def _at_root(value: str, pattern: re.Pattern[str]) -> list[re.Match[str]]:
+    """What a pattern finds in a value, each standing alone or straight after the project root."""
+    found = [(m, value[: m.start()]) for m in pattern.finditer(value)]
+    return [m for m, before in found if not before.endswith("/") or _AT_ROOT.search(before)]
+
+
+def _contract_names(value: str, table: release_table.Table, active: ProjectPaths) -> list[str]:
+    """The contracts a value names by file, under docs/contracts/ or alone, that do not ship. A split one ships in part."""
+    out = []
+    for folder, name in (m.groups() for m in _at_root(value, _CONTRACT_FILE)):
+        row = table.resolve(f"{CONTRACTS_REL}/{name}")
+        is_contract = folder or (active.project_root / CONTRACTS_REL / name).is_file()
+        if is_contract and not (_is_shipping(row) or row is not None and row.kind == "split"):
+            out.append(name)
+    return out
 
 
 def own_names(text: str, table: release_table.Table, paths: ProjectPaths | None = None, *, name: str = "") -> list[str]:
@@ -253,14 +275,19 @@ def own_names(text: str, table: release_table.Table, paths: ProjectPaths | None 
     names = (*_OWN_NAMES, ("a deployed resource", _deployed(active)))
     code = _code_pattern(active.project_root)
     out = []
+    pending = {(at, target) for contract_name, at, target in PENDING if contract_name == name}
     for path, raw in _strings(yaml.safe_load(text)):
         value = " ".join(raw.split())
         asked = [(what, pattern) for what, pattern in names if (name, path, what) not in MENTIONED]
         asked += [("a date", _DATE)] if path.startswith(_RULES) else []
         out += [f"{path} names {what} ({hit})" for what, pattern in asked for hit in pattern.findall(value)]
-        out += [f"{path} names code that does not ship ({n})" for n in _code_names(value, code) if not _code_ships(n, table)]
+        named = [m.group() for m in _at_root(value, code)]
+        out += [f"{path} names code that does not ship ({n})" for n in named if not _code_ships(n, table)]
+        targets = _contract_names(value, table, active)
+        out += [f"{path} names a contract that does not ship ({n})" for n in targets if (path, n) not in pending]
+        pending -= {(path, n) for n in targets}
         out += [f"{path} names a check that does not ship ({n})" for n in _WORD.findall(value) if _own_check(n, table)]
-    return out
+    return out + [f"{at} is in PENDING and names no such contract any more ({target})" for at, target in sorted(pending)]
 
 
 def _cited(name: str, text: str, at: str, ids: re.Pattern[str], sample: str | None = None) -> str:
