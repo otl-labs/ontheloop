@@ -654,3 +654,11 @@ def test_contract_without_wrap_up_sends_no_notice_and_no_marker():
     _, events = drive(t)
     assert "wrap_up" not in events[-1]
     assert not any(m["role"] == "user" and "Runtime notice" in m["content"] for m in t.calls[-1]["messages"])
+
+
+def test_a_whole_reads_contract_holds_a_result_until_the_blob_is_read(tmp_path):
+    from tests.persona_backends.test_litellm_backend_whole_reads import NOTES, _contract
+
+    script = [tool({"blob": "notes", "mode": "lines", "end": 1}), final(), final()]
+    result, _ = drive(T(script), fakes.good_input(NOTES), contract=_contract(tmp_path))
+    assert result["failure"] == "changes_unread"
