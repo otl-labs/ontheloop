@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -89,11 +92,67 @@ def _gate_round_gaps(path: Path, doc: Any, added_names: set[str]) -> list[str]:
     return gaps
 
 
+# Per run: base -> (sidecar paths the diff or the untracked list names, paths whose base copy is a blob), or None when
+# that read failed. None here means no run holds a read, and every sidecar takes its own lookup.
+_run_read: dict[str, tuple[set[bytes], set[bytes]] | None] | None = None
+_BLOB_LINE = re.compile(rb"[0-9a-f]+ blob [0-9]+")
+
+
+@contextmanager
+def _holding_sidecar_read() -> Iterator[None]:
+    global _run_read
+    _run_read = {}
+    try:
+        yield
+    finally:
+        _run_read = None
+
+
+def _read_sidecar_changes(base: str) -> tuple[set[bytes], set[bytes]] | None:
+    """Three git reads; None when any exits non-zero, so a failed read never skips the approval lookup."""
+    from scripts.roadmap import approved_text  # noqa: PLC0415
+
+    where = approved_text.SIDECAR_DIR
+
+    def git(*args: str, stdin: bytes | None = None) -> bytes | None:
+        result = _common.run(["git", *args], cwd=_common.ROOT, input=stdin, capture_output=True)
+        return result.stdout if result.returncode == 0 else None
+
+    present = [os.fsencode(f"{where}/{p.name}") for p in (_common.ROOT / where).glob("*.yaml")]
+    diff = git("diff", "-z", "--name-status", "--no-renames", base, "--", where)
+    untracked = git("ls-files", "-z", "--others", "--exclude-standard", "--", where)
+    checked = git("cat-file", "--batch-check", stdin=b"".join(os.fsencode(base) + b":" + rel + b"\n" for rel in present))
+    if diff is None or untracked is None or checked is None:
+        return None
+    lines = checked.split(b"\n")[:-1]
+    if len(lines) != len(present):
+        return None
+    listed = set(diff.split(b"\0")[1::2]) | set(untracked.split(b"\0"))
+    return listed, {rel for rel, line in zip(present, lines) if _BLOB_LINE.fullmatch(line)}
+
+
+def _sidecar_untouched(slug: str, base: str) -> bool:
+    """True only when this run's read shows the sidecar in neither list and its base copy present."""
+    from scripts.roadmap import approved_text  # noqa: PLC0415
+
+    if _run_read is None:
+        return False
+    if base not in _run_read:
+        _run_read[base] = _read_sidecar_changes(base)
+    read = _run_read[base]
+    rel = approved_text.sidecar_rel(slug)
+    # A symlink's base copy is its target path, which the diff does not compare with the words read through it.
+    if read is None or (_common.ROOT / rel).is_symlink():
+        return False
+    listed, blobs = read
+    return os.fsencode(rel) not in listed and os.fsencode(rel) in blobs
+
+
 def _changed_sidecar_digest(slug: str, base: str) -> str | None:
     """The approved-text digest of docs/plans/approved/<slug>.yaml when this diff adds or changes it, else None."""
     from scripts.roadmap import approved_text  # noqa: PLC0415
 
-    if not _has_sidecar(slug):
+    if not _has_sidecar(slug) or _sidecar_untouched(slug, base):
         return None
     if approved_text.sidecar_state(slug, _common.ROOT, base) not in ("added", "changed"):
         return None
@@ -180,6 +239,7 @@ def _test_obligation_failures(path: Path, doc: Any) -> list[str]:
 
 
 @registry.register("validate_plan_documents", owner="platform")
+@_holding_sidecar_read()
 def validate_plan_documents(
     failed: list[str],
     plans_dir: Path | None = None,
