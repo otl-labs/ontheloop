@@ -2,7 +2,7 @@
 roadmap_liveness_baseline_shrink sanction row's scope_contains_file trigger kind.
 
 Three arms: a plan declaring docs/ROADMAP-PLATFORM.yaml in scope sanctions
-config/roadmap_liveness_baseline.yaml (no findings); a plan that omits it still STOPs on that
+ontheloop/roadmap/liveness_baseline.yaml (no findings); a plan that omits it still STOPs on that
 same touched path; and the row derives exactly that one path, nothing else -- a sibling
 unrelated companion path stays unsanctioned even with the roadmap in scope.
 """
@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .conftest import _ResolvedFixture, validate_scope_boundary
 
-_BASELINE_PATH = "config/roadmap_liveness_baseline.yaml"
+_BASELINE_PATH = "ontheloop/roadmap/liveness_baseline.yaml"
 
 
 class TestRoadmapLivenessBaselineRow:

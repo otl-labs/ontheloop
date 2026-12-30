@@ -23,7 +23,7 @@ ACTION_DIR = ROOT / ".github" / "actions" / "materialise-tfvars"
 DELEGATE_SH = ACTION_DIR / "materialise_tfvars.sh"
 ACTION_YML = ACTION_DIR / "action.yml"
 DRIFT_WORKFLOW = ROOT / ".github" / "workflows" / "terraform-drift.yml"
-BASELINE_YAML = ROOT / "config" / "composite_action_body_baseline.yaml"
+BASELINE_YAML = ROOT / "ontheloop/checks/composite_action_body_baseline.yaml"
 CONTRACT_YAML = ROOT / "docs" / "contracts" / "terraform-cc-web-operations.yaml"
 
 # The exact argv GitHub uses for a composite-action `shell: bash` step body -- load-bearing so the

@@ -5,7 +5,7 @@ check passes, net baseline growth fails, an edited-but-unadopted baselined check
 (touch-it-fix-it), and an absent base SKIPs loudly rather than passing silently.
 
 Also carries the roster-truth property (TestRosterCarriesNoFullyDeclaringModule): the live
-grandfather roster in config/check_accounting_baseline.yaml exempts only checks that still owe a
+grandfather roster in ontheloop/checks/accounting_baseline.yaml exempts only checks that still owe a
 declaration, measured through the path-aware metric's is_fully_declared verdict.
 """
 
@@ -28,7 +28,7 @@ from scripts.checks.hygiene.validate_check_accounting import (
 )
 from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 
-_BASELINE_REL_PATH = "config/check_accounting_baseline.yaml"
+_BASELINE_REL_PATH = "ontheloop/checks/accounting_baseline.yaml"
 
 _UNDECLARED_SOURCE = """
 def fake_check(failed):
@@ -140,7 +140,7 @@ class TestConfigEditAloneAdmissionFails:
         _write_contract(tmp_path)
         module = _write_module(tmp_path, "scripts/checks/fake/fake_undeclared.py", _UNDECLARED_SOURCE, "fake_undeclared_mod2")
         checks = {"fake_check": registry.Check(name="fake_check")}
-        baseline_path = tmp_path / "config" / "check_accounting_baseline.yaml"
+        baseline_path = tmp_path / "ontheloop/checks/accounting_baseline.yaml"
         baseline_path.parent.mkdir(parents=True, exist_ok=True)
         baseline_path.write_text("entries:\n  - fake_check\n", encoding="utf-8")
 
@@ -163,7 +163,7 @@ class TestBaselineGrowthFails:
 
     def test_growth_relative_to_base_fails(self, tmp_path: Path) -> None:
         _write_contract(tmp_path)
-        baseline_path = tmp_path / "config" / "check_accounting_baseline.yaml"
+        baseline_path = tmp_path / "ontheloop/checks/accounting_baseline.yaml"
         baseline_path.parent.mkdir(parents=True, exist_ok=True)
         baseline_path.write_text("entries:\n  - validate_placement\n", encoding="utf-8")
 
@@ -181,7 +181,7 @@ class TestBaselineGrowthFails:
 
     def test_shrink_is_allowed(self, tmp_path: Path) -> None:
         _write_contract(tmp_path)
-        baseline_path = tmp_path / "config" / "check_accounting_baseline.yaml"
+        baseline_path = tmp_path / "ontheloop/checks/accounting_baseline.yaml"
         baseline_path.parent.mkdir(parents=True, exist_ok=True)
         baseline_path.write_text("entries: []\n", encoding="utf-8")
 
@@ -203,7 +203,7 @@ class TestTouchItFixIt:
         _write_contract(tmp_path)
         rel_path = "scripts/checks/fake/validate_placement.py"
         module = _write_module(tmp_path, rel_path, _UNDECLARED_SOURCE, "fake_validate_placement_mod")
-        baseline_path = tmp_path / "config" / "check_accounting_baseline.yaml"
+        baseline_path = tmp_path / "ontheloop/checks/accounting_baseline.yaml"
         baseline_path.parent.mkdir(parents=True, exist_ok=True)
         baseline_path.write_text("entries:\n  - validate_placement\n", encoding="utf-8")
         checks = {"validate_placement": registry.Check(name="validate_placement")}
@@ -227,7 +227,7 @@ class TestTouchItFixIt:
         _write_contract(tmp_path)
         rel_path = "scripts/checks/fake/validate_placement.py"
         module = _write_module(tmp_path, rel_path, _UNDECLARED_SOURCE, "fake_validate_placement_mod2")
-        baseline_path = tmp_path / "config" / "check_accounting_baseline.yaml"
+        baseline_path = tmp_path / "ontheloop/checks/accounting_baseline.yaml"
         baseline_path.parent.mkdir(parents=True, exist_ok=True)
         baseline_path.write_text("entries:\n  - validate_placement\n", encoding="utf-8")
         checks = {"validate_placement": registry.Check(name="validate_placement")}
@@ -249,7 +249,7 @@ class TestTouchItFixIt:
 class TestAbsentBaseSkipsLoudly:
     def test_prints_skip_and_does_not_fail_on_that_account(self, tmp_path: Path, capsys) -> None:
         _write_contract(tmp_path)
-        baseline_path = tmp_path / "config" / "check_accounting_baseline.yaml"
+        baseline_path = tmp_path / "ontheloop/checks/accounting_baseline.yaml"
         baseline_path.parent.mkdir(parents=True, exist_ok=True)
         baseline_path.write_text("entries: []\n", encoding="utf-8")
 

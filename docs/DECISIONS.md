@@ -2,6 +2,88 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 327: A contract at its size budget may move the rows of its table, whole, to one data file that the same check reads and the same limits bind (amends Decision 275 clause 3 and Decision 166) (Decided)
+
+```yaml
+number: 327
+status: Decided
+decided_date: "2026-12-30"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 1 narrows a prohibition, Decision 275 cl.3's ban on one contract's subject in two files, for table rows;
+    undone, a contract whose table keeps growing gets room only from a Decision that names it.
+amends: [166, 275]
+plan: contract-rows-file-rule
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes what Decision 275 cl.3 forbids, and an entry older than Decision 276 changes only by Decision (cl.7); a
+    dated note on 275 (amendment_forms, considered) cannot change a clause's meaning, and the contracts row of
+    config/structural_size_budgets.yaml (considered) holds the limits, not the permission.
+```
+
+**Status:** Decided
+**Date:** 2026-12-30
+**Warehouse ID:** dec-327 (per Decision 84 backfill)
+
+**Problem:** docs/contracts/release-classification.yaml gives every tracked path its release bucket. Its rows are 31 KB of
+its 48 KB, and with their log lines they grew about 1.1 KB a day in the last week of December 2026, most of it log, and
+there is no room left for one more row. Decision 275 cl.3's relief is used up there: no log row is left to compact, the
+reasons have been trimmed (rec-7457), and the one second subject, the destinations ledger, frees 2.4 KB and belongs where
+it is (Decision 301 cl.2). What is left is one raise after another. The limit exists because an agent reads a contract
+whole, while a row is looked up by its path.
+
+**Intent:** A contract whose table keeps growing stays short enough to read whole, with no larger limit, and its table
+stays one table.
+
+**Decision:** Amends Decision 275 cl.3. One step joins its order, after the split of a second subject and before a raise.
+1. **Rows move whole.** When the earlier steps do not make the room a contract needs, all rows of a table in it may move,
+   word for word, to one data file outside docs/contracts/. The contract keeps the rules: what a row may say, what its
+   values mean, every limit on the table, and the amendment_log. A row's own reason is part of the row. This is not the
+   split that clause 3 forbids. Rules, field meanings or prose in a second file, a move of only some rows, and a second
+   rows file for one contract stay forbidden. Rows that sit apart because one part ships and another does not are outside
+   this rule: Decision 301 cl.1 and Decision 322 cl.2 place them.
+2. **Still one table.** The contract names its rows file, and its evaluator reads the two as one table. A row in both files
+   fails it, and so does a rows file that is missing or incomplete. A changed row still adds an amendment_log row to the
+   contract. Rows whose wording needs the operator's approval still need it.
+3. **Same limits.** The rows file is held to the contracts class's line and byte limits by a row of its own in
+   config/structural_size_budgets.yaml. It is never seeded above them, and only a new Decision raises them for it.
+4. **First use.** The rows of docs/contracts/release-classification.yaml move to config/release/classification_rows.yaml
+   (rec-6719).
+
+**Options considered:** a raise for this one contract (rejected: at 1.1 KB a day it is asked for again within weeks, and
+every reader pays for it); rows split by folder over several files (rejected: one table would have many homes); the
+destinations ledger in a contract of its own (rejected by Decision 301, and about two days of growth); shorter reasons
+(rejected: they were trimmed once, and what is left says why a path does not ship); no byte limit on this contract
+(rejected: its rules are still read whole).
+
+**Coverage (Decision 181 cl.2):** cl.1 -- this entry's text, tests/checks/decisions/test_contract_rows_rule.py; whether the
+earlier steps are used up, and what is a rule or a row, are judgement at the decision scout and plan critique. cl.2 to 4
+-- residual owned by rec-6719, whose build adds them to validate_release_classification and
+validate_structural_size_limits, and the new step to the contracts row's relief text; nothing enforces them before it.
+For a later contract, cl.1 to 3 are judgement at its own plan's scout and critique, a residual owned by rec-7595.
+
+```yaml reversal-conditions
+decision: 327
+review_by: 2027-07-15
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: rows-file-full
+    kind: manual
+    description: "A rows file, or a contract whose rows have moved, reaches its limit: decide whether one file per table still serves and what the log keeps, before any raise."
+  - id: rules-follow-rows
+    kind: manual
+    description: "A review finds a rule, a field meaning or prose beyond a row's own reason in a rows file, or a contract that can no longer be understood without its rows file: withdraw clause 1."
+  - id: habit
+    kind: manual
+    description: "More than three contracts use clause 1 within a year: it has become the first relief and no longer the last before a raise."
+```
+
+**Related:** Decisions 166 and 275 (amended), 86, 168, 181 cl.2, 276, 301, 322 cl.2; rec-7530, rec-6719, rec-7595, rec-7457.
+
+---
+
 ## Decision 326: Agents may read the last rows agents wrote in up to 50 sessions of one day in one masked call (amends Decision 239 clauses 1, 2 and 4) (Decided)
 
 ```yaml
@@ -4397,6 +4479,8 @@ conditions:
 **Related:** Decisions 166 and 240 (amended), 86, 128, 165, 168, 179, 181 cl.2; rec-5262, rec-4119.
 
 > **Amended by Decision 282 (2026-11-24):** clause 4's hold now binds only where the compaction tool selects no row; otherwise a change that adds a row also compacts one more, and an old row changes only by a lossless compaction (Decision 282 cl.1-4).
+
+> **Amended by Decision 327 (2026-12-30):** clause 3 gains a step before a raise: a contract at its budget may move all rows of a table to one data file that its own evaluator reads and the contracts class's limits bind. Splitting its rules, or part of a table, stays forbidden (Decision 327 cl.1-3).
 
 ---
 
@@ -12144,6 +12228,8 @@ T1.5 (the STRATEGIC, CD.17-frozen portal cutover that eventually retires `docs/d
 [Amendment 2026-08-24: Decision 176 supersedes point 6's CD.29 archival pre-commitment and reversal condition (f)'s response for `config/agent/verification_registry/registry.yaml` -- the file is re-grained to one record per file under `entries/<check_id>.yaml` and its calibrated 6,000-effective-line / 2,315-character ceiling is retired outright (no replacement roster entry). Both `budgets:`/`long_line_budgets:` roster entries this point seeded are removed from `config/structural_size_budgets.yaml`. See Decision 176 for the full path selection and rationale.]
 
 [Amendment 2026-11-18: Decision 275 adds a per-file byte companion to the contracts class (clause 3) and counts the byte_budgets roster from its install seed for reversal condition (d).]
+
+[Amendment 2026-12-30: Decision 327 cl.3 gives the rows file of a contract a class row of its own in clause 1's table, with the contracts class's line and byte limits.]
 
 ---
 

@@ -111,6 +111,7 @@ _WINDOW_ENVELOPE_KEYS = (
     "mask_counts",
     "detector",
     "data_class",
+    "tool_results_skipped_days",
 )
 _WINDOW_SESSION_KEYS = ("session_id", "producer", "hits", "more")
 _WINDOW_HIT_KEYS = (

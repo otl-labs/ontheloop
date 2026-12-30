@@ -7,9 +7,9 @@ import yaml
 from scripts.checks import _common
 from scripts.checks.contracts import release_table
 from scripts.checks.structural._byte_budget import byte_limit
-from scripts.checks.structural._classify import effective_lines
+from scripts.checks.structural._classify import compose, effective_lines
+from scripts.paths import role
 
-BUDGETS_REL = "config/structural_size_budgets.yaml"
 WHY = "x" * 120
 SUMMARY = "x" * 160
 NEW_ROWS = (
@@ -20,7 +20,8 @@ NEW_ROWS = (
 
 
 def test_release_classification_has_byte_room_for_new_rows() -> None:
-    budgets = yaml.safe_load((_common.ROOT / BUDGETS_REL).read_text(encoding="utf-8"))
+    classes = yaml.safe_load(role("structural_size_classes").read_text(encoding="utf-8"))
+    budgets = compose(classes, yaml.safe_load(role("structural_size_budgets").read_text(encoding="utf-8")))
     row = next(r for r in budgets["classes"] if r["slug"] == "contracts")
     limit = byte_limit(release_table.CONTRACT_REL, row, budgets)
     assert limit is not None

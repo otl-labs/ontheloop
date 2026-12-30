@@ -9,6 +9,7 @@ from typing import Any
 
 from scripts import decisions_md
 from scripts.checks._decision_chain import resolve_live
+from scripts.checks.decisions.consolidation_inventory._citations import _folder
 from scripts.checks.decisions.consolidation_inventory._model import (
     BAD,
     MISSING,
@@ -22,7 +23,7 @@ from scripts.checks.decisions.consolidation_inventory._model import (
     read_text,
 )
 from scripts.checks.decisions.consolidation_inventory._pytest_scan import SOURCE_BASENAMES
-from scripts.paths import role_rel
+from scripts.paths import current, role_rel
 
 
 def _records_rel() -> str:
@@ -59,6 +60,25 @@ _MARKER = re.compile(r"#\s*([A-Za-z0-9_-]+):\s*dec-0*(\d+)")
 _SKIP = frozenset({"__pycache__", ".venv", "node_modules", ".git"})
 _KEY_DECISION_SKIPPED = frozenset({"noted_decisions"})
 _HELD_DECISION = re.compile(r"Decision (\d+)")
+
+
+def _walked(root: Path, directories: tuple[str, ...]) -> list[tuple[str, Path]]:
+    """(rel, path) of each file below the directories, then below the instance folder: once each, each folder in path order.
+
+    A clone's own ignored state lives in the instance folder and never counts (Decision 295 clause 2).
+    """
+    local = root / _folder(current().runtime_root)
+    found: dict[str, Path] = {}
+    for directory in (*directories, _folder(current().instance_root)):
+        base = root / directory
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*")):
+            parts = path.relative_to(root).parts
+            if local in path.parents or set(parts) & _SKIP or not path.is_file():
+                continue
+            found.setdefault("/".join(parts), path)
+    return list(found.items())
 
 
 def _ints(value: Any) -> set[int]:
@@ -298,29 +318,22 @@ def delegated_keys(root: Path, victims: tuple[int, ...], gate: Gate, notes: list
 
 def markers(root: Path, victims: tuple[int, ...], gate: Gate, notes: list[dict[str, str]]) -> list[Hit]:
     hits: list[Hit] = []
-    for directory in (*OTHER_MARKER_DIRS, *code_dirs(root, notes)):
-        base = root / directory
-        if not base.is_dir():
+    for rel, path in _walked(root, (*OTHER_MARKER_DIRS, *code_dirs(root, notes))):
+        if path.suffix not in MARKER_SUFFIXES:
             continue
-        for path in sorted(base.rglob("*")):
-            if path.suffix not in MARKER_SUFFIXES or not path.is_file():
-                continue
-            rel = path.relative_to(root).as_posix()
-            if set(path.relative_to(root).parts) & _SKIP:
-                continue
-            text = read_text(root, rel) or ""
-            for lineno, line in enumerate(text.splitlines(), 1):
-                found = _MARKER.search(line)
-                if found and int(found.group(2)) in victims:
-                    hits.append(
-                        make_hit(
-                            "authorizing_marker",
-                            int(found.group(2)),
-                            f"{rel}:{lineno}",
-                            [Evidence("structured_key", f"{found.group(1)}: dec-{found.group(2)}")],
-                            gate.is_gated(rel, None, lineno),
-                        )
+        text = read_text(root, rel) or ""
+        for lineno, line in enumerate(text.splitlines(), 1):
+            found = _MARKER.search(line)
+            if found and int(found.group(2)) in victims:
+                hits.append(
+                    make_hit(
+                        "authorizing_marker",
+                        int(found.group(2)),
+                        f"{rel}:{lineno}",
+                        [Evidence("structured_key", f"{found.group(1)}: dec-{found.group(2)}")],
+                        gate.is_gated(rel, None, lineno),
                     )
+                )
     return hits
 
 
@@ -362,9 +375,8 @@ def _walk(value: Any, path: str):
 
 def decision_lists(root: Path, victims: tuple[int, ...], gate: Gate, notes: list[dict[str, str]]) -> list[Hit]:
     hits: list[Hit] = []
-    files = sorted((root / "docs/contracts").glob("*.yaml")) + sorted((root / "config").rglob("*.yaml"))
-    for path in files:
-        rel = path.relative_to(root).as_posix()
+    contracts = sorted((p.relative_to(root).as_posix(), p) for p in (root / "docs/contracts").glob("*.yaml"))
+    for rel, path in contracts + [f for f in _walked(root, ("config",)) if f[0].endswith(".yaml")]:
         if set(path.relative_to(root).parts) & _SKIP or "verification_registry" in rel:
             continue
         data = _yaml(root, rel, notes)

@@ -125,7 +125,7 @@ class TestGatedEntryInputClosures:
         assert {
             "docs/DECISIONS.md",
             "docs/DECISIONS_ARCHIVE.md",
-            "config/decision_supersession_waivers.yaml",
+            "ontheloop/decisions/supersession_waivers.yaml",
             "scripts/decisions_md.py",
             "scripts/checks/decisions/**",
         } <= self._globs("validate_supersession_annotations")
@@ -164,7 +164,7 @@ _CLOSURE_INPUTS: dict[str, tuple[str, ...]] = {
     "validate_supersession_annotations": (
         "docs/DECISIONS.md",
         "docs/DECISIONS_ARCHIVE.md",
-        "config/decision_supersession_waivers.yaml",
+        "ontheloop/decisions/supersession_waivers.yaml",
         "scripts/decisions_md.py",
         "scripts/checks/decisions/validate_supersession_annotations.py",
         "scripts/checks/_common.py",
