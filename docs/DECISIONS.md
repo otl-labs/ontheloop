@@ -2,6 +2,82 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 329: Every change to terraform/personal waits for the operator's approval before CI signs in to apply it; the guard and the plan review inform that approval (amends Decisions 77, 158, 249, 265, 277 and 283) (Decided)
+
+```yaml
+number: 329
+status: Decided
+decided_date: "2026-12-30"
+kind:
+  value: direction
+  justification: >-
+    Clause 1 moves a human gate: a change the guard passes no longer applies unattended; undone, it does again.
+amends: [77, 158, 249, 265, 277, 283]
+plan: applies-wait-for-approval
+significance:
+  value: numbered_decision
+  justification: >-
+    Durable and reversal-relevant: it ends a class of unattended applies across six entries. An
+    environment-taxonomy.yaml governance note (considered) holds the mechanism, not the ruling.
+```
+
+**Status:** Decided
+**Date:** 2026-12-30
+**Warehouse ID:** dec-329 (per Decision 84 backfill)
+
+**Problem:** The operator ruled on 2026-12-27 that every terraform/personal apply waits for their approval, and the
+apply role trusts only the approval-gated Environment (Decision 277's 2026-12-28 update). The entries that describe
+the pipeline still let a guard-passed change apply on its own.
+
+**Intent:** No change to terraform/personal is applied through CI to today's account until the operator has approved that run.
+
+**Decision:**
+1. **One approval before the role (amends Decisions 77 cl.3, 249 cl.5, 277 cl.1 and cl.3).** Every job that signs in with the
+   apply role declares the tf-gated-apply Environment and checks that approval before it signs in. The guard and the plan
+   review inform the approval and never replace it. The approved job itself applies a saved plan that the guard passes and
+   the reviewer answers PROCEED.
+2. **A second approval for a plan nobody has seen or a check has stopped (amends Decisions 158 cl.2, 265 cl.2 and 283 cl.2).** A
+   plan the guard blocks, a pushed plan the reviewer answers REVISE and every plan made fresh in the run go to the
+   gated-apply job, which waits for its own approval after the run's summary has named the changes. A fresh plan the
+   reviewer answers REVISE still fails red (Decision 265 clause 3). Decision 158's route (i), where a fresh guard-passed
+   plan applied behind the review alone, ends. A dispatch costs at most two approvals.
+3. **Waiting is not drift (amends Decision 277 cl.2).** While an apply run of main waits or works, the hourly check
+   records no marker for the change it carries and the health check does not call it stale. A change made outside Terraform is
+   recorded as before, a wait past the health check's six-hour bound is reported, and once no run is left the marker and
+   both age bounds apply.
+4. **Fixed bytes (amends Decision 277 cl.4).** The job behind the second approval still applies the artifacts fixed before its
+   wait. A pushed change's first job rebuilds them after its approval and stops unless the bytes match the pull request's, or
+   differ only by inputs moved on main.
+5. **Unchanged.** The convergence record stays the sole hard block. Clauses 1 to 4 govern today's one account; how SIT and
+   PROD gate their applies stays Decision 252's.
+
+**Options considered:** the approval only for guard-blocked changes, as before (rejected by the operator's ruling); one
+approval for every run by planning before it (deferred: it moves the plan and build steps to another role).
+
+**Coverage (Decision 181 cl.2):** cl.1 -- tests/checks/iam_tf/test_apply_jobs_wait_for_approval.py and
+validate_environment_reviewer_preflight; cl.2 -- validate_dispatch_gated_apply_topology, tests/test_reconcile_reachability.py
+and tests/ci/test_show_plan_names.py; cl.3 -- tests/ci/test_waiting_apply.py and tests/convergence_health/;
+cl.4 -- tests/test_ducklake_artifacts.py. Not covered: a sign-in that a script makes itself, which the role's trust refuses
+outside the Environment; what the approver reads before approving; and the second approval's own proof, because the in-job
+check accepts any approval the run holds and GitHub's Environment rule alone asks again.
+
+```yaml reversal-conditions
+decision: 329
+review_by: 2027-06-24
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: approvals-unread
+    kind: manual
+    description: "Over a quarter, more than 50 runs are approved and none is rejected: decide which class may apply unattended again, or make the summary shorter."
+  - id: applies-wait-too-long
+    kind: manual
+    description: "Approved changes wait more than a day on most weeks, or a queued run is dropped because two were already waiting: re-decide clause 1's one-run queue."
+```
+
+**Related:** Decisions 77, 158, 249, 252, 265, 277, 283, 181, and 157, whose value-free changes wait here like any other; rec-7548, rec-7630.
+
+---
+
 ## Decision 328: The full tier may resolve, not re-run, a saved check that only matches a passed count over one plain pytest command (amends Decision 244 clause 1) (Decided)
 
 ```yaml
@@ -3746,6 +3822,8 @@ conditions:
 **Related:** Decisions 126 and 183 (superseded), 204, 213, 223, 230, 239, 248, 251, 252, 257 and 265 (carried
 forward), 55, 72, 77, 98, 101, 120, 125, 127, 149, 158, 178, 180, 256, 276, 277, 278; rec-5446, rec-3298, rec-3568.
 
+> **Amended by Decision 329 (2026-12-30):** Clause 2's "at most one approval" becomes at most two: one before the job holds the apply role, one for a plan made fresh or blocked by the guard. The same bound in deploy-paths.yaml's heal_verb_selection moves with it.
+
 ---
 
 ## Decision 282: An amendment_log over its full-row limit shrinks when a row is added -- the change also compacts one more row the compaction tool can select, and an old row changes only by a lossless compaction (amends Decision 275) (Decided)
@@ -4349,6 +4427,8 @@ conditions:
 126, 142, 149, 158, 175, 181, 183, 205, 243, 276; rec-5265, rec-5373.
 
 > **Update (2026-12-28, PLAN-ci-role-trust-as-code, rec-7543):** Clause 1's apply role trusts the approval-gated environment subject only. The operator ruled on 2026-12-27 that every terraform/personal apply waits for that Environment's approval. One later entry carries that ruling together with the workflows' change: it ends clause 3's unattended apply and updates Decisions 77, 158 and 249, which stand as written until then.
+
+> **Amended by Decision 329 (2026-12-30):** Clauses 1 and 3: no change applies unattended, whatever the guard and the reviewer say. Clause 2: while an apply run of main waits or works, the hourly check records no marker for its change. Clause 4 keeps binding the job behind the second approval; a pushed change's first job rebuilds after its approval and stops on bytes it can't explain.
 
 ---
 
@@ -5245,6 +5325,8 @@ conditions:
 ```
 
 **Related:** Decisions 55, 77, 92, 126, 154, 158, 162, 181, 183, 190, 226, 235; rec-5205, rec-5213, rec-4230, rec-2816.
+
+> **Amended by Decision 329 (2026-12-30):** Clause 2's PROCEED still decides what the approved job applies by itself; it no longer lets anything apply unattended.
 
 ---
 
@@ -6320,6 +6402,8 @@ conditions:
 > **Amended by Decision 272 (2026-11-17):** For the telemetry content reader's channel only, clause 2's watched paths are the reader's protective set; its other bundled files ship with the next deploy the operator approves (Decision 272 cl.1).
 
 > **Update (2026-11-10):** Decision 252 fires the tier-stood-up condition ahead of the tier and replaces the green-streak train that clause 1 calls future state (see the note on Decision 73): the PROD promotion item re-decides clause 1. Until then clause 2 holds, and SIT deploys keep it (Decision 252 cl.6).
+
+> **Amended by Decision 329 (2026-12-30):** Clause 5's Terraform apply on push now waits for the tf-gated-apply approval before its job holds the apply role; code deploys are unchanged.
 
 ---
 
@@ -12788,6 +12872,8 @@ after 3 rounds with all blocking items applied. Roadmap/queue refs (not DECISION
 > prefixes, which this is not). No Actions artifact carries a plan file. The sha256 pair, the approval and
 > every route are unchanged. Read the reversal conditions' "upload-artifact step" as `store_fresh_plan`.
 
+> **Amended by Decision 329 (2026-12-30):** Point 2's route (i) ends: a fresh plan the guard passes goes to the gated job and waits for an approval, as route (ii) does. Point 4's accepted cost ends with it.
+
 ## Decision 159: push-context diff-base class fix restores the post-merge diff-aware validation layer; a bounded, tamper-guarded coverage baseline unblocks the 100%-coverage gate going live (Decided)
 
 **Status:** Decided
@@ -16692,6 +16778,8 @@ OIDC CI), `docs/contracts/environment-taxonomy.md`, `docs/INTENT-ci-cd-architect
 > **Amended by Decision 249 (2026-11-07):** Clause 3's "except the mocked sandbox": the sandbox tier now serves production with real externals; sandbox auto-apply stays licensed by the deterministic guard and its human-gated fail-closed set, not by mocked externals (Decision 249 cl.5). The apply model is unchanged.
 
 > **Amended by Decision 252 (2026-11-10):** Clause 5's single-account-until-live_full rule ends: SIT and PROD member accounts are stood up now, and live_full is no longer a trigger. Clause 3's "SIT and PROD stay human-gated" holds for PROD only: once SIT is stood up, auto-apply also runs there behind the same guard, and PROD keeps today's gating until its promotion gate lands and it becomes promote-only (Decision 252 cl.1 and cl.6).
+
+> **Amended by Decision 329 (2026-12-30):** Clause 3's sandbox auto-apply ends: every terraform/personal apply waits for the tf-gated-apply approval, and the guard and the review inform it.
 
 ---
 

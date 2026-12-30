@@ -20,6 +20,7 @@ expectation.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -207,13 +208,13 @@ class TestGroundTruthBothDirections:
         steps = load_steps(REAL_WORKFLOW)
         gated = {"guard": "BLOCK", "guard_fresh": "BLOCK"}
         auto = {"guard": "BLOCK", "guard_fresh": "PASS"}
-        # (i) fresh guard-PASS -> subagent review then auto-apply in apply-reconcile.
+        # (i) fresh guard-PASS -> subagent review, then the same hand-off as (ii).
         assert _reachable(steps, auto, "review_fresh") is True
-        assert _reachable(steps, auto, "apply_fresh") is True
-        assert _reachable(steps, auto, "upload_fresh_plan_sha256") is False
+        assert _reachable(steps, auto, "store_fresh_plan") is True
+        assert "apply_fresh" not in Path(REAL_WORKFLOW).read_text(encoding="utf-8")
         # (ii) fresh guard-BLOCK -> artifact hand-off to the Environment-gated job.
         assert _reachable(steps, gated, "upload_fresh_plan_sha256") is True
-        assert _reachable(steps, gated, "apply_fresh") is False
+        assert _reachable(steps, gated, "review_fresh") is False
 
     def test_replan_failure_short_circuits_to_the_red_latch(self) -> None:
         """Route (iii): a pre-`route` apply failure short-circuits every downstream step on
