@@ -19,6 +19,7 @@ from typing import Callable
 import pytest
 import yaml
 
+from scripts.checks.contracts import _port_registry
 from scripts.paths import role_rel
 from src.turn_capture import litellm_producer, litellm_transcripts
 from src.turn_capture import record_turn as record_turn_module
@@ -44,7 +45,6 @@ from tests.fixtures.turn_capture_litellm_cases import (
 ROOT = Path(__file__).resolve().parents[2]
 REGISTRY_REL = "config/session_capture/parser_versions.yaml"
 PRIOR_RELS = ("config/telemetry/parser_versions.yaml",)
-PORTS_REL = "docs/contracts/ports.yaml"
 CASES = (
     "pin_first_record_without_uuid.json",
     "multiblock_response_interleaved_tool_results.json",
@@ -385,7 +385,7 @@ def test_adapter_problems_reports_swapped_and_missing() -> None:
 
 def test_registry_matches_producer() -> None:
     registry = _live_registry()
-    ports_doc = yaml.safe_load((ROOT / PORTS_REL).read_text(encoding="utf-8"))
+    ports_doc = _port_registry.load(ROOT)
     assert adapter_problems(registry, _producer_modules(), ports_doc) == []
     assert set(registry["producers"]) == set(_producers())
     for producer, (code_version, (recomputed, committed), process_events) in _producers().items():

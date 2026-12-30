@@ -115,11 +115,11 @@ def test_tracked_paths_exclude_deleted_file(tmp_path: Path) -> None:
 def test_cli_path_and_list(capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
     assert rt.main(["--path", "scripts/checks/registry.py"]) == 0
     assert capsys.readouterr().out.strip() == "scripts/checks/registry.py core_engine"
-    assert rt.main(["--path", "docs/contracts/ports.yaml"]) == 0
+    assert rt.main(["--path", "docs/DECISIONS.md"]) == 0
     assert (
         capsys.readouterr()
         .out.strip()
-        .startswith("docs/contracts/ports.yaml split:release_schema_defaults+repository_only rec-")
+        .startswith("docs/DECISIONS.md split:release_schema_defaults+optional_profile+repository_only rec-")
     )
     assert rt.main(["--path", "scripts/build_lambda.py"]) == 0
     assert capsys.readouterr().out.strip().startswith("scripts/build_lambda.py candidate:core_engine rec-5815")
@@ -213,3 +213,12 @@ def test_a_relative_contract_path_still_reads_the_rows_file(tmp_path: Path, monk
     monkeypatch.chdir(tmp_path)
     with pytest.raises(OSError, match="classification_rows"):
         rt.load(Path(rt.CONTRACT_REL))
+
+
+def test_dispatcher_files_resolve_to_one_bucket() -> None:
+    table = rt.load()
+    shipped = ["scripts/validate.py", "scripts/checks/_scaffolding.py", "scripts/checks/_budget_assertion.py"]
+    ours = ["scripts/checks/_repository_steps.py", "scripts/checks/_data_quality.py", "scripts/checks/_terraform.py"]
+    assert {path: table.resolve(path) for path in shipped} == dict.fromkeys(shipped, rt.Row("bucket", bucket="core_engine"))
+    rows = [table.resolve(path) for path in ours]
+    assert {row.bucket for row in rows if row} == {"repository_only"} and all(rows)

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import yaml
 
+from scripts.checks.contracts import _port_registry
 from scripts.session import merge_checks as mc
 
 _REPO = Path(__file__).resolve().parents[3]
@@ -105,7 +106,7 @@ def test_lifecycle_and_alignment_readings_are_placed() -> None:
 
 
 def test_ports_records_the_persona_check_coupling() -> None:
-    ports = yaml.safe_load(_text("docs/contracts/ports.yaml"))
+    ports = _port_registry.load(_REPO)
     row = next(c for c in ports["coupling_findings"] if c["id"] == "PC-10")
     assert row["status"] == "open" and row["owning_item"] == "T4.2:c9"
     assert "persona-verdict/<persona>" in row["description"]
@@ -145,7 +146,7 @@ def test_verdict_app_row_reads_the_app_id_and_pins_persona_checks() -> None:
 
 
 def test_verdict_app_text_is_placed() -> None:
-    ports = yaml.safe_load(_text("docs/contracts/ports.yaml"))
+    ports = _port_registry.load(_REPO)
     row = next(c for c in ports["coupling_findings"] if c["id"] == "PC-10")
     assert "gates.verdict_app.app_id" in row["description"]
     assert row["status"] == "open" and row["owning_item"] == "T4.2:c9"

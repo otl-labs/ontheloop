@@ -13,99 +13,17 @@ import yaml
 
 from scripts.checks import _common, registry
 from scripts.checks.deps import validate_vendor_sdk_boundary as vsb
+from tests.fixtures import port_registry
+from tests.fixtures.vendor_repo import BODY as _BODY
+from tests.fixtures.vendor_repo import BOUNDARY as _BOUNDARY
+from tests.fixtures.vendor_repo import EDGES as _EDGES
+from tests.fixtures.vendor_repo import PORTS as _PORTS
+from tests.fixtures.vendor_repo import Repo
+from tests.fixtures.vendor_repo import linter as _linter
 
 REPO = Path(__file__).resolve().parents[3]
+_STATUS = port_registry.STATUS_REL
 LINT = Path(sys.executable).parent / "lint-imports"
-_BODY = "\n".join(f"x{i} = {i}" for i in range(25))
-
-_PORTS = {
-    "ports": [
-        {"id": "store", "adapters": [{"id": "s3", "status": "implemented", "location": "src/store/adapter.py"}]},
-        {"id": "model", "adapters": [{"id": "litellm", "status": "implemented", "location": "src/llm/"}]},
-    ]
-}
-_BOUNDARY: dict[str, Any] = {
-    "vendor_families": {"aws": ["boto3", "botocore"], "llm": ["litellm"]},
-    "family_adapters": {"aws": ["store.s3"], "llm": ["model.litellm"]},
-    "neutral_imports": {"yaml": "parsing"},
-}
-_EDGES = {
-    "aws": ["src.store.adapter -> botocore", "scripts.legacy -> boto3"],
-    "llm": ["src.llm.backend -> litellm"],
-}
-_FILES = {
-    "src/__init__.py": "",
-    "src/core.py": "import yaml\n",
-    "src/store/__init__.py": "",
-    "src/store/adapter.py": "import botocore\n",
-    "src/llm/__init__.py": "",
-    "src/llm/backend.py": "import litellm\n",
-    "scripts/__init__.py": "",
-    "scripts/legacy.py": f"import boto3\n{_BODY}\n",
-}
-
-
-def _linter(
-    edges: dict[str, list[str]],
-    *,
-    roots: str = "src scripts",
-    fams: dict | None = None,
-    extra: dict | None = None,
-    top: str = "",
-) -> str:
-    out = ["[importlinter]"]
-    if roots:
-        out.append("root_packages =\n" + "".join(f"    {r}\n" for r in roots.split()).rstrip("\n"))
-    out.append("include_external_packages = True" + (f"\n{top}" if top else ""))
-    for fam, names in (fams or _BOUNDARY["vendor_families"]).items():
-        sec = {
-            "name": f"vendor-sdk-freeze-{fam}",
-            "type": "forbidden",
-            "source_modules": "\n" + "".join(f"    {r}\n" for r in roots.split()).rstrip("\n"),
-            "forbidden_modules": "\n" + "".join(f"    {n}\n" for n in names).rstrip("\n"),
-            "allow_indirect_imports": "True",
-            "ignore_imports": "\n    # block\n" + "".join(f"    {e}\n" for e in edges.get(fam, [])).rstrip("\n"),
-            **(extra or {}).get(fam, {}),
-        }
-        out.append(f"\n[importlinter:contract:vendor-sdk-freeze-{fam}]\n" + "\n".join(f"{k} = {v}" for k, v in sec.items()))
-    return "\n".join(out) + "\n"
-
-
-class Repo:
-    def __init__(self, path: Path, *, boundary: bool = True) -> None:
-        self.path = path
-        self.git("init", "-q")
-        for rel, text in _FILES.items():
-            self.write(rel, text)
-        self.write(".importlinter", _linter(_EDGES))
-        self.write("docs/contracts/ports.yaml", yaml.safe_dump(_PORTS))
-        if boundary:
-            self.write("docs/contracts/import-boundary.yaml", yaml.safe_dump(_BOUNDARY))
-        self.git("add", "-A")
-        self.git("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "base")
-        self.base = self.git("rev-parse", "HEAD").stdout.strip()
-
-    def git(self, *args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(["git", *args], cwd=self.path, capture_output=True, text=True, check=True)
-
-    def write(self, rel: str, text: str) -> None:
-        target = self.path / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text, encoding="utf-8")
-
-    def commit(self) -> None:
-        self.git("add", "-A")
-        self.git("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "next")
-        self.base = self.git("rev-parse", "HEAD").stdout.strip()
-
-    def linter(self, edges: dict[str, list[str]], **kw: object) -> None:
-        self.write(".importlinter", _linter(edges, **kw))  # type: ignore[arg-type]
-
-    def boundary(self, **over: object) -> None:
-        self.write("docs/contracts/import-boundary.yaml", yaml.safe_dump({**_BOUNDARY, **over}))
-
-    def ports(self, doc: dict) -> None:
-        self.write("docs/contracts/ports.yaml", yaml.safe_dump(doc))
 
 
 def _check(repo: Repo, monkeypatch: pytest.MonkeyPatch, base: str | None = "base") -> list[str]:
@@ -584,13 +502,13 @@ def test_unreadable_git_listing_or_base_fails(
     monkeypatch.setattr(vsb, "_run", run)
     failed = _check(repo, monkeypatch)
     assert failed[0].startswith(f"Vendor SDK boundary: {expected.replace('BASE', repo.base)}")
-    assert len(failed) == (1 if command == "ls-files" else 3), "one entry for each file that cannot be read"
+    assert len(failed) == (1 if command == "ls-files" else 4), "one entry for each file that cannot be read"
 
 
 def test_a_base_that_git_cannot_find_fails(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     repo.linter({**_EDGES, "aws": [*_EDGES["aws"], "scripts.other -> boto3"]})
     failed = _check(repo, monkeypatch, base="0" * 40)
-    assert len(failed) == 3 and all("cannot be read: git ls-tree exited " in f for f in failed)
+    assert len(failed) == 4 and all("cannot be read: git ls-tree exited " in f for f in failed)
 
 
 @pytest.mark.parametrize(
@@ -603,6 +521,10 @@ def test_a_base_that_git_cannot_find_fails(repo: Repo, monkeypatch: pytest.Monke
         ("docs/contracts/ports.yaml", b"- 1\n", "docs/contracts/ports.yaml (HEAD) has no ports list"),
         ("docs/contracts/ports.yaml", b"\xff", "docs/contracts/ports.yaml (HEAD) cannot be read"),
         ("docs/contracts/ports.yaml", None, "docs/contracts/ports.yaml (HEAD) is absent"),
+        (_STATUS, b"a: [", f"{_STATUS} (HEAD) does not parse"),
+        (_STATUS, b"- 1\n", f"docs/contracts/ports.yaml (HEAD): {_STATUS} must hold a ports mapping"),
+        (_STATUS, b"\xff", f"{_STATUS} (HEAD) cannot be read"),
+        (_STATUS, None, f"{_STATUS} (HEAD) is absent"),
         (".importlinter", b"\xff", ".importlinter (HEAD) cannot be read"),
         ("docs/contracts/import-boundary.yaml", b"\xff", "docs/contracts/import-boundary.yaml (HEAD) cannot be read"),
     ],
@@ -624,3 +546,34 @@ def test_broken_ports_at_base_fails(repo: Repo, monkeypatch: pytest.MonkeyPatch)
     repo.ports(_PORTS)
     (error,) = _check(repo, monkeypatch)
     assert error.startswith(f"Vendor SDK boundary: docs/contracts/ports.yaml ({repo.base}) does not parse")
+
+
+def _one_file_registry(repo: Repo) -> None:
+    """The registry as it was before rec-7808: the build status inside the contract, and no file of its own."""
+    repo.write("docs/contracts/ports.yaml", yaml.safe_dump(_PORTS))
+    (repo.path / _STATUS).unlink()
+
+
+def test_a_base_with_the_status_inside_the_contract_is_compared(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    _one_file_registry(repo)
+    repo.commit()
+    repo.ports(_PORTS)
+    assert _check(repo, monkeypatch) == []
+    store = {"id": "store", "adapters": [{"id": "s3", "status": "implemented", "location": "src/store/"}]}
+    repo.ports({"ports": [store, _PORTS["ports"][1]]})
+    assert any("location changed from src/store/adapter.py to src/store/" in f for f in _check(repo, monkeypatch))
+
+
+def test_a_work_tree_with_the_status_inside_the_contract_fails(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    status = (repo.path / _STATUS).read_text(encoding="utf-8")
+    _one_file_registry(repo)
+    _fails_with(repo, monkeypatch, f"{_STATUS} (HEAD) is absent")
+    repo.write(_STATUS, status)
+    _fails_with(repo, monkeypatch, f"port store adapter s3 holds 'location', which belongs in {_STATUS}")
+
+
+def test_a_base_without_the_build_status_file_fails(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    (repo.path / _STATUS).unlink()
+    repo.commit()
+    repo.ports(_PORTS)
+    _fails_with(repo, monkeypatch, f"{_STATUS} ({repo.base}) is absent")

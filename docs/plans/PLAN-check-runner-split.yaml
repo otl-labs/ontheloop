@@ -1,0 +1,418 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: check-runner-split
+intent: >-
+  The check runner becomes plain files that ship: scripts/validate.py and scripts/checks/_scaffolding.py keep only what any adopter
+  can run, and the steps only this repository has (Terraform, data-quality refresh, per-commit legs) move behind one module that
+  does not ship (rec-5820). The same split takes scripts/validate.py from 500 counted lines to about 316 (rec-7168). No step, check,
+  label, order or exit code changes.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-check-runner-split.yaml
+implementation_declared: true
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-5820 with rec-7168 (both Medium, ws-release-prep). No tier_item is claimed.
+closes_criteria: []
+cites: ["dec:104", "dec:128", "dec:169", "dec:293", "dec:301"]
+amends: []
+introduces: []
+scope:
+  - file: scripts/validate.py
+    action: Modify
+    new_imports: [scripts.checks._budget_assertion]
+    purpose: >-
+      Loses the budget assertion closures and the Terraform and data-quality names, their import blocks and the shutil and subprocess
+      imports kept only for tests. _repository_steps() returns the module scripts.checks._repository_steps, loaded by that one literal
+      name, or None when find_spec does not find it; an error while importing it propagates. run_python_checks adds its STEPS to the
+      step bodies; a step that the sequence names and nothing defines appends one label that names it and the tier goes on (a KeyError
+      stopped the tier before). main() lets the module add its modes to the parser, keeps a selected mode out of the
+      validation_result.clear() branch as --terraform-only is today, and runs it with the same summary lines and exit codes.
+      _enable_range_legs calls the module's enable_range_legs inside its present try, so its label on failure stays. The --pre branch
+      fills one BudgetRun and calls assert_budget as the budget_assertion step. The docstring says where the bodies live.
+  - file: scripts/checks/_budget_assertion.py
+    action: Create
+    new_imports: [scripts.checks._budget_recs, scripts.checks.deps.module_cost_table, scripts.checks.deps.runner_speed, scripts.checks.deps.selection_budget]
+    purpose: >-
+      Ships. BudgetRun (started_at, diff_manifest, changed_tests, manifest, selection_fallback, ignore_budget, ignore_budget_reason,
+      phase_times, precommit_escalated) and assert_budget(run), _record_budget_outcome and _mirror_budget_notice_to_summary, moved
+      with their text, plus the two bound budget constants. The elapsed time, the phase times and the escalation flag are read when
+      the step runs, never when BudgetRun is built. write_manifest stays a deferred import (affected_tests imports networkx, which the
+      terraform-validate job lacks).
+  - file: scripts/checks/_repository_steps.py
+    action: Create
+    new_imports: [scripts.checks._terraform, scripts.checks._data_quality, scripts.checks._range_legs]
+    purpose: >-
+      Does not ship. STEPS maps terraform_checks and ensure_fresh_dq to one small function each; add_modes, selected_mode and run_mode
+      carry --terraform-only with its present help text; enable_range_legs injects the wrapper. Every import is a real import statement
+      inside the function that needs it, and each call goes through the module attribute. Standard library only at module scope.
+  - file: scripts/checks/_data_quality.py
+    action: Create
+    new_imports: [scripts.aws_identity]
+    purpose: >-
+      Does not ship. ensure_fresh_dq_results, _ensure_fresh_dq_body and _DQ_FRESHNESS_SECONDS, moved from _scaffolding.py. The
+      credential question is asked through scripts.aws_identity; every message, skip reason and failure label is unchanged.
+  - file: scripts/checks/_scaffolding.py
+    action: Modify
+    purpose: >-
+      Loses the Terraform re-exports, the data-quality step with its credential classifier, the budget notice helper and the budget rec
+      re-exports. What stays is byte for byte the same; the docstring names the new homes.
+  - file: scripts/checks/_terraform.py
+    action: Modify
+    purpose: Docstring only. It says validate.py imports these names through _scaffolding.py; it now names _repository_steps.py.
+  - file: scripts/aws_identity.py
+    action: Modify
+    purpose: >-
+      Gains probe_credentials (the step's own GetCallerIdentity call, same profile resolver and region) and is_credentials_unavailable
+      (the classifier, moved with its pattern). boto3 and botocore are imported inside the functions, because the classifier must
+      still answer where botocore is not installed, as it does today; _IDENTITY_CONFIG becomes a cached _identity_config(). caller_arn
+      and the CLI answer as before. Do not reuse caller_arn for the step: its "no AWS credentials resolved" text does not match the
+      classifier, so a skip would become a failure.
+  - file: .importlinter
+    action: Modify
+    purpose: The two exceptions for scripts.checks._scaffolding (boto3 and botocore) leave. None is added.
+  - file: config/release/classification_rows.yaml
+    action: Modify
+    purpose: >-
+      scripts/validate.py becomes core_engine. The _scaffolding.py row leaves (its folder's default is core_engine). _repository_steps.py
+      and _data_quality.py get repository_only rows with reason operator_deployment.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: pins.split_max goes from 31 to 29 (lower it by two from main's value on the day), and one amendment_log row names rec-5820.
+  - file: tests/checks/test__repository_steps.py
+    action: Create
+    purpose: >-
+      The mapped test file of the new module (100 percent from this file alone). TestFullTierSteps - every scaffold step of the real full sequence has a body, terraform_checks run through run_python_checks
+      reaches the try() check and the drift plan (the credential-free variant reaches neither), ensure_fresh_dq starts
+      scripts.data_quality_runner. TestModes - --terraform-only through main() fails with the gate's label, passes without one, and
+      never clears the recorded validation result. TestLoading - without the module there is no such mode and the step fails by name; an
+      import error inside it is never read as absence; the per-commit legs come from it and their load failure keeps its label; the runner and all three step modules load with boto3, botocore and networkx blocked.
+  - file: tests/checks/test__data_quality.py
+    action: Create
+    purpose: >-
+      The mapped test file of the new module (100 percent from this file alone). One table: results missing, stale or fresh, credentials
+      missing, and an unrelated error, each with the command started, the recorded outcome and the failure label.
+  - file: tests/checks/test__budget_assertion.py
+    action: Create
+    purpose: >-
+      The mapped test file of the new module (100 percent from this file alone). assert_budget called directly - each of the seven
+      verdicts with its exit code, the rec it files or none, its step-summary notice and its manifest record; a degraded selection gets no
+      breadth; a readable cost table prices the run; a failed manifest write changes nothing. The budget rec functions are patched in
+      every test, so none files a real one.
+  - file: tests/checks/contracts/test_release_table.py
+    action: Modify
+    purpose: New test_dispatcher_files_resolve_to_one_bucket (rec-5820's acceptance), over the three files that ship and the three that do not.
+  - file: tests/release/test_shipped_contract_form.py
+    action: Modify
+    purpose: >-
+      One parametrized row uses scripts/validate.py as its example of code that does not ship. It names scripts/checks/_terraform.py
+      instead, on the same one line, so the file grows by none; the assertion is the same.
+  - file: tests/test_aws_identity.py
+    action: Modify
+    purpose: >-
+      New tests of the probe's call and of the classifier (each credential error, another client error, an unrelated error, and the
+      message reading without botocore). The present tests patch boto3.Session and call _identity_config(); their assertions stay.
+  - file: tests/test_sts_call_sites.py
+    action: Modify
+    purpose: The allow-list loses scripts/checks/_scaffolding.py, which the test itself demands once the call has moved.
+  - file: tests/settings/test_aws_profile_callers.py
+    action: Modify
+    purpose: The scaffolding seam calls _data_quality._ensure_fresh_dq_body.
+  - file: tests/test_terraform_drift_acceptance.py
+    action: Modify
+    purpose: _TRANSIENT_INIT_SIGNATURES is imported from _terraform.
+  - file: tests/validate/test_budget.py
+    action: Modify
+    purpose: Budget names and patch targets move from validate to scripts.checks._budget_assertion. The file gains no counted line (485 of 500, the same in the trial).
+  - file: tests/validate/test_budget_manifest.py
+    action: Modify
+    purpose: The same patch targets, build_budget_record and the two bound budget constants included.
+  - file: tests/validate/test_budget_split.py
+    action: Modify
+    purpose: The same patch targets.
+  - file: tests/validate/test_ci_parity_flag.py
+    action: Modify
+    purpose: The same patch target.
+  - file: tests/validate/test_selection_fallback.py
+    action: Modify
+    purpose: The same patch target.
+  - file: tests/validate/test_gate_failure_summary.py
+    action: Modify
+    purpose: The Terraform gate is patched in scripts.checks._terraform.
+  - file: tests/validate/test_scaffold_gates.py
+    action: Modify
+    purpose: The data-quality step is read from _data_quality and the classifier from scripts.aws_identity.
+  - file: tests/validate/test_terraform_checks.py
+    action: Modify
+    purpose: The Terraform functions, their signature tuple and the patched shutil and time are read from scripts.checks._terraform.
+  - file: ontheloop/verification_registry/known_red.yaml
+    action: Modify
+    purpose: >-
+      validate-attributes-label-to-check-net-zero leaves the list: it asks for at most 320 counted lines in validate.py and passes after
+      the split (the list is strict, so a passing record must leave it).
+bundled_recommendations: [rec-5820, rec-7168]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Code moves between modules of the check runner; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    scripts/validate.py and scripts/checks/_scaffolding.py each have one bucket, core_engine, and neither imports a module of
+    ours that only runs here, except the scripts.verifiers import of the coverage report, which is rec-6718's.
+  - Both tiers run the same checks and steps in the same order as main, with the same labels, printed lines and exit codes; registry.py and every check manifest are unchanged.
+  - A step the full tier names and nothing defines fails the run by name, and an error while loading _repository_steps.py is never read as its absence.
+  - "`python -m scripts.validate --terraform-only` runs the same gate with only pyyaml and pydantic installed, and no workflow file changes."
+  - The data-quality step still skips when credentials are missing and fails on any other error, with the same messages.
+  - scripts/validate.py has at most 320 counted lines, no size limit is raised, and no file crosses its own.
+  - No test is removed and no assertion loosened; each changed test line names the module its subject moved to, and one example row of test_shipped_contract_form.py names another file that does not ship.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The runner's files resolve to one bucket each, and this repository's own step modules do not ship (rec-5820's acceptance).
+    command: bin/venv-python -m pytest tests/checks/contracts/test_release_table.py::test_dispatcher_files_resolve_to_one_bucket -q
+    expected: exit 0; red before (no such test, and both rows are split).
+    fix_if: a row is still split, or a new module has no row and falls to the folder's default
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: check-runner-files-have-one-bucket
+  - step: 2
+    phase: pre-deploy
+    action: Each of this repository's steps, driven through run_python_checks, reaches its own leaves, and no step of the sequence lacks a body.
+    command: bin/venv-python -m pytest tests/checks/test__repository_steps.py::TestFullTierSteps -q
+    expected: exit 0; red before (the file does not exist).
+    fix_if: terraform_checks reaches only the credential-free gate, the runner is not started, or a step has no body
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: repository-steps-reach-their-own-bodies
+  - step: 3
+    phase: pre-deploy
+    action: --terraform-only keeps its label, exit codes and summary, and leaves the recorded validation result alone.
+    command: bin/venv-python -m pytest tests/checks/test__repository_steps.py::TestModes -q
+    expected: exit 0; red before (the file does not exist).
+    fix_if: the mode passes on a failing gate, or clears the recorded result
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: terraform-only-mode-keeps-its-verdict
+  - step: 4
+    phase: pre-deploy
+    action: A missing module fails the steps that need it, a broken one is an error, and the runner loads without boto3, botocore and networkx.
+    command: bin/venv-python -m pytest tests/checks/test__repository_steps.py::TestLoading -q
+    expected: exit 0; red before (the file does not exist).
+    fix_if: a step is skipped without a label, or a module-scope import pulls in one of the three packages
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: repository-steps-never-stop-silently
+  - step: 5
+    phase: pre-deploy
+    action: The two moved bodies answer as before, called directly - each budget verdict, and when the data-quality step runs, skips and fails.
+    command: >-
+      bin/venv-python -m pytest tests/checks/test__budget_assertion.py::test_each_verdict_is_reported_recorded_and_exits
+      tests/checks/test__data_quality.py::test_the_step_runs_skips_or_fails -q
+    expected: exit 0; red before (neither file exists).
+    fix_if: a verdict changes its exit code, rec or record, or the step skips on an error that is not missing credentials
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: moved-runner-bodies-keep-their-verdicts
+  - step: 6
+    phase: pre-deploy
+    action: Only missing credentials read as unavailable, with and without botocore.
+    command: >-
+      bin/venv-python -m pytest tests/test_aws_identity.py::test_only_missing_credentials_read_as_unavailable
+      tests/test_aws_identity.py::test_classifier_reads_the_message_without_botocore
+      tests/test_aws_identity.py::test_probe_asks_sts_with_the_resolved_profile -q
+    expected: exit 0; red before (no such tests).
+    fix_if: another error reads as missing credentials (the step would skip where it must fail)
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The saved record dq-unavailable-records-skip already guards the step that asks this question, and step 5 graduates its skip and fail cases.
+  - step: 7
+    phase: pre-deploy
+    action: rec-7168's acceptance, held to this plan's tighter limit (it asks for 450).
+    command: test $(grep -vcE '^[[:space:]]*(#.*)?$' scripts/validate.py) -le 320 && grep -q 'def main' scripts/validate.py
+    expected: exit 0; red before (500 lines).
+    fix_if: the file is over 320 counted lines (move more out, never raise the limit)
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The saved record validate-attributes-label-to-check-net-zero already holds the file to 320 lines and leaves the known-red list here.
+  - step: 8
+    phase: pre-deploy
+    action: The seven saved records whose subject moves, unedited, and the one that leaves the known-red list pass as the full tier runs them.
+    command: |-
+      bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id budget-block-carries-runner-speed --root . | grep '"passed": true' &&
+      bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id budget-block-carries-selection-split --root . | grep '"passed": true' &&
+      bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id fast-tier-non-test-budget-unwaivable --root . | grep '"passed": true' &&
+      bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id fast-tier-test-budget-scales-with-breadth --root . | grep '"passed": true' &&
+      bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id fast-tier-budget-breach-dominant-phase --root . | grep '"passed": true' &&
+      bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id budget-breach-ci-telemetry-step-summary --root . | grep '"passed": true' &&
+      bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id dq-unavailable-records-skip --root . | grep '"passed": true' &&
+      bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id validate-attributes-label-to-check-net-zero --root . | grep '"passed": true'
+    expected: exit 0 and eight lines that each say passed true. The module itself exits 0 for a red record too, so the grep is what fails.
+    fix_if: a record is red (fix the code, never the record)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The records are standing guards already; the full tier runs each one.
+  - step: 9
+    phase: pre-deploy
+    action: The two moved steps print the same thing before and after, run for real in one session on origin/main and on the build.
+    command: |-
+      D=$(mktemp -d) && git worktree add -q --detach "$D/base" origin/main && ln -s "$PWD/.venv" "$D/base/.venv" && cat > "$D/two.py" <<'EOF'
+      from scripts import validate
+      from scripts.checks import registry
+      steps = [s for s in registry.full_sequence() if s.name in ("terraform_checks", "ensure_fresh_dq")]
+      assert len(steps) == 2, steps
+      registry.full_sequence = lambda: steps
+      failed = []
+      validate.run_python_checks(failed)
+      print("LABELS", failed)
+      EOF
+      (cd "$D/base" && OTL_PROJECT_ROOT="$PWD" PYTHONPATH=. bin/venv-python "$D/two.py" > "$D/before.txt" 2>&1); rm -f logs/debug/dq-latest.json; OTL_PROJECT_ROOT="$PWD" PYTHONPATH=. bin/venv-python "$D/two.py" > "$D/after.txt" 2>&1; git worktree remove --force "$D/base"; grep -E '^(===|LABELS)' "$D/before.txt" > "$D/b"; grep -E '^(===|LABELS)' "$D/after.txt" > "$D/a"; grep -q LABELS "$D/a" && diff "$D/b" "$D/a" && cat "$D/a"
+    expected: no difference; the section headings of both steps and one LABELS line are printed
+    fix_if: a heading is missing or a label differs (a step was wired to the wrong body). Each side reads its own tree, since the command names the root for each.
+    hermetic: false
+    graduation: not-applicable
+  - step: 10
+    phase: pre-deploy
+    action: The standing suites around the runner pass.
+    command: bin/venv-python -m pytest tests/validate tests/checks/test__repository_steps.py tests/checks/test__data_quality.py tests/checks/test__budget_assertion.py tests/checks/contracts tests/checks/deps tests/release tests/test_aws_identity.py tests/test_sts_call_sites.py tests/settings tests/test_terraform_drift_acceptance.py tests/test_import_governance.py -q -n 4
+    expected: exit 0, no failures
+    fix_if: an existing test fails (fix the code, never the assertion, Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Standing suites, no new guard; whole folders that this plan edits are not replayed (hermetic_authoring v).
+  - step: 11
+    phase: pre-deploy
+    action: On the build pull request's pushed head, the CI job that runs --terraform-only in its small environment succeeded.
+    command: |-
+      gh api "repos/otl-labs/ontheloop/commits/$(git rev-parse HEAD)/check-runs?check_name=terraform-validate&filter=latest" --jq '.check_runs[] | .conclusion' | tee /dev/stderr | grep -qx success
+    expected: prints success
+    fix_if: the job fails on an import (a package it lacks is imported at module scope) or on the gate itself; push first, and run this once the check has ended
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: It reads one pushed head's check result, which no later run can repeat; the CI job itself runs on every pull request.
+  - step: 12
+    phase: pre-deploy
+    action: >-
+      The full tier. No build runs it in the session (Decision 325 cl.5): it is met by main's run that covers the merge. The step
+      exists because validate_handoff_full_tier asks a plan that declares the field for one.
+    command: bin/venv-python -m scripts.validate
+    expected: Recorded as expected until main's covering run has ended, then by that run's id and result.
+    fix_if: the covering run is red on a file or saved record this plan changed; repair forward (Decision 226)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/validate.py
+    behavior: every step of the full tier has a body and reaches it
+    verification_step: 2
+    test_selector: tests/checks/test__repository_steps.py::TestFullTierSteps
+    red_green_expectation: red before (no such file), green after
+  - source: scripts/checks/_repository_steps.py
+    behavior: the module's absence or breakage never skips a step silently
+    verification_step: 4
+    test_selector: tests/checks/test__repository_steps.py::TestLoading
+    red_green_expectation: red before (no such file), green after
+  - source: scripts/checks/_data_quality.py
+    behavior: the step starts the data-quality runner, skips on missing credentials and fails on any other error
+    verification_step: 5
+    test_selector: tests/checks/test__data_quality.py::test_the_step_runs_skips_or_fails
+    red_green_expectation: red before (no such file), green after
+  - source: scripts/checks/_budget_assertion.py
+    behavior: the budget verdicts, records and exit codes are those of main
+    verification_step: 5
+    test_selector: tests/checks/test__budget_assertion.py::test_each_verdict_is_reported_recorded_and_exits
+    red_green_expectation: red before (no such file), green after
+  - source: scripts/checks/_scaffolding.py
+    behavior: the Terraform and credential code has left the file (step 1 holds its one bucket, and the .importlinter row its imports)
+    verification_step: 10
+    test_selector: tests/test_sts_call_sites.py
+    red_green_expectation: red once the allow-list entry leaves while the call stays, or the reverse; green after
+  - source: scripts/checks/_terraform.py
+    behavior: none, the docstring alone changes
+    verification_step: 10
+    test_selector: tests/validate/test_terraform_checks.py
+    waiver_reason: Docstring-only edit; no statement changes, and the file's own tests run in step 10.
+  - source: scripts/aws_identity.py
+    behavior: only missing credentials read as unavailable
+    verification_step: 6
+    test_selector: tests/test_aws_identity.py::test_only_missing_credentials_read_as_unavailable
+    red_green_expectation: red before (no such test), green after
+  - source: .importlinter
+    behavior: the vendor package exceptions match the imports that exist
+    verification_step: 10
+    test_selector: tests/test_import_governance.py::TestRunImportContracts::test_passes_on_clean_tree
+    red_green_expectation: red once the calls have moved while the two exceptions stay (an unmatched exception is an error), green after
+  - source: config/release/classification_rows.yaml
+    behavior: the three files that ship and the three that do not each resolve to one bucket
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_release_table.py::test_dispatcher_files_resolve_to_one_bucket
+    red_green_expectation: red before (two split rows), green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: the pin equals the number of split rows left
+    verification_step: 10
+    test_selector: tests/checks/contracts/test_validate_release_classification.py::test_live_table_classifies_every_tracked_file
+    red_green_expectation: red once the two rows change while the pin stays, green after
+  - source: ontheloop/verification_registry/known_red.yaml
+    behavior: a record that passes is not on the known-red list
+    verification_step: 8
+    command: |-
+      bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id validate-attributes-label-to-check-net-zero --root . | grep '"passed": true'
+    red_green_expectation: red before (500 counted lines, 320 allowed), green after
+constraints:
+  - No check or step runs less often or on less. registry.py, every check manifest and every workflow file stay as they are; the manifests' pre_globs keep naming _terraform.py and _scaffolding.py.
+  - docs/DECISIONS.md and terraform/ are not touched.
+  - No size limit is raised and no .importlinter exception is added. The amendment_log row stays one terse line (Decision 282 selects nothing there today).
+  - The old names leave validate.py and _scaffolding.py; no re-export stays. A patch left on an old name then raises, instead of intercepting nothing while a test files a real budget recommendation.
+  - No record under ontheloop/verification_registry/entries/ is edited. An edited record is admitted again as a new one and refused, because its test passes on main too (rec-4047).
+  - A moved body keeps its text. Rewording or improving it is another change.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Decisions 104 and 169 say validate.py retains only, among others, the budget assertion. Read as an upper bound, not a placement: 104 wants a thin entry point, 128 makes splitting the default, and validate.py keeps the step and its call. 169 rules _scaffolding.py out of a manifest table and names a cohesion split, which this is; registered checks still have one dispatch."
+  - "Decision-scout round 2 FLAGS_FOUND (two NOTEs, Decisions 169 and 292, both folded; round 1 had the first). CITE 104, 128, 169, 293, 301. Decisions triaged: 277 of 277. Roadmap items intersected: 19; CONFLICT: 0; RELATED: 19. Serves: NS.7 3/5. Critique round 1's PROCEED was reopened by the planner: the trial version showed that the registry refuses the seven record edits that head planned."
+  - "Decision 169 calls a later _scaffolding.py split the ordinary facade-package pattern, and 128 cl.1 describes that as re-exporting the full surface. No facade stays here: a file that ships cannot re-export a module that does not, and a patch left on an old name must raise."
+  - "Decision 292 cl.5: _REPOSITORY_STEPS is the one load of a module that does not ship, on purpose, and the import boundary check does not see a load by name (rec-6720). The change that moves validate.py into the package decides the name again; a missing parent package makes find_spec raise, not answer None."
+  - "Chosen over a step table in registry.py (it selects about 480 test modules, over the allowance, and ships names only we use) and over a scaffold kind in the manifests (it widens check-manifest.yaml for things that are not checks). A blind consult reached the same choice."
+  - "Until registry.py is split (rec-6718), its full sequence still names both steps, so a tree without _repository_steps.py fails its full tier. So does an adopter's, which has registry.py and not the two step modules; rec-6718 owns that. It is meant: a missing step must fail, never be skipped."
+  - "Not in this plan, both rec-6718's: _scaffolding.py's import of scripts.verifiers and _budget_recs.py's of scripts.rec_episode. The import boundary check already carries both edges at the diff base; the _scaffolding.py to _terraform.py edge goes."
+  - "Tried on main 2055aad7 as local commits; every pull-request check passes but the weakening dispositions the build owes: validate.py 316 counted lines, _scaffolding.py 222, _budget_assertion.py about 215; every test named in step 10 and all saved records that name these files behaved as step 8 says; step 9's two outputs matched. validate-import-closure-excludes-check-modules stays on the known-red list (three budget modules still load)."
+  - "Selection budget for this scope: 180 test modules, predicted test half 189 to 722 s against an allowance of 722 s, outcome breadth_waived. The breadth is declared and accepted; 145 of them come from scripts/validate.py and _scaffolding.py, which the change cannot avoid. No later run costs more."
+  - "Overlap 2026-12-30: PR 4077 (plan for rec-7799) will move ensure_fresh_dq to the front of registry.py's full sequence. This plan finds steps by name, so either order works; whichever builds second rebases. PRs 3792 and 2731 also edit release-classification.yaml."
+  - "red_overlap on 2055aad7: blocked on rec-7630 (slo_breached) and rec-7799 (overlap). This line is the logged deferral of /plan Step 8 (red-main-recovery.yaml): this plan neither causes nor repairs either. rec-7630 is tracked by rec-7548; rec-7799 is root-caused and being planned in PR 4077. Benjamin allowed both, 2026-12-29 and 2026-12-30 18:30Z."
+  - "Kept although their subject moves: budget-block-carries-runner-speed, budget-block-carries-selection-split, fast-tier-non-test-budget-unwaivable, fast-tier-test-budget-scales-with-breadth, fast-tier-budget-breach-dominant-phase, budget-breach-ci-telemetry-step-summary, dq-unavailable-records-skip. Their guard_target goes on naming validate.py or _scaffolding.py; it is only printed in a failure message, and each still runs in every full tier."
+  - "Kept shards whose test files change without a node id changing: aws-identity-caller-arn, aws-profile-literals-use-resolver-units, aws-profile-url-discovery-units, drift-check-reads-plan-workflow-line, deployed-names-found-in-longer-names, drift-workflow-routed-pending-dispatch, fast-tier-escalation-term-governed, gate-failure-summary-wired-in-validate-main, precommit-escalates-on-derived-global-input, prefixed-code-paths-found-in-shipped-contracts, selection-budget-census-clamp-mutant-caught, selection-budget-census-guards-repo-size-independent, shipped-contract-reads-declared-source-roots, sts-call-site-census, timestamps-in-shipped-rules-found, validate-full-env-banner, validate-main-never-reexecs."
+  - "Unbuilt plans on the same files, whichever builds second rebases: personal-detail-commit-guards (_scaffolding.py, test_scaffold_gates.py), aws-profile-bash-readers-use-resolver (aws_identity.py), persona-host-onto-resolver (.importlinter), three that edit test_shipped_contract_form.py (contract-test-cases-cannot-drift, scope-and-compaction-contracts-ship, wildcard-paths-reach-folders), and seven that add rows to release-classification.yaml."
+  - "weakening_dispositions: the trial listed three candidates, all renames - test_identity_call_uses_profile_session, test_credential_classifier_message_fallback_when_botocore_unimportable, test_transient_init_signatures_exact_set. The build records one per candidate the check lists, key refactor, cite as path::Class::test_name."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:de20647f79c008dda3019ed0074722c5a6ccc24f7c1b9602a0ac6d58b70e48d7"}
+  - {gate: plan-critique, round: 1, verdict: PROCEED, blocking: 0, nits: 10, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/163501591657", findings: [{id: "5d:verification_plan.7", severity: nit, origin: judgement, anchor: "verification_plan[7].command", subject: "step 7 asserts 320 lines, as the criterion and the saved record do", disposition: fixed}, {id: "5d:scope.tests/validate/test_budget_manifest.py", severity: nit, origin: mechanical, anchor: "scope[tests/validate/test_budget_manifest.py].purpose", subject: "the scope row names the two budget constants", disposition: fixed}, {id: "12c-1:test_obligations.scripts/validate.py", severity: nit, origin: judgement, anchor: "test_obligations[scripts/validate.py].test_selector", subject: "the behaviour sentence says what TestFullTierSteps asserts", disposition: fixed}, {id: "12c-1:test_obligations.scripts/checks/_scaffolding.py", severity: nit, origin: judgement, anchor: "test_obligations[scripts/checks/_scaffolding.py].behavior", subject: "the obligation names the test that catches a half-done removal", disposition: fixed}, {id: "5b:scope.tests/checks/test__repository_steps.py", severity: nit, origin: judgement, anchor: "scope[tests/checks/test__repository_steps.py].purpose", subject: "the 100 percent target is stated for the third module too", disposition: fixed}, {id: "10:context.adopter_tree", severity: nit, origin: judgement, anchor: "context[4]", subject: "the context line gives the adopter tree's failing steps to rec-6718", disposition: fixed}, {id: "11:acceptance_criteria.7", severity: nit, origin: mechanical, anchor: "acceptance_criteria[6]", subject: "the criterion covers the one substituted example row", disposition: fixed}, {id: "5b:scope.tests/release/test_shipped_contract_form.py", severity: nit, origin: mechanical, anchor: "scope[tests/release/test_shipped_contract_form.py].purpose", subject: "the row is a one-line substitution", disposition: fixed}, {id: "5d:verification_plan.9", severity: nit, origin: judgement, anchor: "verification_plan[9].command", subject: "step 9 was run on the trial version, both outputs matched, and each side reads its own tree", disposition: fixed}, {id: "5d:verification_plan.11", severity: nit, origin: judgement, anchor: "verification_plan[11].command", subject: "fix_if gives the order, push and then wait", disposition: fixed}]}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:b32702dad499d30985af7639b92e0bb663bda97876c5be98733e986774531675"}
+  - {gate: plan-critique, round: 2, verdict: REVISE, blocking: 2, nits: 4, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/163518738237", findings: [{id: "12c:verification_plan[8].command", severity: blocking, origin: mechanical, anchor: "verification_plan[8].command", subject: "each record's printed verdict is matched, so a red record fails the step; run on the trial version, eight records pass and an unknown id fails", disposition: fixed}, {id: "5d:verification_plan[8].expected", severity: blocking, origin: judgement, anchor: "verification_plan[8].expected", subject: "the expected result is eight printed lines that say passed true, not the exit code of the module", disposition: fixed}, {id: "12o:verification_plan[6].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[6].graduation_waiver_reason", subject: "step 6 is hermetic and its waiver names the saved record and step 5 as the guards", disposition: fixed}, {id: "5d:verification_plan[9].fix_if", severity: nit, origin: judgement, anchor: "verification_plan[9].fix_if", subject: "the command sets OTL_PROJECT_ROOT for each side", disposition: fixed}, {id: "12n:scope[tests/validate/test_budget.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/validate/test_budget.py].purpose", subject: "both near-cap rows say the file grows by no line; measured on the trial version", disposition: fixed}, {id: "12o:verification_plan[11].graduation", severity: nit, origin: judgement, anchor: "verification_plan[11].graduation", subject: "step 11 is waived with its reason", disposition: fixed}]}
+  - {gate: plan-critique, round: 3, verdict: PROCEED, blocking: 0, nits: 4, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/163533850289", findings: [{id: "5d:scope[tests/checks/test__budget_assertion.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/checks/test__budget_assertion.py].purpose", subject: "before the commit, count the three new test files (limit 500) and run scripts.test_coverage_checker --check-coverage --files on the three new modules", disposition: build-note}, {id: "5d:verification_plan[8].expected", severity: nit, origin: judgement, anchor: "verification_plan[8].expected", subject: "in the report, read step 8 as proof that the records still resolve and that the one command record holds; step 10 is the run of the other seven", disposition: build-note}, {id: "5d:verification_plan[9].expected", severity: nit, origin: judgement, anchor: "verification_plan[9].expected", subject: "in the report, read step 2 as the wiring proof and step 9 as the printed-line proof, and say whether terraform was installed when step 9 ran", disposition: build-note}, {id: "5d:context[6]", severity: nit, origin: judgement, anchor: "context[6]", subject: "the line says the check carries both edges at the diff base", disposition: applied-wording}]}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/checks/test__repository_steps.py, the new tests of test_aws_identity.py and test_release_table.py first; see them fail.
+  - scripts/aws_identity.py, then _data_quality.py, _budget_assertion.py and _repository_steps.py by moving the bodies; then the cuts in _scaffolding.py and validate.py.
+  - The test files' import and patch targets; then grep tests/ for validate._file_budget, validate.build_budget_record, validate.run_terraform, validate.shutil, validate.time and _validate.ensure_fresh_dq and leave no hit.
+  - The classification rows, the pin and its amendment_log row, .importlinter and known_red.yaml.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - The graduation walk writes the five registry shards of steps 1 to 5 (the graduated_registry_shard sanction covers them).
+  - Merge per git-ops.yaml with both recommendations in the Resolves trailer; read both back as closed.
+  - 'Report: what was implemented, verification results, the counted lines of the four runner files and step 9''s output'
+rollback: Revert the build commit. No stored data or setting changes.
+weakening_dispositions:
+  - {candidate: "[assertion-changed] tests/test_aws_identity.py::test_identity_call_uses_profile_session", disposition: refactor, cite: "tests/test_aws_identity.py::test_identity_call_uses_profile_session"}
+  - {candidate: "[assertion-changed] tests/validate/test_scaffold_gates.py::TestEnsureFreshDqResults::test_credential_classifier_message_fallback_when_botocore_unimportable", disposition: refactor, cite: "tests/validate/test_scaffold_gates.py::TestEnsureFreshDqResults::test_credential_classifier_message_fallback_when_botocore_unimportable"}
+  - {candidate: "[assertion-changed] tests/validate/test_terraform_checks.py::TestRunTerraformChecks::test_transient_init_signatures_exact_set", disposition: refactor, cite: "tests/validate/test_terraform_checks.py::TestRunTerraformChecks::test_transient_init_signatures_exact_set"}

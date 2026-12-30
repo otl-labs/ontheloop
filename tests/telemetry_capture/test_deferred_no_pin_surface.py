@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from scripts.checks.contracts import _port_registry
 from scripts.telemetry_capture import __main__ as cli
 from scripts.telemetry_capture import capture_warning as cw
 from scripts.telemetry_capture import state as capture_state
@@ -233,7 +234,7 @@ def test_prompt_warning_record_is_not_a_witness() -> None:
 
 def test_sa02_states_the_deferral_warning_assumptions() -> None:
     contracts = ROOT / "docs" / "contracts"
-    text = " ".join((contracts / "ports.yaml").read_text(encoding="utf-8").split())
+    text = " ".join(str(_port_registry.load(ROOT)["coupling_findings"]).split())
     sibling = " ".join((contracts / "structural-assumptions.yaml").read_text(encoding="utf-8").split())
     sa02 = sibling[sibling.index("SA-02") :]
     assert "hookSpecificOutput.additionalContext" in sa02 and "version field" in sa02

@@ -18,6 +18,7 @@ import sys
 import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -119,11 +120,8 @@ def _final_of(content: Any, session: dict[str, Any]) -> FinalText:
     for row in reversed(session["rows"]):
         text = row["text"] or ""
         if row["elided_bytes"]:
-            text, _env = _busy_retried(
-                lambda row=row: fetch_row(
-                    content, row["session_id"], row["producer"], row["event_id"], int(row["parser_version"])
-                )
-            )
+            read = partial(fetch_row, content, row["session_id"], row["producer"], row["event_id"], int(row["parser_version"]))
+            text, _env = _busy_retried(read)
         elif row["text"] is not None and sha256(text.encode("utf-8")).hexdigest() != row["masked_sha256"]:
             raise HashMismatch("masked_sha256 mismatch")
         last = FinalText(decode_entry(text), str(row["event_id"]), conflicted)

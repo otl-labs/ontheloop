@@ -191,8 +191,11 @@ def test_ratchet_files_do_not_restate_the_rule() -> None:
         if hits:
             offenders[f"writer:{name}"] = hits
     assert offenders == {}
-    mechanism = yaml.safe_load((ROOT / "docs/contracts/contract-population.yaml").read_text(encoding="utf-8"))["ratchet"]
-    assert "marker-grammar.yaml#ratchets row contract_population_pins" in mechanism["raise_mechanism"]
+    text = (ROOT / "docs/contracts/contract-population.yaml").read_text(encoding="utf-8")
+    mechanism = yaml.safe_load(text)["ratchet"]
+    above = text.partition("\n  raise_mechanism:")[0].splitlines()[-1].strip()
+    assert above == "# The row is docs/contracts/marker-grammar.yaml#ratchets row contract_population_pins."
+    assert "Row contract_population_pins" in mechanism["raise_mechanism"]
     assert "inline" not in mechanism["raise_mechanism"]
 
 
