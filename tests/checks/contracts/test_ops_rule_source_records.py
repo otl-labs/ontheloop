@@ -8,6 +8,7 @@ from pathlib import Path
 
 import yaml
 
+from scripts.checks.contracts import _port_registry
 from tests.fixtures.contract_comments import comment_above
 from tests.fixtures.decision_entry import authored_bytes, cap_bytes, decision_entry
 
@@ -166,7 +167,7 @@ def test_portal_gate_records_land() -> None:
         "t1.6 c7",
     ):
         assert anchor in text, anchor
-    ports = yaml.safe_load((_CONTRACTS / "ports.yaml").read_text(encoding="utf-8"))
+    ports = _port_registry.load()
     coupling = next(c for c in ports["coupling_findings"] if c["location"] == "scripts/ops_portal/write_validators.py")
     assert coupling["status"] == "accepted" and coupling["owning_item"] == "dec-210"
     assert coupling["ports"] == ["work_item_storage", "ops_verbs"]
