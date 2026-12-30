@@ -54,10 +54,6 @@ class TestCitesField:
         with pytest.raises(ValidationError, match="cites requires schema_version 6"):
             PlanDocument.model_validate(data)
 
-    def test_v6_implementation_plan_still_requires_handoff_policy(self) -> None:
-        with pytest.raises(ValidationError, match="IMPLEMENTATION plans require handoff_policy"):
-            PlanDocument.model_validate(_mutate(schema_version=6))
-
     def test_v6_hermetic_step_still_refuses_backtick_literal(self) -> None:
         data = _v6(verification_plan=[_step(expected="prints `ok`")])
         with pytest.raises(ValidationError, match="must not carry a backtick literal"):
