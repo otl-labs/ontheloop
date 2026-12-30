@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 from scripts.checks.contracts.validate_project_configuration import validate_project_configuration
+from scripts.personas import persona_index
 
 _REPO = Path(__file__).resolve().parents[3]
 _CONTRACT = "docs/contracts/project-configuration.yaml"
@@ -28,7 +29,7 @@ _COPIED = (
     *_TABLES,
     "docs/contracts/release-classification.yaml",
     "config/release/classification_rows.yaml",
-    "docs/contracts/executor-personas.yaml",
+    *persona_index.rels(),
     "docs/contracts/inference-provider.yaml",
     "docs/contracts/decision-entry.yaml",
     "docs/ROADMAP-PLATFORM.yaml",
@@ -89,6 +90,12 @@ def test_live_settings_file_validates(capsys: pytest.CaptureFixture[str]) -> Non
 def test_green_helper_root_is_green(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     failed, out = _run(root, capsys)
     assert failed == [], out
+
+
+def test_a_broken_part_of_the_persona_index_fails_rule_l(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (root / persona_index.rels()[1]).write_text("personas: []\n", encoding="utf-8")
+    failed, out = _run(root, capsys)
+    assert failed and "cannot be read for rule (l)" in out and persona_index.rels()[1] in out
 
 
 @pytest.mark.parametrize(

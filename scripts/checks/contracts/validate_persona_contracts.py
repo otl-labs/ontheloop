@@ -54,6 +54,7 @@ _LEASH_PATHS = (
     _INDEX_REL,
     f"{CONTRACTS_REL}/personas/",
     "scripts/persona_contracts/",
+    "scripts/personas/persona_index.py",
     "scripts/checks/contracts/validate_persona_contracts.py",
     "scripts/checks/contracts/validate_persona_contract_binding.py",
 )
@@ -503,7 +504,7 @@ def _fixture_failures(index: PersonaIndex) -> list[str]:
 def _leash_failures(root: Path, index: PersonaIndex | None = None) -> list[str]:
     caps = _load_raw(root / role_rel("executor_capabilities")) or {}
     patterns = caps.get("boundary_patterns") or []
-    paths = list(_LEASH_PATHS)
+    paths = [*_LEASH_PATHS, role_rel("persona_index_instance")]
     if index is not None:
         paths.append(index.guidance_slot.home.split("<persona>")[0])
     return [

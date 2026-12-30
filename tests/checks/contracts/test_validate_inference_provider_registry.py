@@ -20,6 +20,7 @@ from scripts.checks.contracts.validate_inference_provider_registry import (
 )
 from scripts.llm import model_registry
 from scripts.ops_portal.source_registry import part_rels
+from scripts.personas import persona_index
 
 _CONTRACT_NAME = "inference-provider.yaml"
 
@@ -187,7 +188,7 @@ def _copy_real_contracts(target: Path) -> Path:
     contracts.mkdir(parents=True)
     for name in (_CONTRACT_NAME, _PROJECT_CONFIG_NAME, "executor-personas.yaml"):
         shutil.copy(_REAL_CONTRACTS / name, contracts / name)
-    for registry_rel in part_rels():
+    for registry_rel in (*part_rels(), persona_index.rels()[1]):
         (target / registry_rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(_REAL_CONTRACTS.parents[1] / registry_rel, target / registry_rel)
     (target / _FILES).parent.mkdir(parents=True)
@@ -331,6 +332,21 @@ class TestCapabilityClass:
 
         self._edit(contracts, _PROJECT_CONFIG_NAME, drop)
         assert any("implement_agent has no member row" in f for f in _run(contracts))
+
+    def test_persona_of_the_projects_own_part_needs_a_member_row(self, tmp_path: Path) -> None:
+        contracts = _copy_real_contracts(tmp_path)
+
+        def drop(c: dict) -> None:
+            members = _config_row(c, "project.capability_class.members")["defaults"]
+            del members["local"]["canary_persona"], members["cloud"]["canary_persona"]
+
+        self._edit(contracts, _PROJECT_CONFIG_NAME, drop)
+        self._edit(
+            contracts,
+            _CONTRACT_NAME,
+            lambda p: p["model_id_formats"]["litellm_persona_selection"]["personas"].remove("canary_persona"),
+        )
+        assert any("persona canary_persona has no member row" in f for f in _run(contracts))
 
     def test_rule_a_breach_fails_and_tier_leg_refusal_still_reports(self, tmp_path: Path) -> None:
         contracts = _copy_real_contracts(tmp_path)

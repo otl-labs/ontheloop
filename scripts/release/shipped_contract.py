@@ -50,6 +50,12 @@ OWN_BLOCKS: dict[str, tuple[str, ...]] = {
     ),
     "data-modeling-standard.yaml": ("arrival_expectations.tables",),
     "decision-entry.yaml": ("field_grammar.projection_residue",),
+    "executor-personas.yaml": (
+        "fixture_kind.personas",
+        "apply_verdict_personas",
+        "personas.*.implementation.owning_item",
+        "capability_vocabulary.capabilities.*.binding.*.owning_item",
+    ),
     "plan-obligations.yaml": ("frozen_companions", "registration_surfaces"),
     "ports.yaml": (
         "coupling_findings",

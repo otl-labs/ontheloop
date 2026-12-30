@@ -153,13 +153,11 @@ def resolve_override(run: dict[str, Any], repo: str, token: str | None, closed: 
 
 def trusted_plan_reviewer() -> Any:
     """The module main's registry binds its one apply_verdict persona to: it names the run that starts it and routes it."""
-    import yaml  # noqa: PLC0415 - keeps the module's import surface stdlib
-
-    from scripts.personas import execute  # noqa: PLC0415
+    from scripts.personas import execute, persona_index  # noqa: PLC0415 - keeps the module's import surface stdlib
 
     workspace = os.environ.get("GITHUB_WORKSPACE")
     root = Path(workspace) / "main" if workspace else execute.ROOT
-    names = yaml.safe_load((root / execute.INDEX).read_text(encoding="utf-8")).get("apply_verdict_personas") or []
+    names = persona_index.load(root).get("apply_verdict_personas") or []
     bound = execute.load_bound(root, str(names[0])) if len(names) == 1 else None
     if bound is None:
         raise RuntimeError("the trusted plan run has no reviewer: the registry binds no module to its persona")
