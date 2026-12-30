@@ -88,17 +88,8 @@ bin/venv-python -m scripts.validate --pre
 Must exit 0 before continuing. If the walks wrote nothing tracked and the post-code-review `--pre`
 in Step 5 already passed, this step is a no-op -- proceed.
 
-**One-full-tier rule (do not reintroduce a second full run).** The full `scripts.validate` tier
-runs exactly ONCE per implementation session: Step 7's closure item 4, after
-`implementation_declared: true` and after every Step 5 write, on the COMMITTED, rebased, clean
-tree, followed by `--verify-head`. That run is the only one whose scope is the whole tree rather
-than this diff, and it is the last one before the push, so an earlier full-tier pass is superseded
-by it, never additive. (The declaration-armed checks -- `validate_vp_replay`,
-`validate_graduation_completeness` -- ride the `--pre` half of that same closure step, not the full
-half.) Any tracked write landing after that PASS voids it -- commit it and rerun the full tier from
-the start, which is exactly what `--verify-head`'s committed-tree attestation checks. Accepted
-trade-off: cost basis is now per push (every rebase or fix commit needs a fresh full-tier run), not
-merely once per session.
+No full tier runs in the session to permit a push (Decision 325: main's batched run is each merge's full run).
+PR CI's fast tier is the gate.
 
 ## Step 7: Commit, PR, and Merge
 **You MUST execute the commit flow autonomously once Step 6 passes. Do not stop to ask for permission.**
@@ -130,7 +121,7 @@ While gates.code_reviewer.verdict_source reads `actions` on origin/main, a PR th
 - Before the first push: the bookkeeping walks, graduation rows and declaration are committed, because a later commit is a new head that needs its own verdict. The PR description is complete when the PR opens (VP evidence, the `bin/venv-python -m scripts.roadmap.vp_evidence` output, weakening dispositions): the reviewer reads the plan, the description and the comments once, when CI concludes. Evidence about a head names that head and is posted before then.
 - The verdict: read that check by name and exact head, only from the App whose id gates.verdict_app.app_id names on origin/main (Decision 271), when `persona-verdict-gate` or the persona-verdict wake arrives. Findings are in that run's highest-numbered persona-verdict-results-<attempt> artifact (persona-verdict-results-fallback-<attempt> for a fallback verdict), member `code_reviewer.json`, for 1 day; after that, the check text.
 - PROCEED: file Medium and Low findings as Step 5 does, then merge.
-- REVISE: answer every Critical and High finding in one new commit, run the full tier again and push. Fix a real one. For one that is wrong or pedantic, add the reason where the reviewer reads it: a code comment that states the why, or a rec for the known gap appended to the plan's `followon_recs`, and before the push edit the description to say which finding each answers. Never list a real Critical or High as a known gap. When the same defect still blocks after two new commits answering that same finding, stop and send the operator the finding, both answers and the evidence; only the operator may merge past it, in the GitHub UI (Decision 264 cl.3). A re-run never clears a REVISE (Decision 312), so never re-run or push an empty commit for a PROCEED.
+- REVISE: answer every Critical and High finding in one new commit and push. Fix a real one. For one that is wrong or pedantic, add the reason where the reviewer reads it: a code comment that states the why, or a rec for the known gap appended to the plan's `followon_recs`, and before the push edit the description to say which finding each answers. Never list a real Critical or High as a known gap. When the same defect still blocks after two new commits answering that same finding, stop and send the operator the finding, both answers and the evidence; only the operator may merge past it, in the GitHub UI (Decision 264 cl.3). A re-run never clears a REVISE (Decision 312), so never re-run or push an empty commit for a PROCEED.
 - No verdict: plan.md's ### Actions critique lane (T4.29 c5) says which outcomes are a missing verdict, the one full re-run and the outage path (Decision 264 cl.5: the operator returns the row to `in_session`); they apply here to `code_reviewer`.
 - A GitHub update-branch head gets its own verdict. The lane also governs a build PR opened before the flip, whose current head's check already counts.
 
