@@ -1,12 +1,17 @@
 # This root's own state bucket, created by the pre-merge CloudShell block's one CLI write (the
 # backend must exist before init) and adopted here; the settings below are created by Terraform.
+# S3 names are global and the unsuffixed one belongs to the predecessor root, so this one carries the account and region.
+locals {
+  state_bucket_name = "agent-platform-organization-tfstate-${data.aws_caller_identity.current.account_id}-${var.aws_region}"
+}
+
 import {
   to = aws_s3_bucket.state
-  id = "agent-platform-organization-tfstate"
+  id = local.state_bucket_name
 }
 
 resource "aws_s3_bucket" "state" {
-  bucket        = "agent-platform-organization-tfstate"
+  bucket        = local.state_bucket_name
   force_destroy = false
 
   lifecycle {

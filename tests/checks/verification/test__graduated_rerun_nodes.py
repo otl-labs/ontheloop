@@ -164,7 +164,79 @@ def _wrapped(script: str) -> dict:
     return _row(["bash", "-c", script])
 
 
+def _passed(expected: str, command: list[str] | None = None, **spec: object) -> dict:
+    row = _row(command or ["python", "-m", "pytest", "-q", "tests/test_x.py::test_plain"], "command_output_matches")
+    row["check_spec"].update({"expected": expected, "use_regex": True, **spec})
+    return row
+
+
+def _with_expected(value: object) -> dict:
+    row = _passed("3 passed")
+    row["check_spec"]["expected"] = value
+    return row
+
+
 class TestPytestArgLists:
+    @pytest.mark.parametrize("expected", ["3 passed", "12 passed", r"\d+ passed", " passed", "passed"])
+    @pytest.mark.parametrize("head", HEADS)
+    def test_passed_count_patterns_are_read(self, tmp_path: Path, expected: str, head: str) -> None:
+        argv = [head, "-m", "pytest", "tests/test_x.py::test_plain", "-q", "--no-cov"]
+        assert nodes.pytest_arg_lists(_passed(expected, argv), _tree(tmp_path), HEADS) == [argv[3:]]
+
+    @pytest.mark.parametrize(
+        "row",
+        [
+            *[
+                _passed(expected)
+                for expected in (
+                    "",
+                    "passed in",
+                    "3 passed, 1 skipped",
+                    r"\b3 passed\b",
+                    r"(?s).*\b5 passed\b",
+                    "3 failed",
+                    "1 skipped",
+                    "3  passed",
+                    "\uff13 passed",
+                    "3 passed\n",
+                    "ok",
+                )
+            ],
+            _passed("3 passed", use_regex=False),
+            _passed("3 passed", use_regex=None),
+            _passed("3 passed", use_regex="true"),
+            _with_expected(3),
+            *[
+                _passed("3 passed", command)
+                for command in (
+                    ["python", "-m", "pytest", "tests/test_x.py", "-k", "plain"],
+                    ["python", "-m", "pytest", "tests/test_x.py", "-m", "integration"],
+                    ["python", "-m", "pytest", "--deselect=tests/test_x.py::test_plain", "tests/test_x.py"],
+                    ["python", "-m", "pytest", "-x", "tests/test_x.py"],
+                    ["python", "-m", "pytest", "scripts/test_x.py"],
+                    ["python", "-m", "pytest", "tests/helper.py"],
+                    ["python", "-m", "pytest", "tests/test_x.py::helper"],
+                    ["python", "-m", "pytest", "-q"],
+                    ["python", "-m", "pytest"],
+                    ["python3", "-m", "pytest", "tests/test_x.py"],
+                    ["/usr/bin/python", "-m", "pytest", "tests/test_x.py"],
+                    ["bash", "-c", "python -m pytest tests/test_x.py"],
+                    ["cat", "tests/test_x.py"],
+                )
+            ],
+        ],
+    )
+    def test_passed_count_refused_forms(self, tmp_path: Path, row: dict) -> None:
+        assert nodes.pytest_arg_lists(row, _tree(tmp_path), HEADS) is None
+
+    def test_bash_call_with_no_path_stays_covered(self, tmp_path: Path) -> None:
+        assert nodes.pytest_arg_lists(_wrapped("python -m pytest -q"), _tree(tmp_path), HEADS) == [["-q"]]
+
+    def test_module_docstring_names_the_classifier(self) -> None:
+        text = " ".join((nodes.__doc__ or "").split())
+        assert "pytest_arg_lists" in text
+        assert "no path argument counts as covered" in text
+
     def test_selector_and_plain_argv(self, tmp_path: Path) -> None:
         selector = {"primitive_slot": "test_selector", "check_spec": {"node_id": "tests/test_x.py::test_plain"}}
         assert nodes.pytest_arg_lists(selector, tmp_path, HEADS) == [["tests/test_x.py::test_plain"]]

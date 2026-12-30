@@ -27,6 +27,13 @@ ENTRIES: tuple[Entry, ...] = (
         full_segment="full_after_lint",
     ),
     Entry(
+        name="validate_vendor_cli_boundary",
+        module="scripts.checks.deps.vendor_cli_boundary",
+        attr="validate_vendor_cli_boundary",
+        pre=True,
+        full_segment="full_after_lint",
+    ),
+    Entry(
         name="validate_lockfile_sync",
         module="scripts.checks.deps.validate_lockfile_sync",
         pre=True,

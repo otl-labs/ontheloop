@@ -15,6 +15,7 @@ from typing import Any
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.checks.contracts import _port_registry
 from scripts.paths import role_rel
 
 
@@ -116,11 +117,11 @@ def _row_findings(name: str, row: Any, root: Path) -> list[str]:
 
 
 def _implemented_adapters(root: Path) -> tuple[set[str], str | None]:
-    doc, error = _load_yaml(root / PORTS)
-    if error:
-        return set(), error
-    ports = doc.get("ports") if isinstance(doc, dict) else None
-    for port in ports if isinstance(ports, list) else []:
+    try:
+        ports = _port_registry.load(root)["ports"]
+    except (OSError, ValueError) as exc:
+        return set(), f"{PORTS}: {exc}"
+    for port in ports:
         if isinstance(port, dict) and port.get("id") == "scheduling":
             adapters = port.get("adapters") or []
             return {a["id"] for a in adapters if isinstance(a, dict) and a.get("status") == "implemented"}, None
