@@ -26,6 +26,7 @@ from scripts.release import shipped_contract as sc
 from tests.fixtures.contract_project import contract_project
 from tests.fixtures.declared_testpaths import declare_source_roots, declare_testpaths
 from tests.fixtures.project_root import make_fixture_project
+from tests.fixtures.shipped_scope_boundary import without_our_parts
 
 REPO = Path(__file__).resolve().parents[2]
 CONTRACTS = "docs/contracts/"
@@ -81,7 +82,7 @@ def _expected(name: str, data: dict[str, Any]) -> dict[str, Any]:
     header.pop("provisional_v0", None)
     if "principal_classes" in (header.get("governance") or {}):
         header["governance"] = {k: v for k, v in header["governance"].items() if k != "principal_classes"}
-    return {**out, "contract": header}
+    return {**without_our_parts(name, out), "contract": header}
 
 
 @pytest.fixture(scope="module")
@@ -222,7 +223,9 @@ def _evaluators() -> list[str]:
 # Six keeps the two slowest evaluators in different shares; read the setup times again when that changes.
 SHARES = 6
 # These judge what a diff adds or changes, and the shipped tree has no diff.
-NOT_ENFORCED = frozenset({"validate_data_model_standard", "validate_plan_item_outcomes", "validate_vp_replay"})
+NOT_ENFORCED = frozenset(
+    {"validate_data_model_standard", "validate_plan_item_outcomes", "validate_scope_boundary", "validate_vp_replay"}
+)
 
 
 @functools.cache
