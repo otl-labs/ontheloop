@@ -15,8 +15,8 @@ HEAD = "headsha"
 SHA = "ackedsha"
 
 ROUTED_MSG = (
-    "sandbox terraform-apply guard routed headsha to the tf-gated-apply job (out-of-budget IAM / trust / destroy diff); "
-    "pending reviewer approval -- review this run's apply-sandbox plan + guard step logs, then approve at: Actions -> "
+    "sandbox terraform-apply routed headsha to the tf-gated-apply job (a plan the guard blocked, or one made fresh in this "
+    "run); pending reviewer approval -- review this run's apply-sandbox summary and guard log, then approve at: Actions -> "
     "gated-apply job. The convergence record is unchanged until the gated apply completes (commit_sha becomes headsha "
     "on success). (Best-effort wake.)"
 )
@@ -29,7 +29,7 @@ SANDBOX_RED = (
     "unlatch via the workflow_dispatch acknowledge-and-retry path. (Best-effort wake.)"
 )
 GATED_GREEN = (
-    "gated-apply converged GREEN for headsha (IAM/trust/destroy change applied in CD after reviewer approval); "
+    "gated-apply converged GREEN for headsha (applied in CD after reviewer approval); "
     "convergence record updated with commit_sha and plan_sha. (Best-effort wake; next planning session re-checks the record.)"
 )
 GATED_RED = (
@@ -169,11 +169,10 @@ def _reconcile(apply_outcome: str = "", routed: str = "", review: str = "", fres
 def test_apply_reconcile_routed_message_names_the_run_steps() -> None:
     for fresh, why in (("guard_routed", _WHY_BLOCKED), ("stale", _WHY_STALE)):
         assert _reconcile(routed="true", fresh=fresh) == (
-            f"Reconcile: {why}, then routed the FRESH plan to the tf-gated-apply job in reconcile.yml (out-of-budget IAM / "
-            "trust / destroy). Pending reviewer approval in GitHub Actions -- the convergence record keeps its pending_gated "
-            "marker until the gated apply completes. BEFORE APPROVING, review the fresh plan in this run's apply-reconcile "
-            "job -- steps `Fresh re-plan (STALE_PLAN_FRESH_REPLAN fallthrough)` and `Deterministic apply guard (fail-closed) "
-            f"-- fresh re-plan` at {_URL} -- because the gated job itself shows nothing of it at approval time."
+            f"Reconcile: {why}, then routed the FRESH plan to the tf-gated-apply job in reconcile.yml. "
+            "Pending reviewer approval in GitHub Actions -- the convergence record keeps its pending_gated "
+            "marker until the gated apply completes. BEFORE APPROVING, read the fresh plan's names in the apply-reconcile "
+            f"summary at {_URL}."
         )
 
 
@@ -181,11 +180,6 @@ def test_apply_reconcile_starved_green_and_red_messages() -> None:
     assert _reconcile(review="starved") == (
         "Reconcile's subagent reviewer was STARVED for redsha (max-turns/no-verdict after retry); apply was blocked and "
         "the convergence record was NOT touched. Re-dispatch Reconcile once the reviewer is healthy."
-    )
-    assert _reconcile(apply_outcome="success", fresh="guard_routed") == (
-        f"Reconcile: {_WHY_BLOCKED}, re-guarded it, and converged GREEN; convergence record updated. The fresh plan "
-        "guard-PASSed, so it was applied here behind the digest-fed subagent review rather than the tf-gated-apply "
-        "Environment (Decision 158 route (i))."
     )
     assert _reconcile(apply_outcome="success") == "Reconcile converged GREEN for redsha; convergence record updated."
     assert _reconcile(apply_outcome="failure") == (
@@ -197,8 +191,7 @@ def test_gated_apply_reconcile_messages() -> None:
     green = render_message("gated-apply-reconcile", "success", "", _RED, "")
     red = render_message("gated-apply-reconcile", "failure", "", _RED, "")
     assert green == (
-        "Reconcile's gated apply converged GREEN for redsha (IAM/trust/destroy change applied after reviewer approval); "
-        "convergence record updated."
+        "Reconcile's gated apply converged GREEN for redsha (applied after reviewer approval); convergence record updated."
     )
     assert red == "Reconcile's gated apply did NOT converge (RED) for redsha. Inspect this run's logs directly."
 

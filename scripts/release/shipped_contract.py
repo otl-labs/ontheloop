@@ -9,10 +9,10 @@ The Loop's decisions are cited by otl id (otl-294#c4), since an adopter's own ar
 shipped form is build output: never write one into the tree, where the lost-row guard reads the history.
 
 own_names reads the path or file name of a contract as well, and finds each that does not ship. It does not judge other paths
-outside bin/, tests/ and the declared source roots: those are cross-references, not code an
+outside bin/ and the declared source and test roots: those are cross-references, not code an
 adopter would run. Before such a path, ./ or one shell expansion ($ROOT/) stands for the project root; any other folder makes
 it a path elsewhere, which is not read. A path with a wildcard or a placeholder is judged by the folder before the first one,
-and one with `*` also by each file row it matches: all of them have to ship.
+and one with `*` also by each file row it matches and each folder row it reaches: all of them have to ship.
 
 A path is dotted keys from the top of the file; `*` is every value of a mapping or a list.
 """
@@ -30,6 +30,7 @@ import yaml
 from scripts import contract_rules
 from scripts.checks import registry
 from scripts.checks._source_roots import SourceRootsError, require_source_roots
+from scripts.checks._testpaths import TestRootsError, require_test_roots
 from scripts.checks.contracts import release_table
 from scripts.decisions.citations import by_otl_id, unread_citations
 from scripts.decisions.ids import GRAMMAR_CONTRACT, load_id_grammar
@@ -50,10 +51,19 @@ OWN_BLOCKS: dict[str, tuple[str, ...]] = {
     "data-modeling-standard.yaml": ("arrival_expectations.tables",),
     "decision-entry.yaml": ("field_grammar.projection_residue",),
     "plan-obligations.yaml": ("frozen_companions", "registration_surfaces"),
+    "ports.yaml": (
+        "coupling_findings",
+        "ports.*.conformance_suite",
+        "ports.*.adapters.*.status",
+        "ports.*.adapters.*.location",
+        "ports.*.adapters.*.owning_item",
+        "ports.*.oracle.status",
+        "ports.*.oracle.owning_item",
+    ),
     "project-configuration.yaml": ("settings.*.this_repository",),
 }
-# When and how this repository settled a contract: None takes the key out, a string replaces the value where the contract
-# model requires one.
+# What a contract says about this repository alone: when and how it was settled here, what generated it, and who may call
+# it here (principal_classes). None takes the key out, a string replaces the value where the contract model requires one.
 OWN_VALUES: dict[str, str | None] = {
     "contract.ratified_at": None,
     "contract.ratified_via": "the upstream repository",
@@ -205,12 +215,15 @@ def _family(name: str) -> str:
 
 def _code_ships(name: str, table: release_table.Table) -> bool:
     """Whether a path or a dotted name (a package, a module or an attribute of one) is classified as shipping."""
+    name = re.sub(r"(?<=/)(?:\.?/)+", "", name)  # a//b and a/./b name what a/b does
     if opened := re.search(_OPEN, name):
-        # A wildcard names files that exist, so a row it matches counts too; a placeholder stands for a name still to choose.
-        pattern = _wildcard(name)
-        named = [path for path in table.files if "*" in name and pattern.fullmatch(path)]
-        folder = name[: opened.start()].rstrip("./-") + "/"
-        return _is_shipping(table.resolve(folder)) and all(_is_shipping(table.files[path]) for path in named)
+        # A wildcard names files that exist, so each row it reaches counts too; a placeholder is a name still to choose.
+        rows = [table.resolve(name[: opened.start()].rstrip("./-") + "/")]
+        if "*" in name:
+            file, folder = _wildcard(name), _reached(name, opened.start())
+            rows += [row for path, row in table.files.items() if file.fullmatch(path)]
+            rows += [row for path, row in table.directories.items() if folder.fullmatch(path)]
+        return all(map(_is_shipping, rows))
     parts = name.split(".")
     stems = [name] if "/" in name else ["/".join(parts[:n]) for n in range(len(parts), 1, -1)]
     path = name if "/" in name else f"{stems[0]}.py"
@@ -233,6 +246,13 @@ def _wildcard(name: str) -> re.Pattern[str]:
     return re.compile("".join(crossing.get(p, "[^/]*") if n % 2 else re.escape(p) for n, p in enumerate(parts)))
 
 
+def _reached(name: str, wildcard: int) -> re.Pattern[str]:
+    """The folders a wildcard path goes through: the path cut after each slash and each `**` from its first wildcard on, and
+    the whole path, since its last part can be a folder's name."""
+    ends = [m.end() for m in re.finditer(r"\*\*|/", name) if m.end() > wildcard]
+    return re.compile("|".join(_wildcard(path).pattern for path in (*(name[:end] for end in ends), f"{name}/")))
+
+
 def _own_check(name: str, table: release_table.Table) -> bool:
     """Whether a bare word is the name of a registered check whose module does not ship."""
     entry = registry._ALL_ENTRIES.get(name)
@@ -240,13 +260,13 @@ def _own_check(name: str, table: release_table.Table) -> bool:
 
 
 def _code_pattern(project_root: Path) -> re.Pattern[str]:
-    """A path or dotted name of repository code: the declared source roots, beside the wrappers and the tests."""
+    """A path or dotted name of repository code: the declared source and test roots, beside the wrappers."""
     try:
-        roots = [r.directory for r in require_source_roots(project_root)]
-    except SourceRootsError as exc:
+        roots = [*(r.directory for r in require_source_roots(project_root)), *require_test_roots(project_root)]
+    except (SourceRootsError, TestRootsError) as exc:
         raise NotShippable(f"code names cannot be judged: {exc}") from exc
-    paths = "|".join(map(re.escape, ("bin", *roots, "tests")))
-    dotted = "|".join(map(re.escape, (*(d for d in roots if "/" not in d), "tests")))
+    paths = "|".join(map(re.escape, ("bin", *roots)))
+    dotted = "|".join(re.escape(d) for d in roots if "/" not in d) or "(?!)"  # an empty pattern would match .gitignore
     return re.compile(rf"(?<![\w.-])(?:(?:{paths})/{_PATH_REST}|(?:{dotted})(?:\.[a-z_]\w*)+)")
 
 

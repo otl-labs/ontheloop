@@ -111,18 +111,21 @@ def roadmap_items_complete(items: list[str], roadmap_path: str | Path = "docs/RO
 
 
 @register_predicate("ports_open_coupling_findings_exceed")
-def ports_open_coupling_findings_exceed(threshold: int, contract_path: str | Path = "docs/contracts/ports.yaml") -> bool:
-    """True iff docs/contracts/ports.yaml carries strictly more than `threshold` coupling_findings rows with status 'open'.
+def ports_open_coupling_findings_exceed(threshold: int, contract_path: str | Path | None = None) -> bool:
+    """True iff the file of path role port_build_status, or `contract_path`, has more than `threshold` open coupling_findings.
 
-    Raises (never returns False) when the contract is missing or coupling_findings is not a list, so
+    Raises (never returns False) when the file is missing or coupling_findings is not a list, so
     evaluate() reports the condition MALFORMED instead of a silent not-fired.
     """
     import yaml as _yaml  # function-local: AGENTS.md import-safety
 
-    data = _yaml.safe_load(Path(contract_path).read_text(encoding="utf-8"))
+    from scripts.paths import role  # function-local: AGENTS.md import-safety
+
+    path = Path(contract_path) if contract_path is not None else role("port_build_status")
+    data = _yaml.safe_load(path.read_text(encoding="utf-8"))
     findings = data.get("coupling_findings") if isinstance(data, dict) else None
     if not isinstance(findings, list):
-        raise ValueError(f"{contract_path}: coupling_findings is not a list")
+        raise ValueError(f"{path}: coupling_findings is not a list")
     return sum(1 for row in findings if isinstance(row, dict) and row.get("status") == "open") > threshold
 
 

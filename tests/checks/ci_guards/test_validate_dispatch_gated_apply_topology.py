@@ -270,6 +270,52 @@ class TestRevisePathInvariants:
         step["if"] = step["if"].replace(" && steps.review.outputs.outcome == 'proceed'", "")
         _only(_run_by_path(data), "(x)")
 
+    @pytest.mark.parametrize("environment", [None, "other", {"name": "tf-gated-apply"}, "${{ vars.ENVIRONMENT }}"])
+    def test_apply_sandbox_names_the_environment_plainly(self, environment: object) -> None:
+        data = _sandbox()
+        data["jobs"]["apply-sandbox"]["environment"] = environment
+        _only(_run_by_path(data), "(ii)")
+
+    @pytest.mark.parametrize(
+        ("step_id", "condition", "labels"),
+        [
+            ("store_fresh_plan", "{} && steps.guard.outputs.routed == 'true'", ["(iv)", "(xii)"]),
+            ("upload_fresh_plan_sha256", "{} && steps.guard.outputs.routed == 'true'", ["(iv)", "(xii)"]),
+            ("store_fresh_plan", "!({})", ["(xii)"]),
+            ("store_fresh_plan", "{} && inputs.store", ["(xii)"]),
+            ("store_fresh_plan", "${{{{ {} }}}}", ["(xii)"]),
+            (
+                "apply",
+                "success() && steps.guard.outputs.routed != 'true' && steps.review.outputs.outcome == 'proceed'",
+                ["(x)"],
+            ),
+            ("apply", "{} || github.event_name == 'workflow_dispatch'", ["(x)"]),
+            ("apply", "!({})", ["(x)"]),
+        ],
+    )
+    def test_a_condition_spelled_otherwise_is_refused(self, step_id: str, condition: str, labels: list[str]) -> None:
+        data = _sandbox()
+        step = _step(data, step_id)
+        step["if"] = condition.format(step["if"])
+        failed = _run_by_path(data)
+        assert [label for label in ("(iv)", "(x)", "(xii)") if any(label in line for line in failed)] == labels
+
+    @pytest.mark.parametrize("step_id", [None, "apply", "apply_again"])
+    def test_a_second_apply_step_is_refused(self, step_id: str | None) -> None:
+        data = _sandbox()
+        _steps_of(data).append({"id": step_id, "if": "success()", "run": "terraform apply plan.bin"})
+        _only(_run_by_path(data), "(x)")
+
+    @pytest.mark.parametrize("old", [" || steps.store_fresh_plan.outcome == 'success'", "steps.store_fresh_plan"])
+    def test_the_routed_signal_carries_the_stored_plan(self, old: str) -> None:
+        """Dropped, or read from another step."""
+        for site in ("outputs", "record"):
+            data = _sandbox()
+            job = data["jobs"]["apply-sandbox"]
+            holder = job["outputs"] if site == "outputs" else _step(data, "record_write")["with"]
+            holder["routed"] = holder["routed"].replace(old, "steps.other" if old == "steps.store_fresh_plan" else "")
+            _only(_run_by_path(data), "(xi)")
+
     def test_invariant_xi_fails_when_the_job_output_drops_the_disjunct(self) -> None:
         data = _sandbox()
         data["jobs"]["apply-sandbox"]["outputs"]["routed"] = "${{ steps.guard.outputs.routed }}"

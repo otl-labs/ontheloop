@@ -74,7 +74,7 @@ def _run_pre(monkeypatch: pytest.MonkeyPatch, pre_sequence_stub, manifest, elaps
             patch.object(registry, "pre_sequence", return_value=pre_sequence_stub(checks=())),
             patch("scripts.checks.deps.affected_tests.derive_affected_tests", return_value=selection),
             patch("scripts.checks.deps.affected_tests.emit_manifest"),
-            patch("validate._file_budget_breach_rec"),
+            patch("scripts.checks._budget_assertion._file_budget_breach_rec"),
             *shaping,
         ]:
             stack.enter_context(context)

@@ -10,7 +10,7 @@ import yaml
 from scripts.checks.contracts import release_table
 from scripts.paths import CONTRACTS_REL, ProjectPaths, current, resolve
 from scripts.release import shipped_contract as sc
-from tests.fixtures.declared_testpaths import declare_source_roots
+from tests.fixtures.declared_testpaths import declare_source_roots, declare_testpaths
 from tests.fixtures.project_root import make_fixture_project
 
 Project = tuple[ProjectPaths, release_table.Table]
@@ -27,6 +27,7 @@ ROWS = {
 def project(tmp_path: Path) -> Project:
     root = make_fixture_project(tmp_path)
     declare_source_roots(root)
+    declare_testpaths(root, "tests")
     contracts = root / CONTRACTS_REL
     (contracts / "personas").mkdir(parents=True)
     identity = (current().project_root / CONTRACTS_REL / "public-identity.yaml").read_text(encoding="utf-8")

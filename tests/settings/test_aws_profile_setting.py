@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 import yaml
 
 from scripts.settings import load
+from scripts.settings.current_homes import load_current_homes
 from scripts.settings.schema import load_schema
 from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 
@@ -83,3 +85,37 @@ def test_no_profile_literal_outside_the_setting() -> None:
             if isinstance(node, ast.Constant) and node.value == name and id(node) not in exempt
         ]
     assert not found, "read the profile through scripts.aws_profile.resolve_aws_profile:\n" + "\n".join(found)
+
+
+def _checkout_profile(tmp_root: Path):
+    """The setting as the checkout's project file alone gives it, so no clone file or variable changes the layer."""
+    _write(tmp_root / "ontheloop" / "project.yaml", (REPO / "ontheloop" / "project.yaml").read_text(encoding="utf-8"))
+    return load(tmp_root, env={}, schema=load_schema(REPO)).get(KEY)
+
+
+def test_profile_row_resolved_through_the_loader(tmp_path: Path) -> None:
+    got = _checkout_profile(tmp_path)
+    entry = load_current_homes()[KEY]
+    assert entry["status"] == "resolved"
+    assert entry["current_home"] == Path(got.source).resolve().relative_to(tmp_path.resolve()).as_posix()
+    assert got.layer == "project_file"
+    assert got.value
+
+
+def test_no_bash_reader_holds_the_profile_name(tmp_path: Path) -> None:
+    name = re.escape(_checkout_profile(tmp_path).value)
+    literal = re.compile(rf"(:-{name}\b|--profile[ =]+[\"']?{name}\b)")
+    for rel in (".claude/hooks/session_start_aws.sh", "bin/sync-terraform-assets.sh"):
+        assert not literal.search((REPO / rel).read_text(encoding="utf-8")), rel
+
+
+def test_profile_row_names_the_one_module_that_reads_the_setting() -> None:
+    contract = yaml.safe_load((REPO / "docs" / "contracts" / "project-configuration.yaml").read_text(encoding="utf-8"))
+    row = next(r for r in contract["settings"] if r["id"] == KEY)
+    holders = []
+    for root in ("scripts", "src"):
+        for path in (REPO / root).rglob("*.py"):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            if any(isinstance(node, ast.Constant) and node.value == KEY for node in ast.walk(tree)):
+                holders.append(path.relative_to(REPO).as_posix())
+    assert sorted(row["readers"]) == sorted(holders)

@@ -1,0 +1,239 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: unreadable-release-files-fail-by-name
+intent: >-
+  A check that cannot read a file of the release classification, or a changed file that ships, fails with that file's name. Today a lost rows
+  file or an unreadable file ends the whole validate run with a traceback, so no later check runs (rec-7804, rec-7791), and a contract without
+  rows at another path is read as an empty table (rec-7805).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-unreadable-release-files-fail-by-name.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7804 (Medium), rec-7791 (Medium) and rec-7805 (Low), review findings on the builds of PR 4061
+  and PR 4078. No criterion is claimed.
+closes_criteria: []
+cites: [dec:128, dec:181, dec:235, dec:244, dec:325, dec:327]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/contracts/release_table.py
+    action: Modify
+    purpose: >-
+      load() turns OSError and UnicodeDecodeError, from the contract or from the rows file, into a ValueError that names the file it was reading
+      and keeps the original error's text, which is the one error its docstring promises. After loads() returns, load() refuses a table that holds none of exact_only, directories and
+      files, and names both places the rows could be. holds_rows() goes, since only load() used it. The refusal stands in load() and not in
+      loads(), because validate_release_classification reads the base's text through loads() and would skip its comparison on an error there.
+  - file: scripts/checks/structural/_classify.py
+    action: Modify
+    purpose: rows_file_violations asks whether contract_rows is a key of the registry, and no longer compares the dict _rows_files returned by identity.
+  - file: scripts/checks/decisions/validate_shipped_decision_citations.py
+    action: Modify
+    purpose: >-
+      The read of a changed shipping file also catches OSError and adds one finding, "<path> cannot be read"; a file that does not parse keeps
+      its own words. The table's error is already caught there as ValueError.
+  - file: tests/checks/contracts/test_release_table.py
+    action: Modify
+    purpose: >-
+      Three new tests, two of them the acceptances of rec-7804 and rec-7805; the third runs check_source_registry on a project whose rows file is
+      gone. Two present tests expect ValueError where they expected OSError, with the same match.
+  - file: tests/checks/decisions/test_validate_shipped_decision_citations.py
+    action: Modify
+    purpose: Two new tests, the acceptance of rec-7791 and a lost rows file reported by name. No present assertion changes.
+  - file: tests/checks/structural/test__classify.py
+    action: Modify
+    purpose: One new test in TestContractRows, where _rows_files returns a copy of its dict. No present assertion changes.
+bundled_recommendations: [rec-7804, rec-7805, rec-7791]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Checks report a file they cannot read; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - load() raises ValueError, and names the file, when the contract or its rows file is missing, unreadable or not UTF-8.
+  - >-
+    load() refuses a contract at a path other than docs/contracts/release-classification.yaml that holds none of the three row keys, and still
+    reads one there that holds any of them.
+  - >-
+    With the rows file gone, check_source_registry and validate_shipped_decision_citations each fail and raise nothing. The first prints one
+    FAIL line that names the file, and the second names it in its entry of the failed list.
+  - A changed shipping file that cannot be read is one finding of validate_shipped_decision_citations, and its other files are still judged.
+  - rows_file_violations passes a registry without contract_rows and refuses one whose contract_rows is no mapping, whatever object _rows_files returns.
+  - >-
+    Covers: a contract that is missing, cannot be opened, is a folder, or is not UTF-8; a rows file beside it that cannot be opened or is not
+    UTF-8; a rows file that is missing, or is no plain file, while the contract holds no row key; a contract at another path with no row key; a changed shipping file
+    whose read raises OSError, such as a link to a folder.
+    Not covered: a changed file git lists but the tree no longer resolves, such as a dangling link, which get_status_aware_diff drops before any
+    check sees it; a rows file missing while the contract holds rows of its own, which is a whole table; an unreadable source registry; any other
+    check's reads.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Each way the contract or its rows file can be lost gives the table's own error, with the file's name. This is rec-7804's acceptance.
+    command: bin/venv-python -m pytest tests/checks/contracts/test_release_table.py::test_a_lost_rows_file_raises_the_tables_value_error -q
+    expected: exit 0; red before (the test does not exist, and on the unchanged module all four cases fail).
+    fix_if: another error type comes out, or the message names the wrong file; correct load(), never the expected text
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: lost-release-rows-file-raises-value-error
+  - step: 2
+    phase: pre-deploy
+    action: A contract without rows at another path is refused (rec-7805's acceptance), and an absent roster passes whatever object the reader returns.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/contracts/test_release_table.py::test_a_rowless_contract_at_another_path_is_refused
+      tests/checks/structural/test__classify.py::TestContractRows::test_an_absent_roster_passes_whatever_the_roster_reader_returns
+    expected: exit 0; red before (the tests do not exist; the unchanged code loads an empty table, and refuses the copied dict).
+    fix_if: a contract that holds one of the three keys is refused, or a rowless one loads; correct load() or rows_file_violations
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A record of a plain pytest id only pins the id, and every full tier runs both tests (Decision 244 cl.1).
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      The checks themselves report the file and go on, for an unreadable shipping file (rec-7791's acceptance) and for a lost rows file in the
+      citation check and in the source registry check.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/decisions/test_validate_shipped_decision_citations.py::test_an_unreadable_file_fails_by_name
+      tests/checks/decisions/test_validate_shipped_decision_citations.py::test_a_lost_rows_file_fails_by_name
+      tests/checks/contracts/test_release_table.py::test_the_source_registry_check_reports_a_lost_rows_file_by_name
+    expected: exit 0; red before (the tests do not exist; the unchanged checks raise IsADirectoryError and FileNotFoundError).
+    fix_if: a check raises, or its finding does not name the file; correct the check, never the test
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A record of a plain pytest id only pins the id, and every full tier runs the three tests (Decision 244 cl.1).
+  - step: 4
+    phase: pre-deploy
+    action: On the live tree every check that loads the release table still passes, run on the committed build.
+    command: |-
+      bin/venv-python - <<'EOF'
+      from scripts.checks.ci_guards import validate_ci_rca_taxonomy as t
+      from scripts.checks.contracts import release_import_boundary as b, validate_release_classification as r
+      from scripts.checks.decisions import validate_shipped_decision_citations as d, validate_tier_b_membership as m
+      from scripts.checks.ops_governance import check_source_registry as s
+      from scripts.checks.structural import _classify
+
+      failed: list[str] = []
+      for module, name in ((t, "validate_ci_rca_taxonomy"), (b, "validate_release_import_boundary"), (r, "validate_release_classification"),
+                           (m, "validate_tier_b_membership"), (d, "validate_shipped_decision_citations"), (s, "check_source_registry")):
+          getattr(module, name)(failed)
+      assert failed == [], failed
+      print("live_checks_pass")
+      EOF
+    expected: exit 0, and the last line reads live_checks_pass.
+    fix_if: a check fails; correct the changed module, never the check that reports it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Every full tier runs these six checks, so a record would only repeat their pass (Decision 244 cl.1).
+  - step: 5
+    phase: pre-deploy
+    action: The mirror suites of the three changed modules pass, and each module is fully covered by them.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/contracts/test_release_table.py
+      tests/checks/structural/test__classify.py
+      tests/checks/decisions/test_validate_shipped_decision_citations.py
+      --cov=scripts.checks.contracts.release_table --cov=scripts.checks.structural._classify
+      --cov=scripts.checks.decisions.validate_shipped_decision_citations --cov-report=term-missing --cov-fail-under=100
+    expected: the run passes and each of the three modules reads 100%.
+    fix_if: a test fails or a line is not covered; correct the module or add the missing case, never drop one
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Every full tier runs these suites, so a record would only repeat their pass (Decision 244 cl.1).
+  - step: 6
+    phase: pre-deploy
+    action: >-
+      The full tier, met by main's full run that covers the merge (Decision 325 cl.5). The build runs validate --pre before the push and never this
+      step; its row reads expected until that run has ended, then names the run. handoff_policy above stays because the plan critic still asks for
+      it (rec-7800); Decision 325 governs.
+    command: bin/venv-python -m scripts.validate
+    expected: exit 0 on main's covering run
+    fix_if: any failure; fix the changed files, never the check
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
+test_obligations:
+  - source: scripts/checks/contracts/release_table.py
+    behavior: a contract or rows file that is missing or unreadable raises ValueError with its name
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_release_table.py::test_a_lost_rows_file_raises_the_tables_value_error
+    red_green_expectation: red before (OSError, UnicodeDecodeError, or an error with no file name), green after
+  - source: scripts/checks/contracts/release_table.py
+    behavior: a contract without rows at another path is refused, and one with rows there loads
+    verification_step: 2
+    test_selector: tests/checks/contracts/test_release_table.py::test_a_rowless_contract_at_another_path_is_refused
+    red_green_expectation: red before (an empty table loads), green after
+  - source: scripts/checks/structural/_classify.py
+    behavior: a registry whose contract_rows is absent or a mapping passes, judged by key and type and not by object identity
+    verification_step: 2
+    test_selector: tests/checks/structural/test__classify.py::TestContractRows::test_an_absent_roster_passes_whatever_the_roster_reader_returns
+    red_green_expectation: red before (a contract_rows mapping that the reader returns as a copy is reported as no mapping; the absent key passes before too), green after
+  - source: scripts/checks/decisions/validate_shipped_decision_citations.py
+    behavior: a changed shipping file that cannot be read is a finding with its name
+    verification_step: 3
+    test_selector: tests/checks/decisions/test_validate_shipped_decision_citations.py::test_an_unreadable_file_fails_by_name
+    red_green_expectation: red before (IsADirectoryError leaves the check), green after
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/checks/contracts/test_release_table.py::test_a_lost_rows_file_is_an_error_and_never_an_empty_table"
+    disposition: planned-change
+    cite: acceptance_criteria[0]
+  - candidate: "[assertion-changed] tests/checks/contracts/test_release_table.py::test_a_relative_contract_path_still_reads_the_rows_file"
+    disposition: planned-change
+    cite: acceptance_criteria[0]
+constraints:
+  - >-
+    Nothing is loosened (Decisions 181, 235). Every input refused today is still refused; two that crashed become findings, and one that passed
+    as an empty table is refused. The two changed assertions keep their match and move to the error the docstring promises.
+  - No caller widens its except clause for the table; load() keeps its promise instead.
+  - tests/checks/ops_governance/test_check_source_registry.py is not edited (489 of 500 lines, and PR 3839 adds to it); its case stands in test_release_table.py.
+  - The 500-line limits stay (Decision 128); each scope file stays under 325.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Origin: rec-7804 and rec-7805 are review findings on the build of rec-6719 (PR 4078), which moved the release rows to config/release/classification_rows.yaml; rec-7791 is one on the build of rec-6735 (PR 4061). Each fault was reproduced on main at 06e13886."
+  - "Forks, decided with notice, both settled by the recs' own acceptances: load() raises ValueError (against a wider except in two checks), and a rowless contract elsewhere is refused (against reading the rows file beside this repository's own contract)."
+  - "The two checks this plan repairs, check_source_registry and validate_shipped_decision_citations, catch only ValueError around load(), which it now raises for every unreadable input. The other checks that call load() catch both OSError and ValueError, so none of them changes; release_import_boundary prints the type of the error, which now reads ValueError. The two callers under scripts/release (content_problems and shipped_contract) catch neither, before and after: a lost file still stops them, now with its name."
+  - "Trap: put the rowless refusal in load(), not in loads(); validate_release_classification's base read would then skip its comparison, a loosening."
+  - "Trap: the unreadable file of rec-7791's test is an untracked link to a folder, added after the base commit; a dangling link never reaches the check."
+  - "Left out, each its own Low: rec-7783, 7792, 7793 and 7794 (what the citation check reads and says), rec-7785 and 7786 (the text around it), rec-7781."
+  - "Graduated records whose test file changes; their nodes stay and no record is edited: new-shipped-decision-citation-fails kept, check-runner-files-have-one-bucket kept."
+  - "Overlap 2026-12-30: no open PR and no unbuilt plan edits a scope file. PR 3839 and PLAN-persona-index-split edit check_source_registry.py, which this plan only runs."
+  - "Measured on 06e13886 with the prototype: the 129 tests of step 5 pass, each module reads 100%, and with the three modules put back to main's text the 9 new cases and the 2 changed ones fail. With the three source changes, validate --pre passes (8,731 tests)."
+  - "Breadth declared: selection_budget on 06e13886 predicts 265 to 1013 s of tests against 1013 allowed, breadth_waived, because many checks import release_table."
+  - "red_overlap 2026-12-30: blocked by rec-7630 and rec-7799 (past their repair time, no shared file). Deferral: rec-7630 has a known cause and ends with rec-7548, which is planned; the CI Reform project is planning rec-7799 in PR 4077. This plan neither repairs nor touches either; the build re-runs red_overlap before it starts."
+  - "Decision-scout round 1 NO_FLAGS. CITE 128, 181, 235, 244, 325, 327. Decisions triaged: 277 of 277. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T4.23, T2.54). Serves: mission 2/5, the loop's own verifiers report a fault by file name instead of ending the run, so later checks still run."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:db0d39f2a5cf53f0ceb7bbc54466db5f689d41e4771e284bd3a77b4173dfc556"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    category_consistency: []
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/163615622184
+    findings:
+      - {id: "5d:context[2]", severity: nit, origin: mechanical, anchor: "context[2]", subject: "the sentence now names the two repaired checks, which catch only ValueError, apart from the others", disposition: applied-wording}
+      - {id: "5d:test_obligations[scripts/checks/structural/_classify.py]", severity: nit, origin: mechanical, anchor: "test_obligations[scripts/checks/structural/_classify.py]", subject: "the row says that the present mapping is the case that is red before, and that the absent key passes before too", disposition: applied-wording}
+      - {id: "5d:scope[0]", severity: nit, origin: mechanical, anchor: "scope[0]", subject: "scope[0] says that the ValueError keeps the original error's text, so test_cli_exits_nonzero_on_bad_contract stands unchanged", disposition: applied-wording}
+      - {id: "5d:acceptance_criteria[5]", severity: nit, origin: judgement, anchor: "acceptance_criteria[5]", subject: "Test a file that cannot be opened with a missing file or a folder, never with chmod, which root ignores.", disposition: build-note}
+      - {id: "10:context[9]", severity: nit, origin: judgement, anchor: "context[9]", subject: "Keep the declared breadth; if the fast tier runs close to its limit, tell the coordinator and never widen the budget.", disposition: build-note}
+      - {id: "10:context[10]", severity: nit, origin: judgement, anchor: "context[10]", subject: "Re-run red_overlap at the start and log the same two deferrals if it still names only these two reds.", disposition: build-note}
+      - {id: "12o:verification_plan[0]", severity: nit, origin: judgement, anchor: "verification_plan[0]", subject: "Step 1 stays graduate: the record pins the test that is rec-7804's acceptance, and the full tier resolves the id without a second run.", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The new and changed tests first; see them fail on the unchanged modules.
+  - scripts/checks/contracts/release_table.py, scripts/checks/structural/_classify.py, then scripts/checks/decisions/validate_shipped_decision_citations.py, then the graduation shard of step 1.
+  - Execute Verification Plan -- run each step but step 6, which main's covering run meets (Decision 325); loop until pass; on unrecoverable verification failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7804, rec-7805 and rec-7791; read each back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes.

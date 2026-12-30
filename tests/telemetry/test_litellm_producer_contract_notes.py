@@ -8,6 +8,8 @@ from typing import Any, Iterator
 
 import yaml
 
+from scripts.checks.contracts import _port_registry
+
 CONTRACTS = Path(__file__).resolve().parents[2] / "docs" / "contracts"
 
 
@@ -41,7 +43,7 @@ def test_agents_host_run_ref_counts_run_persona_invocations() -> None:
 
 
 def test_ports_records_the_litellm_adapter_and_pc13() -> None:
-    doc = load("ports.yaml")
+    doc = _port_registry.load()
     adapters = [n for n in walk(doc["ports"]) if isinstance(n, dict) and n.get("id") == "litellm"]
     assert [(a["status"], a["location"]) for a in adapters] == [("implemented", "src/persona_backends/")]
     rows = [r for r in doc["coupling_findings"] if "github_actions_shell" in str(r) and "LL-1" in str(r)]

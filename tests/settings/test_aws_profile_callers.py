@@ -11,7 +11,7 @@ import boto3
 import pytest
 
 from scripts.aws_profile import AdminProfileRefused, admin_profile_names
-from scripts.checks import _budget_recs, _common, _scaffolding
+from scripts.checks import _budget_recs, _common, _data_quality
 from scripts.checks.decisions import standards_census
 from scripts.checks.deps import affected_tests
 from scripts.ops.drain_glue_orphan import __main__ as drain
@@ -74,7 +74,7 @@ def _budget(monkeypatch: pytest.MonkeyPatch) -> list[str | None]:
 
 def _scaffold(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[str | None]:
     seen = _recording_session(monkeypatch)
-    _scaffolding._ensure_fresh_dq_body([], tmp_path / "absent.json")
+    _data_quality._ensure_fresh_dq_body([], tmp_path / "absent.json")
     return seen
 
 

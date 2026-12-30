@@ -10,7 +10,7 @@ import pytest
 from scripts.decisions.ids import IdGrammarError
 from scripts.release import shipped_contract as sc
 from tests.fixtures.contract_project import contract_project
-from tests.fixtures.declared_testpaths import declare_source_roots
+from tests.fixtures.declared_testpaths import declare_source_roots, declare_testpaths
 
 SHIPS = "release_schema_defaults"
 HEAD = "contract: {id: x}\n"
@@ -57,6 +57,7 @@ def test_an_unreadable_identity_list_is_not_shippable(tmp_path: Path) -> None:
 def test_an_unreadable_contract_is_not_shippable(tmp_path: Path) -> None:
     project, _ = contract_project(tmp_path, {"a.yaml": SHIPS, "gone.yaml": SHIPS}, {"a.yaml": HEAD})
     declare_source_roots(project.project_root)
+    declare_testpaths(project.project_root, "tests")
     assert sc.shipped_contract("a.yaml", project)
     (project.project_root / "docs/contracts/a.yaml").write_bytes(b"note: \xff\n")
     for name in ("a.yaml", "gone.yaml"):
