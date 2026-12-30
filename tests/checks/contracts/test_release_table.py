@@ -220,4 +220,5 @@ def test_dispatcher_files_resolve_to_one_bucket() -> None:
     shipped = ["scripts/validate.py", "scripts/checks/_scaffolding.py", "scripts/checks/_budget_assertion.py"]
     ours = ["scripts/checks/_repository_steps.py", "scripts/checks/_data_quality.py", "scripts/checks/_terraform.py"]
     assert {path: table.resolve(path) for path in shipped} == dict.fromkeys(shipped, rt.Row("bucket", bucket="core_engine"))
-    assert {table.resolve(path).bucket for path in ours} == {"repository_only"}
+    rows = [table.resolve(path) for path in ours]
+    assert {row.bucket for row in rows if row} == {"repository_only"} and all(rows)
