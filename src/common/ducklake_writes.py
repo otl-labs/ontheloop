@@ -18,7 +18,7 @@ import random
 import re
 import time
 from datetime import datetime, timezone
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Mapping, Optional
 
 from src.common.ducklake_scd2_schema import (
     CATALOG_ALIAS,
@@ -80,6 +80,10 @@ CHURN_WRITES_PER_WRITER = 5  # writes per writer per churn iteration
 # ---------------------------------------------------------------------------
 
 
+class WriteRefusedError(DuckLakeRuntimeError):
+    """A write_scd2 caller's check_stored refused the write against the stored row. Terminal, never retried."""
+
+
 class OCCRetryExhaustedError(DuckLakeRuntimeError):
     """Raised when the bounded OCC-retry budget is exhausted (CD.33). Stop-and-RCA, never relax."""
 
@@ -130,6 +134,8 @@ def write_scd2(
     max_attempts: int = OCC_MAX_ATTEMPTS,
     metric_sink: Optional[Callable[[str, float], None]] = None,
     sleep: Callable[[float], None] = time.sleep,
+    check_stored: Callable[[Mapping[str, Any]], None] | None = None,
+    stored_columns: tuple[str, ...] = (),
 ) -> WriteResult:
     """Write one SCD2 record: history MERGE-on-ULID append + current write-through, one transaction.
 
@@ -152,6 +158,10 @@ def write_scd2(
     (closed/declined/superseded) silently reactivated to `open` raises StatusTransitionError. This
     check is OUTSIDE the OCC-collision retry path (Decision 82 / Decision 88): it is terminal, never
     retried, mirroring ReferentialError handling.
+
+    Caller's check: `check_stored`, when given, is called inside the transaction with the stored row (the columns the
+    lookup reads plus `stored_columns`, still one SELECT) whenever the merge key already exists, and refuses the write by
+    raising WriteRefusedError. An insert has no stored row, so it is never called for one.
 
     `created_override` (operational backfill/re-seed path ONLY): when set AND the row is a fresh
     insert, it supplies the historical `created_timestamp` instead of `identity.timestamp`, so a
@@ -176,7 +186,7 @@ def write_scd2(
     merge_current_sql = None if spec.write_mode == "append_only" else _build_merge_current_sql(spec)
     rules = rules_for(spec)
     select_existing_sql, existing_columns = (
-        (None, ()) if spec.write_mode == "append_only" else existing_row_select(spec, rules, has_status_dag)
+        (None, ()) if spec.write_mode == "append_only" else existing_row_select(spec, rules, has_status_dag, stored_columns)
     )
 
     identity = identity if identity is not None else mint_write_identity()
@@ -204,6 +214,8 @@ def write_scd2(
                     )
                 if require_exists and has_status_dag and prior is not None:
                     check_rec_status_transition(table, prior["status"], record.get("status"))
+                if check_stored is not None and prior is not None:
+                    check_stored(prior)
                 created_ts = (
                     prior["created_timestamp"]
                     if prior is not None
@@ -218,7 +230,7 @@ def write_scd2(
             _advance_entity_counter(con, spec, key)
             con.execute("COMMIT")
             break
-        except (ReferentialError, AppendOnlyUpdateError, StatusTransitionError, RowRuleViolationError):
+        except (ReferentialError, AppendOnlyUpdateError, StatusTransitionError, RowRuleViolationError, WriteRefusedError):
             _safe_rollback(con)
             raise  # terminal failures, never retried
         except Exception as exc:  # noqa: BLE001 -- classify, then retry-or-raise

@@ -9,6 +9,7 @@ import importlib.util
 from pathlib import Path
 
 import pytest
+import yaml
 
 pytestmark = pytest.mark.unit
 
@@ -33,9 +34,11 @@ def test_generated_top_level_is_port_neutral() -> None:
 
 def test_header_names_every_contract_table() -> None:
     lines = _mod._generated_header().splitlines()
-    assert len(lines) == 5
+    assert len(lines) == 6
     assert lines[0].startswith("# GENERATED")
     for table_id in _mod._CONTRACT_TABLE_IDS:
         assert table_id in lines[1]
     assert f"{len(_mod._CONTRACT_TABLE_IDS)} Class A tables" in lines[1]
     assert _mod._SIDECAR_PATH.relative_to(_ROOT).as_posix() in lines[2]
+    lineage = yaml.safe_load((_ROOT / "docs" / "contracts" / "source-lineage.yaml").read_text(encoding="utf-8"))
+    assert "monitor_closed_probes" in lines[3] and " and ".join(lineage["allowed_values"]["registry_roles"]) in lines[3]
