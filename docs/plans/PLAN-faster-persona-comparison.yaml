@@ -16,7 +16,7 @@ phase: >-
   ws-agents-in-github), audit telemetry-read-write-3f83aead OPT-19; its waits rec-6537 and rec-6603 are closed, and it
   builds on rec-7444's verb.
 closes_criteria: []
-cites: [dec:199, dec:200, dec:207, dec:215, dec:236, dec:239]
+cites: [dec:199, dec:200, dec:207, dec:215, dec:236, dec:239, dec:326]
 amends: []
 introduces: []
 scope:
@@ -165,29 +165,46 @@ verification_plan:
   - step: 3
     phase: pre-deploy
     action: >-
-      Live, the whole tool: equal JSON from the old and the new tool on one closed window, then the new tool timed on four
-      days. Run in the background; the old tool takes an hour or more.
+      Live, the whole tool: equal JSON from the old and the new tool on one closed window. Run in the background; the old
+      tool takes an hour or more.
     command: |
       git fetch -q origin main && d=$(mktemp -d) && git worktree add -q "$d/old" origin/main && r=$PWD
       cmp_run() { bin/venv-python -m scripts.personas.dual_run --persona decision_scout --day-from "$1" --day-to "$2"; }
       cmp_run 2026-12-16 2026-12-16 >"$d/new.json" && (cd "$d/old" && OTL_VENV_PYTHON="$r/.venv/bin/python" cmp_run 2026-12-16 2026-12-16) >"$d/old.json"; rc=$?
       git worktree remove --force "$d/old"; test $rc = 0 || exit 1
       diff <(jq -S 'del(.judge_tree_sha)' "$d/old.json") <(jq -S 'del(.judge_tree_sha)' "$d/new.json") && echo SAME_COMPARISON || exit 1
-      s=$SECONDS; cmp_run 2026-12-16 2026-12-19 | jq -e '.prs | length > 0' && echo "FOUR_DAYS_SECONDS $((SECONDS - s))"
-    expected: SAME_COMPARISON, then FOUR_DAYS_SECONDS with the measured time, exit 0; the time goes in the PR body beside the run count.
+    expected: SAME_COMPARISON, exit 0.
     fix_if: >-
       the JSON differs (find the read that changed; never exclude a field: judge_tree_sha is the one key left out, the
-      judge directory's tree, which no read here produces), or the time is far above 15 s a content call
-      plus 8 minutes: name the slow half before changing anything.
+      judge directory's tree, which no read here produces).
     hermetic: false
     graduation: waive
     graduation_waiver_reason: A live one-off against the code this build replaces; step 1 carries the durable regression.
+  - step: 5
+    phase: pre-deploy
+    action: >-
+      Live, the new tool alone timed on four closed days, as two windows whose reads end before 2026-12-23 (that day has more
+      runs than GitHub lists, rec-7798). Run in the background, after step 3.
+    command: |
+      s=$SECONDS
+      for w in "2026-12-16 2026-12-18" "2026-12-14 2026-12-14"; do
+        bin/venv-python -m scripts.personas.dual_run --persona decision_scout --day-from "${w% *}" --day-to "${w#* }" |
+          jq -e '.prs | length > 0' || exit 1
+      done
+      echo "FOUR_DAYS_SECONDS $((SECONDS - s))"
+    expected: true twice, then FOUR_DAYS_SECONDS with the measured time, exit 0; the time goes in the PR body beside the run count.
+    fix_if: >-
+      a window prints no pull requests or an error, or the time is far above 15 s a content call plus 8 minutes: name the
+      slow half before changing anything.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A live one-off timing; step 1 carries the durable regression of the call counts.
   - step: 4
     phase: pre-deploy
-    action: Full tier, then HEAD attestation, before the push; from the top-level session, in the background with a 2 h limit.
+    action: The full tier passes on main's run that covers the merge (handoff_policy, Decision 325 cl.5); never run in the session.
     command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
-    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
-    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    expected: exit 0; the row reads expected until that run ends, then names its run id
+    fix_if: a failure on main; fix forward in a new pull request, never skip a check
     hermetic: false
     graduation: waive
     graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
@@ -248,10 +265,20 @@ context:
     Decision-scout round 1 (first draft) and round 2 (head 18779afd) FLAGS_FOUND. CITE: 239, 200, 199, 236, 215, 207.
     WARN 200 (cl.2, two present ids become NULL): the operator chose on 2026-12-29 17:24Z to add both ids to the listing
     (rec-7647, built first), so no id becomes NULL and nothing is deferred.
-    NOTE 239 (cl.1 allows the batch read only once rec-7444's Decision is on main): folded, the build waits for rec-7444's
-    build and deploy; that Decision was not numbered when this plan merged, so it is not in cites (see the checklist). Decisions triaged: 271 of 271. Roadmap items intersected: 3;
+    NOTE 239 (cl.1 allows the batch read only once rec-7444's Decision is on main): folded, the build waited for rec-7444's
+    build and deploy; its Decision is 326, cited since amendment 1. Decisions triaged: 271 of 271. Roadmap items intersected: 3;
     CONFLICT: 0; RELATED: 3. Serves: NS.8 3/5 -- A faster comparison with the same result makes the evidence for moving a
     persona's gate affordable to gather. It neither changes the evidence bar nor closes a criterion.
+  - >-
+    Amendment 1 (2026-12-30): step 3's timing on 2026-12-16 to 2026-12-19 stopped with listing_not_complete. The read runs
+    from the window's first pull request opening to its last one closing; PR 2897 (opened 12-08, closed 12-28) took it over
+    12-23, which has 1,064 persona-verdict runs against GitHub's 1,000 a listing (rec-7798; the old tool stops there too).
+    No run of four days from 12-05 to 12-29 avoids it, so step 5 times four closed days as two windows, 12-16 to 12-18 and
+    12-14 (90 pull requests against 97 before), whose reads end 12-20 and 12-15; every day in both reads lists whole. Step 3
+    keeps the comparison unchanged, so a SAME_COMPARISON already printed on the build's code stands. Decision-scout round 3
+    FLAGS_FOUND, WARN 325 (step 4 read as a run in the session): reworded per its cl.5, command kept. CITE: 199, 200, 207,
+    215, 236, 239, 326. Decisions triaged: 277 of 277. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.8 3/5.
+  - "red_overlap 2026-12-30: blocked on rec-7630 only (slo_breached, no shared files). Deferred on the operator's yes of 2026-12-29 17:21Z: rec-7548 owns its fix and this plan touches none of it."
   - "Measured 2026-12-27: a day has 79 to 480 root sessions at about 1.8 s a tree; persona_runs_window answers a persona-day in 1.3 to 6.3 s; a single-session content call takes 3 to 5.5 s, nearly all of it scanning the day's files."
   - "Same runs, model, commit reference and definition on 2026-12-16 (30) and 2026-12-20 (33), and the last agent row is the same 63 of 63."
   - "Estimate for four days of 90 to 140 scout runs each: about 12 content calls of 10 to 15 s (rec-7444's own estimate, proved by its live step), 1 to 2 min of listings and about 5 min of GitHub reads, so about 10 min."
@@ -275,6 +302,10 @@ gate_rounds:
     round: 2
     verdict: FLAGS_FOUND
     scout_input_fingerprint: "v1:7242529a52a8776bce42b94f10938bdef6f26e250469615962830cd0a79d6d8e"  # pragma: allowlist secret
+  - gate: decision-scout
+    round: 3
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:b44840ef79aceea91f74c644cb36ff7b1dfb9a4444bec543d6eeba93d833163c"  # pragma: allowlist secret
   - gate: plan-critique
     round: 1
     verdict: REVISE
@@ -336,12 +367,28 @@ gate_rounds:
       - {id: "12n:scope[scripts/persona_contracts/findings_read.py].purpose", severity: nit, origin: mechanical, anchor: "scope[scripts/persona_contracts/findings_read.py].purpose", subject: "findings_read.py has 184 SLOC of headroom: if it would pass 500, move the row selection or the 413 and busy helper to a sibling module in the same PR.", disposition: build-note}
       - {id: "5d:scope[scripts/personas/disposition/packets.py].purpose", severity: nit, origin: mechanical, anchor: "scope[scripts/personas/disposition/packets.py].purpose", subject: "fetch_failures is read nowhere in the repository; it is kept for compatibility only.", disposition: build-note}
       - {id: "5d:scope[scripts/persona_contracts/findings_read.py].purpose#2", severity: nit, origin: judgement, anchor: "scope[scripts/persona_contracts/findings_read.py].purpose", subject: "With no persona asked, the read may pass persona all in one listing call a day and filter client-side, instead of one call per key.", disposition: build-note}
+  - gate: plan-critique
+    round: 5
+    verdict: PROCEED
+    blocking: 0
+    nits: 9
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/163421547981"
+    findings:
+      - {id: "5d:scope[scripts/personas/dual_run/__main__.py].purpose", severity: nit, origin: mechanical, anchor: "scope[scripts/personas/dual_run/__main__.py].purpose", subject: "Update the window_pr_numbers stubs and unpacks to four values in test_dual_run.py, test_dual_run_plan.py, test_dual_run_plan_critic.py and test_dual_run_live_keys.py.", disposition: build-note}
+      - {id: "5d:scope[scripts/personas/disposition/packets.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/packets.py].purpose", subject: "The disposition pass may list a persona-day a second time to learn session ids; a cost, not a result. Pass the listed runs in when that is simple.", disposition: build-note}
+      - {id: "5d:scope[scripts/personas/dual_run/__main__.py].purpose#2", severity: nit, origin: judgement, anchor: "scope[scripts/personas/dual_run/__main__.py].purpose", subject: "Skip a head only when every PR the mapping names for it is a kind pair_window skips.", disposition: build-note}
+      - {id: "5d:verification_plan[2].command", severity: nit, origin: judgement, anchor: "verification_plan[2].command", subject: "If a day has left the content reader's 90-day window, use the newest closed days inside it whose reads avoid 2026-12-23 and say so in the PR body.", disposition: build-note}
+      - {id: "5d:scope[scripts/persona_contracts/findings_read.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/persona_contracts/findings_read.py].purpose", subject: "If served_model differs on a live run in step 2, stop and report to the planner; never loosen the comparison.", disposition: build-note}
+      - {id: "12n:scope[tests/persona_contracts/test_findings_read.py].purpose", severity: nit, origin: mechanical, anchor: "scope[tests/persona_contracts/test_findings_read.py].purpose", subject: "If test_findings_read.py would pass 500 SLOC, put nodes in the in-scope test_github_reads.py or test_dual_run_reads.py.", disposition: build-note}
+      - {id: "12n:scope[scripts/personas/dual_run/__main__.py].purpose", severity: nit, origin: mechanical, anchor: "scope[scripts/personas/dual_run/__main__.py].purpose", subject: "If dual_run/__main__.py would pass 500 SLOC, put the kind predicate and the heads set in github_reads.py.", disposition: build-note}
+      - {id: "10:context", severity: nit, origin: judgement, anchor: "context", subject: "rec-7444's verb is live since 2026-12-30 (steps 4 and 5 passed), so the context line calling it unbuilt is out of date; the checklist's stop stays first.", disposition: build-note}
+      - {id: "5d:verification_plan[4].action", severity: nit, origin: mechanical, anchor: "verification_plan[4].action", subject: "Decisions 325 and 55 stay outside cites, as the scout's CITE list has them; nothing to change in the build.", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - rec-7444 is built and deployed, its Decision is in docs/DECISIONS.md and its live step has passed; otherwise stop
   - rec-7647 is built and deployed (persona_runs_window answers tenant_id and project_id); otherwise stop
   - PERSONA_RUN_FIELDS and the last-rows answer (not_found, unserved, omitted_reason, masked_sha256, elided) read on main and equal to the scope rows; otherwise stop and report to the planner
-  - rec-7444's Decision is cited by the build's commit and PR body, never by editing this plan's cites; an amendment of this plan adds the cite and re-scouts
+  - Decision 326 (rec-7444's) is cited by the build's commit and PR body
   - docs/PROJECT_CONTEXT.md read
   - only the plan-cited decision sections
   - All files in scope located and readable
@@ -349,6 +396,6 @@ pre_implementation_checklist:
 execution_steps:
   - github_reads.py with its tests, then findings_read.py (listing, final_texts, read_actions) with its tests and the contract rows.
   - dual_run/__main__.py and disposition/packets.py on the new reads; delete the replaced code and update the stubs.
-  - Execute the Verification Plan; steps 2 and 3 in the background, one after the other, never beside another heavy reader job.
+  - Execute the Verification Plan; steps 2, 3 and 5 in the background, one after the other, never beside another heavy reader job.
   - 'Report: what was implemented, the measured time and run count, verification results'
 rollback: Revert the one PR; nothing is stored and no deploy is involved. After rec-5809 starts counting a revert resets the count.
