@@ -242,7 +242,7 @@ ENTRIES: tuple[Entry, ...] = (
             *REGISTRY_GLOBS,
             "scripts/checks/_marker_guard.py",
             "scripts/checks/_marker_guard_state_options.py",
-            "config/roadmap_liveness_baseline.yaml",
+            "ontheloop/roadmap/liveness_baseline.yaml",
             "docs/contracts/roadmap-liveness.yaml",
         ),
         full_segment="full_after_lint",

@@ -4,7 +4,7 @@ One statement per day, newest day first, its rows folded as they arrive so a day
 (src.sensitive_values.gate) flags every row masking could change; all of them are masked whole and then matched, whatever the
 phrase, so masking work does not depend on it. A row the gate cleared is matched in SQL, and each one served is masked too: a
 changed text is a gate defect and fails the call without naming anything. The pattern is never logged and only ever reaches
-SQL as a bound value.
+SQL as a bound value. A caller that names no purposes stops reading tool results once the session list is full (rec-7625).
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from src.common import ducklake_event_reads as ev
 from src.common import ducklake_runtime as rt
 from src.common.ducklake_content_read_verbs import (
     CONTENT_READS,
+    DEFAULT_PURPOSES,
     WINDOW_HITS_PER_SESSION,
     day_in_read_window,
     window_search_values,
@@ -68,7 +69,9 @@ def read_window(
     *connect* returns run(query), which runs one query on the warm connection under the deadline, one statement per day.
     """
     started = time.perf_counter()
-    values = window_search_values(ev.bind_values(entry, params), params, now())
+    bound = ev.bind_values(entry, params)
+    named = bound["purposes"] is not None
+    values = window_search_values(bound, params, now())
     ev.require_production_pin()
     if not day_in_read_window(values["part_from"], now()):
         return None
@@ -76,9 +79,10 @@ def read_window(
     run = connect()
     needle = _needle(values)
     return _serve(
-        lambda day: run(lambda con: _fold_day(run_day(con, day, values), values, needle)),
+        lambda day, purposes: run(lambda con: _fold_day(run_day(con, day, {**values, "purposes": purposes}), values, needle)),
         values,
         lambda: time.perf_counter() - started,
+        skip_when_full=not named,
     )
 
 
@@ -164,22 +168,29 @@ def serve_window_search(
 ) -> tuple[list[dict[str, Any]], masked.Served]:
     """One envelope row {sessions, sessions_matched, days_searched, next_day_to, complete, truncated, ...}.
 
-    *run* returns one day's rows; see _serve.
+    *run* returns one day's rows; see _serve. The purposes in *values* count as named, so no day goes without tool results.
     """
     needle = _needle(values)
-    return _serve(lambda day: _fold_day(run(day), values, needle), values, elapsed)
+    return _serve(lambda day, _: _fold_day(run(day), values, needle), values, elapsed)
 
 
 def _serve(
-    fold: Callable[[datetime], _Day], values: dict[str, Any], elapsed: Callable[[], float]
+    fold: Callable[[datetime, list[str]], _Day],
+    values: dict[str, Any],
+    elapsed: Callable[[], float],
+    skip_when_full: bool = False,
 ) -> tuple[list[dict[str, Any]], masked.Served]:
     """The envelope over the days, newest first.
 
-    *fold* returns one folded day. No new day starts once *elapsed* reaches DAY_BUDGET_S; next_day_to is then the newest day
-    not searched. complete is true only when every day was searched, no session was left out by max_sessions, no row is held
-    as a separate object and no key is conflicted.
+    *fold* returns one day folded over the given purposes. With *skip_when_full*, a day that starts after the session list
+    holds max_sessions is read without tool_result. No new day starts once *elapsed* reaches DAY_BUDGET_S; next_day_to is
+    then the newest day not searched. complete is true only when every day was searched with every asked purpose, no session
+    was left out by max_sessions, no row is held as a separate object and no key is conflicted.
     """
     needle = _needle(values)
+    every = values.get("purposes") or list(DEFAULT_PURPOSES)
+    without_results = [p for p in DEFAULT_PURPOSES if p != "tool_result"]
+    skipped = 0
     day = values["part_to"] - timedelta(days=1)
     sessions: list[dict[str, Any]] = []
     conflicts: list[dict[str, Any]] = []
@@ -191,7 +202,9 @@ def _serve(
         if searched and elapsed() >= DAY_BUDGET_S:
             next_day_to = day.date().isoformat()
             break
-        folded = fold(day)
+        full = skip_when_full and len(sessions) >= values["max_sessions"]
+        skipped += full
+        folded = fold(day, without_results if full else every)
         searched += 1
         objects += folded.unsearched_objects
         conflicts.extend(folded.conflicted_grain_keys)
@@ -233,8 +246,9 @@ def _serve(
         "sessions_matched": matched,
         "days_searched": searched,
         "next_day_to": next_day_to,
-        "complete": next_day_to is None and not truncated and not objects and not conflicts,
+        "complete": next_day_to is None and not truncated and not objects and not conflicts and not skipped,
         "truncated": truncated,
+        "tool_results_skipped_days": skipped,
         "unsearched_objects": objects,
         "conflicts": conflicts[:MAX_CONFLICTS],
         "mask_counts": counts,

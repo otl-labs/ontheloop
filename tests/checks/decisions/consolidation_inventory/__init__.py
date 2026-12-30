@@ -144,8 +144,8 @@ FILES = {
         "gated:\n  files:\n    - docs/DECISIONS.md\n    - '**/CLAUDE.md'\n  yaml_keys:\n"
         "    docs/contracts/other.yaml: [decisions_cited]\n  md_sections: {}\ndemotions:\n  rows: []\n"
     ),
-    "config/decision_supersession_waivers.yaml": "waivers:\n  - {superseder: 9003, victim: 9001, reason: fixture}\n",
-    "config/structural_size_budgets.yaml": "tests/test_pin.py: 50\n",
+    "ontheloop/decisions/supersession_waivers.yaml": "waivers:\n  - {superseder: 9003, victim: 9001, reason: fixture}\n",
+    "ontheloop/checks/structural_size_budgets.yaml": "tests/test_pin.py: 50\n",
     "config/limits.yaml": "size: 1  # raise-approved: dec-9001 fixture reason\n",
     "audits/standards-cleanup-census.yaml": "rows: []\nexceptions:\n  - {id: S5-9002, class: S5, root: 9002}\n",
     "docs/decision-migration/consolidations/m.yaml": (

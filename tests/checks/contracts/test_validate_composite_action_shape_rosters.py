@@ -16,9 +16,11 @@ import yaml
 
 from scripts.checks import registry
 from scripts.checks.ci_guards._workflow_shell_bodies import _KNOWN_BASELINE_SECTIONS
-from scripts.checks.ci_guards.validate_composite_action_shell_bodies import _BASELINE_REL_PATH, _R1_KNOWN_VIOLATORS
+from scripts.checks.ci_guards.validate_composite_action_shell_bodies import _R1_KNOWN_VIOLATORS
 from scripts.checks.contracts.validate_composite_action_shape_rosters import validate_composite_action_shape_rosters
+from scripts.paths import role_rel
 
+_BASELINE_REL = role_rel("composite_action_body_baseline")
 _CONTRACT_NAME = "composite-action-shape.yaml"
 
 # Real, on-disk conformant entry + closing instance (delegate/script resolution is always against
@@ -69,7 +71,7 @@ def _write_contract(
 
     if baseline_file == "__default__":
         doc["baseline_file"] = {
-            "path": _BASELINE_REL_PATH,
+            "path": _BASELINE_REL,
             "section_allowlist": {"sections": sorted(_KNOWN_BASELINE_SECTIONS)},
         }
     elif baseline_file is not None:
@@ -132,6 +134,11 @@ class TestGreenPath:
 
         assert failed == []
 
+    def test_the_live_contract_and_baseline_pass(self) -> None:
+        failed: list[str] = []
+        validate_composite_action_shape_rosters(failed)
+        assert failed == []
+
 
 class TestRosterDriftRedPath:
     def test_extra_key_not_in_r1_known_violators_fails(self, tmp_path: Path) -> None:
@@ -168,12 +175,12 @@ class TestRosterDriftRedPath:
         failed: list[str] = []
         validate_composite_action_shape_rosters(failed, contracts_dir=tmp_path, baseline_config_path=baseline)
 
-        assert any("_BASELINE_REL_PATH" in f for f in failed)
+        assert any("composite_action_body_baseline role path" in f for f in failed)
 
     def test_section_allowlist_drift_fails(self, tmp_path: Path) -> None:
         _write_contract(
             tmp_path,
-            baseline_file={"path": _BASELINE_REL_PATH, "section_allowlist": {"sections": ["r1"]}},
+            baseline_file={"path": _BASELINE_REL, "section_allowlist": {"sections": ["r1"]}},
         )
         baseline = _write_baseline(tmp_path, _live_pinned())
 
@@ -250,7 +257,7 @@ class TestAbsentEmptyTarget:
         assert any("baseline_file" in f and "missing or empty" in f for f in failed)
 
     def test_missing_section_allowlist_sections_fails(self, tmp_path: Path) -> None:
-        _write_contract(tmp_path, baseline_file={"path": _BASELINE_REL_PATH, "section_allowlist": {}})
+        _write_contract(tmp_path, baseline_file={"path": _BASELINE_REL, "section_allowlist": {}})
         baseline = _write_baseline(tmp_path, _live_pinned())
 
         failed: list[str] = []
@@ -259,7 +266,7 @@ class TestAbsentEmptyTarget:
         assert any("section_allowlist.sections" in f for f in failed)
 
     def test_section_allowlist_not_a_mapping_fails(self, tmp_path: Path) -> None:
-        _write_contract(tmp_path, baseline_file={"path": _BASELINE_REL_PATH, "section_allowlist": "not-a-mapping"})
+        _write_contract(tmp_path, baseline_file={"path": _BASELINE_REL, "section_allowlist": "not-a-mapping"})
         baseline = _write_baseline(tmp_path, _live_pinned())
 
         failed: list[str] = []

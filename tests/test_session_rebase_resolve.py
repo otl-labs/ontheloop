@@ -77,7 +77,7 @@ def make_fixture(tmp_path: Path) -> Path:
     write(repo, "docs/DECISIONS_ARCHIVE.md", "# Archive\n")
     write(repo, "config/ci_rca/taxonomy.yaml", "function_to_category:\n  a: x\n")
     write(repo, "docs/contracts/foo.yaml", "contract:\n  id: foo\namendment_log:\n  - old\nother: 1\n")
-    write(repo, "config/sloc_budgets.yaml", "a.py: 10\n")
+    write(repo, "ontheloop/checks/sloc_budgets.yaml", "a.py: 10\n")
     write(repo, "notes.txt", "one\n")
     git(repo, "add", "-A")
     git(repo, "commit", "-m", "base")
@@ -174,7 +174,7 @@ def test_derived_file_takes_main_then_is_regenerated(
     [
         ("config/ci_rca/taxonomy.yaml", "function_to_category:\n  a: main\n", "function_to_category:\n  a: branch\n", "pure"),
         ("notes.txt", "main\n", "branch\n", "no declared class"),
-        ("config/sloc_budgets.yaml", "a.py: 11\n", "a.py: 12\n", "ratchet registry"),
+        ("ontheloop/checks/sloc_budgets.yaml", "a.py: 11\n", "a.py: 12\n", "ratchet registry"),
     ],
 )
 def test_other_conflicts_abort_and_leave_branch_untouched(

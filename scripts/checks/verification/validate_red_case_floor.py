@@ -48,7 +48,7 @@ positive-outcome test above and so are never hits.
 No marker escape and no grandfather hook (acceptance criterion 7, Decision 163 point 1 deliberately
 chosen over a discretionary exception path): every reachable exit declares
 ``examined(len(entries), unit="registered_checks")`` (Decision 170) -- this module is never added
-to config/check_accounting_baseline.yaml, which is shrink-only.
+to ontheloop/checks/accounting_baseline.yaml, which is shrink-only.
 
 Efficacy is explicitly OUT OF SCOPE: this floor proves red-case SHAPE (at least one assertion
 expects a failing outcome), never that the fixture is a genuinely effective one that would catch a

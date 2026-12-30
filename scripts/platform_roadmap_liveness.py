@@ -14,7 +14,7 @@ blocked_by governance_notes).
 
 See docs/contracts/roadmap-liveness.yaml for the full node-class / edge-demand semantics this
 module implements, and scripts/checks/roadmap/validate_roadmap_liveness.py for the registered
-check that ratchets the measured toxic set against config/roadmap_liveness_baseline.yaml.
+check that ratchets the measured toxic set against ontheloop/roadmap/liveness_baseline.yaml.
 """
 
 from __future__ import annotations
@@ -164,8 +164,8 @@ def toxic_sccs(doc: RoadmapDocument) -> list[frozenset[str]]:
 
 
 def toxic_node_ids(doc: RoadmapDocument) -> list[str]:
-    """The flat, sorted union of every toxic SCC's member ids -- the set config/
-    roadmap_liveness_baseline.yaml keys on."""
+    """The flat, sorted union of every toxic SCC's member ids -- the set
+    ontheloop/roadmap/liveness_baseline.yaml keys on."""
     ids: set[str] = set()
     for scc in toxic_sccs(doc):
         ids |= scc

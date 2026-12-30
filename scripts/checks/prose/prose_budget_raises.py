@@ -1,9 +1,9 @@
 """Prose budget-raise guardrail: Decision 128's raise-marker mechanism, applied to
-config/prose_budgets.yaml (self-contained mirror of
+ontheloop/checks/prose_budgets.yaml (self-contained mirror of
 scripts/checks/sloc/validate_sloc_budget_raises.py; upgraded to authorization by the
 Decision 165 marker-guard consolidation).
 
-An increase to any config/prose_budgets.yaml entry, or a brand-new registration, is a deliberate
+An increase to any ontheloop/checks/prose_budgets.yaml entry, or a brand-new registration, is a deliberate
 trade against the ambient-context budget and must be loud and Decision-cited, not a frictionless
 one-line YAML edit. This check diffs the registry against origin/main and retroactively re-scans
 every currently-committed marker; both shapes FAIL unless the changed/marked line carries an
@@ -56,7 +56,7 @@ def validate_prose_budget_raises(
     failed: list[str],
     base_reader: Optional[Callable[[str], Optional[str]]] = None,
 ) -> None:
-    """Fail on an unauthorized config/prose_budgets.yaml increase, new registration, or a
+    """Fail on an unauthorized ontheloop/checks/prose_budgets.yaml increase, new registration, or a
     currently-committed marker that no longer authorizes its entry.
 
     Declares skipped when the registry file is absent or origin/main is unreachable (the diff leg's

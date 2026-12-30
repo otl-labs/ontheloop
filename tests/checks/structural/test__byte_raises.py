@@ -11,8 +11,9 @@ import pytest
 
 from scripts.checks.structural import _byte_raises
 from scripts.checks.structural.budget_raises import validate_structural_size_budget_raises
+from tests.fixtures.structural_registry import write_registry
 
-_REG = "config/structural_size_budgets.yaml"
+_REG = "ontheloop/checks/structural_size_budgets.yaml"
 _HEAD_REG = "schema_version: 1\nbyte_budgets:\n{entries}\nlong_line_budgets: {{}}\n"
 
 _SEED = "ports.yaml: 100  # raise-approved: dec-274 seed"
@@ -34,7 +35,7 @@ def _run(
     head_dec: str,
     archive: str | None = "",
 ) -> list[str]:
-    (tmp_path / "config").mkdir(exist_ok=True)
+    (tmp_path / _REG).parent.mkdir(parents=True, exist_ok=True)
     (tmp_path / "docs").mkdir(exist_ok=True)
     (tmp_path / _REG).write_text(head_reg, encoding="utf-8")
     (tmp_path / "docs" / "DECISIONS.md").write_text(head_dec, encoding="utf-8")
@@ -152,9 +153,8 @@ def test_entry_count_counts_roster_entries() -> None:
 def test_unmarked_byte_raise_fails_validate_structural_size_budget_raises(tmp_path: Path) -> None:
     d = _decisions(**_NAMES_PORTS)
     base = _registry(_SEED)
-    (tmp_path / "config").mkdir()
     (tmp_path / "docs").mkdir()
-    (tmp_path / _REG).write_text(_registry("ports.yaml: 200"), encoding="utf-8")
+    write_registry(tmp_path, _registry("ports.yaml: 200"))
     (tmp_path / "docs" / "DECISIONS.md").write_text(d, encoding="utf-8")
 
     def reader(rel: str) -> str | None:

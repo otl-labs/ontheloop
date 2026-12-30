@@ -63,9 +63,9 @@ class TestCompare:
         assert coverage_baseline.compare(100.0, "scripts/unbaselined.py", {})
 
     def test_uses_load_baseline_when_table_omitted(self, tmp_path: Path) -> None:
-        config_dir = tmp_path / "config"
-        config_dir.mkdir()
-        (config_dir / "coverage_baseline.yaml").write_text("entries:\n  scripts/x.py: 50.0\n", encoding="utf-8")
+        checks_dir = tmp_path / "ontheloop/checks"
+        checks_dir.mkdir(parents=True, exist_ok=True)
+        (checks_dir / "coverage_baseline.yaml").write_text("entries:\n  scripts/x.py: 50.0\n", encoding="utf-8")
         with patch("scripts.checks._common.ROOT", tmp_path):
             assert coverage_baseline.compare(50.0, "scripts/x.py")
             assert not coverage_baseline.compare(49.0, "scripts/x.py")
@@ -118,9 +118,9 @@ class TestMeasureAndCheck:
         coverage_json.write_text('{"files": {"scripts/probe.py": {"summary": {"percent_covered": 87.7}}}}', encoding="utf-8")
         # Baselined at 80% so 87.7% passes -- this test pins pct measurement, not the sub-
         # threshold diagnostic surface (see TestSubthresholdDiagnostics for that).
-        config_dir = tmp_path / "config"
-        config_dir.mkdir()
-        (config_dir / "coverage_baseline.yaml").write_text("entries:\n  scripts/probe.py: 80.0\n", encoding="utf-8")
+        checks_dir = tmp_path / "ontheloop/checks"
+        checks_dir.mkdir(parents=True, exist_ok=True)
+        (checks_dir / "coverage_baseline.yaml").write_text("entries:\n  scripts/probe.py: 80.0\n", encoding="utf-8")
 
         mock_subprocess = _mock_subprocess()
 
@@ -362,9 +362,9 @@ class TestSubthresholdDiagnostics:
         spurious diagnostic (11+ live sub-100 baseline entries pass this way today)."""
         source, test_file = _probe_files(tmp_path)
 
-        config_dir = tmp_path / "config"
-        config_dir.mkdir()
-        (config_dir / "coverage_baseline.yaml").write_text("entries:\n  scripts/probe.py: 70.0\n", encoding="utf-8")
+        checks_dir = tmp_path / "ontheloop/checks"
+        checks_dir.mkdir(parents=True, exist_ok=True)
+        (checks_dir / "coverage_baseline.yaml").write_text("entries:\n  scripts/probe.py: 70.0\n", encoding="utf-8")
 
         coverage_json = tmp_path / ".coverage.json"
         coverage_json.write_text(
@@ -388,9 +388,9 @@ class TestSubthresholdDiagnostics:
 
 class TestValidateCoverageBaselineEdits:
     def _write_current(self, tmp_path: Path, body: str) -> None:
-        config_dir = tmp_path / "config"
-        config_dir.mkdir(exist_ok=True)
-        (config_dir / "coverage_baseline.yaml").write_text(body, encoding="utf-8")
+        checks_dir = tmp_path / "ontheloop/checks"
+        checks_dir.mkdir(parents=True, exist_ok=True)
+        (checks_dir / "coverage_baseline.yaml").write_text(body, encoding="utf-8")
 
     def _write_decisions(self, tmp_path: Path, decision_numbers: list[int], mentions: dict[int, str] | None = None) -> None:
         docs_dir = tmp_path / "docs"
@@ -538,7 +538,7 @@ class TestValidatePyEntryCarriesAnAuthorizedMarker:
     def test_entry_carries_a_baseline_lowered_marker(self) -> None:
         from scripts.checks import _common
 
-        text = (_common.ROOT / "config" / "coverage_baseline.yaml").read_text(encoding="utf-8")
+        text = (_common.ROOT / "ontheloop/checks/coverage_baseline.yaml").read_text(encoding="utf-8")
         line = next(line for line in text.splitlines() if line.strip().startswith("scripts/validate.py:"))
         match = re.search(r"#\s*baseline-lowered:\s*dec-(\d+)", line)
         assert match, f"scripts/validate.py's coverage_baseline.yaml entry carries no baseline-lowered marker: {line!r}"
@@ -553,7 +553,7 @@ class TestValidatePyEntryCarriesAnAuthorizedMarker:
         from scripts.checks import _common, _marker_guard
         from scripts.checks.misc.coverage_baseline import _SPEC
 
-        text = (_common.ROOT / "config" / "coverage_baseline.yaml").read_text(encoding="utf-8")
+        text = (_common.ROOT / "ontheloop/checks/coverage_baseline.yaml").read_text(encoding="utf-8")
         entries = _SPEC.extractor(text)
         entry = entries.get("scripts/validate.py")
         assert entry is not None and entry.marker is not None, "scripts/validate.py entry has no parsed marker"
