@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable, Optional
 
+from scripts.convergence_health.approvals import find_unfinished_apply
 from scripts.convergence_health.record import (
     count_unapplied_tf_commits,
     read_infra_error_marker,
@@ -22,9 +23,8 @@ from scripts.convergence_health.record import (
 from scripts.rec_episode import decide as escalation_action  # noqa: F401
 
 RED_AGE_THRESHOLD_HOURS: float = 6.0
-# Must exceed normal apply latency (an apply advances the record within minutes) so a healthy
-# in-flight merge can never false-positive; only a green record with a backlog persisting for
-# hours escalates.
+# Bounds a merged change that no apply run carries; one whose run waits for its approval is bounded by
+# STUCK_APPROVAL_THRESHOLD_HOURS instead (find_unfinished_apply).
 STALE_GREEN_BACKLOG_THRESHOLD_HOURS: float = 2.0
 
 
@@ -59,6 +59,9 @@ class HealthVerdict:
     # does NOT floor severity on its own (a benign code-behind-state delta is not a failure), and
     # unlike pending_gated it DOES drive its own escalate.py ticketing trigger (see that module).
     pending_codification: Optional[dict[str, Any]] = None
+    # True when the unapplied backlog is a merged change whose apply run waits or works: only the wait's own bound
+    # (stuck_approvals) reports it.
+    apply_unfinished: bool = False
 
 
 def assess_health(
@@ -66,6 +69,7 @@ def assess_health(
     stuck_approvals: Optional[list[dict[str, Any]]] = None,
     git_runner: Optional[Callable[[list[str]], str]] = None,
     now: Optional[datetime] = None,
+    unfinished_apply: Optional[Callable[[], str]] = None,
 ) -> HealthVerdict:
     """Derive a HealthVerdict from the convergence record and supplementary signals."""
     if record is None:
@@ -93,6 +97,7 @@ def assess_health(
     infra_error = read_infra_error_marker(record)
     pending_codification = read_pending_codification_marker(record)
     stale_green_backlog = status == "green" and backlog > 0 and rec_age >= STALE_GREEN_BACKLOG_THRESHOLD_HOURS
+    apply_unfinished = stale_green_backlog and bool((unfinished_apply or find_unfinished_apply)())
     # Decision 190: a RED record with a non-zero unapplied backlog means a fix has already merged
     # and is sitting BLOCKED behind the red latch (the 2026-09-13 incident: three applies refused
     # while backlog grew) -- that impact must raise severity immediately, not wait for red_age to
@@ -106,7 +111,7 @@ def assess_health(
         severity = "high"
     elif status == "red":
         severity = "high" if (age >= RED_AGE_THRESHOLD_HOURS or red_blocked_apply_backlog) else "low"
-    elif stale_green_backlog:
+    elif stale_green_backlog and not apply_unfinished:
         severity = "high"
     else:
         severity = "none"
@@ -131,4 +136,5 @@ def assess_health(
         pending_gated=pending_gated,
         infra_error=infra_error,
         pending_codification=pending_codification,
+        apply_unfinished=apply_unfinished,
     )

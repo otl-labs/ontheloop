@@ -2,8 +2,9 @@
 # Fetch the Terraform assets a CC-web ADMIN session needs (rec-4747, Decision 120).
 #
 #   (no argument)  Sync the provider mirror routed through config/terraform/cc-web.tfrc's filesystem_mirror block from
-#                  s3://agent-platform-data-lake/tf-provider-mirror/ to $HOME/.terraform-mirror as agent_platform
-#                  (PlatformDev; the mirror holds public provider binaries). The resolved tfrc,
+#                  s3://agent-platform-data-lake/tf-provider-mirror/ to $HOME/.terraform-mirror as the resolved profile
+#                  (AWS_PROFILE, then clouds.aws.profile; an admin name is refused; the mirror holds public provider
+#                  binaries). The resolved tfrc,
 #                  $HOME/.terraform-mirror.tfrc, is written only after a successful non-empty sync and removed after a
 #                  failed or empty one, so a resolved config never excludes a namespace from `direct` with nothing in
 #                  the mirror to serve. Run by .claude/hooks/session_start_terraform_assets.sh every ADMIN session.
@@ -121,6 +122,15 @@ run_attempts() {
 t0=$SECONDS
 ATTEMPT_CLASS=OTHER
 
+PROFILE=""
+if [ "$MODE" = mirror ]; then
+    : >"$ERR_FILE"
+    if ! PROFILE="$("$REPO_ROOT/bin/venv-python" -m scripts.aws_identity profile-name --non-admin 2>"$ERR_FILE")" \
+        || [ -z "$PROFILE" ]; then
+        finish_failure NO_PROFILE "$((SECONDS - t0))"
+    fi
+fi
+
 if [ "$MODE" = tfvars ]; then
     if run_attempts env -u GITHUB_ACTIONS AWS_PROFILE=agent_platform_admin timeout "$ATTEMPT_TIMEOUT" bash "$DELEGATE" >/dev/null; then
         emit "$LABEL: OK ($((SECONDS - t0))s)"
@@ -144,7 +154,7 @@ for ns in "${NAMESPACES[@]}"; do INCLUDES+=(--include "$ns"); done
 
 mkdir -p "$MIRROR_DIR"
 sync_mirror() {
-    timeout "$ATTEMPT_TIMEOUT" aws s3 sync "s3://agent-platform-data-lake/tf-provider-mirror/" "$MIRROR_DIR" --exclude "*" "${INCLUDES[@]}" --only-show-errors --delete --profile agent_platform
+    timeout "$ATTEMPT_TIMEOUT" aws s3 sync "s3://agent-platform-data-lake/tf-provider-mirror/" "$MIRROR_DIR" --exclude "*" "${INCLUDES[@]}" --only-show-errors --delete --profile "$PROFILE"
 }
 if ! run_attempts sync_mirror; then
     finish_failure "$ATTEMPT_CLASS" "$((SECONDS - t0))"
