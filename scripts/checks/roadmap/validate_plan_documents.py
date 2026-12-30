@@ -5,8 +5,6 @@ from __future__ import annotations
 import os
 import re
 import sys
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -96,16 +94,6 @@ def _gate_round_gaps(path: Path, doc: Any, added_names: set[str]) -> list[str]:
 # that read failed. None here means no run holds a read, and every sidecar takes its own lookup.
 _run_read: dict[str, tuple[set[bytes], set[bytes]] | None] | None = None
 _BLOB_LINE = re.compile(rb"[0-9a-f]+ blob [0-9]+")
-
-
-@contextmanager
-def _holding_sidecar_read() -> Iterator[None]:
-    global _run_read
-    _run_read = {}
-    try:
-        yield
-    finally:
-        _run_read = None
 
 
 def _read_sidecar_changes(base: str) -> tuple[set[bytes], set[bytes]] | None:
@@ -239,7 +227,6 @@ def _test_obligation_failures(path: Path, doc: Any) -> list[str]:
 
 
 @registry.register("validate_plan_documents", owner="platform")
-@_holding_sidecar_read()
 def validate_plan_documents(
     failed: list[str],
     plans_dir: Path | None = None,
@@ -259,6 +246,7 @@ def validate_plan_documents(
     matching seam for plans the re-scout barrier treats as modified, used only when plans_dir is given;
     changed_sidecar_slugs is the seam for the sidecars the diff adds or changes (12p category verdict leg).
     """
+    global _run_read
     print("\n=== Plan document schema validation ===")
 
     target_dir = plans_dir if plans_dir is not None else role("plans")
@@ -273,6 +261,7 @@ def validate_plan_documents(
     if injected:
         sys.path.insert(0, root_str)
     try:
+        _run_read = {}
         from scripts.roadmap import vp_evidence  # noqa: PLC0415
         from scripts.roadmap.plan_document import (  # noqa: PLC0415
             CONTEXT_BLOCK_LINE_ADVISORY,
@@ -360,5 +349,6 @@ def validate_plan_documents(
         print(f"  ERROR: Could not import plan_document: {exc}")
         failed.append("Plan document schema validation")
     finally:
+        _run_read = None
         if injected and root_str in sys.path:
             sys.path.remove(root_str)

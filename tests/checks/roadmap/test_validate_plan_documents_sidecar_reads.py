@@ -62,10 +62,14 @@ class TestOneDiffRead:
 
         monkeypatch.setattr(approved_text, "sidecar_state", recorder)
 
+        def hold():
+            monkeypatch.setattr(module, "_run_read", {})
+
         class Repo:
             root = tmp_path
             base = _git(tmp_path, "rev-parse", "HEAD")
             looked_up = seen
+            hold_read = staticmethod(hold)
 
             def path(self, slug):
                 return tmp_path / approved_text.sidecar_rel(slug)
@@ -74,8 +78,8 @@ class TestOneDiffRead:
                 self.path(slug).write_text(_sidecar(slug, after), encoding="utf-8")
 
             def digest(self, slug):
-                with module._holding_sidecar_read():
-                    return module._changed_sidecar_digest(slug, self.base)
+                hold()
+                return module._changed_sidecar_digest(slug, self.base)
 
             def digest_of(self, slug):
                 return approved_text.digest(approved_text.load_sidecar(slug, tmp_path))
@@ -87,9 +91,9 @@ class TestOneDiffRead:
         commands: list[list[str]] = []
         real_run = subprocess.run
         monkeypatch.setattr(subprocess, "run", lambda cmd, *a, **k: commands.append(cmd) or real_run(cmd, *a, **k))
-        with module._holding_sidecar_read():
-            for slug in ("kept", "edited", "staged", "kept"):
-                assert module._changed_sidecar_digest(slug, repo.base) is None
+        repo.hold_read()
+        for slug in ("kept", "edited", "staged", "kept"):
+            assert module._changed_sidecar_digest(slug, repo.base) is None
         assert repo.looked_up == []
         assert [c[1] for c in commands] == ["diff", "ls-files", "cat-file"]
 
@@ -100,10 +104,10 @@ class TestOneDiffRead:
         repo.write("edited", "third words")
         repo.write("fresh")
         module = importlib.import_module("scripts.checks.roadmap.validate_plan_documents")
-        with module._holding_sidecar_read():
-            for slug in ("edited", "staged", "fresh"):
-                assert module._changed_sidecar_digest(slug, repo.base) == repo.digest_of(slug)
-            assert module._changed_sidecar_digest("kept", repo.base) is None
+        repo.hold_read()
+        for slug in ("edited", "staged", "fresh"):
+            assert module._changed_sidecar_digest(slug, repo.base) == repo.digest_of(slug)
+        assert module._changed_sidecar_digest("kept", repo.base) is None
         assert repo.looked_up == ["edited", "staged", "fresh"]
 
     def test_a_type_change_to_a_symlink_yields_the_digest(self, repo):
