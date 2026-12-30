@@ -42,7 +42,8 @@ scope:
   - file: .github/workflows/persona-verdict.yml
     action: Modify
     purpose: >-
-      prepare gains the job output nothing_to_post from its route step. The conditions of keyprep, post and wake each gain
+      prepare gains the job output nothing_to_post from its route step, a fifth key in the closed set
+      _persona_verdict_fallback.PREPARE_OUTPUTS pins. The conditions of keyprep, post and wake each gain
       "&& needs.prepare.outputs.nothing_to_post != 'true'". An absent output, as after a failed prepare, leaves each condition
       as it is today. No job, step, permission, Environment, trigger or concurrency group changes.
   - file: scripts/checks/ci_guards/_persona_verdict_keyed.py
@@ -53,10 +54,13 @@ scope:
   - file: scripts/checks/ci_guards/_persona_verdict_post.py
     action: Modify
     purpose: >-
-      CONDITION becomes the exact new condition of the post job, built from the shared constant. post_problems gains one pin:
-      prepare's nothing_to_post output is exactly the route step's output, so no literal can silence the post job. The pin sits
-      here, not in validate_persona_verdict_chain.py, because a guard's lines must be covered from its own test file and that
-      module's is 4 lines under its size cap.
+      CONDITION becomes the exact new condition of the post job, built from the shared constant. No new line of logic.
+  - file: scripts/checks/ci_guards/_persona_verdict_fallback.py
+    action: Modify
+    purpose: >-
+      PREPARE_OUTPUTS, the closed set that owns prepare's output keys and their exact expressions, gains nothing_to_post set to
+      the route step's output. So a missing key, a literal, another step's output and any sixth key are all refused, and
+      nothing can silence the post job by hand. A constant only.
   - file: scripts/checks/ci_guards/validate_persona_verdict_chain.py
     action: Modify
     purpose: >-
@@ -65,6 +69,7 @@ scope:
   - file: tests/personas/test_route_empty_run.py
     action: Create
     purpose: >-
+      The GitHub fake of tests/personas/test_verdict_inputs.py is copied in, never imported (validate_no_cross_test_imports).
       test_empty_run_skips_keyprep_post_and_wake runs the real resolve and route verbs on an empty run and evaluates the live
       workflow's conditions with the output they wrote. test_a_run_that_ends_early_would_have_posted_nothing_new runs the post
       job's own two verbs after each case that ends early and compares what they post with what the head already has. One
@@ -72,9 +77,13 @@ scope:
   - file: tests/checks/ci_guards/test__persona_verdict_post.py
     action: Modify
     purpose: >-
-      New node test_the_early_end_is_pinned, four red cases through the whole chain check: keyprep, post and wake each without the
-      new term, and prepare's nothing_to_post output set to a literal. Every new line of
-      _persona_verdict_post.py is covered from this file alone.
+      New node test_the_early_end_is_pinned, three red cases through the whole chain check: keyprep, post and wake each without the
+      new term.
+  - file: tests/checks/ci_guards/test__persona_verdict_fallback.py
+    action: Modify
+    purpose: >-
+      Two new rows in CASES, beside the ones for keyed and fallback_drill: prepare without nothing_to_post, and
+      nothing_to_post set to a literal.
 bundled_recommendations: [rec-7675]
 followon_recs: []
 item_outcomes:
@@ -113,7 +122,8 @@ verification_plan:
     action: The workflow guards accept the live file and refuse each red case.
     command: >-
       bin/venv-python -m pytest tests/checks/ci_guards/test__persona_verdict_post.py
-      tests/checks/ci_guards/test_validate_persona_verdict_chain.py tests/checks/ci_guards/test__persona_verdict_keyed.py -q
+      tests/checks/ci_guards/test__persona_verdict_fallback.py tests/checks/ci_guards/test__persona_verdict_keyed.py
+      tests/checks/ci_guards/test_validate_persona_verdict_chain.py -q
     expected: exit 0, no failures
     fix_if: an existing red case turns green or the live file is refused; fix the guard or the workflow, never the case (Decision 235)
     hermetic: false
@@ -190,10 +200,15 @@ test_obligations:
     test_selector: tests/checks/ci_guards/test__persona_verdict_post.py::test_the_early_end_is_pinned
     red_green_expectation: red before (the node is new), green after
   - source: scripts/checks/ci_guards/_persona_verdict_post.py
-    behavior: the post job's condition and prepare's output are exact
+    behavior: the post job's condition is exact
     verification_step: 2
     test_selector: tests/checks/ci_guards/test__persona_verdict_post.py::test_the_early_end_is_pinned
     red_green_expectation: red before (the node is new), green after
+  - source: scripts/checks/ci_guards/_persona_verdict_fallback.py
+    behavior: prepare's outputs are exactly the closed set, nothing_to_post included
+    verification_step: 2
+    test_selector: tests/checks/ci_guards/test__persona_verdict_fallback.py::test_run_fallback_shape_is_closed
+    red_green_expectation: red before (the two new rows find no such key, and the changed workflow is refused), green after
   - source: scripts/checks/ci_guards/validate_persona_verdict_chain.py
     behavior: the wake job's condition is exact
     verification_step: 2
@@ -212,16 +227,34 @@ constraints:
 context:
   - "rec-7675 holds the measurement: 193 of 324 runs in 15 hours (2026-12-29 23:00Z to 2026-12-30 14:00Z) were empty; 166 posted nothing, 21 repeated the gate check, 5 posted a head's first gate (all no persona applies), 1 failed. 16 of them were pull request runs that matched no open pull request; those go on as today. The gain is job slots, up to about 520 job starts and 300 runner minutes in that window. No merge waits for these runs today, so no planner's wait falls directly."
   - "Why prepare may decide: a run that ends early posts no check, and a missing persona-verdict-gate refuses an agent merge (merge_checks.verdict: has no run by the verdict App), so on a head with no gate check a wrong early end blocks a merge and never lets one through. On a head that has one, an early end needs the same conclusion, title and summary; a success that would become a failure goes on, and test_route_empty_run.py holds that case."
-  - "The wake job already posts no comment for a run with no route and no carried verdict (wake._gate, no_routes), so skipping it changes nothing a session sees."
+  - "The wake job already posts no comment for a run with no route and no carried verdict (wake._gate skips it as unresolved, or as no_routes once resolved), so skipping it changes nothing a session sees."
   - "Two open plans of Agents in GitHub edit the same workflow and guard in other places: PLAN-prepare-job-loads-plan-reviewer (rec-7704, PR 4007) and PLAN-reviewer-installs-check-hashes (rec-7710, PR 4013), both the install lines of prepare and wake. Whichever merges second takes main in and re-runs step 2. rec-5609 (what the post job does when keyprep fails) stays open: this plan skips keyprep and post together and leaves the failure case alone."
   - "red_overlap on 0c568af2: blocked on rec-7630 (rule slo_breached). This line is the logged deferral of /plan Step 8 (red-main-recovery.yaml): rec-7630 is a known failure this plan neither causes nor repairs, tracked by rec-7548."
   - "Breadth declared: selection_budget reads breadth_waived (287 of 1736 test files) because the guards sit under scripts/checks. PLAN-declared-folder-move-listing and PLAN-persona-chain-onto-resolver (both unbuilt) also edit route.py, not main; whichever builds second rebases."
-  - "tests/checks/ci_guards/test__persona_verdict_keyed.py kept; tests/checks/ci_guards/test_validate_persona_verdict_chain.py kept; graduated shard persona-verdict-fallback-run-guards kept: their live-file and red cases reach the new lines unchanged, and step 2 runs all three files."
+  - "tests/checks/ci_guards/test__persona_verdict_keyed.py kept; tests/checks/ci_guards/test_validate_persona_verdict_chain.py kept; graduated shard persona-verdict-fallback-run-guards kept; graduated shard terraform-review-upstream kept: their live-file and red cases reach the new lines unchanged."
+  - "Tried on 0a66fe8d in a throwaway copy (workflow, guard constants, a stub in route.main; no test edited): step 3's suites pass, 4136 passed and 1 skipped; the six files that call route.main also pass with the output written, 173 passed. No test makes a live call: pyproject.toml disables sockets, so head_runs reads as incomplete."
   - "The Agents in GitHub coordinator read this plan at 9fe26f84 (relayed 2026-12-30 14:15Z): no objection; its one request, that a pull request run with no match goes on, is taken. rec-7710 is changing to add no workflow line, so this plan's one line fits in either order; add no second line without telling them."
   - "rec-6357 (Agents in GitHub) writes Decision 323's file list; empty_run.py belongs on it. The build tells that project's coordinator the file name."
   - "Decision-scout r1 FLAGS_FOUND (NOTE Decision 325 cl.5: step 4 read as a session run, reworded). CITE: dec:235, dec:311, dec:323. Decisions triaged: 275 of 275. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: none 1/5. The operator signed off the approach, the guard pins' new text and that the build needs the operator's approval, 2026-12-30 14:16 UTC."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:eaf8c3975d1c49ebd6f62e6b59e73a6091b29f2b3c295f1a5f70fc4a2e167e8e"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 4
+    nits: 5
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/163332812866"
+    category_consistency: []
+    findings:
+      - {id: "5d:verification_plan[step=2].action", severity: blocking, origin: mechanical, anchor: "verification_plan[step=2].action", subject: "prepare's outputs are a closed set in _persona_verdict_fallback.py: that guard and its test file join the scope, and the duplicate pin planned in _persona_verdict_post.py is dropped", disposition: fixed}
+      - {id: "5c:scope[2].purpose", severity: blocking, origin: mechanical, anchor: "scope[2].purpose", subject: "the closed-set form is stated and its one owner named, PREPARE_OUTPUTS", disposition: fixed}
+      - {id: "12c-1:test_obligations", severity: blocking, origin: mechanical, anchor: test_obligations, subject: "an obligation for _persona_verdict_fallback.py, met by two new rows in its closed-shape node", disposition: fixed}
+      - {id: "12n:execution_steps[2]", severity: blocking, origin: mechanical, anchor: "execution_steps[2]", subject: "a measured relief step for persona-verdict.yml, 499 to 494 effective lines with an identical parse", disposition: fixed}
+      - {id: "5d:scope[6].purpose", severity: nit, origin: mechanical, anchor: "scope[6].purpose", subject: "the GitHub fake is copied into the new test file, never imported", disposition: fixed}
+      - {id: "5d:context[2]", severity: nit, origin: mechanical, anchor: "context[2]", subject: "wake._gate skips a push to main as unresolved, not no_routes", disposition: fixed}
+      - {id: "5d:scope[4].purpose", severity: nit, origin: judgement, anchor: "scope[4].purpose", subject: "the size claim is gone with the pin it explained", disposition: fixed}
+      - {id: "5d:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "measured: tests run with sockets disabled, so the new call makes no live read; context records it", disposition: fixed}
+      - {id: "5d:verification_plan[step=1].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=1].expected", subject: "the new test file does not exist on main yet; the build writes it red first", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -231,7 +264,11 @@ pre_implementation_checklist:
 execution_steps:
   - Write tests/personas/test_route_empty_run.py on the GitHub fake of tests/personas/test_verdict_inputs.py and run it red.
   - Create scripts/personas/empty_run.py and call it from route.main.
-  - Change the three conditions and prepare's outputs in persona-verdict.yml, then the three guard constants and the new pin, and add the red cases. The workflow is 2 effective lines under its 500 cap and gains 1; measure it again on main at build time.
+  - Change the three conditions and prepare's outputs in persona-verdict.yml, then the guard constants, and add the red cases.
+  - >-
+    Size relief for persona-verdict.yml (498 of 500 effective lines, plus 1 here), measured on main at build time: if fewer than 1 line of
+    headroom is left, write prepare's outputs as one flow mapping with quoted values. Measured: 499 becomes 494, the parsed file
+    is identical, the line has 462 characters. Never a cap raise. validate_persona_verdict_chain.py stays at 479, plus at most 3, of 500.
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
   - 'Report: what was implemented, verification results'
 rollback: Revert the PR; every run starts all its jobs again.
