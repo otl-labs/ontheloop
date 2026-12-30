@@ -188,7 +188,7 @@ def rows_file_violations(reg: dict, root: Path) -> list[str]:
     """E5: a `contract_rows` entry maps one data file outside docs/contracts/ to the contract that names it, one file per
     contract. The file is measured as that class, and no roster raises it: `byte_budgets` keys can only name contracts."""
     entries = _rows_files(reg)
-    if reg.get("contract_rows", entries) is not entries:
+    if "contract_rows" in reg and not isinstance(reg["contract_rows"], dict):
         return [f"E5: contract_rows must be a mapping of rows file -> contract, got {type(reg['contract_rows']).__name__}."]
     violations: list[str] = []
     taken: dict[str, str] = {}

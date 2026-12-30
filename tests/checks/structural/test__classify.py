@@ -307,6 +307,15 @@ class TestContractRows:
         with use_project(root):
             assert _classify.classify_path(self.ROWS, text="") == "config"
 
+    def test_an_absent_roster_passes_whatever_the_roster_reader_returns(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        read = _classify._rows_files
+        monkeypatch.setattr(_classify, "_rows_files", lambda reg: dict(read(reg)))
+        assert self._judge(tmp_path, {}) == []
+        assert self._judge(tmp_path, {"contract_rows": {self.ROWS: self.OWNER}}) == []
+        assert "must be a mapping" in self._judge(tmp_path, {"contract_rows": None})[0]
+
     def test_one_named_rows_file_per_contract_passes(self, tmp_path: Path) -> None:
         assert self._judge(tmp_path, {"contract_rows": {self.ROWS: self.OWNER}}) == []
         assert self._judge(tmp_path, {}) == []
