@@ -7,9 +7,13 @@ from typing import Any
 PAGE = 100
 
 
-def _read_pages(reader: Any, tag: str, status: str) -> tuple[list[dict], int]:
-    """(the rows read, the count the first page announced)."""
-    rows: dict[str, dict] = {}
+def _read_pages(reader: Any, tag: str, status: str) -> tuple[list[dict[str, Any]], int]:
+    """(the rows read, the count the first page announced).
+
+    The verb's total counts every matching row past the cursor, before the cap (src/common/ducklake_named_reads.py), so a page
+    as long as its own total is the last one.
+    """
+    rows: dict[str, dict[str, Any]] = {}
     announced = 0
     before = ""
     while True:
@@ -31,7 +35,7 @@ def _read_pages(reader: Any, tag: str, status: str) -> tuple[list[dict], int]:
         before = f"{page[-1]['last_updated_timestamp']}|{page[-1]['id']}"
 
 
-def recs_by_tag(reader: Any, tag: str, status: str) -> list[dict]:
+def recs_by_tag(reader: Any, tag: str, status: str) -> list[dict[str, Any]]:
     """All rows of the tag in these statuses; raises when two reads both return fewer than the reader announced.
 
     A rec updated between two page reads moves ahead of the cursor and is missed, so a short read is repeated once.

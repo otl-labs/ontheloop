@@ -163,6 +163,7 @@ def test_a_revoke_that_raises_makes_main_exit_non_zero(
     work = _prepare(tmp_path, {BLOCK: BLOCK_OUT})
     monkeypatch.chdir(work)
     monkeypatch.setenv("GH_TOKEN", GH_TOKEN)
+    monkeypatch.setattr(post_verdict.verdict_inputs, "work_out", lambda *a: None)
     assert post_verdict.main([]) == 1
     out = capsys.readouterr().out
     assert "APP-TOKEN FAIL revoke:GitHubApiError" in out and "PERSONA-VERDICT posted" not in out
@@ -237,5 +238,6 @@ def test_a_foreign_app_failure_prints_one_fixed_line_and_exits_one(
     work = _prepare(tmp_path, {BLOCK: BLOCK_OUT})
     monkeypatch.chdir(work)
     monkeypatch.setenv("GH_TOKEN", GH_TOKEN)
+    monkeypatch.setattr(post_verdict.verdict_inputs, "work_out", lambda *a: None)
     assert post_verdict.main([]) == 1
     assert "PERSONA-VERDICT FAIL RuntimeError" in capsys.readouterr().out

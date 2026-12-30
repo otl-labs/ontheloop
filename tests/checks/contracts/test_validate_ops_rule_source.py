@@ -51,6 +51,7 @@ _FILES = (
     *(f"docs/contracts/{name}.yaml" for name in (*_WRITER_TABLES, *_BASELINES, *_FILE_BACKED)),
     "config/agent/data_quality/ops.yaml",
     *source_registry.part_rels(),
+    role_rel("exemption_owners"),
     "src/common/ducklake_scd2_schema.py",
     "src/schemas/rec.py",
     "src/common/ducklake_named_reads.py",
@@ -141,7 +142,7 @@ def _bad_leg(field: str, kind: str, **sub) -> Callable[[dict], None]:
 
 
 def _drop_exemption(doc: dict) -> None:
-    del _fields(doc)["acceptance"]["dq_intent"]["write_time_exemptions"]
+    del _fields(doc)["acceptance"]["dq_intent"]["write_time_exemptions"]["acceptance_lint"]
 
 
 def _exemption(field: str, kind: str, **values) -> Callable[[dict], None]:

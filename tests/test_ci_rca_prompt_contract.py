@@ -4,10 +4,13 @@ Guards required tokens and the absence of stale positional CLI forms after
 the Phase 3 prompt rewrite (PLAN-ci-rca-prompt-rewrite).
 """
 
+import json
 import re
 from pathlib import Path
 
 import pytest
+
+from scripts.ci_rca.filing_tool import input_schema
 
 _AGENT_MD = Path(__file__).parent.parent / ".claude" / "agents" / "scheduled" / "ci-rca.md"
 
@@ -22,27 +25,31 @@ class TestRequiredTokensPresent:
         """Agent reads the evidence bundle from the local path."""
         assert "bundle" in agent_text.lower()
         assert "cat" in agent_text
+        assert "open it with the `Read` tool" in agent_text
 
-    def test_guidance_source_ci_rca(self, agent_text: str) -> None:
-        """Agent calls --guidance --source ci_rca to load the schema."""
-        assert "--guidance" in agent_text
-        assert "--source ci_rca" in agent_text
+    def test_guidance_file_is_read(self, agent_text: str) -> None:
+        """Agent reads the prepared guidance file to load the schema."""
+        assert "open `/tmp/ci-rca-guidance.yaml` with the `Read` tool" in agent_text
+        assert "`context_v2_json.schema_fields`" in agent_text
+        assert "**rca**: The `context_v2_json` object composed in Step 4" in agent_text
 
-    def test_context_v2_json_flag_present(self, agent_text: str) -> None:
-        """Agent uses --context-v2-json when filing the rec."""
-        assert "--context-v2-json" in agent_text
+    def test_structured_context_argument_present(self, agent_text: str) -> None:
+        """Agent passes the Step 4 object as the filing tool's rca argument."""
+        assert '"rca": {"schema_version": 2' in agent_text
 
     def test_filed_marker_present(self, agent_text: str) -> None:
         """Agent emits FILED: <rec_id> as the terminal output marker."""
         assert "FILED:" in agent_text
 
     def test_priority_critical_capitalized(self, agent_text: str) -> None:
-        """Agent uses --priority Critical (capital C, not lowercase)."""
-        assert "--priority Critical" in agent_text
+        """Agent passes priority Critical (capital C, not lowercase)."""
+        assert '"priority": "Critical"' in agent_text
 
-    def test_file_rec_flag_used(self, agent_text: str) -> None:
-        """Agent uses --file-rec (not positional file_rec subcommand)."""
-        assert "--file-rec" in agent_text
+    def test_filing_tool_used_with_its_declared_fields(self, agent_text: str) -> None:
+        """Agent files through file_ci_rca_rec, and the example call names exactly the tool's fields."""
+        assert "Call `file_ci_rca_rec` once per bundle" in agent_text
+        step5 = agent_text.split("### Step 5:")[1].split("```json\n")[1].split("```")[0]
+        assert set(json.loads(step5)) == set(input_schema()["properties"])
 
     def test_no_autonomous_fix_invariant_present(self, agent_text: str) -> None:
         """No-autonomous-fix Hard Rule is preserved (Decision 55/72)."""
@@ -97,6 +104,12 @@ class TestCirca04WhyChainCeilingAndKeywords:
 
 
 class TestStaleFormsAbsent:
+    def test_no_shell_block_and_no_portal_flag(self, agent_text: str) -> None:
+        """The agent has no shell, so the prompt holds no command for one."""
+        assert "```bash" not in agent_text
+        for flag in ("--file-rec", "--guidance", "--context-v2-json", "--source "):
+            assert flag not in agent_text, flag
+
     def test_no_positional_file_rec(self, agent_text: str) -> None:
         """Stale positional 'ops_data_portal file_rec' form is absent."""
         assert not re.search(r"ops_data_portal\s+file_rec(\s|$)", agent_text)
@@ -116,8 +129,9 @@ class TestStaleFormsAbsent:
             assert cat not in agent_text, f"Stale taxonomy category still present: {cat!r}"
 
     def test_no_lowercase_priority_critical(self, agent_text: str) -> None:
-        """Stale '--priority critical' (lowercase) is absent; only '--priority Critical' is used."""
+        """Lowercase priority is absent, in the flag form and as the tool's argument."""
         assert "--priority critical" not in agent_text
+        assert '"priority": "critical"' not in agent_text
 
 
 class TestRepairTrackInstructions:
@@ -128,7 +142,7 @@ class TestRepairTrackInstructions:
         assert "test_defect" in agent_text and "product_regression" in agent_text
 
     def test_high_priority_only_for_track_a(self, agent_text: str) -> None:
-        assert "--priority High" in agent_text
+        assert '"priority": "High"' in agent_text
         assert "High` for a Track A red" in agent_text
 
     def test_preventive_action_is_optional(self, agent_text: str) -> None:
@@ -138,5 +152,5 @@ class TestRepairTrackInstructions:
 
     def test_hard_rules_name_the_fast_lane(self, agent_text: str) -> None:
         assert "the fast lane for a red the portal files High (Decision 226)" in agent_text
-        assert "--priority Critical" in agent_text
+        assert '"priority": "Critical"' in agent_text
         assert "autonomous fix" in agent_text

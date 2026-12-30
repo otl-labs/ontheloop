@@ -1,0 +1,338 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: reviewer-whole-diff-read
+intent: >-
+  A code review passes only when the reviewer opened every changed file: each run records the lines of its input that read_input handed
+  to the reviewer, a result that passes the change is accepted only once every line of the diff was handed over, and a review that still leaves lines
+  unread after one reminder fails and names the changed files (rec-7629).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-reviewer-whole-diff-read.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7629 (High, ws-agents-in-github). No tier_item is claimed.
+closes_criteria: []
+cites: [dec:128, dec:279, dec:296, dec:305, dec:312]
+amends: []
+introduces: []
+scope:
+  - file: src/persona_backends/whole_reads.py
+    action: Create
+    purpose: >-
+      Standard library only. Holds the rule for a contract whose budget carries whole_reads. WholeReads is built from the contract's rows and the run's
+      blobs; record takes one served range; unread gives, per named blob, the merged ranges of non-blank lines that no lines read
+      served (a blank or whitespace-only line needs no read and splits a range); reminder is the one fixed user-role text, opening with the words Result not accepted yet, listing those
+      ranges, at most 20 per blob and then a count of the rest; detail names the heading line of every section that holds an unread
+      line, each once, at most 450 characters and then a count of the rest, with lines before the first heading named as the start of
+      the blob; hold says, for a checked result, whether to accept it, remind, or end as changes_unread; a result whose verdict a row does not
+      list, and a failure envelope, are accepted without a look at the reads.
+  - file: src/persona_backends/read_input.py
+    action: Modify
+    purpose: >-
+      serve_recorded returns the text serve returns today and, for a lines call that served at least one line, a row of blob, start and
+      end, where end is the last line really returned (a read cut at READ_CAP_BYTES ends before the cut). A search, an error and an
+      empty range give no row. serve keeps its signature and answer.
+  - file: src/persona_backends/events.py
+    action: Modify
+    purpose: turn_record takes an optional input_reads list and writes the key only when it is non-empty, as it does for reads.
+  - file: src/persona_backends/contract.py
+    action: Modify
+    purpose: >-
+      LoadedContract gains whole_reads (empty by default), read from budget.whole_reads beside read_tree and wrap_up. One public function,
+      whole_reads_problem, takes the raw contract mapping and returns a refusal text or None - a non-empty list, each row exactly blob, headings and verdicts, blob named as read_input:<blob> in
+      capabilities and listed once, headings a non-empty list of non-empty strings, verdicts a non-empty list drawn from output_schema's
+      verdict enum, and changes_unread in failure_outputs; load raises
+      RunRefused with that text.
+  - file: src/persona_backends/litellm_backend.py
+    action: Modify
+    purpose: >-
+      For a contract with whole_reads only - tool_text serves read_input through serve_recorded and the turn record carries the rows as
+      input_reads; on_result asks whole_reads.hold about a reply that checks as a valid result. The first reply with a listed verdict and unread lines is recorded as a turn of kind terminal_held, counted as no revision, and answered with the
+      reviewer's message and the reminder, both appended to the run's message list, so the content log records them as it records a
+      repair message (Decision 305 cl.2); a later one ends the run as changes_unread with the detail. A contract without whole_reads
+      runs exactly as today and its records carry no new key. About 446 of 500 SLOC after the change (429 on main).
+    new_imports: [src.persona_backends.whole_reads]
+  - file: scripts/checks/contracts/validate_persona_contracts.py
+    action: Modify
+    purpose: >-
+      Calls contract.py's whole_reads_problem (lazy import, as for wrap_up_problem) for a contract whose budget carries the key,
+      so a bad contract fails the check before an image is built. About 487 of 500 SLOC after the change (483 on main); if the build
+      crosses 500 it decomposes (Decision 128), never raises.
+  - file: docs/contracts/executor-personas.yaml
+    action: Modify
+    purpose: >-
+      persona_contract.fields.budget names the optional whole_reads, budget_rules.rule gains its meaning (what counts as served, which verdicts need it, the one
+      reminder, the changes_unread end, the input_reads rows; no new budget_rules key), and amendment_log gains one field_add row naming
+      this plan.
+  - file: docs/contracts/personas/code_reviewer.yaml
+    action: Modify
+    purpose: >-
+      contract_version 6 to 7. budget.whole_reads names diff with the headings "diff --git " and "moved unchanged: " and the verdict PROCEED. failure_outputs gains
+      changes_unread, set by the runtime. The prompt's How to read paragraph gains three sentences - read every line of diff with mode
+      lines before returning PROCEED, a search does not count, and the run reminds once and then ends as changes_unread, which the
+      reviewer never returns itself. rendered_prompt_sha256 is set by hand to the hash the render prints.
+  - file: docs/contracts/personas/rendered/code_reviewer.txt
+    action: Modify
+    purpose: Re-rendered by bin/venv-python -m scripts.persona_contracts.render --write code_reviewer, never hand-edited.
+  - file: .claude/commands/plan.md
+    action: Modify
+    purpose: >-
+      In the Actions critique lane, one sentence after the closed list of failed titles that get the one full re-run gives a title of
+      failed changes_unread the same one re-run; the list itself is unchanged, because tests/checks/contracts/test_plan_critic_flip.py holds it
+      whole. implement.md's review lane reads that lane for code_reviewer. Outside the gated Step 6 section, so notice class.
+  - file: tests/persona_backends/test_whole_reads.py
+    action: Create
+    purpose: The coverage-mapped test of whole_reads.py - ranges, blank lines, another blob's row, a blob absent from the input, the reminder and its cap, the detail and its cap, and hold's three answers.
+  - file: tests/persona_backends/test_litellm_backend_whole_reads.py
+    action: Create
+    purpose: >-
+      Backend runs on the existing fakes - a result after every line was read is accepted; a result with unread lines gets one reminder
+      and is accepted once they are read; test_a_review_that_skipped_a_changed_file_fails (rec-7629's acceptance); a REVISE result is accepted
+      without the whole read; a search or a refused read serves no line; a failure envelope is returned without a reminder; an invalid reply is repaired before the reminder;
+      a contract without whole_reads is unchanged. A new file, because test_litellm_backend.py is at 488 of 500 SLOC.
+  - file: tests/persona_backends/test_litellm_backend.py
+    action: Modify
+    purpose: >-
+      Coverage-mapped (litellm_backend.py's coverage is read from this file alone). One new node,
+      test_a_whole_reads_contract_holds_a_result_until_the_blob_is_read, reaches the new lines of litellm_backend.py; existing nodes
+      unchanged. About 8 lines added, under 500 SLOC.
+  - file: tests/persona_backends/test_read_input.py
+    action: Modify
+    purpose: Coverage-mapped. New nodes for the row of a lines call, of a cut read, and for the calls that give none; existing nodes unchanged.
+  - file: tests/persona_backends/test_events.py
+    action: Modify
+    purpose: Coverage-mapped. A new node - turn_record carries input_reads only when non-empty; existing nodes unchanged.
+  - file: tests/persona_backends/test_contract.py
+    action: Modify
+    purpose: >-
+      Coverage-mapped. New nodes - each bad whole_reads shape is refused, the key needs the changes_unread failure output, a valid key
+      loads and an absent one is empty, and test_index_budget_field_names_whole_reads (the index's budget field names the key); existing nodes unchanged.
+  - file: tests/checks/contracts/test_validate_persona_contracts.py
+    action: Modify
+    purpose: Coverage-mapped. A new node - a contract with a bad whole_reads fails the check with whole_reads_problem's text; existing nodes unchanged.
+  - file: tests/personas/test_review_diff_headings.py
+    action: Create
+    purpose: >-
+      Holds the two sides in step - every section review_context's _diff writes (a changed file, a file without an entry, a mode
+      change, a folder moved unchanged) starts with one of code_reviewer.yaml's whole_reads headings, no content line of a section
+      starts with one, and an unchanged entry writes no section. Also test_code_reviewer_requires_the_whole_diff_for_a_proceed - the
+      contract on disk loads with whole_reads naming diff, those two headings and the verdict PROCEED.
+bundled_recommendations: [rec-7629]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A rule inside one review run about that run's own reads; nothing is taken from a queue or stored.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - Each turn of a code_reviewer run records, as input_reads, the blob and the first and last line of every range read_input mode lines returned in that turn.
+  - A PROCEED returned after every non-blank line of diff was returned by read_input mode lines is accepted as today, and a REVISE is accepted as today whatever was read.
+  - The first valid PROCEED returned with lines of diff unread is answered with one reminder that lists the unread line ranges, and is accepted when the reviewer returns a result after reading them.
+  - "A later valid PROCEED with lines of diff still unread ends the run as the failure changes_unread, whose detail names the heading of every diff section that holds an unread line; the check page shows that detail under the title 'failed: changes_unread', and the merge gate reads it as a failed review, as it does for any failed review."
+  - "Covers: a line of diff returned by a read_input lines call, counted up to the last line a cut read returned; a search, a refused or failed read, and a read of another blob, none of which counts. Not covered: a REVISE, which refuses the merge already and is accepted as returned; a blank or whitespace-only line, which needs no read; a failure envelope the reviewer returns, which stays a failed review without a reminder; whether the reviewer weighed a line it was handed; a diff too long to read within max_turns, where a PROCEED ends as budget_exhausted or changes_unread."
+  - A persona contract whose budget has no whole_reads (every contract but code_reviewer) runs as today, and its records carry no new key.
+  - The rule runs from the persona image update that follows the merge; until then reviews run the pinned image and are unchanged.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-7629's acceptance and the backend runs beside it.
+    command: bin/venv-python -m pytest -q tests/persona_backends/test_litellm_backend_whole_reads.py::test_a_review_that_skipped_a_changed_file_fails tests/persona_backends/test_litellm_backend_whole_reads.py::test_a_result_after_every_line_was_read_is_accepted tests/persona_backends/test_litellm_backend_whole_reads.py::test_a_result_with_unread_lines_gets_one_reminder_and_is_accepted_once_they_are_read tests/persona_backends/test_litellm_backend_whole_reads.py::test_a_revise_result_is_accepted_without_the_whole_read tests/persona_backends/test_litellm_backend_whole_reads.py::test_a_search_or_a_refused_read_serves_no_line tests/persona_backends/test_litellm_backend_whole_reads.py::test_a_failure_envelope_is_returned_without_a_reminder tests/persona_backends/test_litellm_backend_whole_reads.py::test_an_invalid_reply_is_repaired_before_the_reminder tests/persona_backends/test_litellm_backend_whole_reads.py::test_a_contract_without_whole_reads_is_unchanged
+    expected: exit 0; the eight tests are new
+    fix_if: a result is accepted with lines unread or refused with none, then fix whole_reads.hold or its caller; never the case
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: review-result-needs-whole-diff-read
+  - step: 2
+    phase: pre-deploy
+    action: The rule's module, the recorded ranges, the contract key and the heading tie.
+    command: bin/venv-python -m pytest -q tests/persona_backends/test_whole_reads.py::test_served_ranges_merge_and_blank_lines_need_no_read tests/persona_backends/test_whole_reads.py::test_detail_names_each_section_with_an_unread_line_once tests/persona_backends/test_whole_reads.py::test_detail_stays_short_and_counts_what_it_leaves_out tests/persona_backends/test_whole_reads.py::test_reminder_lists_ranges_and_caps_the_list tests/persona_backends/test_whole_reads.py::test_a_row_for_another_blob_changes_nothing tests/persona_backends/test_whole_reads.py::test_a_blob_missing_from_the_input_needs_no_read tests/persona_backends/test_whole_reads.py::test_hold_reminds_once_then_ends_and_accepts_a_failure_or_a_fully_read_blob tests/persona_backends/test_read_input.py::test_a_cut_read_records_only_the_lines_it_served tests/persona_backends/test_events.py::test_turn_record_carries_input_reads_only_when_non_empty tests/persona_backends/test_contract.py::test_whole_reads_needs_the_changes_unread_failure_output tests/persona_backends/test_contract.py::test_index_budget_field_names_whole_reads tests/checks/contracts/test_validate_persona_contracts.py::test_check_refuses_bad_whole_reads tests/personas/test_review_diff_headings.py::test_each_diff_section_starts_with_a_declared_heading tests/personas/test_review_diff_headings.py::test_code_reviewer_requires_the_whole_diff_for_a_proceed
+    expected: exit 0; the fourteen tests are new
+    fix_if: a range, a row or a refusal is wrong, then fix the module the failing node names; never the case
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: review-input-read-ranges-recorded
+  - step: 3
+    phase: pre-deploy
+    action: The existing tests of the touched modules still pass, and the persona contract check accepts the tree. Not hermetic, a whole-file re-run of test files this plan edits.
+    command: bin/venv-python -m pytest -q tests/persona_backends tests/persona_contracts tests/checks/contracts/test_validate_persona_contracts.py tests/personas/test_review_diff_headings.py tests/personas/test_review_context.py
+    expected: exit 0
+    fix_if: an existing test fails, then restore the answer the plan keeps (a contract without whole_reads is unchanged); never edit an existing assertion
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole-file regression re-run of the touched test modules; it repeats steps 1 and 2 and the fast tier's affected-test set.
+  - step: 4
+    phase: pre-deploy
+    action: The rendered prompt and its hash match the contract, and the re-run list names the new failure.
+    command: bin/venv-python -m scripts.persona_contracts.render --check && grep -c "changes_unread" .claude/commands/plan.md docs/contracts/personas/rendered/code_reviewer.txt
+    expected: exit 0; each of the two files counts at least one line
+    fix_if: the render check fails, then re-render with --write code_reviewer and set the hash it prints
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+  - step: 6
+    phase: post-deploy
+    action: Once the coordinator reports the persona image update that carries this build as merged, the first ten code_reviewer runs after it are read back - the listing gives each run's outcome and the transcripts give the reminder rows; the proof records how many of the ten outcomes read failed and how many transcripts hold the reminder, and both counts go to the coordinator. Read-only, under the session's agent_platform reader identity, at most ten runs.
+    command: bin/venv-python -m scripts.telemetry_content persona code_reviewer --from "$FROM" --to "$TO" --producer litellm --max-runs 10 && bin/venv-python -m scripts.telemetry_content persona code_reviewer --from "$FROM" --to "$TO" --producer litellm --read --max-runs 10 | grep -c "Result not accepted yet"
+    expected: the listing prints ten runs with their outcomes, and the count of reminder rows prints (0 is a valid count)
+    fix_if: more than three of the ten outcomes read failed, then stop and tell the planner before any further change; a failed outcome's own check title on GitHub says whether it was changes_unread
+    hermetic: false
+    after_merge: true
+    after_merge_reason: The rule runs only from a persona image that holds this build, and that image is pinned by a later pull request the operator merges.
+    after_merge_due_days: 21
+test_obligations:
+  - source: src/persona_backends/whole_reads.py
+    behavior: hold's accept, remind or end answer (step 2 runs the range and detail nodes by name)
+    verification_step: 2
+    test_selector: tests/persona_backends/test_whole_reads.py::test_hold_reminds_once_then_ends_and_accepts_a_failure_or_a_fully_read_blob
+    red_green_expectation: red before (absent on main), green after
+  - source: src/persona_backends/read_input.py
+    behavior: a lines call gives the range it really returned
+    verification_step: 2
+    test_selector: tests/persona_backends/test_read_input.py::test_a_cut_read_records_only_the_lines_it_served
+    red_green_expectation: red before (absent on main), green after
+  - source: src/persona_backends/events.py
+    behavior: a turn record carries input_reads only when non-empty
+    verification_step: 2
+    test_selector: tests/persona_backends/test_events.py::test_turn_record_carries_input_reads_only_when_non_empty
+    red_green_expectation: red before (absent on main), green after
+  - source: src/persona_backends/contract.py
+    behavior: a whole_reads without the changes_unread failure output refuses the run (step 2; step 3's directory run also runs the malformed-shape nodes)
+    verification_step: 2
+    test_selector: tests/persona_backends/test_contract.py::test_whole_reads_needs_the_changes_unread_failure_output
+    red_green_expectation: red before (absent on main), green after
+  - source: src/persona_backends/litellm_backend.py
+    behavior: a valid result with unread lines is reminded once and then ends as changes_unread
+    verification_step: 1
+    test_selector: tests/persona_backends/test_litellm_backend_whole_reads.py::test_a_review_that_skipped_a_changed_file_fails
+    red_green_expectation: red before (absent on main), green after
+  - source: docs/contracts/executor-personas.yaml
+    behavior: the index's budget field names whole_reads
+    verification_step: 2
+    test_selector: tests/persona_backends/test_contract.py::test_index_budget_field_names_whole_reads
+    red_green_expectation: red before (absent on main), green after
+  - source: docs/contracts/personas/code_reviewer.yaml
+    behavior: the contract loads with whole_reads naming diff, its two headings and the verdict PROCEED
+    verification_step: 2
+    test_selector: tests/personas/test_review_diff_headings.py::test_code_reviewer_requires_the_whole_diff_for_a_proceed
+    red_green_expectation: red before (absent on main), green after
+  - source: scripts/checks/contracts/validate_persona_contracts.py
+    behavior: a contract with a bad whole_reads fails the check
+    verification_step: 2
+    test_selector: tests/checks/contracts/test_validate_persona_contracts.py::test_check_refuses_bad_whole_reads
+    red_green_expectation: red before (absent on main), green after
+constraints:
+  - One home for the rule (whole_reads.py) and one shape function for the key (contract.py), which the check calls; nothing is restated.
+  - The runtime stays generic - it knows a blob name and heading prefixes from the contract, never this repository's diff format; the tie to review_context's sections is a test.
+  - No existing assertion in a touched test file is edited or removed; new nodes are added beside them.
+  - Public text for this work (commits, pull request, tests, sample files) states only what holds afterwards and uses neutral names.
+  - No file over its size budget; a crossing is decomposed (Decision 128), never raised.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator: Benjamin approved this rec's wording 2026-12-29 15:44Z and chose 2026-12-29 21:20Z that all of each file's changes must be opened, which is also the go-ahead to write the plan (cmsg_013uUnYHc1Muc8Nd9vFP7qXyXzSCpqVts3VeBo674NAZAr); the 500-line file limit is what keeps whole-file reading affordable. The plan's owner is the planning thread of rec-7629."
+  - "Image input: src/persona_backends/ and docs/contracts/personas/ are in config/persona_image.yaml build.copy, so the rule runs from the next persona image update (the coordinator's shared update; the operator merges the pin). The check, schema, index and plan.md edits are live at merge and change no run."
+  - "Order at merge: scripts/personas/execute.py failure_schema_for reads failure ids from main's contract, so main lists changes_unread before any image can return it. Between merge and the update, main's contract is version 7 and runs use the image's version 6; scripts/persona_contracts/guidance_evidence.py compares those two, as it does across every contract change that waits for an update."
+  - "Depends on rec-7616 (on main, PR 3990, 242943d6): the diff holds one section per changed file, made from the two contents, and a changed file without an entry already fails the review; so every line of diff read means every changed file opened."
+  - "No line is too long for one read: a diff line is at most LINE_LIMIT (60,000 bytes, scripts/personas/git_contents.py) plus its sign, the cut note and the line number, about 60,045 bytes, under READ_CAP_BYTES (65,536); tests/personas/test_git_contents.py::test_entry_problem_and_the_line_limit holds LINE_LIMIT under READ_CAP_BYTES and test_patch_shows_the_whole_change_and_the_modes holds the length of a cut line."
+  - "Step 6 reads back, after the image update, how many of ten runs failed and how many were reminded. input_reads stays in the run's events file, which no warehouse row carries, so tests alone hold acceptance criterion 1."
+  - "Decision 312: only a PROCEED needs the whole read. A REVISE is posted as returned and stands on its commit, so the new failure never replaces a REVISE and its re-run cannot clear one. The reminder costs one turn of max_turns 120; the second held turn is also kind terminal_held and the end record carries changes_unread."
+  - "Re-run: a head whose check reads failed changes_unread gets the one full re-run plan.md's lane gives budget_exhausted (Decision 312 cl.3, a run without a verdict). Unlike review_incomplete, a limit a re-run would reach again, this outcome turns on the reviewer's own reads in that run, as schema_invalid does. A second failure goes to the coordinator as that lane says. A change too large to read within max_turns fails on every run and is split or merged by the operator."
+  - "Prototype (planning only, not a branch): /mnt/project-files/reviewer-reads-every-file/prototype-rec-7629.patch and PROTOTYPE-NOTES-rec-7629.md, on 47bf6dff: 17 files, 592 tests of the touched areas pass, ruff clean. It holds every verdict and puts the key at the top level; the build adds the verdicts list and moves the key into budget."
+  - "No consumer keeps a closed list of turn kinds (src/turn_capture reads none); src/turn_capture/litellm_producer.py maps changes_unread to failed, as any failure but budget_exhausted. No test pins code_reviewer's contract_version or failure id list; the skill tether holds only verdict_line and verdict_rule."
+  - "validate_persona_contracts now always takes its lazy import of src.persona_backends.contract in the fast tier, because code_reviewer carries the key (plan_critic's wrap_up already does)."
+  - "Overlaps: none of the scope files is named by rec-7617 or rec-7618 (scripts/personas/post_verdict.py) or by rec-7689 or rec-7690 (scripts/personas/review_context.py, git_contents.py), which this plan only reads. A later change to _diff's section headings must keep tests/personas/test_review_diff_headings.py green."
+  - "Notice-class wording this plan changes: docs/contracts/executor-personas.yaml, docs/contracts/personas/code_reviewer.yaml, its rendered text and .claude/commands/plan.md (outside the gated Step 6 section)."
+  - "Not included: other personas' contracts (plan_critic, decision_scout and terraform_plan_reviewer carry no whole_reads); the claude_cli backend, which is not built."
+  - "The key lives in budget, as read_tree and wrap_up do: budget is the one free mapping of the strict contract model, so scripts/persona_contracts/schema.py does not change. "
+  - "selection_budget 2026-12-29: breadth_waived (predicted test half 272-1038 s); contract.py and validate_persona_contracts.py each select broadly on their own."
+  - "Amendment 2026-12-30 (build thread report; full tier validate_test_coverage): litellm_backend.py is measured by its coverage-mapped test file alone, so tests/persona_backends/test_litellm_backend.py joins scope with one new node and test_litellm_backend_whole_reads.py keeps the behaviour nodes; and plan.md names changes_unread in a sentence after its closed list, which a test holds whole. Nothing is loosened."
+  - "Kept shards (no node id changes; new nodes are added beside them): canary-guidance-evidence-guard, litellm-call-record-events, persona-registry-key-check, persona-run-identity-contract, bridge-teardown-end-record-backend, litellm-attempt-capture-backend, persona-image-role-input-no-fail-over, run-persona-litellm-backend-loop, run-persona-litellm-backend-contract-tool-events, verdict-consistency-contract-rules."
+  - "Unbuilt plans that edit the same files, whichever builds second brings main in: PLAN-code-reviewer-recorded-author-sentence (code_reviewer.yaml and its rendered text; the later one takes the next contract_version and re-renders), PLAN-config-role-reads-remaining (validate_persona_contracts.py, 17 SLOC of headroom on main - the two builds never run at once, the coordinator orders them, and the later one measures and decomposes if needed), PLAN-writer-refuses-unclosable-acceptance (.claude/commands/plan.md)."
+  - "red_overlap 2026-12-29: blocked by rec-7630 (slo_breached, shared files none). Deferral: rec-7630 is a deliberate, operator-deferred red whose fix is rec-7548; it is not this plan's repair and touches no scope file."
+  - "Decision 296 cl.4, cl.6, cl.7: the rule goes live and rolls back by the image pin the operator merges. Decision 279: the four wording files are notice class. Decision 282: the amendment_log row is one terse line; if validate_contract_drift asks for a compaction the build runs the command it names."
+  - "Decision-scout round 3 NO_FLAGS on the amendment (273 of 273 triaged); round 2 NO_FLAGS, after round 1 FLAGS_FOUND (one WARN, Decision 312, pivoted: a REVISE is no longer held). CITE: 128, 279, 296, 305, 312. Decisions triaged: 271 of 271. Roadmap items intersected: 8; CONFLICT: 0; RELATED: 8. Serves: NS.6 4/5 -- a review's coverage of the change becomes a recorded fact (input_reads) the runtime checks, not something the reviewer asserts; the post-merge read-back pre-states its stop threshold."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:173958d46ac6f852f4c3c83964f8c5a6a549d27b24d0adf3169d2446b11e6e51"}
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:9f77b23a700495422b3f8d5e83c4eb604ba421b4a96084a553590bb7cf27eea2"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162858065364"
+    findings:
+      - {id: '11:acceptance_criteria[3]', severity: nit, origin: mechanical, anchor: 'acceptance_criteria[3]', subject: "The check title is written 'failed: changes_unread', as post_verdict posts it", disposition: applied-wording}
+      - {id: '12c-1:test_obligations[0]', severity: nit, origin: judgement, anchor: 'test_obligations[0]', subject: The whole_reads obligation's behavior text is narrowed to hold's answers, disposition: applied-wording}
+      - {id: '12c-1:test_obligations[3]', severity: nit, origin: judgement, anchor: 'test_obligations[3]', subject: The contract.py obligation's behavior text is narrowed to the cited node, disposition: applied-wording}
+      - {id: '12o:verification_plan[3]', severity: nit, origin: judgement, anchor: 'verification_plan[3]', subject: 'Step 4 stays not-applicable; the render half is held for good by validate_persona_contracts, and the build may give the plan.md grep a test node if it wants a permanent home', disposition: build-note}
+      - {id: '5d:context[4]', severity: nit, origin: judgement, anchor: 'context[4]', subject: The context cites both tests that hold the line-length relation, disposition: applied-wording}
+      - {id: '5c:verification_plan[6]', severity: nit, origin: judgement, anchor: 'verification_plan[6]', subject: Step 6 names its read-only identity and its limit of ten runs, disposition: applied-wording}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162864498243"
+    findings:
+      - {id: '5d:verification_plan[5]', severity: blocking, origin: judgement, anchor: 'verification_plan[5]', subject: 'Step 6 named facts its command cannot print (input_reads, the failure id); it now counts the listing''s failed outcomes and the transcripts'' reminder rows', disposition: fixed}
+      - {id: '12o:verification_plan[3]', severity: nit, origin: judgement, anchor: 'verification_plan[3]', subject: 'Step 4 stays not-applicable; the build may give the plan.md list entry a test node', disposition: fixed}
+      - {id: '5d:test_obligations[3]', severity: nit, origin: mechanical, anchor: 'test_obligations[3]', subject: The obligation text names step 2, disposition: fixed}
+      - {id: '12c-1:scope[10]', severity: nit, origin: judgement, anchor: 'scope[10]', subject: 'Step 2 names the reminder-cap, detail-cap, other-blob and absent-blob nodes', disposition: fixed}
+      - {id: '8:context[18]', severity: nit, origin: judgement, anchor: 'context[18]', subject: 'The context states the order rule for the NEAR_CAP file shared with PLAN-config-role-reads-remaining; the coordinator is told at hand-over', disposition: fixed}
+  - gate: plan-critique
+    round: 3
+    verdict: PROCEED
+    blocking: 0
+    nits: 4
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162871200800"
+    findings:
+      - {id: '12o:verification_plan[3]', severity: nit, origin: judgement, anchor: 'verification_plan[3]', subject: 'Step 4 - grep -c over two files exits 0 when either matches, so check each file''s count by eye, or add a test node that plan.md''s re-run list names changes_unread', disposition: build-note}
+      - {id: '5d:verification_plan[5]', severity: nit, origin: mechanical, anchor: 'verification_plan[5]', subject: 'Step 6 - grep -c prints 0 and exits 1 when no transcript holds the reminder; read the count from stdout and ignore that exit status', disposition: build-note}
+      - {id: '5d:scope[4]', severity: nit, origin: judgement, anchor: 'scope[4]', subject: 'Both held replies are turns of kind terminal_held (the end record names changes_unread); append the reviewer''s message only when it is not None, as invalid() does', disposition: build-note}
+      - {id: '5d:scope[3]', severity: nit, origin: judgement, anchor: 'scope[3]', subject: 'Call whole_reads_problem from _contract_failures, which holds the raw contract mapping; _budget_failures receives only the budget', disposition: build-note}
+  - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: "v1:7c0e33ef005eeeb9833d06a79d0ace7ba6aba942625259d3a19467d8444910ec"}
+  - gate: plan-critique
+    round: 4
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162929490039"
+    findings:
+      - {id: '11:acceptance_criteria[3]', severity: nit, origin: judgement, anchor: 'acceptance_criteria[3]', subject: 'The detail names section headings up to 450 characters and then counts the rest, as the whole_reads.py scope row says; read acceptance criterion 3 with that cap', disposition: build-note}
+      - {id: '5d:verification_plan[5]', severity: nit, origin: mechanical, anchor: 'verification_plan[5]', subject: 'Step 6 - the plain listing prints every run in the window (only --read honours --max-runs), so choose a window holding the ten runs', disposition: build-note}
+      - {id: '12n:scope[12]', severity: nit, origin: judgement, anchor: 'scope[12]', subject: 'Measure tests/persona_backends/test_litellm_backend.py with the SLOC counter before editing (488 of 500 on main); keep the new node within the headroom or decompose (Decision 128)', disposition: build-note}
+      - {id: '12o:verification_plan[3]', severity: nit, origin: mechanical, anchor: 'verification_plan[3]', subject: 'Step 4 - read the two printed counts; exit 0 alone does not show both files name changes_unread', disposition: build-note}
+      - {id: '12c-1:scope[9]', severity: nit, origin: judgement, anchor: 'scope[9]', subject: 'The plan.md sentence is held by step 4''s grep alone; the build may add a node to tests/personas/test_review_diff_headings.py asserting the lane names changes_unread', disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - src/persona_backends/whole_reads.py, read_input.py, events.py and contract.py as their scope rows say.
+  - src/persona_backends/litellm_backend.py serves read_input through serve_recorded and asks whole_reads.hold in on_result, for a contract with whole_reads only.
+  - Relief step for the NEAR_CAP file - measure scripts/checks/contracts/validate_persona_contracts.py on main with the repository's SLOC counter before editing; if the edit would pass 500, first move a cohesive group of its checks into a sibling module it imports (Decision 128), then add the call.
+  - scripts/checks/contracts/validate_persona_contracts.py checks the key; docs/contracts/executor-personas.yaml describes it.
+  - docs/contracts/personas/code_reviewer.yaml as its scope row says; re-render the prompt and set the hash the render prints.
+  - .claude/commands/plan.md gains the sentence that gives changes_unread the one re-run.
+  - Tests as the scope rows say, with neutral names and sample files.
+  - Break step (Decision 181 cl.2), try to get a PROCEED accepted past the Covers line (a read that returns no line of the range, overlapping and reversed ranges, a cut read, a blob named twice); a form that passes is fixed or added to Not covered through the planner.
+  - Graduation walk writes ontheloop/verification_registry/entries/review-result-needs-whole-diff-read.yaml and review-input-read-ranges-recorded.yaml (sanctioned rows, no scope row).
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7629; tell the coordinator the merge SHA so the shared image update can carry it; step 6 follows that update in a proof pull request.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit and re-pin the persona image; a contract without whole_reads runs as before.

@@ -45,19 +45,12 @@ def changed_files(
 
     A list that reaches COMPARE_LIMIT is re-read from the git trees when a merge base is known (move_listing)."""
     spec = f"{urllib.parse.quote(base_ref, safe='/')}...{head_sha}"
-    files: list[dict[str, Any]] = []
-    merge_base = ""
-    page = 1
-    while True:
-        data = resolve_pr.get_json(f"/repos/{repo}/compare/{spec}?per_page=100&page={page}", token)
-        batch = data.get("files")
-        if not isinstance(batch, list):
-            return files, True, merge_base
-        merge_base = merge_base or str((data.get("merge_base_commit") or {}).get("sha") or "")
-        files.extend(f for f in batch if isinstance(f, dict))
-        if len(batch) < 100 or len(files) >= COMPARE_LIMIT:
-            break
-        page += 1
+    data = resolve_pr.get_json(f"/repos/{repo}/compare/{spec}?per_page=100&page=1", token)
+    batch = data.get("files")
+    if not isinstance(batch, list):
+        return [], True, ""
+    merge_base = str((data.get("merge_base_commit") or {}).get("sha") or "")
+    files: list[dict[str, Any]] = [f for f in batch if isinstance(f, dict)]
     if len(files) >= COMPARE_LIMIT and merge_base:
         known, unknown = move_listing.listing(
             repo, files, merge_base, head_sha, token, ROOT, COMPARE_LIMIT, _fetch_text, parse_plan, PLAN_PATH, patches
@@ -243,11 +236,17 @@ def advisory_state(persona: str, root: Path) -> tuple[str, str]:
     return merge_checks.advisory_runs(text, persona)
 
 
-def _existing_verdict(repo: str, token: str | None, head_sha: str, persona: str, app: int) -> bool:
+def _existing_verdict(repo: str, token: str | None, head_sha: str, persona: str, app: int, every: bool = False) -> bool:
+    return _verdict_title(repo, token, head_sha, persona, app, every) is not None
+
+
+def _verdict_title(repo: str, token: str | None, head_sha: str, persona: str, app: int, every: bool = False) -> str | None:
+    """The title of the persona's newest App check on this head when it is a verdict; with every, of any that is one."""
     name = merge_checks.persona_check_name(persona)
+    checks = "&filter=all" if every else ""
     page = 1
     while page <= 10:
-        query = f"check_name={urllib.parse.quote(name, safe='')}&per_page=100&page={page}"
+        query = f"check_name={urllib.parse.quote(name, safe='')}{checks}&per_page=100&page={page}"
         listed = resolve_pr.get_json(f"/repos/{repo}/commits/{head_sha}/check-runs?{query}", token)
         rows = listed.get("check_runs") if isinstance(listed, dict) else None
         if not isinstance(rows, list):
@@ -255,15 +254,18 @@ def _existing_verdict(repo: str, token: str | None, head_sha: str, persona: str,
         for row in rows:
             if not isinstance(row, dict) or row.get("name") != name or (row.get("app") or {}).get("id") != app:
                 continue
-            if str((row.get("output") or {}).get("title") or "").startswith(VERDICT_TITLE):
-                return True
+            title = str((row.get("output") or {}).get("title") or "")
+            if title.startswith(VERDICT_TITLE):
+                return title
         if len(rows) < 100:
-            return False
+            return None
         page += 1
-    return False
+    return None
 
 
-def _gate_routes(routes: list[str], root: Path, repo: str, token: str | None, head_sha: str) -> list[str]:
+def _gate_routes(
+    routes: list[str], root: Path, repo: str, token: str | None, head_sha: str, ran: frozenset[str] | None = None
+) -> list[str]:
     kept: list[str] = []
     for persona in routes:
         state, reason = advisory_state(persona, root)
@@ -272,6 +274,9 @@ def _gate_routes(routes: list[str], root: Path, repo: str, token: str | None, he
             continue
         if state == "bad":
             print(f"PERSONA-VERDICT skip {persona}: advisory_runs bad value ({reason})")
+            continue
+        if ran is not None and persona in ran:
+            kept.append(persona)
             continue
         app: Any
         try:
@@ -283,7 +288,7 @@ def _gate_routes(routes: list[str], root: Path, repo: str, token: str | None, he
             kept.append(persona)
             continue
         try:
-            done = _existing_verdict(repo, token, head_sha, persona, app)
+            done = _existing_verdict(repo, token, head_sha, persona, app, ran is not None)
         except Exception:  # noqa: BLE001 - a failed read applies no skip
             print(f"PERSONA-VERDICT note {persona}: re-run skip not applied, the check-runs read failed")
             kept.append(persona)
@@ -304,6 +309,7 @@ def filter_upstream(
     repo: str,
     token: str | None,
     head_sha: str,
+    ran: frozenset[str] | None = None,
 ) -> tuple[list[str], bool]:
     """Apply the upstream rules to route()'s result; returns (routes, fixture_allowed)."""
     code = code_personas()
@@ -314,7 +320,7 @@ def filter_upstream(
         fixtures = set(execute.fixture_personas(root))
         models = [r for r in routes if r not in code and r not in fixtures]
         passed = [r for r in routes if r not in code and r in fixtures]
-        gated = set(_gate_routes(models, root, repo, token, head_sha))
+        gated = set(_gate_routes(models, root, repo, token, head_sha, ran))
         return [r for r in routes if r in gated or r in passed], True
     if conclusion == "cancelled":
         print("PERSONA-VERDICT skip: the CI run was cancelled")
@@ -322,7 +328,7 @@ def filter_upstream(
     kept = [r for r in routes if r in code]
     if routes and not kept:
         print("PERSONA-VERDICT skip: the CI upstream routes code-class personas only")
-    return _gate_routes(kept, root, repo, token, head_sha), False
+    return _gate_routes(kept, root, repo, token, head_sha, ran), False
 
 
 def is_keyed(routes: list[str], upstream: str | None, root: Path) -> bool:
@@ -360,10 +366,42 @@ def _override_gate(repo: str, token: str | None, root: Path, resolution: dict[st
     return _gate_doc(repo, token, root, str(head_sha), files, unknown, unfiltered)
 
 
-def main(argv: list[str]) -> int:
-    resolution = json.loads(resolve_pr.RESOLUTION.read_text(encoding="utf-8"))
-    token = os.environ.get("GH_TOKEN")
-    repo = os.environ["GITHUB_REPOSITORY"]
+def _judged_by_result(
+    before: list[str], after: list[str], carried: list[dict[str, Any]], ran: frozenset[str]
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """(routes, carried) where a persona that ran stays routed: its own result is posted, never a carried verdict."""
+    return [r for r in before if r in after or r in ran], [c for c in carried if c["route"] not in ran]
+
+
+def _unblock_ran(
+    before: list[str],
+    after: list[str],
+    blocked: list[dict[str, str]],
+    ran: frozenset[str],
+    repo: str,
+    token: str | None,
+    head_sha: str,
+    root: Path,
+) -> tuple[list[str], list[dict[str, str]]]:
+    """(routes, blocked) without a no_scout block on a critic that ran while the head's own check holds the scout's verdict.
+
+    The re-run skip took the scout out of routes, so the coupling cannot see it. The scout's fingerprint was compared when the
+    run was routed, before the critic ran, and is not compared again."""
+    held: set[str] = set()
+    if any(b["route"] in ran and b["reason"] == "no_scout" for b in blocked):
+        app: Any = merge_checks.verdict_app_id((root / CONFIG).read_text(encoding="utf-8"))
+        scout = critique_coupling.SCOUT
+        title = _verdict_title(repo, token, head_sha, scout, app) if isinstance(app, int) else None
+        if title and not title.startswith(VERDICT_TITLE + critique_coupling.BLOCK):
+            held = {b["route"] for b in blocked} & ran
+    return [r for r in before if r in after or r in held], [b for b in blocked if b["route"] not in held]
+
+
+def work_out(resolution: dict[str, Any], repo: str, token: str | None, ran: frozenset[str] | None = None) -> None:
+    """Write what applies to the resolved head under prepared/, before the personas run and again when results are posted.
+
+    ran names the personas a result came back for; it is None before they run."""
+    came_back = ran or frozenset()
     routes: list[str] = []
     plans: list[str] = []
     fixture = False
@@ -380,7 +418,8 @@ def main(argv: list[str]) -> int:
     wr = _event().get("workflow_run")
     wr = wr if isinstance(wr, dict) else {}
     if resolution.get("resolved") and resolve_pr.is_trusted_plan(wr):
-        return int(resolve_pr.trusted_plan_reviewer().route_run(resolution, wr, repo, token))
+        resolve_pr.trusted_plan_reviewer().route_run(resolution, wr, repo, token)
+        return
     if resolution.get("resolved") and not resolution.get("override"):
         path = str(wr.get("path") or "")
         upstream = UPSTREAM_PATHS.get(path)
@@ -388,18 +427,23 @@ def main(argv: list[str]) -> int:
         routes = route(files, unknown, bool(resolution["draft"]), repo, resolution["head_sha"], merge_base, token)
         gate = _gate_doc(repo, token, main_root, resolution["head_sha"], files, unknown, routes)
         routes, fixture_ok = filter_upstream(
-            upstream, str(wr.get("conclusion") or ""), routes, path, main_root, repo, token, resolution["head_sha"]
+            upstream, str(wr.get("conclusion") or ""), routes, path, main_root, repo, token, resolution["head_sha"], ran
         )
         plans = [str(f["filename"]) for f in plan_files(files)]
         paths = fixture_paths(files, unknown)
         fixture = fixture_ok and bool(fixture_routes(files, unknown))
         drill = fixture and fallback_drill(files, unknown)
         decision = rescout.decide(repo, token, resolution, routes, plans, unknown, main_root)
-        routes, carried, rescout_map, inputs = decision.routes, decision.carried, decision.rescout, decision.inputs
-        routes, rescout_blocked = critique_coupling.decide(
+        rescout_map, inputs = decision.rescout, decision.inputs
+        routes, carried = _judged_by_result(routes, decision.routes, decision.carried, came_back)
+        coupled, rescout_blocked = critique_coupling.decide(
             {"routes": routes, "plan_paths": plans, "carried": carried}, resolution, inputs, main_root, repo, token
         )
-        routes, passed, critic_keys = plan_critic_carry.decide(routes, plans, resolution, inputs, main_root, repo, token)
+        routes, rescout_blocked = _unblock_ran(
+            routes, coupled, rescout_blocked, came_back, repo, token, resolution["head_sha"], main_root
+        )
+        kept, passed, critic_keys = plan_critic_carry.decide(routes, plans, resolution, inputs, main_root, repo, token)
+        routes, passed = _judged_by_result(routes, kept, passed, came_back)
         carried = [*carried, *passed]
     elif resolution.get("resolved"):
         gate = _override_gate(repo, token, main_root, resolution)
@@ -426,4 +470,9 @@ def main(argv: list[str]) -> int:
         fallback_drill="true" if drill else "false",
         keyed="true" if keyed else "false",
     )
+
+
+def main(argv: list[str]) -> int:
+    resolution = json.loads(resolve_pr.RESOLUTION.read_text(encoding="utf-8"))
+    work_out(resolution, os.environ["GITHUB_REPOSITORY"], os.environ.get("GH_TOKEN"))
     return 0

@@ -27,9 +27,7 @@ IMPORTABLE = (".py", ".pyi", ".pyw", ".pyc", ".so", ".pyd")
 INSTANCE_BANNED = IMPORTABLE + (".pyx", ".pxd", ".pth")
 BUILD_ROOT = "packages/ontheloop-py/src"
 PACKAGE = "ontheloop"
-PARTIAL_LIST_EXEMPT = {
-    "scripts/checks/deps/fast_tier_harness.py": "the pinned historical corpus names the trees its cases were chosen from",
-}
+PARTIAL_LIST_EXEMPT: dict[str, str] = {}
 
 
 def _tail(path: str, base: str) -> list[str] | None:

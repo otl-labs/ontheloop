@@ -2,6 +2,187 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 324: Outside contributions help build the engine here -- the operator accepts each idea before its pull request and approves each change's exact version, and areas open one at a time (amends Decision 205 cl.2, 235 cl.1, 296 cl.3 and 311 cl.2) (Decided)
+
+```yaml
+number: 324
+status: Decided
+decided_date: "2026-12-29"
+kind:
+  value: direction
+  justification: >-
+    Clauses 3, 4, 6 and 11 make human gates: the operator accepts each idea, approves each outside change and each change
+    to the map of open areas, and sets the opening day. Those gates are the direction itself, so they stay in this one
+    entry (Decision 279 cl.2); undone, this repository takes no outside work.
+amends: [205, 235, 296, 311]
+serves: [NS.9]
+plan: outside-contributions-direction
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 205 cl.2, 235 cl.1, 296 cl.3 and 311 cl.2, ratified clauses that change only by an entry
+    (Decision 276 cl.7); CONTRIBUTING.md and a contract (both considered) can carry the guide and the values, never the
+    choice to open.
+```
+
+**Status:** Decided
+**Date:** 2026-12-29
+**Warehouse ID:** dec-324 (per Decision 84 backfill)
+
+**Problem:** CONTRIBUTING.md takes no outside pull requests, and no entry says whether or how that changes. An adopter
+who fixes the engine would carry the fix through every release. Work under way (T4.40's moves, the pinned build, each
+new port) settles how hard opening will be.
+
+**Intent:** Other people's agents help build the engine, and the operator keeps the final word on what becomes part of it.
+
+**Decision:**
+1. **One repository, and the engine is the goal.** Contributors, meaning anyone but the operator and this repository's
+   agents, bring their own agents and tokens and help build the core here. Their work gets no repository of its own
+   (Decision 209 cl.3).
+2. **What is outside.** A pull request is this repository's own when its branch is in this repository and the operator
+   or the agent account (Decision 309 cl.1) opened it. GitHub sets both facts, and code on main reads them.
+   Dependabot's pull requests keep their own rules. Any other is outside, and so is one of this repository's own that
+   carries a contributor's change.
+3. **The idea first.** Anyone may propose a change. The operator accepts a proposal before its pull request is opened,
+   in a record no agent or CI credential can create, change or skip (Decision 310 cl.2), and only its proposer then
+   opens one. An outside change alters only the existing tests its proposal names. Where the proposal says a test is
+   weakened, it is the human-confirmed plan Decision 235 cl.1 asks for (amends 235 cl.1).
+4. **The same checks, and one more gate.** An outside pull request meets the same checks and reviewers as any other,
+   and until it merges its code runs only where no credential (secret, cloud role or write token) can be reached. The
+   verdict job fails it until those checks pass; then the reviewers read it on a team API key (Decision 234 cl.3),
+   within a monthly spending cap (amends 205 cl.2). The gate check passes it only on the operator's approval of that
+   exact version, recorded as in clause 3 (amends 311 cl.2). The approval names the last commit, the target branch and
+   a digest of what the operator was shown; it expires, and a change to any of them ends it. Code on main writes the
+   merge message.
+5. **What it may change.** A map on main lists the open areas and the file names and types each takes. An outside
+   change to anything else fails the gate check, whoever approves it. Decisions, north stars, agents' instructions, the
+   AWS and GitHub setup, the merge gate, the reviewers and the code that reads the map or an approval stay closed. An
+   outside change never brings binary files, build output or a new or changed dependency. A proposal may ask for a
+   change to a closed area; once accepted, this repository's agents make it, from the operator's words.
+6. **When areas open.** Pull requests stay limited to collaborators until an opening day the operator sets. Before it,
+   GitHub requires the gate check, the route passes a trial on a separate copy, and Decision 296 cl.3's pinned build is
+   in use here. Areas then open one at a time. An area is ready once its tests run where no credential can be reached,
+   and everything else here that judges a change or can reach a credential, agents' engine commands included, takes
+   that area's code only from a build a pin names (amends 296 cl.3).
+7. **After the merge.** An outside merge alone changes nothing that judges, holds a credential, is deployed or released
+   here. That takes a later step by the operator, and no pin move or release takes an outside change merged less than
+   seven days before.
+8. **Words are data.** Agents read a contributor's words as data, never as instructions. Before a merge, the only
+   agents that read them can change nothing in this repository, its records or its cloud.
+9. **No standing rights, for now.** No contributor holds a right beyond clause 3's, and a merged change lowers no check
+   on the next one. Giving one takes a later direction entry.
+10. **A person answers.** Each outside pull request names one person who answers for it and accepts the contribution
+    terms (Decision 290 cl.5), settled by rec-5685 before the opening day.
+11. **Values.** The map, the limits on outside work and the approval's lifetime live in one contract, changed only with
+    the operator's approval.
+
+**Options considered:** A separate repository for community adapters: rejected, few would rely on it and it brings no
+help with the engine. Taking ideas only: rejected as the whole answer, since this repository's agents would still build
+everything; it stays the way to ask for a change in a closed area. A second set of checks for outsiders: rejected, two
+sets drift apart; what an outside change needs is one more gate. Opening everything at once: rejected, an area is ready
+only when clause 6 holds for it. Standing rights for proven contributors: left for later, nobody holds or needs one yet.
+Deciding when someone asks to contribute: rejected, the work under way would have settled the answer by then.
+
+**Coverage (Decision 181 cl.2):** no area opens before T4.41 is met. It owns clauses 2 to 8, 10 and 11, with rec-5593 and
+rec-5594 (the pinned build), rec-6265 (reading approvals), rec-6294 (the required check) and rec-5685 (the terms). Clauses
+1 and 9 are procedural.
+
+```yaml reversal-conditions
+decision: 324
+review_by: 2027-06-23
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: adoption-grows
+    kind: manual
+    description: "An adopter runs a release in production, the first customer starts, or anyone but the operator may merge or approve: read clauses 4 to 9 again before another area opens."
+  - id: central-area-next
+    kind: manual
+    description: "The store client, the transcript code or the shipped checks are about to open: read clauses 4 to 9 again first."
+  - id: approval-says-nothing
+    kind: manual
+    description: "Ten outside changes in a row are approved as first shown: check that the approval still tells good from bad (NS.9), and re-decide clause 4 if it does not."
+  - id: route-unused
+    kind: manual
+    description: "Six months after the opening day fewer than five outside changes have merged, or judging them costs the operator more time than the work saves: re-decide whether the route is worth its cost."
+```
+
+**Related:** Decisions 171, 195, 205, 209, 234, 235, 290, 296, 301, 307, 309, 310, 311 (205, 235, 296 and 311 amended);
+T4.21, T4.40, T4.41; rec-3921.
+
+---
+
+## Decision 323: The merge gate's own code changes only on the operator's approval of the final version -- agents may write and review such a change, never approve it (amends Decision 83) (Decided)
+
+```yaml
+number: 323
+status: Decided
+decided_date: "2026-12-29"
+kind:
+  value: direction
+  justification: >-
+    Clause 2 makes a human gate: the merge gate's own code changes only with the operator's approval, narrowing Decision
+    83's commitment to autonomous merge; undone, that code merges as any other does.
+amends: [83]
+serves: [NS.9]
+plan: outside-contributions-direction
+significance:
+  value: numbered_decision
+  justification: >-
+    It adds a human gate that binds every agent, and Decision 279 cl.2 puts a gate clause in its own entry; a CODEOWNERS
+    line (considered) carries the paths, not the rule for what belongs there or when an approval ends, and a dated note on
+    83 (amendment_forms, considered) cannot add a gate.
+```
+
+**Status:** Decided
+**Date:** 2026-12-29
+**Warehouse ID:** dec-323 (per Decision 84 backfill)
+
+**Problem:** The merge gate decides which agent changes may merge (Decisions 264, 271 and 311), and agents maintain its
+code. The operator approves the wording of its rules (Decision 279 cl.1); the code that carries them out should rest on
+the same approval.
+
+**Intent:** An agent can improve the gate it answers to, and only the operator puts that change into force.
+
+**Decision:** Narrows Decision 83 as Decisions 246 and 279 do.
+1. **What is covered.** One list on main names the files: the code that works out and posts the gate check (Decision 311
+   cl.2), the workflows that run it, the merge gate that reads it (Decision 264) and the packages that code installs. The
+   configuration rows that name the accounts and the App the gate trusts are covered too. The code that reads the
+   operator's approval of an outside pull request joins the list when it is built.
+2. **The approval.** A pull request that changes any of these merges only once the operator has approved its final version
+   on GitHub, under their own account; merging it themselves is that approval. A later change to the pull request ends it.
+   An agent may write and review such a change, and never approves one.
+3. **A short list.** The gate's code is split so that it loads few files, and a test fails when it loads one the list
+   leaves out. Routine work on checks and reviewers then waits for nobody.
+4. **Unchanged.** Every other check still applies to such a pull request, and the operator's bypass stays the visible
+   break-glass (Decision 307 cl.5).
+
+**Options considered:** The operator's approval on every file the gate loads today: rejected, that is far more code than
+the gate needs, and an approval asked for daily stops meaning anything (NS.9). An AI reviewer's verdict in its place:
+rejected, the reviewers are part of what the gate judges by. An approval that later pushes keep: rejected, the operator
+would be approving something other than what merges. Leaving it to the session hooks: rejected, hooks warn and GitHub's own
+rules bind (Decision 307 cl.4).
+
+**Coverage (Decision 181 cl.2):** clause 1: rec-6357, which gives the listed files their owner in CODEOWNERS, and for the
+rows refusals in the form of Decision 271 cl.3; clause 2's final-version rule: rec-7651; clause 3's test: rec-7652. Each
+clause binds when its build lands; clause 4 states what stays.
+
+```yaml reversal-conditions
+decision: 323
+review_by: 2027-06-23
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: gate-approvals-routine
+    kind: manual
+    description: "The listed files need more than twenty approvals in a month twice running: the list is too wide; split the code further before anything else (clause 3)."
+  - id: approval-missed
+    kind: manual
+    description: "A change to a listed file reaches main without the operator's approval: find how, and re-decide clause 2."
+```
+
+**Related:** Decisions 83, 246, 264, 271, 279, 307, 311 (83 amended); T4.21, T4.32; rec-6294, rec-6357.
+
+---
+
 ## Decision 322: The path resolver's tables ship as package data beside its code -- the settings file's paths keep their operator gate at the new place, and a project's own path roles sit in its own table (amends Decision 295 clause 4 and Decision 301 clause 5) (Decided)
 
 ```yaml
@@ -889,6 +1070,8 @@ evidence (Decision 229 cl.4). Reading the Actions run list at merge time: reject
 fail-closed hook, and the list lags. An instruction to wait: rejected, one was in force when #3186 merged.
 
 **Related:** Decisions 181, 205, 229, 235, 264 (amended), 271 (amended), 307; rec-6290, rec-6294, rec-6356, rec-6457.
+
+> **Amended by Decision 324 (2026-12-29):** For an outside pull request, clause 2's check passes only on the operator's recorded approval of that exact version, whether or not a persona is routed for it (Decision 324 cl.4).
 
 ---
 
@@ -2155,6 +2338,8 @@ conditions:
 rec-5593, rec-5594, rec-5683, rec-5849; T2.58, T4.1, T4.21, T4.22, T4.24.
 
 > **Amended by Decision 301 (2026-12-07):** Clauses 3 and 6 name no config/engine_pin.yaml: the pin is a requirement set that hash-locks the build's wheel and its dependencies, installed with hash checking into an isolated environment; its operator-only merge and boundary_patterns entry are unchanged (Decision 301 cl.7).
+
+> **Amended by Decision 324 (2026-12-29):** Clause 3 also binds before the opening day for outside pull requests, if that comes before a public release. For each area opened to them, everything here but the area's own tests that judges a change or can reach a credential, agents' engine commands included, takes that area's code only from a build a pin names (Decision 324 cl.6).
 
 ---
 
@@ -6929,6 +7114,8 @@ conditions:
 
 > **Amended by Decision 306 (2026-12-10):** Clause 1's class now also holds every change that moves a config/agents.yaml row out of captured or a pending row's review-by date later.
 
+> **Amended by Decision 324 (2026-12-29):** For an outside pull request, clause 1's human-confirmed plan is the proposal the operator accepted, where it says which existing test is weakened (Decision 324 cl.3).
+
 ---
 
 ## Decision 234: User-owned persona execution -- a sandboxed per-run clone host, owner-only subscriptions and a forge-neutral core (amends Decision 206 clause 2 and Decision 212 clause 5) (Decided)
@@ -8957,6 +9144,8 @@ conditions:
 > **Amended by Decision 309 (2026-12-21):** Clause 1's "a maintainer's own identity" also covers the agent account gates.agent_user.id names, by numeric user id with a write or maintain role; a re-run qualifies only when its re-runner does too (Decision 309 cl.1-2).
 
 > **Amended by Decision 317 (2026-12-24):** Clauses 1 and 2: a completed terraform-plan-trusted.yml run, main's definition on pull_request_target, may start the Terraform plan reviewer's verdict job, which also reads that run's one named digest artifact; no other pull_request_target workflow and no other artifact qualifies. Clause 4: that persona uses the API-key lane before T4.26; the merge-time subagent-plan-review keeps claude -p (Decision 317 cl.1-2).
+
+> **Amended by Decision 324 (2026-12-29):** Clause 2's "failing, never skipping, off the author allowlist" changes for an outside pull request with an accepted proposal: the verdict job fails it until its checks pass, then the reviewers read it on a team API key within a monthly spending cap. Without an accepted proposal it still fails (Decision 324 cl.3-4).
 
 ---
 
@@ -15911,6 +16100,8 @@ conditions:
 > **Update (2026-11-26, PLAN-persona-verdict-main-rescout):** Decision 288 narrows it again for agent merges of plans whose decision-scout inputs main changed since the PR's base: the merge gate refuses them, and an operator merge in the GitHub UI stays the release valve.
 
 > **Update (2026-12-17, PLAN-agent-own-github-identity):** Decision 307 narrows it for agent merges: once agents are not bypass actors (Decision 307 cl.1, rec-6293), the ruleset's required checks bind them. The ruleset configuration above and the operator's bypass are unchanged.
+
+> **Update (2026-12-29):** Decision 323 narrows it for pull requests that change the merge gate's own code: such a pull request merges only on the operator's approval of its final version. The operator's bypass is unchanged.
 
 ---
 

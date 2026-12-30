@@ -147,8 +147,8 @@ class TestAcceptanceSemanticsProjection:
 
         guidance = get_rec_write_guidance()
         semantics = guidance["acceptance"]["semantics"]
-        assert "require_discrimination" in semantics
-        assert "negation" in semantics
+        assert "The portal refuses" in semantics
+        assert "acceptance_probes" in semantics
         assert "node_id" in semantics
 
 

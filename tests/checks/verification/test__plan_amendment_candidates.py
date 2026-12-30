@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import yaml
 
 from scripts.checks.verification._plan_amendment_candidates import plan_step_candidates
-from scripts.history_scrub import commit_map
 
 _PLAN = "docs/plans/PLAN-x.yaml"
-_REPO = Path(__file__).resolve().parents[3]
+_SAVED = Path(__file__).resolve().parents[2] / "fixtures" / "historical_inputs"
 
 
 def _plan(*steps: dict) -> str:
@@ -70,14 +68,7 @@ class TestPlanStepCandidates:
         assert _run(good, yaml.safe_dump({"verification_plan": [{"step": "x"}]})) == expected
 
     def test_pr_2912_real_diff_yields_steps_7_and_8_only(self) -> None:
-        sha = commit_map.CommitMap(_REPO).new_for("303f195c")
         plan = "docs/plans/PLAN-staged-transcript-ingest.yaml"
-
-        def show(ref: str) -> str | None:
-            out = subprocess.run(
-                ["git", "show", f"{ref}:{plan}"], cwd=_REPO, capture_output=True, text=True, encoding="utf-8", check=False
-            )
-            return out.stdout if out.returncode == 0 else None
-
-        got = plan_step_candidates([("M", plan)], lambda _p: show(f"{sha}^"), lambda _p: show(sha))
+        before, after = ((_SAVED / f"plan-pr-2912-{side}.yaml").read_text(encoding="utf-8") for side in ("before", "after"))
+        got = plan_step_candidates([("M", plan)], lambda _p: before, lambda _p: after)
         assert [node for _p, node, _d in got] == ["step-7", "step-8"]
