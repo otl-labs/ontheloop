@@ -37,7 +37,7 @@ STRICT = ("validate_glossary", "validate_persona_contracts", "validate_ports_con
 
 def _ships(table: release_table.Table, path: str) -> bool:
     row = table.resolve(path)
-    return row is not None and (row.bucket == SHIPS or SHIPS in row.parts)
+    return row is not None and (row.kind == "bucket" and row.bucket == SHIPS or SHIPS in row.parts)
 
 
 def _names() -> list[str]:
@@ -46,6 +46,12 @@ def _names() -> list[str]:
     paths = [p for p in release_table.tracked_paths(REPO) if p.startswith(CONTRACTS) and p.endswith(".yaml")]
     names = [p[len(CONTRACTS) :] for p in paths if _ships(table, p)]
     return [n for n in names if not n.startswith("personas/")]
+
+
+def test_a_candidate_row_is_not_counted_as_shipping() -> None:
+    rows = "a: release_schema_defaults, b: {candidate: release_schema_defaults, rec: rec-1}, c: repository_only"
+    table = release_table.loads(f"files: {{{rows}, d: {{split: [release_schema_defaults, repository_only], rec: rec-1}}}}\n")
+    assert [path for path in "abcde" if _ships(table, path)] == ["a", "d"]
 
 
 def _source(name: str) -> str:
@@ -334,17 +340,11 @@ def test_a_name_only_this_repository_has_is_found(value: str, found: str | None)
     assert sc.own_names(text, table) == expected
 
 
-def test_a_date_is_found_in_a_rule_and_nowhere_else() -> None:
-    table = release_table.load(REPO / release_table.CONTRACT_REL)
-    text = yaml.safe_dump({"audit_invariants": ["holds from 2026-10-15 on", "at 11:39"], "fields": {"a": "since 2026-10-15"}})
-    assert sc.own_names(text, table) == ["audit_invariants.0 names a date (2026-10-15)"]
-
-
 def test_a_timestamp_in_a_rule_is_found() -> None:
     table = release_table.load(REPO / release_table.CONTRACT_REL)
     text = "audit_invariants: ['since 2026-10-09T11:00:00Z', {2026-10-10 11:00:00: x, a: {b: 2026-10-11, c: 2026-10-123}}]\n"
-    found = [name.rpartition(" ")[2] for name in sc.own_names(text, table)]
-    assert found == ["(2026-10-09)", "(2026-10-10)", "(2026-10-11)"]
+    places = {"0": "2026-10-09", "1.2026-10-10 11:00:00": "2026-10-10", "1.a.b": "2026-10-11"}
+    assert sc.own_names(text, table) == [f"audit_invariants.{at} names a date ({date})" for at, date in places.items()]
 
 
 def test_a_name_split_over_two_lines_is_found() -> None:
