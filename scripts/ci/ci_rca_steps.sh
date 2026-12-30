@@ -39,8 +39,8 @@ reference() {
 }
 
 check() {
-  local output="${1:-/tmp/ci-rca-output.json}" filed_pairs rec_id
-  cat "$output"
+  local output="${1:-/tmp/ci-rca-output.json}" filed_pairs rec_id id shown=""
+  bin/venv-python -m scripts.ci_rca.filing --summary "$output" || true
   filed_pairs=$(bin/venv-python -m scripts.ci_rca.filing --all "$output" || true)
   if [ -z "$filed_pairs" ]; then
     echo "::error::ci-rca agent filed no recommendation (no FILED: marker in output)"
@@ -51,6 +51,13 @@ check() {
     rec_id=$(echo "$filed_pairs" | tail -1 | cut -d, -f1)
   fi
   echo "rec_id=${rec_id}" >> "$GITHUB_OUTPUT"
+  while IFS=, read -r id _; do
+    if ! [[ "$id" =~ ^rec-[0-9]{1,7}$ ]] && [ "$id" != "$CI_RCA_SMOKE_ID" ]; then
+      id=unrecognised
+    fi
+    shown="$shown $id"
+  done <<< "$filed_pairs"
+  echo "ci-rca filed:$shown"
 }
 
 mark() {

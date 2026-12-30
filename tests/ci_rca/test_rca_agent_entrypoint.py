@@ -45,6 +45,68 @@ def _agent_output(path: Path, result: str) -> Path:
     return path
 
 
+RESULT_SENTINEL = "SENTINEL-RESULT-SENTENCE"
+INPUT_SENTINEL = "SENTINEL-TOOL-INPUT"
+SESSION_ID = "SENTINEL-SESSION-ID"
+NO_SMOKE = {"CI_RCA_SMOKE_SINK": "", "CI_RCA_SMOKE_ID": ""}
+
+
+def _full_envelope(path: Path, markers: str) -> Path:
+    envelope = {
+        "type": "result",
+        "subtype": "success",
+        "is_error": False,
+        "num_turns": 7,
+        "session_id": SESSION_ID,
+        "permission_denials": [{"tool_name": "Bash", "tool_input": {"command": INPUT_SENTINEL}}],
+        "result": f"{RESULT_SENTINEL}\n{markers}",
+    }
+    path.write_text(json.dumps(envelope), encoding="utf-8")
+    return path
+
+
+def _assert_nothing_leaked(r: subprocess.CompletedProcess[str]) -> None:
+    for secret in (RESULT_SENTINEL, INPUT_SENTINEL, SESSION_ID):
+        assert secret not in r.stdout + r.stderr
+
+
+def test_check_does_not_print_the_agent_result(tmp_path: Path) -> None:
+    summary = '{"subtype":"success","is_error":false,"num_turns":7,"permission_denials":[{"tool_name":"Bash"}]}'
+    out = _full_envelope(tmp_path / "o.json", "FILED: rec-1 alpha\nFILED: rec-2 beta")
+    r = _run(["check", str(out)], tmp_path, NO_SMOKE)
+    assert r.returncode == 0
+    assert r.stdout.splitlines() == [summary, "ci-rca filed: rec-1 rec-2"]
+    _assert_nothing_leaked(r)
+
+    out = _full_envelope(tmp_path / "long.json", "FILED: rec-123456789012 alpha\nFILED: rec-1234567 beta")
+    r = _run(["check", str(out)], tmp_path, NO_SMOKE)
+    assert r.stdout.splitlines()[1] == "ci-rca filed: unrecognised rec-1234567"
+
+    out = _full_envelope(tmp_path / "smoke.json", "FILED: smoke-41 alpha\nFILED: smoke-42 beta")
+    r = _run(["check", str(out)], tmp_path, {"CI_RCA_SMOKE_SINK": str(tmp_path / "sink"), "CI_RCA_SMOKE_ID": "smoke-42"})
+    assert r.returncode == 0
+    assert r.stdout.splitlines()[1] == "ci-rca filed: unrecognised smoke-42"
+
+    out = _full_envelope(tmp_path / "none.json", "nothing filed")
+    r = _run(["check", str(out)], tmp_path, NO_SMOKE)
+    assert r.returncode == 1
+    assert r.stdout.splitlines() == [
+        summary,
+        "::error::ci-rca agent filed no recommendation (no FILED: marker in output)",
+    ]
+    _assert_nothing_leaked(r)
+
+
+def test_check_summary_line_reads_as_the_turn_budget_proof_reads_it(tmp_path: Path) -> None:
+    out = _full_envelope(tmp_path / "o.json", "FILED: rec-1 alpha")
+    r = _run(["check", str(out)], tmp_path, NO_SMOKE)
+    (line,) = [ln for ln in r.stdout.splitlines() if '"permission_denials"' in ln]
+    assert line.startswith("{")
+    data = json.loads(line)
+    assert data["subtype"] == "success" and data["num_turns"] == 7
+    assert isinstance(data["permission_denials"], list)
+
+
 def test_rca_agent_step_calls_extracted_entrypoint() -> None:
     step = _step("rca_agent")
     lines = _effective(step["run"])
@@ -111,7 +173,11 @@ def test_prompt_without_evidence_has_no_trailing_newline(tmp_path: Path) -> None
 def test_check_writes_last_filed_rec(tmp_path: Path) -> None:
     out = _agent_output(tmp_path / "o.json", "done\nFILED: rec-1 alpha\nFILED: rec-2 beta")
     r = _run(["check", str(out)], tmp_path)
-    assert r.returncode == 0 and r.stdout == out.read_text(encoding="utf-8")
+    assert r.returncode == 0
+    assert r.stdout.splitlines() == [
+        '{"subtype":"unrecognised","is_error":null,"num_turns":null,"permission_denials":[]}',
+        "ci-rca filed: rec-1 rec-2",
+    ]
     assert (tmp_path / "gh_output").read_text(encoding="utf-8") == "rec_id=rec-2\n"
 
 
