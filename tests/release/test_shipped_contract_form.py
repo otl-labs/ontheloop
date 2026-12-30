@@ -20,9 +20,10 @@ from scripts.checks import registry
 from scripts.checks.contracts import release_table
 from scripts.contract_rules import parse_yaml
 from scripts.decisions.ids import load_id_grammar, parse_decision_id
-from scripts.paths import ProjectPaths, resolve, role
+from scripts.paths import resolve, role
 from scripts.paths.roots import ENV_VAR
 from scripts.release import shipped_contract as sc
+from tests.fixtures.contract_project import contract_project
 from tests.fixtures.declared_testpaths import declare_source_roots
 from tests.fixtures.project_root import make_fixture_project
 
@@ -354,7 +355,7 @@ def test_a_name_split_over_two_lines_is_found() -> None:
 
 @pytest.mark.parametrize("identity", ["frozen_identifiers: [", "frozen_identifiers: {families: [{kind: x}]}\n", "[]\n", None])
 def test_an_unreadable_identity_list_is_a_reason_not_a_crash(tmp_path: Path, identity: str | None) -> None:
-    project, table = _project(tmp_path, {"a.yaml": SHIPS}, {"a.yaml": HEAD})
+    project, table = contract_project(tmp_path, {"a.yaml": SHIPS}, {"a.yaml": HEAD})
     listed = project.project_root / CONTRACTS / "public-identity.yaml"
     listed.unlink() if identity is None else listed.write_text(identity, encoding="utf-8")
     (reason,) = sc.unshippable(table, [CONTRACTS + "a.yaml"], project)
@@ -362,13 +363,13 @@ def test_an_unreadable_identity_list_is_a_reason_not_a_crash(tmp_path: Path, ide
 
 
 def test_undeclared_source_roots_are_a_reason_not_a_crash(tmp_path: Path) -> None:
-    project, table = _project(tmp_path, {"a.yaml": SHIPS}, {"a.yaml": HEAD})
+    project, table = contract_project(tmp_path, {"a.yaml": SHIPS}, {"a.yaml": HEAD})
     (reason,) = sc.unshippable(table, [CONTRACTS + "a.yaml"], project)
     assert reason.startswith("code names cannot be judged: ") and "is not declared" in reason
 
 
 def test_a_contract_that_is_not_utf8_is_a_reason_not_a_crash(tmp_path: Path) -> None:
-    project, table = _project(tmp_path, {"a.yaml": SHIPS}, {"a.yaml": HEAD})
+    project, table = contract_project(tmp_path, {"a.yaml": SHIPS}, {"a.yaml": HEAD})
     (project.project_root / CONTRACTS / "a.yaml").write_bytes(b"note: \xff\n")
     (reason,) = sc.unshippable(table, [CONTRACTS + "a.yaml"], project)
     assert reason.startswith("a.yaml: ")
@@ -429,7 +430,7 @@ def test_a_prefixed_code_path_is_found() -> None:
 
 
 def test_code_is_looked_for_in_every_declared_source_root(tmp_path: Path) -> None:
-    project, _ = _project(tmp_path, {"a.yaml": SHIPS}, {})
+    project, _ = contract_project(tmp_path, {"a.yaml": SHIPS}, {})
     declare_source_roots(project.project_root, "lib", "packages/kit/src/kit")
     table = release_table.loads("directories: {lib/: repository_only, packages/: repository_only}\nfiles: {}\n")
     text = "a: lib/x.py, lib.x, packages/kit/src/kit/y.py, kit.y and scripts/z.py\n"
@@ -437,22 +438,11 @@ def test_code_is_looked_for_in_every_declared_source_root(tmp_path: Path) -> Non
     assert sc.own_names(text, table, project) == [said.format(n) for n in ("lib/x.py", "lib.x", "packages/kit/src/kit/y.py")]
 
 
-def _project(tmp_path: Path, rows: dict[str, str], texts: dict[str, str]) -> tuple[ProjectPaths, release_table.Table]:
-    project = resolve(make_fixture_project(tmp_path))
-    contracts = project.project_root / CONTRACTS
-    contracts.mkdir(parents=True, exist_ok=True)
-    for name, text in {"public-identity.yaml": _source("public-identity.yaml"), **texts}.items():
-        (contracts / name).write_text(text, encoding="utf-8")
-    files = "".join(f"  {CONTRACTS}{name}: {row}\n" for name, row in rows.items())
-    (contracts / "release-classification.yaml").write_text(f"directories: {{}}\nfiles:\n{files}", encoding="utf-8")
-    return project, release_table.load(contracts / "release-classification.yaml")
-
-
 def test_a_contract_that_names_ours_is_refused_until_it_moves_to_a_comment(tmp_path: Path) -> None:
     rows = {"a.yaml": SHIPS, "b.yaml": SHIPS, "gone.yaml": SHIPS, "personas/p.yaml": SHIPS}
     rows["split.yaml"] = "{split: [release_schema_defaults, repository_only], rec: rec-1}"
     named, noted = HEAD + "note: owned by rec-12\n", HEAD + "# owned by rec-12\nnote: open\n"
-    project, table = _project(tmp_path, rows, {"a.yaml": named, "b.yaml": noted, "split.yaml": named})
+    project, table = contract_project(tmp_path, rows, {"a.yaml": named, "b.yaml": noted, "split.yaml": named})
     declare_source_roots(project.project_root)
     with pytest.raises(sc.NotShippable, match=re.escape("a.yaml: note names a recommendation (rec-12)")):
         sc.shipped_contract("a.yaml", project)
