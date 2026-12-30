@@ -1,0 +1,408 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: sign-in-and-root-alarms-on-platform-trail
+intent: >-
+  The four detectors that today exist only on the second management-events trail (OrganizationAdmin use, sign-in anomaly,
+  IAM and Organizations policy change, root activity) also alarm from the platform-security trail's log group, under
+  platform-security-* names the CI apply role cannot delete, so the duplicate trail can later be retired (rec-7723) without
+  losing a detector (rec-7722). Nothing is removed and both trails keep running.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-sign-in-and-root-alarms-on-platform-trail.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7722 (High, ws-ci-reform), the first item of the operator's accepted
+  cost audit of 2026-12-29. No tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:202, dec:257, dec:256, dec:126, dec:101, dec:235]
+scope:
+  - file: terraform/bootstrap/platform_security_alarms.tf
+    action: Modify
+    purpose: >-
+      local.platform_security_filter_patterns gains four entries whose pattern strings are byte-identical to the four
+      same-suffix entries of local.org_security_filter_patterns in terraform/organization/trail.tf:
+      platform-security-admin-role-assumed, platform-security-signin-anomaly, platform-security-policy-change and
+      platform-security-root-activity. local.platform_security_metric_names gains AdminRoleAssumed, SigninAnomaly,
+      PolicyChange and RootActivity (namespace PlatformSecurity, through the existing for_each filter resource). Four
+      aws_cloudwatch_metric_alarm resources named for the filters, shaped as the existing event alarms are (Sum, 300 s,
+      one period, threshold 1, notBreaching, alarm_actions and ok_actions the alerts topic local, the triage local in
+      the description). No fifth pair: platform-security-detector-tamper and platform-security-alerts-topic-change
+      already watch this trail, bucket, log group, alarms and topic, and neither pattern changes. The header comment's
+      pair count follows.
+  - file: tests/checks/iam_tf/_platform_security_patterns.py
+    action: Modify
+    purpose: >-
+      ALARMS gains the four names. _REQUIRED_CLAUSES gains a row for each, carrying the clauses
+      tests/checks/iam_tf/test_organization_alarms.py pattern_problems requires of its same-suffix filter (the fourteen
+      policy events, both OrganizationAdmin forms, the sign-in clauses, Root with the service-event exclusion).
+      pattern_problems refuses an errorCode clause in the role-assumed filter and an actor, error, parameter or read
+      clause in the policy-change filter, as the organization predicate does.
+  - file: tests/checks/iam_tf/test_platform_role_iam_change_alarms.py
+    action: Modify
+    purpose: >-
+      The module docstring's alarm count follows. No predicate changes here: alarm_problems already holds every alarm in
+      ALARMS to the topic, ok_actions and the shared shape. If the edit would cross the file's SLOC budget, the build
+      leaves the docstring's count as a range-free sentence instead of adding lines.
+  - file: tests/fixtures/platform_security_filter_events.yaml
+    action: Modify
+    purpose: >-
+      Gains, for each of the four filters, the match and near-miss events that
+      tests/fixtures/organization_security_filter_events.json carries for its same-suffix filter, bodies unchanged and
+      must_match renamed to the platform-security-* name, so fixture_problems names every filter. No account id.
+  - file: tests/checks/iam_tf/test_platform_security_alarms.py
+    action: Create
+    purpose: >-
+      rec-7722's acceptance node test_five_org_detectors_sit_on_the_platform_security_log_group: (a) each of the four
+      bootstrap patterns equals the organization root's same-suffix pattern byte for byte; (b) each has one alarm with
+      the same name on namespace PlatformSecurity whose filter sits on aws_cloudwatch_log_group.platform_security_trail;
+      (c) the fifth, tamper, is held by the existing pair: for every clause class of the organization tamper pattern
+      (trail write, bucket write, log group write, topic or subscription write, alarm put, delete and disable) the
+      bootstrap tamper or alerts-topic-change pattern carries the clause that names this root's resource; (d) no new
+      name starts agent-platform- or ducklake-. Red cases drive each predicate on edited text.
+  - file: scripts/ci/security_detector_probe.py
+    action: Modify
+    purpose: >-
+      EXPECTED_ALARMS gains the four names, so the hourly liveness probe requires each to exist, have actions enabled
+      and target the alerts topic. The docstring's alarm count follows. No other behaviour changes.
+  - file: tests/test_security_detector_probe.py
+    action: Modify
+    purpose: >-
+      Only if a count or name list there is literal: test_expected_alarms_match_the_hcl already compares
+      EXPECTED_ALARMS with the HCL names and needs no edit.
+bundled_recommendations: [rec-7722]
+followon_recs: []
+infrastructure_dependencies:
+  - >-
+    terraform/bootstrap is admin-only and the platform-security-* detector is in Decision 257 cl.3's protected set; the
+    bootstrap CI apply role is denied every non-read on platform-security-* (bootstrap_ci_apply.tf). The merge push's
+    terraform-bootstrap-apply preview therefore ends CLOUDSHELL_REQUIRED (expected) and the operator applies the whole
+    plan from CloudShell (VP 7), never split and never -target.
+  - >-
+    One merged-unapplied bootstrap change at a time: the build merges only when no other terraform/bootstrap change is
+    merged and unapplied and the operator can run VP 7 in the same sitting.
+  - >-
+    Probe window: after the merge the hourly security-detector-liveness run (minute 47) expects the four alarms, which
+    exist only after VP 7. The build merges just after a minute-47 run and the operator applies before the next; a run
+    that lands between files one security_detector_stale rec, which the build closes citing VP 7's lines.
+  - >-
+    Detector emails expected at the apply: four PutMetricAlarm calls on platform-security-* names and four
+    PutMetricFilter calls on platform-security-cloudtrail match platform-security-detector-tamper, and the
+    PutMetricAlarm calls also match agent-platform-org-security-detector-tamper on the second trail (any alarm name).
+    The operator gets one ALARM and one OK email from the first and one ALARM email from the second. No IAM write
+    occurs.
+  - >-
+    Spend: four standard-resolution alarms and four custom metrics are added and nothing is removed until rec-7723
+    retires the five old pairs.
+acceptance_criteria:
+  - >-
+    The four patterns in terraform/bootstrap equal the organization root's patterns byte for byte, each with one
+    platform-security-* alarm on the platform-security trail's log group that notifies the alerts topic on ALARM and
+    OK (VP 1).
+  - >-
+    "Covers: the four filter patterns, as literal strings in platform_security_filter_patterns, and the clause classes
+    of the organization tamper pattern as listed in the acceptance node. Not covered: whether a live CloudTrail event
+    of a shape the two fixtures do not hold matches (VP 6 and VP 9 are the live checks), and SIT's bootstrap root,
+    which is not yet applied."
+  - "The liveness probe's expected set equals the HCL alarm names, heartbeat included (VP 2)."
+  - >-
+    The operator's pre-merge plan at the PR head shows exactly eight creates (four metric filters, four alarms), no
+    change and no destroy, and the four planned patterns match and miss the organization fixture's events as its
+    must_match lists say, evaluated by CloudWatch Logs itself (VP 6).
+  - >-
+    After the CloudShell apply the four alarms exist with one ALARM action and one OK action each, a re-plan shows no
+    changes, and the five agent-platform-org-security-* alarms and both trails are untouched (VP 7).
+  - >-
+    A deliberate failed console sign-in as org-admin-operator and a switch to OrganizationAdmin each move the new
+    alarm to ALARM and email the operator, and the hourly liveness probe run on main after the apply succeeds (VP 8,
+    VP 9).
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The acceptance node and the detector text tests.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/checks/iam_tf/test_platform_security_alarms.py::test_five_org_detectors_sit_on_the_platform_security_log_group"
+      tests/checks/iam_tf/test_platform_role_iam_change_alarms.py tests/checks/iam_tf/test_organization_alarms.py -q
+    expected: >-
+      exit 0; red before (the node is absent on main, and against main's HCL it fails naming the four missing patterns)
+    fix_if: A node fails; fix the Terraform or the fixture, never an assertion's meaning (Decision 235).
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: org-detectors-on-platform-security-log-group
+  - step: 2
+    phase: pre-deploy
+    action: The probe's expected set equals the HCL names.
+    command: bin/venv-python -m pytest tests/test_security_detector_probe.py -q
+    expected: exit 0; red before when only the HCL has changed (test_expected_alarms_match_the_hcl names the four)
+    fix_if: A node fails; fix EXPECTED_ALARMS, never the comparison.
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: >-
+      test_expected_alarms_match_the_hcl is an existing node the full tier already runs; this step only runs it early.
+  - step: 3
+    phase: pre-deploy
+    action: Provider-free formatting accepts the changed root.
+    command: terraform fmt -check -recursive terraform/bootstrap && echo FMT_OK
+    expected: FMT_OK prints.
+    fix_if: Run terraform fmt on the file and re-check.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: terraform-validate in PR CI already runs fmt on the root; this step only runs it early.
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      Full tier, then HEAD attestation, before the handoff (handoff_policy), backgrounded from the top-level session
+      with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: The full tier exits 0 and the validation result attests the current HEAD's tree.
+    fix_if: >-
+      A failure caused by this diff is fixed on the branch; a failure that reproduces on origin/main is cited by its
+      existing rec in the PR body, never fixed inline.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+  - step: 5
+    phase: pre-deploy
+    action: >-
+      ENVIRONMENT CHECK (deploy-paths.yaml admin_out_of_band.pre_merge_live_plan), operator-run in AWS CloudShell in
+      the PROD account as the break-glass user, posted once the PR is CI green.
+    command: >-
+      ( printf 'caller-arn check: '; aws sts get-caller-identity --query Arn --output text 2> /dev/null | grep -q
+      ':user/platform-breakglass$' && echo ADMIN_CHAIN_OK || echo ADMIN_CHAIN_ABSENT )
+    expected: caller-arn check, ADMIN_CHAIN_OK. The ARN itself is never printed.
+    fix_if: ADMIN_CHAIN_ABSENT; the operator signs in as the break-glass user and re-runs, and VP 6 waits.
+    hermetic: false
+    graduation: not-applicable
+  - step: 6
+    phase: pre-deploy
+    action: >-
+      PRE-MERGE GATE (ADMIN), operator-run in CloudShell after VP 5, at the PR's full CI-green head (the build fills
+      PR_HEAD_SHA). Fetches main and the head into a temporary directory, refuses a head whose terraform diff is more
+      than this plan's one .tf file or adds a provider, module, data source or provisioner, installs the pinned
+      terraform checked against HashiCorp's SHA256SUMS, reads the tfvars from SSM, inits with -lockfile=readonly, runs
+      a read-only plan to a saved file, prints the changed addresses, then evaluates each of the four planned patterns
+      (read from the saved plan) with logs test-metric-filter against the organization fixture, whose must_match names
+      map to the new names by suffix. The saved plan, tfvars and clone are deleted by an EXIT trap. The operator's paste
+      is the direction (Decision 126 cl.1, Decision 256 cl.3); no agent session runs it.
+    command: >-
+      ( set -o pipefail; PR_HEAD_SHA=__PR_HEAD_SHA__; case "$PR_HEAD_SHA" in *__*) echo BLOCK_NOT_FILLED; exit 1 ;; esac;
+      W="${TMPDIR:-/tmp}/odp"; L="$HOME/odp-tf.err"; rm -rf "$W"; mkdir -p "$W/bin"; : > "$L"; trap 'rm -rf "$W"' EXIT;
+      unset AWS_PROFILE; git init -q "$W/repo" 2>> "$L"; { git -C "$W/repo" fetch -q --depth 1
+      https://github.com/otl-labs/ontheloop.git +refs/heads/main:refs/o/main && git -C "$W/repo" fetch -q --depth 1
+      https://github.com/otl-labs/ontheloop.git "$PR_HEAD_SHA" && git -C "$W/repo" checkout -q --detach FETCH_HEAD; }
+      2>> "$L" || { echo CLONE_FAILED; exit 1; }; F=$(git -C "$W/repo" diff --name-only refs/o/main HEAD -- terraform
+      config/aws-region config/terraform-version 2>> "$L" | LC_ALL=C sort | tr '\n' ' '); X=$(git -C "$W/repo" diff
+      refs/o/main HEAD -- 'terraform/*.tf' 2>> "$L" | grep -E '^\+' | grep -cE 'data "(external|http)"|provider
+      "|required_providers|module "|provisioner|local-exec|^\+\s*(data|import|removed|check|terraform)\b'); [ "$F" =
+      "terraform/bootstrap/platform_security_alarms.tf " ] && [ "$X" = 0 ] || { echo SCREEN_REFUSED; exit 1; }; echo
+      SCREEN_OK; R=$(tr -d '[:space:]' < "$W/repo/config/aws-region"); export AWS_REGION="$R" AWS_DEFAULT_REGION="$R";
+      V=$(tr -d '[:space:]' < "$W/repo/config/terraform-version"); case "$(uname -m)" in aarch64) P=linux_arm64 ;; *)
+      P=linux_amd64 ;; esac; Z="terraform_${V}_${P}.zip"; { curl -fsSL -o "$W/$Z"
+      "https://releases.hashicorp.com/terraform/$V/$Z" && curl -fsSL -o "$W/sums"
+      "https://releases.hashicorp.com/terraform/$V/terraform_${V}_SHA256SUMS" && ( cd "$W" && grep " $Z\$" sums |
+      sha256sum -c --quiet - ) && unzip -qo "$W/$Z" -d "$W/bin"; } >> "$L" 2>&1 || { echo TERRAFORM_INSTALL_FAILED; exit
+      1; }; export PATH="$W/bin:$PATH"; command -v jq > /dev/null || { echo JQ_ABSENT; exit 1; }; aws ssm get-parameter
+      --name /secret/agent-platform-terraform-personal-tfvars --with-decryption --query Parameter.Value --output text >
+      "$W/vars.tfvars" 2>> "$L" && test -s "$W/vars.tfvars" || { echo TFVARS_ABSENT; exit 1; }; A=$(aws sts
+      get-caller-identity --query Account --output text 2>> "$L"); test -n "$A" || { echo IDENTITY_FAILED; exit 1; };
+      B="$W/repo/terraform/bootstrap"; terraform -chdir="$B" init -input=false -lockfile=readonly
+      -backend-config="region=$R" > /dev/null 2>> "$L" || { echo INIT_FAILED; exit 1; }; terraform -chdir="$B" plan
+      -lock=false -input=false -no-color -detailed-exitcode -var-file="$W/vars.tfvars" -var "account_id=$A" -var
+      "aws_profile=" -out="$W/head.bin" > "$W/plan.txt" 2>> "$L"; echo "HEAD_PLAN_EXIT $?"; grep -E '^Plan: '
+      "$W/plan.txt"; terraform -chdir="$B" show -json "$W/head.bin" > "$W/plan.json" 2>> "$L"; jq -r '.resource_changes[]
+      | select(.change.actions != ["no-op"]) | "\(.change.actions | join(",")) \(.address)"' "$W/plan.json" | LC_ALL=C
+      sort; python3 -c "import json,subprocess,sys; S=['admin-role-assumed','signin-anomaly','policy-change','root-activity'];
+      pats={r['index']: r['change']['after']['pattern'] for r in json.load(open(sys.argv[2])).get('resource_changes', [])
+      if r['type'] == 'aws_cloudwatch_log_metric_filter' and r['change']['actions'] == ['create']};
+      ev=json.load(open(sys.argv[1]))['events']; miss=[s for s in S if 'platform-security-' + s not in pats];
+      bad=[(s, e['name']) for s in S if s not in miss for e in ev if bool(json.loads(subprocess.run(['aws', 'logs',
+      'test-metric-filter', '--filter-pattern', pats['platform-security-' + s], '--log-event-messages',
+      json.dumps(e['event']), '--output', 'json'], check=True, capture_output=True, text=True).stdout)['matches']) !=
+      ('agent-platform-org-security-' + s in e['must_match'])]; (print('MISMATCH', miss, bad), sys.exit(1)) if (miss or
+      bad or len(pats) != 4) else print('FILTERS OK -- %d patterns x %d events' % (len(pats), len(ev)))"
+      "$W/repo/tests/fixtures/organization_security_filter_events.json" "$W/plan.json" 2>> "$L" || echo
+      FILTER_CHECK_FAILED; echo "PR_HEAD_SHA $PR_HEAD_SHA" )
+    expected: >-
+      SCREEN_OK; HEAD_PLAN_EXIT 2; Plan: 8 to add, 0 to change, 0 to destroy.; exactly eight lines: four "create
+      aws_cloudwatch_log_metric_filter.platform_security[...]" for the four new names and four "create
+      aws_cloudwatch_metric_alarm.platform_security_X" for X in admin_role_assumed, policy_change, root_activity and
+      signin_anomaly; FILTERS OK -- 4 patterns x every fixture event; the sha. The operator sends the build thread the
+      printed lines.
+    fix_if: >-
+      SCREEN_REFUSED: nothing was initialised; if main moved under terraform/ the build updates the branch and re-posts,
+      else the head carries files beyond scope and the build stops. A setup line: the operator reads $HOME/odp-tf.err in
+      CloudShell and re-pastes. MISMATCH or FILTER_CHECK_FAILED: fix the pattern in HCL (it must stay byte-identical to
+      the organization root's, so a mismatch means the copy differs or the service refused the call), push, and re-run
+      VP 1 and VP 6 at the new head; never drop a clause and never exclude errored events. Any other address or action
+      (another merged-unapplied bootstrap change, or drift): stop, do not merge, report to the coordinator.
+    hermetic: false
+    graduation: not-applicable
+  - step: 7
+    phase: post-deploy
+    action: >-
+      OPERATOR STEP, CloudShell in the PROD account, in the same sitting as the merge, at merge sha M. VP 6's fetch,
+      screen (on HEAD^..HEAD), install, variable and init lines at M; a saved plan applied only when it is exactly VP
+      6's eight creates; a fresh plan; then a describe-alarms read of names and action counts only, for both name
+      families. The operator's paste is the direction for the apply (Decision 126 cl.1).
+    command: >-
+      ( set -o pipefail; M=__MERGE_SHA__; case "$M" in *__*) echo BLOCK_NOT_FILLED; exit 1 ;; esac;
+      W="${TMPDIR:-/tmp}/odp"; L="$HOME/odp-tf.err"; rm -rf "$W"; mkdir -p "$W/bin"; : > "$L"; trap 'rm -rf "$W"' EXIT;
+      unset AWS_PROFILE; git init -q "$W/repo" 2>> "$L"; { git -C "$W/repo" fetch -q --depth 2
+      https://github.com/otl-labs/ontheloop.git "$M" && git -C "$W/repo" checkout -q --detach FETCH_HEAD; } 2>> "$L" ||
+      { echo CLONE_FAILED; exit 1; }; F=$(git -C "$W/repo" diff --name-only HEAD^ HEAD -- terraform config/aws-region
+      config/terraform-version 2>> "$L" | LC_ALL=C sort | tr '\n' ' '); X=$(git -C "$W/repo" diff HEAD^ HEAD --
+      'terraform/*.tf' 2>> "$L" | grep -E '^\+' | grep -cE 'data "(external|http)"|provider "|required_providers|module
+      "|provisioner|local-exec|^\+\s*(data|import|removed|check|terraform)\b'); [ "$F" =
+      "terraform/bootstrap/platform_security_alarms.tf " ] && [ "$X" = 0 ] || { echo SCREEN_REFUSED; exit 1; }; echo
+      SCREEN_OK; R=$(tr -d '[:space:]' < "$W/repo/config/aws-region"); export AWS_REGION="$R" AWS_DEFAULT_REGION="$R";
+      V=$(tr -d '[:space:]' < "$W/repo/config/terraform-version"); case "$(uname -m)" in aarch64) P=linux_arm64 ;; *)
+      P=linux_amd64 ;; esac; Z="terraform_${V}_${P}.zip"; { curl -fsSL -o "$W/$Z"
+      "https://releases.hashicorp.com/terraform/$V/$Z" && curl -fsSL -o "$W/sums"
+      "https://releases.hashicorp.com/terraform/$V/terraform_${V}_SHA256SUMS" && ( cd "$W" && grep " $Z\$" sums |
+      sha256sum -c --quiet - ) && unzip -qo "$W/$Z" -d "$W/bin"; } >> "$L" 2>&1 || { echo TERRAFORM_INSTALL_FAILED; exit
+      1; }; export PATH="$W/bin:$PATH"; command -v jq > /dev/null || { echo JQ_ABSENT; exit 1; }; aws ssm get-parameter
+      --name /secret/agent-platform-terraform-personal-tfvars --with-decryption --query Parameter.Value --output text >
+      "$W/vars.tfvars" 2>> "$L" && test -s "$W/vars.tfvars" || { echo TFVARS_ABSENT; exit 1; }; A=$(aws sts
+      get-caller-identity --query Account --output text 2>> "$L"); test -n "$A" || { echo IDENTITY_FAILED; exit 1; };
+      B="$W/repo/terraform/bootstrap"; terraform -chdir="$B" init -input=false -lockfile=readonly
+      -backend-config="region=$R" > /dev/null 2>> "$L" || { echo INIT_FAILED; exit 1; }; terraform -chdir="$B" plan
+      -input=false -no-color -var-file="$W/vars.tfvars" -var "account_id=$A" -var "aws_profile=" -out="$W/apply.bin" >
+      "$W/plan.txt" 2>> "$L"; S=$(grep -E '^Plan: ' "$W/plan.txt"); echo "$S"; terraform -chdir="$B" show -json
+      "$W/apply.bin" > "$W/plan.json" 2>> "$L"; G=$(jq -r '.resource_changes[] | select(.change.actions != ["no-op"]) |
+      "\(.change.actions | join(",")) \(.type)"' "$W/plan.json" | LC_ALL=C sort | uniq -c | tr -s ' ' | tr '\n' ';'); N=$(jq
+      -r '[.resource_changes[] | select(.change.actions != ["no-op"]) | (.change.after.alarm_name // .index)] | sort |
+      join(" ")' "$W/plan.json"); [ "$S" = "Plan: 8 to add, 0 to change, 0 to destroy." ] && [ "$G" = " 4 create
+      aws_cloudwatch_log_metric_filter; 4 create aws_cloudwatch_metric_alarm;" ] && [ "$N" =
+      "platform-security-admin-role-assumed platform-security-admin-role-assumed platform-security-policy-change
+      platform-security-policy-change platform-security-root-activity platform-security-root-activity
+      platform-security-signin-anomaly platform-security-signin-anomaly" ] || { echo "APPLY_SKIPPED $G"; exit 1; }; date
+      -u +APPLY_START_%Y-%m-%dT%H:%MZ; terraform -chdir="$B" apply -input=false -no-color "$W/apply.bin" > /dev/null 2>>
+      "$L" && echo APPLY_DONE || { echo APPLY_FAILED; exit 1; }; terraform -chdir="$B" plan -lock=false -input=false
+      -no-color -detailed-exitcode -var-file="$W/vars.tfvars" -var "account_id=$A" -var "aws_profile=" > /dev/null 2>>
+      "$L"; echo "REPLAN_EXIT $?"; for p in platform-security- agent-platform-org-security-; do aws cloudwatch
+      describe-alarms --alarm-name-prefix "$p" --query 'MetricAlarms[].[AlarmName, length(AlarmActions),
+      length(OKActions)]' --output text 2>> "$L" | sed 's/^/ALARM /'; done; aws cloudtrail describe-trails --query
+      'length(trailList)' --output text 2>> "$L" | sed 's/^/TRAILS /'; echo "M $M" )
+    expected: >-
+      SCREEN_OK; Plan: 8 to add, 0 to change, 0 to destroy.; an APPLY_START time; APPLY_DONE; REPLAN_EXIT 0; an ALARM
+      line "1 1" for each of the four new names; every platform-security-* ALARM line that VP 6's sitting would have
+      shown is still there; five agent-platform-org-security-* ALARM lines, each "1 0"; TRAILS 2; M.
+    fix_if: >-
+      SCREEN_REFUSED or a setup line: nothing initialised; as VP 6. APPLY_SKIPPED: nothing applied; stop and report the
+      summary line. APPLY_FAILED or REPLAN_EXIT 2: report the error class in words; a partial apply is finished by a
+      plan amendment's CloudShell block, never by -target. A missing or different ALARM line, or TRAILS other than 2:
+      report it; a forward-fix PR or plan amendment follows, never a console edit.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: >-
+      terraform/bootstrap is applied by the operator from CloudShell at the merge sha (Decision 257 cl.3), so the
+      alarms exist only after the merge.
+    after_merge_due_days: 3
+  - step: 8
+    phase: post-deploy
+    action: >-
+      The hourly liveness probe on main, first scheduled run after VP 7's APPLY_DONE, with the new expected set. The
+      session user cannot run the probe (a read it needs is denied), so the workflow run is the evidence.
+    command: >-
+      gh api -X GET repos/otl-labs/ontheloop/actions/workflows/security-detector-liveness.yml/runs -f branch=main -f
+      per_page=5 --jq '.workflow_runs[] | "\(.created_at) \(.head_sha) \(.conclusion) \(.html_url)"'
+    expected: >-
+      A run created after VP 7's APPLY_START, at a head that is M or a descendant, with conclusion success. Its URL is
+      the proof row's evidence.
+    fix_if: >-
+      failure: read the run's log for the alarm name and failure class; a missing-alarm line means VP 7 did not apply
+      and is re-run, any other class is triaged as a detector alert before anything else.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The probe reads live alarms that exist only after the operator's post-merge apply.
+    after_merge_due_days: 3
+  - step: 9
+    phase: post-deploy
+    action: >-
+      Behavioural proof while both trails run. The operator makes one deliberate failed console sign-in as
+      org-admin-operator and one console switch to OrganizationAdmin, then reports in the thread which emails arrived;
+      on that report the build reads the two new alarms' last state change with the routine profile (the build never
+      sleeps or polls for it; CloudWatch alarm history is denied to the session user and ages out, so the emails are
+      the record).
+    command: >-
+      aws cloudwatch describe-alarms --profile agent_platform --region "$(tr -d '[:space:]' < "$(git rev-parse
+      --show-toplevel)/config/aws-region")" --alarm-names platform-security-signin-anomaly
+      platform-security-admin-role-assumed agent-platform-org-security-signin-anomaly
+      agent-platform-org-security-admin-role-assumed --query 'MetricAlarms[].[AlarmName, StateValue,
+      StateUpdatedTimestamp]' --output text
+    expected: >-
+      Four lines, each with a StateUpdatedTimestamp after the operator's two acts. The operator reports an ALARM email
+      (and for the two new alarms an OK email) for sign-in anomaly and for OrganizationAdmin use from both name
+      families. The build records names, states and times in a comment on the merged PR naming M.
+    fix_if: >-
+      A new alarm did not change state while its old twin did: the pattern copy or the log group delivery differs;
+      stop, report, and rec-7723 does not start. Neither changed: the act did not reach CloudTrail as expected; the
+      operator repeats it once. State changed but no email from the new alarm: the alerts topic's subscription is at
+      fault; triage it as a detector alert.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The alarms exist only after the operator's post-merge apply, and the two acts are the operator's.
+    after_merge_due_days: 7
+test_obligations:
+  - source: terraform/bootstrap/platform_security_alarms.tf
+    behavior: The four detectors alarm from the platform-security log group with the organization root's exact patterns.
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_platform_security_alarms.py::test_five_org_detectors_sit_on_the_platform_security_log_group
+    red_green_expectation: red before (the four patterns are absent), green after
+  - source: scripts/ci/security_detector_probe.py
+    behavior: The liveness probe expects exactly the HCL's platform-security-* detector alarms.
+    verification_step: 2
+    test_selector: tests/test_security_detector_probe.py::test_expected_alarms_match_the_hcl
+    red_green_expectation: red when only the HCL has changed, green after EXPECTED_ALARMS follows
+constraints:
+  - "No rescue agents or workaround loops (Decision 55). Live admin calls run only in the operator's CloudShell (VP 5-7)."
+  - "Never write an account id, ARN with an account, ExternalId, key, mailbox or host into the repo, a PR, a comment or the shared folder (Decision 101). VP outputs are names and counts only."
+  - "Nothing in terraform/organization changes: its trail, five filters, five alarms, topic, tests and fixture stay as they are until rec-7723."
+  - "No existing pattern, threshold, period, alarm name or action changes, the two tamper-related patterns included. No workflow file changes."
+  - "No assertion is loosened (Decision 235): ALARMS and EXPECTED_ALARMS only grow."
+  - "The four patterns stay byte-identical to the organization root's; a wanted change to a pattern is a separate plan."
+context:
+  - "rec-7722 is the additive half of the cost audit's first item; rec-7723 (retire the second trail) depends on it and starts only after VP 9."
+  - "Topic: the four alarms notify the existing alerts topic (agent-platform-alerts), as every platform-security-* alarm does (Decision 202 cl.5). The choice is the operator's and was put to him on 2026-12-30 beside a new admin-only topic and the organization root's topic; this draft carries the recommended answer until he gives his."
+  - "Fork (decided with notice): no fifth pair. The organization tamper pattern watches its own trail bucket, log group, topic and any alarm write; on this trail platform-security-detector-tamper and platform-security-alerts-topic-change hold each of those classes for this root's resources (acceptance node part c). The organization pattern's any-name PutMetricAlarm clause is not copied: CI writes agent-platform-* alarms routinely, and the new names are platform-security-*, which the existing clause covers."
+  - "The names: CI's CloudWatchAlarmsWrite statement (github_ci_apply_policy.tf) allows DeleteAlarms on agent-platform-* and ducklake-*; platform-security-* is outside it and inside the bootstrap CI role's Deny (Decision 202 cl.3)."
+  - "Live reads 2026-12-30 (agent_platform): describe-alarms lists the five agent-platform-org-security-* alarms (OK, one ALARM action, no OK action) and the platform-security-* alarms beside them; logs:TestMetricFilter is denied to the session user, hence VP 6's in-block check; security_detector_probe --assert-healthy prints UNMEASURABLE for the session user, hence VP 8's workflow run."
+  - "Decision 202's reversal condition (a) (never run both trails) and its 2026-11-20 Update (the management account's trail) are rec-7723's to change; this plan edits no Decision text."
+  - "SIT (Decision 252 cl.7): SIT's bootstrap root is not yet applied (rec-5027), so SIT gets the four pairs on its first apply; their OrganizationAdmin and org-admin-operator clauses match nothing there, which is harmless."
+  - "CLOUDSHELL_REQUIRED is by design: aws_cloudwatch_metric_alarm and aws_cloudwatch_log_metric_filter on platform-security-* are outside the bootstrap CI apply role's reach."
+  - "Approvals at build start: none for the build session. It runs no secret read, admin credential or terraform command beyond fmt; VP 5-7 are the operator's own CloudShell blocks, and VP 8-9 use the routine agent_platform profile and gh."
+  - "V3 resolution: VP 6's operator-run pre-merge plan at the PR head substitutes for pre-merge post-deploy evidence; behavioural acceptance is VP 7-9, the operator's post-merge apply walk, recorded in a counts-only comment on the merged PR naming the applied sha and cited by the proof rows."
+  - "Graduated shards whose test files this plan extends, all kept and unedited: platform-role-iam-change-detector-declared, producer-rec-templates-clear-glossary, security-detector-assert-healthy, security-detector-probe-fails-closed. tests/checks/iam_tf/test_platform_role_iam_change_alarms.py is NEAR_CAP (489 of 500 SLOC, plan_obligations 2026-12-30): its edit is a docstring count only, measured against main at build time, and anything more goes in the new test file."
+  - "Decision-scout verdict + CITE list: pending round 1 (draft)."
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    The plan adds metric filters and alarms on an existing log group and extends a read-only probe's expected set. No
+    code takes items from a source and acts on each.
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - Only the plan-cited decision sections (202, 257, 256, 126, 101, 235)
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+  - "Start condition: this plan merged; no other bootstrap change merged and unapplied."
+execution_steps:
+  - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan."
+  - "Tests first: the new acceptance node, the ALARMS and _REQUIRED_CLAUSES rows and the fixture events, seen red on the unchanged Terraform. Post: VP 1 fails naming the four patterns."
+  - "terraform/bootstrap/platform_security_alarms.tf per its scope row, the four patterns copied from terraform/organization/trail.tf without retyping; then scripts/ci/security_detector_probe.py. Post: VP 1-3 pass."
+  - "Graduate VP 1 as a command_exit_zero shard that carries its full command."
+  - "Commit; VP 4; push; PR; CI green and the code_reviewer check's PROCEED on the final head; the operator's GitHub review (CODEOWNERS: terraform/bootstrap)."
+  - "Post VP 5 and VP 6 to the operator with the full head sha and the detector-email notice in one message; record the returned lines on the PR; once VP 6 matches, merge with scripts.session.merge_pr just after a minute-47 probe run, then post VP 7 at the merge sha in the same sitting and record its lines in a PR comment naming M."
+  - "VP 8 after the next scheduled probe run; VP 9 when the operator reports his two acts and the emails (no sleep or poll; ask once if no report arrives). Then the proof PR (docs/plans/proof/, one row per after-merge step) with Resolves: rec-7722."
+  - "Execute Verification Plan: run each step; loop until pass; on an unrecoverable V3 failure stop and RCA (Decision 55)."
+  - "Report: what was implemented, the validation_result --verify-head verdict, VP 6-9's lines and the merge SHA."
+rollback: >-
+  A revert PR removes the four pairs and the four probe names, and the operator applies it from CloudShell; the old
+  five alarms on the second trail are untouched throughout, so no detector is lost by rolling back.
