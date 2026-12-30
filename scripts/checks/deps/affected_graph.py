@@ -1,12 +1,13 @@
 """Graph-derived recall channels for the --pre affected-set derivation (Decision 135).
 
-Sibling of affected_tests.py, which owns the derivation, the cap and the manifest; this module
+Sibling of affected_tests.py, which owns the derivation, the cap's size and the manifest; this module
 owns the STRUCTURAL half of the channel roster -- the channels whose edges come from the import
 graph rather than from test text:
 
   * IMPORT-CLOSURE (_import_closure_channel, roster item 1) -- a BFS over
     scripts.dependency_graph.build_graph() reversed, yielding the direct importers, the deeper
     transitive residue, and the import distance the residue's cap ranks on.
+    _residue_keep_set applies that cap.
   * TESTS-TREE DIRECT-IMPORTER SCAN (_tests_tree_import_closure_channel, VTS-01) -- the same
     "direct importer" signal for changed tests/**-tree helper modules, which build_graph()'s
     source-root extraction never gives predecessors for.
@@ -98,7 +99,7 @@ def _import_closure_channel(
     transitive_only: every deeper reverse-reachable test module -- the "transitive residue" the
     additive-only invariant permits deferring under the cap.
     distance: test path -> fewest import hops to ANY changed module, the residue's relevance rank
-    (see affected_tests._residue_keep_set). One BFS per changed module yields the closure AND its
+    (see _residue_keep_set). One BFS per changed module yields the closure AND its
     distances, so it REPLACES the previous predecessors()+nx.ancestors() pair instead of adding a
     traversal.
     """
@@ -121,6 +122,45 @@ def _import_closure_channel(
             distance[test_path] = hops
     direct = {p for p, hops in distance.items() if hops <= 1}
     return direct, set(distance) - direct, distance
+
+
+# Defensive rank for a residue member with no measured import distance. Every residue member
+# comes from the import closure, so a distance is always recorded; ranking an impossible member
+# last beats a KeyError, which would drop the whole derivation to the edited-set fallback.
+_UNRANKED_DISTANCE = 1 << 30
+
+
+def _residue_keep_set(
+    residue_pool: set[str], distance: dict[str, int], protected_size: int, cap: int
+) -> tuple[set[str], int | None]:
+    """Which transitive-residue members survive the cap, and the deepest import distance kept.
+
+    Decision 135 fixes WHICH channel is cappable (only this one) and that overflow defers loudly;
+    the budget arithmetic below is the implementation's.
+
+    1. FIXED BUDGET -- the residue holds its OWN cap-sized budget, not `cap - protected_size`. The
+       cap bounds the transitive tail; it must not shrink as the protected channels' recall
+       improves, because that EVICTS residue an earlier revision kept (measured: promoting one
+       channel plus a graph edge fix dropped 3 of 4 pinned registry driver tests).
+    2. LAYER-ATOMIC, NEAREST-FIRST -- members rank by import distance and the budget cuts on a
+       DISTANCE boundary, whole BFS layers at a time. One layer's members carry identical relevance
+       evidence, so splitting a layer decides coverage by filename.
+    3. NO-REGRESSION FLOOR -- what the superseded `cap - protected_size` alphabetical accounting
+       would have kept is kept too, making the switch additive by construction, not by measurement.
+    """
+    if not residue_pool:
+        return set(), None
+    by_distance: dict[int, list[str]] = {}
+    for path in residue_pool:
+        by_distance.setdefault(distance.get(path, _UNRANKED_DISTANCE), []).append(path)
+    kept: set[str] = set()
+    depth = max(by_distance)
+    for layer in sorted(by_distance):
+        kept.update(by_distance[layer])
+        if len(kept) >= cap:
+            depth = layer
+            break
+    return kept | set(sorted(residue_pool)[: max(cap - protected_size, 0)]), depth
 
 
 def _module_imports_any(tree: ast.Module, dotted_names: set[str]) -> bool:

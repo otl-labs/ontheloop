@@ -354,14 +354,15 @@ def test_producer_side_exemptions_are_recorded_not_evaluated() -> None:
     check_row(TABLE, good(a="anything", b=["x"]), rules, CREATED)
 
 
-def test_glossary_lint_is_a_producer_side_kind() -> None:
+@pytest.mark.parametrize("kind", ["glossary_lint", "acceptance_closable"])
+def test_glossary_lint_is_a_producer_side_kind(kind: str) -> None:
     why = {
         "class": "repository_state",
         "reason": "reads the repository tree",
         "owner": "scripts/ops_portal/write_validators.py",
     }
-    rules = _extra_rules({"a": {"nullable": True, "write_time_exemptions": {"glossary_lint": why}}})
-    assert list(rules.producer_exemptions) == [("a", "glossary_lint")]
+    rules = _extra_rules({"a": {"nullable": True, "write_time_exemptions": {kind: why}}})
+    assert list(rules.producer_exemptions) == [("a", kind)]
     check_row(TABLE, good(a="the platform"), rules, CREATED)
 
 

@@ -63,6 +63,7 @@ def test_contract_schema_declares_generic_guidance_slot(tmp_path: Path) -> None:
     assert len(failures) == 1 and failures[0].startswith("guidance evidence: fixture_verdict:"), failures
 
 
+@pytest.mark.reads_old_commit("rec-5660: a standing debt is dated by the commits of the last seven days that set it")
 def test_relaxing_guidance_is_refused() -> None:
     manifest = guidance_eval.load_manifest(ROOT, "canary_persona")
     if manifest.rerun_owed is not None:

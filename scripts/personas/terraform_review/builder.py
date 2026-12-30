@@ -18,6 +18,7 @@ import yaml
 from scripts.ci import terraform_hcl_lexer
 from scripts.personas import materialise
 from scripts.personas.materialise import Unusable
+from src.persona_backends.read_input import READ_CAP_BYTES
 
 CONTRACT = "docs/contracts/personas/terraform_plan_reviewer.yaml"
 PERSONA = "terraform_plan_reviewer"
@@ -121,7 +122,12 @@ def purpose(base: Path, plan_paths: list[str]) -> str:
 
 
 def fields(digest: str, files: list[dict[str, Any]], plan_purpose: str) -> dict[str, Any]:
-    return {"plan": "", "terraform_digest": digest, "terraform_change": code_change(files), "plan_purpose": plan_purpose}
+    shown = {"terraform_digest": digest, "terraform_change": code_change(files), "plan_purpose": plan_purpose}
+    for name, text in shown.items():
+        for number, line in enumerate(text.split("\n"), 1):
+            if len(f"{number}: {line}\n".encode()) > READ_CAP_BYTES:
+                raise Unusable("input_unusable", f"line {number} of {name} is longer than one read can show")
+    return {"plan": "", **shown}
 
 
 def _provide(root: Path, ctx: dict[str, Any]) -> dict[str, Any]:

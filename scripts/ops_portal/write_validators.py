@@ -143,6 +143,19 @@ def _acceptance_lint(column: str, value: object, params: dict[str, Any]) -> None
         raise ValueError(msg)
 
 
+class _AcceptanceClosable:
+    """acceptance_closable for one write: the merge closer must be able to read a verdict from the command (rec-6322)."""
+
+    def __init__(self, source: str, source_changes: bool = False) -> None:
+        self._source, self._source_changes = source, source_changes
+
+    def __call__(self, column: str, value: object, params: dict[str, Any]) -> None:
+        ok, msg = lint_acceptance_command(str(value) if value else "", closable_for_source=self._source)
+        if not ok:
+            hint = " This update changes source, so send a closable acceptance with it." if self._source_changes else ""
+            raise ValueError(f"{msg}{hint}")
+
+
 class _ElementReference:
     """array_element_reference for one write: one reader across the element list, built lazily (Decision 88 (i))."""
 
@@ -204,8 +217,15 @@ class _GlossaryLint:
                 )
 
 
-def _producer_handlers(existing: dict[str, Any] | None) -> dict[str, Callable[[str, object, dict[str, Any]], None]]:
+# A producer leg whose verdict also depends on another column is re-run when that column changes.
+_ALSO_READS = {"acceptance_closable": "source"}
+
+
+def _producer_handlers(
+    existing: dict[str, Any] | None, source: str = ""
+) -> dict[str, Callable[[str, object, dict[str, Any]], None]]:
     return {
+        "acceptance_closable": _AcceptanceClosable(source, bool(existing and source != str(existing.get("source") or ""))),
         "acceptance_lint": _acceptance_lint,
         "array_element_reference": _ElementReference(),
         "glossary_lint": _GlossaryLint(existing),
@@ -265,14 +285,18 @@ def _run_producer_rules(
     targets = [*RowRules.from_projection(fields).producer_exemptions, *references]
     if not targets:
         return ()
-    params, handlers = _producer_params(table), _producer_handlers(existing)
+    stored = existing or {}
+    source = str(projected.get("source", stored.get("source")) or "")
+    params, handlers = _producer_params(table), _producer_handlers(existing, source)
     results: list[LintResult] = []
     for column, kind in targets:
         handler = handlers.get(kind)
         if handler is None:
             raise ValueError(f"{table}.{column}: producer-side rule {kind!r} has no portal handler (fails closed)")
         value = projected.get(column)
-        if not (insert or existing is None or value != existing.get(column)):
+        also = _ALSO_READS.get(kind, column)
+        moved = value != stored.get(column) or projected.get(also, stored.get(also)) != stored.get(also)
+        if not (insert or existing is None or moved):
             results.append(LintResult(column, kind, "skipped"))
             continue
         leg = params.get((column, kind), {})

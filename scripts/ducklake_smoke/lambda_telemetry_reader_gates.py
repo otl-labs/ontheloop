@@ -155,6 +155,9 @@ def _check_persona_runs(url: str, profile: str | None, region: str, today: str) 
     columns = set(cast(tuple[str, ...], VERB_FIELDS["persona_runs_window"]))
     if not isinstance(rows, list) or any(set(row) != columns for row in rows):
         raise _fail("persona_runs_window rows do not carry exactly the declared columns")
+    ids = (row[name] for row in rows for name in ("tenant_id", "project_id"))
+    if not all(isinstance(value, str) and value.strip() for value in ids):
+        raise _fail("persona_runs_window lists a run without its tenant_id and project_id")
     _check_session_keys(url, profile, region, rows)
     bad = read(_UNREGISTERED_PERSONA)
     if _UNREGISTERED_PERSONA in bad.text:

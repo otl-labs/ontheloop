@@ -26,6 +26,7 @@ from scripts.personas.dual_run import registration
 _SHA = r"^[0-9a-f]{40}$"
 _REF = r"^\S+$"
 STRATA = ("higher", "small")
+PLANS = ("all", "new")
 LARGE_SCOPE = 12
 
 
@@ -38,6 +39,7 @@ class Rules:
     size: int
     pause: int | None
     k: dict[str, int]
+    starts: dict[str, str]
     records_dir: str
     rulings: list[str]
     natures: list[str]
@@ -80,10 +82,12 @@ def load_rules(root: Path) -> Rules:
         sample = doc["samples"]["plan_critic"]
         records = sample["records"]
         pause = sample["batch"]["pause_at_misses"]
+        starts = sample["batch"]["starts"]
         rules = Rules(
             size=int(sample["batch"]["size"]),
             pause=pause,
             k={s: int(sample["k"][s]) for s in STRATA},
+            starts={row["sha"]: row["plans"] for row in starts},
             records_dir=str(Path(records["path"]).parent),
             rulings=list(records["ruling"]),
             natures=list(records["nature"]),
@@ -92,7 +96,10 @@ def load_rules(root: Path) -> Rules:
     except (OSError, yaml.YAMLError, KeyError, TypeError, ValueError):
         raise SampleError("registration_invalid") from None
     bad_pause = rules.pause is not None and (type(rules.pause) is not int or rules.pause < 1)
-    if bad_pause or min(rules.size, *rules.k.values()) < 1:
+    bad_starts = len(rules.starts) != len(starts) or not all(
+        re.fullmatch(_SHA, str(sha)) and plans in PLANS for sha, plans in rules.starts.items()
+    )
+    if bad_pause or bad_starts or min(rules.size, *rules.k.values()) < 1:
         raise SampleError("registration_invalid")
     return rules
 
@@ -169,6 +176,13 @@ def _resolve(git: registration.Git, rev: str) -> str:
     return out.strip()
 
 
+def _registered(git: registration.Git, rev: str, rules: Rules) -> str:
+    start = _resolve(git, rev)
+    if start not in rules.starts:
+        raise SampleError(f"start_unregistered {start}")
+    return start
+
+
 def plan_merges(git: registration.Git, start: str, until: str) -> list[tuple[str, list[str]]]:
     """(sha, added or modified plan files) of the first-parent commits in start..until that touch only the plans folder."""
     plans_dir = role_rel("plans")
@@ -203,7 +217,7 @@ def pick(root: Path, start_rev: str, until_rev: str, exclude: list[str]) -> list
     records = load_records(root, rules)
     git = registration.make_git(root)
     registration.ensure_full_history(git)
-    start, until = _resolve(git, start_rev), _resolve(git, until_rev)
+    start, until = _registered(git, start_rev, rules), _resolve(git, until_rev)
     if git("merge-base", "--is-ancestor", start, until) is None:
         raise SampleError("start_not_ancestor")
     batch = _batch(records, start, rules)
@@ -235,8 +249,12 @@ def pick(root: Path, start_rev: str, until_rev: str, exclude: list[str]) -> list
     free = rules.size - len(batch) if state_of_batch == "running" else 0
     # An audited plan file counts wherever it sits, so a dropped --exclude never offers it a second time.
     seen = {r.plan for r in batch}
+    new_only = rules.starts[start] == "new"
     for row in rows:
         sha = row["merge_sha"]
+        if new_only and registration.show(git, start, row["plan"]) is not None:
+            row["state"] = "older_plan"
+            continue
         if sha in audited:
             row["state"] = "audited"
         elif sha in excluded:
@@ -249,7 +267,7 @@ def pick(root: Path, start_rev: str, until_rev: str, exclude: list[str]) -> list
         if sha not in excluded:
             seen.add(row["plan"])
 
-    strata_of = {row["merge_sha"]: row["stratum"] for row in rows}
+    strata_of = {row["merge_sha"]: row["stratum"] for row in rows if row["state"] != "older_plan"}
     summary = {
         "merged": {s: merged[s] for s in STRATA},
         "picked": {s: picked[s] for s in STRATA},
@@ -264,7 +282,7 @@ def pick(root: Path, start_rev: str, until_rev: str, exclude: list[str]) -> list
 def tally(root: Path, start_rev: str) -> dict[str, Any]:
     rules = load_rules(root)
     records = load_records(root, rules)
-    start = _resolve(registration.make_git(root), start_rev)
+    start = _registered(registration.make_git(root), start_rev, rules)
     batch = _batch(records, start, rules)
     misses = [r for r in batch if _is_miss(r)]
     first_real = [next(f for f in r.findings if f.ruling == "real") for r in misses]

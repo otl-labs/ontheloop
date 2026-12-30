@@ -176,6 +176,7 @@ def run_image(
     project_ref: str | None = None,
     agent: str | None = None,
     host_run: bytes | None = None,
+    role: str | None = None,
     trees: Mapping[str, str] | None = None,
 ) -> RunImageResult:
     sidecar = _host_run_sidecar(project_ref, agent, host_run)
@@ -190,7 +191,7 @@ def run_image(
         argv = run_argv(
             image_ref, persona, in_dir, events_dir,
             key_variable=key_variable, base_url_variable=base_url_variable, network=network, docker=docker,
-            trees=trees,
+            role=role, trees=trees,
         )  # fmt: skip
         try:
             proc = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout_s)

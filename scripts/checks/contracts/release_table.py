@@ -123,15 +123,22 @@ def load(path: Path | None = None) -> Table:
     return loads(target.read_text(encoding="utf-8"), str(target))
 
 
-def tracked_paths(root: Path | None = None) -> list[str]:
+def _listed(root: Path | None, *options: str) -> set[str]:
     cwd = root if root is not None else _common.ROOT
-    found: set[str] = set()
-    for extra in ([], ["--others", "--exclude-standard"]):
-        result = _common.run(["git", "ls-files", "-z", *extra], capture_output=True, cwd=cwd)
-        if result.returncode != 0:
-            raise ValueError("git ls-files failed")
-        found.update(p for p in result.stdout.decode("utf-8", "replace").split("\0") if p)
-    return sorted(found)
+    result = _common.run(["git", "ls-files", "-z", *options], capture_output=True, cwd=cwd)
+    if result.returncode != 0:
+        raise ValueError("git ls-files failed")
+    return {p for p in result.stdout.decode("utf-8", "replace").split("\0") if p}
+
+
+def deleted_paths(root: Path | None = None) -> list[str]:
+    """Tracked files gone from the working tree; git's answer, so a link to nowhere counts as there."""
+    return sorted(_listed(root, "--deleted"))
+
+
+def tracked_paths(root: Path | None = None) -> list[str]:
+    """Every file git knows or would add, as the working tree stands: a tracked file deleted there is left out."""
+    return sorted((_listed(root) | _listed(root, "--others", "--exclude-standard")) - set(deleted_paths(root)))
 
 
 def _kind(row: Row | None) -> str:

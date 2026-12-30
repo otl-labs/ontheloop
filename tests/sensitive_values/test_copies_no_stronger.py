@@ -57,7 +57,14 @@ COPY_PATTERNS = {
 }
 
 # The hook branches are pinned by digest so no account-shaped literal is restated here.
-HOOK_BRANCH_DIGESTS = {"9ab934b26f43e17e", "43c634a944f2aa40", "207a82eb8419c6e5"}  # pragma: allowlist secret
+HOOK_BRANCH_DIGESTS = {
+    "9ab934b26f43e17e",  # pragma: allowlist secret
+    "43c634a944f2aa40",  # pragma: allowlist secret
+    "207a82eb8419c6e5",  # pragma: allowlist secret
+    "11daffb6c5514978",  # pragma: allowlist secret
+    "fa2793256d1b2963",  # pragma: allowlist secret
+    "a54bbfa468cb61ec",  # pragma: allowlist secret
+}
 
 WHOLE_ARN = "whole-ARN pattern removes the resource path read_masked keeps (public or AWS-generated names)"
 LOOSE_DIGITS = "unbounded or digit-only-bounded 12-digit run hits 13-plus-digit runs and hex digests read_masked spares"
@@ -199,6 +206,34 @@ def test_hook_branches_args_and_pygrep_set_pinned() -> None:
     branches = _top_level_branches(hook["entry"])
     assert {hashlib.sha256(b.encode("utf-8")).hexdigest()[:16] for b in branches} == HOOK_BRANCH_DIGESTS
     assert len(branches) == len(HOOK_BRANCH_DIGESTS)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "arn:aws:iam::{a}:role/x",
+        'account_id = "{a}"',
+        'account_ids = ["{a}"]',
+        "accountIds: ['{a}']",
+        '"AccountId": "{a}"',
+        "AWS_ACCOUNT_ID={a}",
+        "The account is in account {a}.",
+        "https://sqs.eu-west-2.amazonaws.com/{a}/q",
+        "{a}.dkr.ecr.eu-west-2.amazonaws.com/x:1",
+        "{a}.dkr.ecr-fips.us-east-1.amazonaws.com/x:1",
+        'account_number = "{a}"',
+        "Account No: {a}",
+        "K=github_" + "pat_" + "A1b2" * 21,
+        'Client("sk-' + "ant-api03-" + "A1b2" * 10 + '")',
+    ],
+)
+def test_hook_blocks_the_confidential_shapes(text: str) -> None:
+    hook = re.compile(_hooks()[0]["entry"])
+    assert hook.search(text.replace("{a}", "4" + "71" * 5 + "3"))
+    if "{a}" in text and "arn:" not in text:
+        assert not hook.search(text.replace("{a}", "123456789" + "012"))
+        assert not hook.search(text.replace("{a}", "336392" + "948345"))
+        assert not hook.search(text.replace("{a}", "4717"))
 
 
 def test_every_row_hits_a_masked_positive() -> None:

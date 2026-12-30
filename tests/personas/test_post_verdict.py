@@ -286,6 +286,19 @@ def test_a_failed_recheck_posts_nothing_and_is_a_shell_fault(tmp_path: Path, mon
         post_verdict.post_all(ROOT, work, "o/r", "t")
 
 
+def test_failure_detail_is_escaped() -> None:
+    route = "canary_persona"
+    detail = "see [a](https://x.test) @someone <b>`c`</b>\n" + "d" * 600
+    stdout = json.dumps({"outcome": "failure", "failure": "input_unusable", "detail": detail})
+    _, title, summary = post_verdict.judge(ROOT, route, _result(route, stdout), True)
+    said = "The reviewer stopped before a verdict: input_unusable. Its explanation: "
+    assert title == "failed: input_unusable" and summary.startswith(said + "`see [a](https://x.test) @someone <b>'c'</b> ddd")
+    shown = summary.removeprefix(said)
+    assert shown.endswith(" [cut]`") and shown.count("`") == 2 and len(shown) == 500 + len(" [cut]") + 2
+    bare = json.dumps({"outcome": "failure", "failure": "input_unusable", "detail": ""})
+    assert post_verdict.judge(ROOT, route, _result(route, bare), True)[2] == said.removesuffix(" Its explanation: ")
+
+
 def test_failure_value_posts_its_failure_id() -> None:
     route = "canary_persona"
     listed = json.dumps({"outcome": "failure", "failure": "injection_suspected", "detail": "d"})
@@ -408,7 +421,7 @@ def test_carried_check_rerenders_the_v1_record_for_the_new_head(tmp_path: Path, 
     inp = post_verdict.rescout.parse_input(bodies[0]["output"]["text"])
     assert lines[1].startswith(post_verdict.rescout.INPUT_PREFIX) and inp
     assert inp["head_sha"] == SHA and inp["run_id"] == "901" and inp["fingerprints"] == {PLAN_FILE: FP}
-    assert "&lt;!-- x" in lines[2]
+    assert lines[2] == "```text" and "&lt;!-- x" in lines[3]
     ok = {**ENTRY, "verdict": "NO_FLAGS", "blocking_ids": []}
     post_verdict.post_all(ROOT, _carried_work(tmp_path / "ok", ok), "o/r", "t")
     assert bodies[1]["conclusion"] == "success" and bodies[1]["output"]["text"].count("\n") == 0
@@ -494,15 +507,20 @@ def _reads_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, route: str, std
 def test_check_text_carries_the_reads_section(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     text = _reads_text(tmp_path / "a", monkeypatch, "canary_persona", _out("PROCEED"), reads=[])
     lines = text.split("\n")
-    assert lines[0] == "Reads" and lines[1] == f"{post_verdict.READS_PREFIX}read_tree calls: 0"
+    assert lines[:2] == ["```text", "Reads"] and lines[2] == f"{post_verdict.READS_PREFIX}read_tree calls: 0"
     reads = [{"tree": "head", "op": "read"}, {"tree": "head", "op": "read"}, {"tree": "main", "op": "search"}]
     unseen = [HOSTILE, "plain/path.py", "bad\x07ctl"] + [f"p{i}.py" for i in range(120)]
     cap = json.dumps({"outcome": "failure", "failure": "review_incomplete", "detail": "max_calls reached after 5 calls"})
     text = _reads_text(tmp_path / "b", monkeypatch, "canary_persona", cap, reads=reads, not_examined=unseen)
-    assert text.startswith("Reads\n") and "read_tree calls: 3" in text and "head read: 2" in text and "main search: 1" in text
+    assert (
+        text.startswith("```text\nReads\n")
+        and "read_tree calls: 3" in text
+        and "head read: 2" in text
+        and "main search: 1" in text
+    )
     assert "review_incomplete: max_calls reached after 5 calls" in text and "not_examined: 123" in text
     assert "23 more" in text and "p96.py" in text and "p97.py" not in text
-    assert all(line.startswith(post_verdict.READS_PREFIX) for line in text.split("\n")[1:])
+    assert all(line.startswith(post_verdict.READS_PREFIX) for line in text.split("\n")[2:-1])
     assert post_verdict.override.finding_titles(text) == {} and post_verdict.rescout.input_line(text) is None
     assert post_verdict.override.RECORD_RE.match(text.split("\n")[0]) is None
     assert "evil" in text and "\\n" in text and "&lt;!--" in text
