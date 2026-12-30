@@ -5,6 +5,10 @@ Pure ast: no pytest import, no collection. A node id "path.py[::Class[::Nested]]
 when the file exists and the Class/function segments are found by an ast walk (a "[...]" parameter suffix is
 stripped, so a stale parameter id still resolves -- a declared residual). Flags are skipped, and the value
 of a flag that takes one (-k, -m, ...) is skipped with it.
+
+pytest_arg_lists classifies a record as suite-covered. It reads a test_selector, a plain pytest argv, a bash -c
+script of plain pytest calls, and a command_output_matches over a plain pytest argv that looks only for a passed
+count. A bash -c pytest call with no path argument counts as covered, because the suite runs the whole tree.
 """
 
 from __future__ import annotations
@@ -35,6 +39,8 @@ _VALUED_FLAGS = frozenset(
     }
 )
 _WRAPPED_FLAGS = frozenset({"-q", "--no-cov"})
+# An output pattern that says only that pytest reported passes: "3 passed", "\d+ passed", " passed" or "passed".
+_PASSED_COUNT_RE = re.compile(r"(?:[0-9]+ | |\\d\+ )?passed")
 # Anything bash reads differently from shlex: a script holding one is executed, never read.
 _SHELL_CHARS = frozenset("&|<>$`;(){}*?~#\\\r")
 _TRIVIAL_BASES = frozenset({"object", "TestCase", "unittest.TestCase"})
@@ -100,16 +106,21 @@ def _suite_path(arg: str, root: Path) -> bool:
     return fnmatchcase(path.name, "test_*.py") or any((root / path).rglob("test_*.py"))
 
 
+def _suite_args(argv: list[str], root: Path, heads: tuple[str, ...]) -> list[str] | None:
+    """The arguments of a pytest argv that uses only -q and --no-cov and only paths the suite runs, else None."""
+    args = _argv_pytest_args(argv, heads)
+    if args is None or not all(a in _WRAPPED_FLAGS if a.startswith("-") else _suite_path(a, root) for a in args):
+        return None
+    return args
+
+
 def _segment_args(segment: str, root: Path, heads: tuple[str, ...]) -> list[str] | None:
     if _SHELL_CHARS.intersection(segment):
         return None
     try:
-        args = _argv_pytest_args(shlex.split(segment), heads)
+        return _suite_args(shlex.split(segment), root, heads)
     except ValueError:
         return None
-    if args is None or not all(a in _WRAPPED_FLAGS if a.startswith("-") else _suite_path(a, root) for a in args):
-        return None
-    return args
 
 
 def _script_arg_lists(script: str, root: Path, heads: tuple[str, ...]) -> list[list[str]] | None:
@@ -127,9 +138,14 @@ def pytest_arg_lists(row: dict, root: Path, heads: tuple[str, ...]) -> list[list
     slot = row.get("primitive_slot")
     if slot == "test_selector":
         return [[str(spec.get("node_id", ""))]]
+    argv = [str(a) for a in spec.get("command") or []]
+    if slot == "command_output_matches" and spec.get("use_regex") is True:
+        expected = spec.get("expected")
+        counted = isinstance(expected, str) and _PASSED_COUNT_RE.fullmatch(expected)
+        args = _suite_args(argv, root, heads) if counted else None
+        return [args] if args and node_arguments(args) else None
     if slot != "command_exit_zero":
         return None
-    argv = [str(a) for a in spec.get("command") or []]
     if len(argv) == 3 and argv[:2] == ["bash", "-c"]:
         return _script_arg_lists(argv[2], root, heads)
     args = _argv_pytest_args(argv, heads)

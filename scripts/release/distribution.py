@@ -89,7 +89,7 @@ def _cannot_ship(path: str, table: release_table.Table) -> str | None:
         return f"{release_table.describe(path, row)}: only a file whose whole row is a bucket that ships may be packaged"
     is_code = PurePosixPath(path).suffix == ".py" or PurePosixPath(path).name == TYPE_MARKER
     if not is_code and (path not in table.files or row.bucket != _DATA_BUCKET):
-        return f"{path}: a data file needs its own {_DATA_BUCKET} row in {release_table.CONTRACT_REL}"
+        return f"{path}: a data file needs its own {_DATA_BUCKET} row in {release_table.ROWS_REL}"
     return None
 
 

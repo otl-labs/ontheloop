@@ -16,7 +16,14 @@ _ROLES = "scripts/paths/roles.yaml"
 _OWN = "ontheloop/paths/roles.yaml"
 _CONTRACT = "docs/contracts/path-roles.yaml"
 _FILES = "scripts/paths/files.yaml"
-_COPIED = (_ROLES, _OWN, _CONTRACT, _FILES, "docs/contracts/release-classification.yaml")
+_COPIED = (
+    _ROLES,
+    _OWN,
+    _CONTRACT,
+    _FILES,
+    "docs/contracts/release-classification.yaml",
+    "config/release/classification_rows.yaml",
+)
 
 
 def _tree(tmp_path: Path) -> Path:
@@ -183,7 +190,7 @@ def test_table_is_read_fresh(tmp_path: Path) -> None:
 )
 def test_classification_outcomes(tmp_path: Path, root_name: str, path: str, ok: bool) -> None:
     root = _tree(tmp_path)
-    classification = root / "docs/contracts/release-classification.yaml"
+    classification = root / "config/release/classification_rows.yaml"
     body = yaml.safe_load(classification.read_text(encoding="utf-8"))
     body["files"]["ontheloop/config/sensitive_value_detectors.yaml"] = "release_schema_defaults"
     classification.write_text(yaml.safe_dump(body, sort_keys=False), encoding="utf-8")
@@ -203,6 +210,13 @@ def test_unreadable_classification_is_a_finding(tmp_path: Path) -> None:
     root = _tree(tmp_path)
     (root / "docs/contracts/release-classification.yaml").unlink()
     assert "cannot read release classification" in _joined(check_path_roles(root))
+
+
+def test_a_path_without_a_row_names_the_rows_file(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    rows = root / "config/release/classification_rows.yaml"
+    rows.write_text("exact_only: []\ndirectories: {}\nfiles: {}\n", encoding="utf-8")
+    assert "is unclassified in config/release/classification_rows.yaml" in _joined(check_path_roles(root))
 
 
 def test_missing_project_root_is_a_finding(tmp_path: Path) -> None:
