@@ -1,0 +1,184 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: busy-days-read-whole
+intent: >-
+  The comparison that decides when a verdict persona can move to GitHub Actions reads every persona-verdict run of a day,
+  however many the day holds, so a busy day no longer stops it (rec-7798). GitHub lists at most 1,000 runs for one question;
+  one shared reader asks for a busy range in halves, and the after-merge reconciles use the same reader.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-busy-days-read-whole.yaml
+phase: >-
+  T4.30 (decision_scout dual-run: the comparison its flip is judged by; closes no criterion). rec-7798 (High,
+  ws-agents-in-github), found by rec-6636's timing run.
+closes_criteria: []
+cites: [dec:215, dec:298]
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/run_listing.py
+    action: Modify
+    purpose: >-
+      New runs_between(page, runs_path, start, end): every run created in [start, end), newest first. page(path) is the
+      caller's own GET and answers one page's rows and total_count, so each caller keeps its own errors. One query for the
+      range; when the listing's total_count or the rows read reach RESULT_CAP (1,000) the range is halved and each half asked,
+      down to one second (created_at's grain). A one-second range at the cap, or a listing that ends short of its
+      total_count, raises the new ListingIncomplete, so no run is dropped in silence. The created filter of a whole UTC day
+      stays the bare date the comparison sends today, any other range is start..end minus one second. RESULT_CAP moves here.
+      list_window and created_slices are unchanged.
+  - file: scripts/persona_contracts/findings_read.py
+    action: Modify
+    purpose: >-
+      day_runs reads its day through runs_between and turns ListingIncomplete into ReadError listing_not_complete, as today.
+      Its page read becomes _page(get, path, key), which _paged also uses, so the status and shape errors are stated once.
+      RESULT_CAP goes. Its three callers (read_actions, the dual run's verdict_run_index, telemetry_reads/pr_runs.py) need no
+      edit.
+    new_imports: [scripts.personas.run_listing]
+  - file: scripts/personas/telemetry_send_reconcile.py
+    action: Modify
+    purpose: >-
+      window_rows reads [t0, t1] through runs_between instead of fixed 6-hour slices, and turns ListingIncomplete into
+      ReadFailed. SLICE and the module's own PAGE, PAGE_CAP and RESULT_CAP go; _collect, which reads job and sweep listings,
+      uses run_listing's constants. transcript_ingest_reconcile.py calls window_rows and needs no edit.
+    new_imports: [scripts.personas.run_listing]
+  - file: tests/personas/test_run_listing.py
+    action: Modify
+    purpose: The four nodes of runs_between named in test_obligations; no existing node changes.
+  - file: tests/persona_contracts/test_findings_read.py
+    action: Modify
+    purpose: >-
+      test_a_day_over_the_listing_cap_is_read_whole (rec-7798's acceptance), over tests/personas/telemetry_send_fakes.py's
+      GitHub listing, which serves the cap as GitHub does. test_read_actions_lists_per_day_and_guards_total_count takes the
+      cap from run_listing; its assertions stay.
+bundled_recommendations: [rec-7798]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Read-only listings for a comparison and two reconciles; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A UTC day with 1,000 or more persona-verdict runs is listed whole, each run once, newest first.
+  - "A day under the cap is asked for with the same query as today, and answers the same runs."
+  - A listing that cannot be read whole still fails, as ReadError listing_not_complete in the comparison and read_failed in the reconciles.
+  - "Live: 2026-12-23 is read whole by both callers, equal to GitHub's own count for that day."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The shared reader, the busy day through the comparison's read, and the reconciles' window over it.
+    command: >-
+      bin/venv-python -m pytest
+      tests/persona_contracts/test_findings_read.py::test_a_day_over_the_listing_cap_is_read_whole
+      tests/persona_contracts/test_findings_read.py::test_read_actions_lists_per_day_and_guards_total_count
+      tests/personas/test_run_listing.py::test_a_range_under_the_cap_is_one_query
+      tests/personas/test_run_listing.py::test_a_range_at_the_cap_is_halved_until_each_part_fits
+      tests/personas/test_run_listing.py::test_one_second_at_the_cap_is_incomplete
+      tests/personas/test_run_listing.py::test_a_listing_short_of_its_total_is_incomplete
+      tests/personas/test_telemetry_send_reconcile.py::test_a_listing_past_the_search_cap_is_a_failed_read
+      tests/personas/test_telemetry_send_reconcile.py::test_window_over_one_thousand_runs_is_listed_in_full
+      tests/personas/test_transcript_ingest_reconcile.py::test_newest_update_past_one_thousand_runs_is_seen -q
+    expected: exit 0 with every test passing; red before (runs_between and the new nodes are absent).
+    fix_if: a day at the cap raises or loses a run, a quiet range costs more than one query, or an unreadable listing passes as whole
+    hermetic: true
+    expected_literals: [" passed"]
+    graduation: graduate
+    graduation_check_id: run-listing-busy-range-units
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Live, 2026-12-23 (1,064 runs on 2026-12-30): the comparison's day read and the reconciles' window read list the same runs,
+      each once, as many as GitHub counts over four fixed 6-hour ranges. Read-only, about 35 seconds.
+    command: |
+      bin/venv-python - <<'PY'
+      from datetime import UTC, datetime, timedelta
+      import json
+      from scripts.persona_contracts import findings_read as fr
+      from scripts.personas import telemetry_send_reconcile as rec
+      start = datetime(2026, 12, 23, tzinfo=UTC)
+      parts = [f"2026-12-23T{h:02d}:00:00Z..2026-12-23T{h + 5:02d}:59:59Z" for h in (0, 6, 12, 18)]
+      base = f"/repos/{fr.DEFAULT_REPO}/actions/workflows/{fr.WORKFLOW}/runs"
+      served = sum(json.loads(fr._github_get(f"{base}?created={p}&per_page=1&page=1")[1])["total_count"] for p in parts)
+      day = [r["id"] for r in fr.day_runs(fr._github_get, fr.DEFAULT_REPO, "2026-12-23")]
+      window = [r["id"] for r in rec.window_rows(fr.DEFAULT_REPO, "", start, start + timedelta(days=1, seconds=-1))]
+      assert served > 1000 and len(day) == len(set(day)) == served and window == day, (served, len(day), len(window))
+      print("BUSY_DAY_READ_WHOLE", served)
+      PY
+    expected: BUSY_DAY_READ_WHOLE with the day's count, over 1,000, exit 0.
+    fix_if: >-
+      the counts or the two lists differ, or listing_not_complete. A 403, 429 or 5xx answer is a wait and a re-run, never a
+      loosened assertion.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A live read of GitHub's run history; step 1 carries the durable regression.
+  - step: 3
+    phase: pre-deploy
+    action: Every other caller of the changed readers.
+    command: >-
+      bin/venv-python -m pytest -n 4 -q tests/persona_contracts/test_findings_read.py tests/personas/test_run_listing.py
+      tests/personas/test_telemetry_send_reconcile.py tests/personas/test_transcript_ingest_reconcile.py
+      tests/personas/test_dual_run.py tests/personas/test_dual_run_live_keys.py tests/personas/test_dual_run_reads.py
+      tests/personas/test_disposition.py tests/telemetry_reads
+    expected: exit 0 with every test passing.
+    fix_if: an existing assertion fails; the readers are fixed, never the assertion.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A regression sweep over whole test files that CI's own selection already runs.
+  - step: 4
+    phase: pre-deploy
+    action: The full tier.
+    command: bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: met by main's run that covers the merge (handoff_policy, Decision 325 cl.5); never run in the session
+    fix_if: main's run that covers the merge is red on this change; fix forward
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The aggregate validate entry point; graduating it would recurse the harness into its own registry.
+test_obligations:
+  - source: scripts/personas/run_listing.py
+    behavior: a range at the cap is halved and read whole, each run once; one second at the cap or a short listing is an error
+    verification_step: 1
+    test_selector: tests/personas/test_run_listing.py::test_a_range_at_the_cap_is_halved_until_each_part_fits
+    red_green_expectation: red before (runs_between is absent), green after
+  - source: scripts/persona_contracts/findings_read.py
+    behavior: a day of 1,000 or more runs is listed whole
+    verification_step: 1
+    test_selector: tests/persona_contracts/test_findings_read.py::test_a_day_over_the_listing_cap_is_read_whole
+    red_green_expectation: red before (ReadError listing_not_complete), green after
+  - source: scripts/personas/telemetry_send_reconcile.py
+    behavior: a window over 1,000 runs is listed whole and one second at the cap is a failed read
+    verification_step: 1
+    test_selector: tests/personas/test_telemetry_send_reconcile.py::test_window_over_one_thousand_runs_is_listed_in_full
+    waiver_reason: Behaviour is kept while its own slicing goes, so the node is green before and after; step 2 compares both callers live.
+constraints:
+  - "Order: main holds rec-6636's build (PR 4081) and its type fix (PR 4088); this build merges before rec-5809's calibration starts, because findings_read.py is a reset source of the decision_scout row."
+  - "No new gh, aws or docker call: the reads use the callers' existing GET (scripts/personas/resolve_pr.py request)."
+  - "The fast tier's mypy lines only inform: run mypy on the three changed scripts before merging; no baseline entry is added."
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Approach signed off by the operator on 2026-12-30 22:35Z (decision card, option One shared reader): the comparison and the reconciles read busy ranges through one reader."
+  - "Measured on the prototype, 2026-12-30: 2026-12-23 lists 1,064 runs, each once, in 13 calls and 16 s, where main raises listing_not_complete; 2026-12-16 (125 runs) and 2026-12-27 (980) give the same rows in the same order and the same number of calls as main."
+  - "Prototype, outside the repository: /mnt/project-files/persona-comparison-speed-rec-6636/rec-7798/PROTOTYPE.diff, on main b9ed0a2b. 332 tests of the touched readers and their callers pass on it."
+  - "Why list_window stays: the hourly sweeps and the dispatcher check read an open-ended window ending now, under a time budget, and answer an incomplete listing instead of raising. Moving them is a change to live alarms with no defect behind it."
+  - "Reset sources: this edit of findings_read.py resets the decision_scout row's calibration once, which has not started. run_listing.py is not a reset source, as github_reads.py is not: both decide how a listing is asked for, never how a run is judged, and a listing that is not whole raises."
+  - "Newest first: listed_heads keeps the first conclusion that is not cancelled, so the later half is read first and the order stays GitHub's."
+  - "red_overlap 2026-12-30: blocked by rec-7630 and rec-7799, both slo_breached, no scope file shared. Deferral: rec-7630 is a known failure in the apply-sandbox job that rec-7548 ends. Deferral: rec-7799 is root-caused, and PR 4077 is its plan. This plan neither repairs nor touches either; the build re-runs red_overlap before it starts."
+  - "Fast tier: selection_budget reads breadth_waived for the three scripts (91 test modules, 167 to 581 s), expected and declared."
+  - "One unbuilt plan edits the same files: persona-chain-onto-resolver (rec-5960), findings_read.py and its test. It leaves day_runs alone; the later one takes main in."
+  - "Graduated records whose test files change; their nodes stay and no record is edited: code-reviewer-dual-run-units kept, decision-scout-dual-run-units kept, dispatch-integrity-run-slices-units kept, dual-run-calibration-reads-units kept, dual-run-read-bounds-units kept, persona-comparison-one-call-per-run kept, persona-findings-actions-lane-units kept, telemetry-send-run-limit-units kept, terraform-review-inputs kept, telemetry-reconcile-run-cap-units kept."
+  - "rec-7806 and rec-7822 (Low) also edit findings_read.py; they are not bundled, and land before the calibration or after its count."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - run_listing.py -- RESULT_CAP, ListingIncomplete, runs_between and its created filter; the docstring names the new callers.
+  - findings_read.py -- _page shared by _paged and day_runs; day_runs over runs_between.
+  - telemetry_send_reconcile.py -- window_rows over runs_between; run_listing's constants in _collect.
+  - The five test nodes, then ruff and mypy on the three scripts.
+  - Execute Verification Plan steps 1 to 3; loop until pass; on an unrecoverable failure stop and report (Decision 55). Step 4 is met by main's run.
+  - 'Report: what was implemented, verification results'
+work_areas: []
+rollback: Revert the build commit; a busy day stops the comparison again and the reconciles return to 6-hour slices. No stored data changes.
