@@ -62,7 +62,7 @@ def test_workflow_run_verdicts_keyed_by_title_head_sha_keep_non_tip_heads() -> N
 def test_window_runs_map_to_prs_by_title_head_sha() -> None:
     runs = [verdict_run(H1, "2026-11-28T10:00:00Z"), verdict_run(H4, "2026-11-28T12:00:00Z")]
     get = FakeGet([], tip=H4, verdict_runs=runs, commit_pulls={H1: [7], H4: [7, 9], BASE_SHA: [99]})
-    numbers, first, index = tool.window_pr_numbers(get, "o/r", "2026-11-28", "2026-11-28")
+    numbers, first, index, _ = tool.window_pr_numbers(get, "o/r", "2026-11-28", "2026-11-28")
     assert numbers == [7, 9] and set(index) == {H1, H4}
     assert first[7] == pytest.approx(tool.epoch("2026-11-28T10:00:00Z"))
     assert first[9] == pytest.approx(tool.epoch("2026-11-28T12:00:00Z"))
@@ -83,8 +83,8 @@ def _stub_run(monkeypatch: pytest.MonkeyPatch, get: FakeGet) -> list[tuple[Any, 
     monkeypatch.setattr(tool, "tree_hash", lambda *a: None)
     monkeypatch.setattr(tool, "read_back", lambda *a, **k: {"ok": True})
     monkeypatch.setattr(findings_read, "verdict_app_id", lambda root: 1)
-    monkeypatch.setattr(findings_read, "read_actions", lambda *a: (ranges.append(a[3:]) or [], []))
-    monkeypatch.setattr(findings_read, "read_in_session", lambda *a: ranges.append(("in_session", *a[2:])) or [])
+    monkeypatch.setattr(findings_read, "read_actions", lambda *a: (ranges.append(a[3:5]) or [], []))
+    monkeypatch.setattr(findings_read, "read_in_session", lambda *a: ranges.append(("in_session", *a[2:4])) or [])
     monkeypatch.setattr(read_route, "make_routed_reader", lambda profile: type("R", (), {"named": None})())
     monkeypatch.setattr(read_route, "content_reader", lambda profile: None)
     return ranges

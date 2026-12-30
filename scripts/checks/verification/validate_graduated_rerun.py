@@ -2,7 +2,8 @@
 
 Every live record is a standing regression guard. Records the test suite already runs (test_selector, and
 command_exit_zero over exactly [bin/venv-python|python, -m, pytest, ...], or over [bash, -c, script] holding only
-such commands) are SUITE-COVERED: only their pinned node ids are resolved statically, unless an argument can select
+such commands, and command_output_matches over such an argv whose pattern is only a passed count, which is then not
+asserted) are SUITE-COVERED: only their pinned node ids are resolved statically, unless an argument can select
 an integration-marked test (the full tier's unit run passes -m "not integration"), in which case the record is RUN.
 RUN records execute in a bounded pool; command-slot records run in a child process under a wall-clock limit whose
 process group is killed on expiry.

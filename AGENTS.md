@@ -133,7 +133,7 @@ AGENTS.md keeps only the machine-enforced norms and one-line triggers below.
 | Tier | When | Command | Gate |
 |---|---|---|---|
 | Fast (`--pre`) | PR / edit loop | `bin/venv-python -m scripts.validate --pre` | Authoritative pre-merge gate when run by PR CI (Decision 73); advisory only when run outside CI |
-| Full | Pre-handoff (local) + post-merge on `main` | `bin/venv-python -m scripts.validate` | See `## Merge protocol` (post-merge disposition). |
+| Full | On GitHub, post-merge on `main` | `bin/venv-python -m scripts.validate` | See `## Merge protocol` (post-merge disposition). |
 
 The full tier outruns CC-web's 10-min foreground cap: from the top-level session (a subagent never gets the
 completion), run it and any long validate as a Bash `run_in_background: true`, `timeout: 7200000` task, never
