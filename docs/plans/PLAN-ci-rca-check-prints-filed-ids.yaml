@@ -26,10 +26,10 @@ scope:
       "unrecognised" when it is anything else. is_error: the envelope's value when it is a bool, else null. num_turns:
       the envelope's value when it is an int, not a bool, from 0 to 9999, else null. permission_denials: a list with one
       {"tool_name": NAME} object per entry of the envelope's list, NAME being the entry's tool_name when it is a str
-      that fully matches [A-Za-z][A-Za-z_-]{0,79} (letters, underscore and hyphen, no digit) and "unrecognised" otherwise; an absent or non-list value gives []. A
+      that fully matches [A-Za-z][A-Za-z_-]{0,79} (letters, underscore and hyphen, no digit) and "unrecognised" otherwise, an entry that is not an object included; an absent or non-list value gives []. A
       file that is missing, unreadable, not JSON or not a JSON object gives subtype "unreadable", null, null, []. No
       other field of the envelope is read, and --summary never calls _warn_if_corrupt_envelope. main()'s positional
-      filter and usage line learn the new flag; --all and the bare mode are unchanged.
+      filter and usage line learn the new flag, --summary wins when both flags are given, and --all and the bare mode are unchanged.
   - file: scripts/ci/ci_rca_steps.sh
     action: Modify
     purpose: >-
@@ -60,8 +60,9 @@ scope:
     purpose: >-
       Three new tests of run_summary and --summary: test_summary_keeps_four_fields_and_nothing_else (a full envelope
       gives exactly the four keys, tool_input dropped), test_summary_replaces_values_outside_the_allowed_shapes (a
-      subtype with a space, a tool_name with a slash, a tool_name of twelve digits, a str num_turns, a
-      twelve-digit num_turns and a str is_error give "unrecognised" for each of the three names and null for the others) and test_summary_of_a_file_that_is_no_envelope (missing file, plain text, a JSON
+      subtype with a space, a tool_name with a slash, a tool_name of twelve digits, a denials entry
+      that is the number 1, a str num_turns, a
+      twelve-digit num_turns and a str is_error give "unrecognised" for each of the four names and null for the others) and test_summary_of_a_file_that_is_no_envelope (missing file, plain text, a JSON
       list: subtype "unreadable", exit 0, one line, empty stderr). No existing test in the file is edited.
 bundled_recommendations: [rec-2028]
 followon_recs: []
@@ -118,10 +119,10 @@ verification_plan:
       JOB=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RUN/jobs" --jq '.jobs[] | select(.name == "smoke") | .id') &&
       gh api "repos/otl-labs/ontheloop/actions/jobs/$JOB" --jq '"sha=" + .head_sha + " job=" + .conclusion' &&
       gh api "repos/otl-labs/ontheloop/actions/jobs/$JOB/logs" > /tmp/ci-rca-smoke-job.log &&
-      echo "filed_lines=$(grep -c 'ci-rca filed: smoke-' /tmp/ci-rca-smoke-job.log)" &&
+      echo "filed_lines=$(grep -c 'ci-rca filed: smoke-' /tmp/ci-rca-smoke-job.log) summaries=$(grep -c '"permission_denials"' /tmp/ci-rca-smoke-job.log)" &&
       grep '"permission_denials"' /tmp/ci-rca-smoke-job.log | sed 's/^[^{]*//' | jq -r '"summary keys=" + (keys | join(",")) + " subtype=" + .subtype'
     expected: >-
-      job=success for the merge commit's sha, then filed_lines=1, then exactly one summary line, reading
+      job=success for the merge commit's sha, then filed_lines=1 summaries=1, then one line reading
       keys=is_error,num_turns,permission_denials,subtype subtype=success
     fix_if: >-
       More keys or a second summary line: find the command that still prints the result and remove it in a fix PR. A
@@ -138,18 +139,21 @@ verification_plan:
       git fetch -q origin main &&
       SINCE=$(TZ=UTC git log origin/main --first-parent -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd -S'ci-rca filed: ' -- scripts/ci/ci_rca_steps.sh) &&
       echo "since=$SINCE" &&
-      for C in success failure; do gh api -X GET repos/otl-labs/ontheloop/actions/workflows/ci-rca.yml/runs -f status=$C -f per_page=100 -f created=">=$SINCE" --jq '.workflow_runs[].id'; done | sort -u |
+      for C in success failure; do for P in 1 2 3; do gh api -X GET repos/otl-labs/ontheloop/actions/workflows/ci-rca.yml/runs -f status=$C -f per_page=100 -f page=$P -f created=">=$SINCE" --jq '.workflow_runs[].id'; done; done | sort -u |
       while read -r RUN; do
       JOB=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RUN/jobs" --jq '.jobs[] | select(any(.steps[]?; .name == "Run ci-rca agent" and .conclusion != "skipped")) | .id' < /dev/null);
       [ -n "$JOB" ] || continue;
-      gh api "repos/otl-labs/ontheloop/actions/jobs/$JOB/logs" < /dev/null | grep '"permission_denials"' | sed 's/^[^{]*//' |
-      jq -r --arg r "$RUN" '"run=" + $r + " keys=" + (keys | join(",")) + " subtype=" + .subtype'; done
+      gh api "repos/otl-labs/ontheloop/actions/jobs/$JOB/logs" < /dev/null > /tmp/ci-rca-real-job.log;
+      echo "run=$RUN job=$JOB summaries=$(grep -c '"permission_denials"' /tmp/ci-rca-real-job.log)";
+      grep '"permission_denials"' /tmp/ci-rca-real-job.log | sed 's/^[^{]*//' | jq -r '"  keys=" + (keys | join(",")) + " subtype=" + .subtype'; done
     expected: >-
-      at least one run line, one line per run, every one reading keys=is_error,num_turns,permission_denials,subtype;
-      the subtype is reported, not judged here (PLAN-ci-rca-turn-budget.yaml step 5 judges it)
+      at least one run= line; every run= line reads summaries=1 and is followed by one line reading
+      keys=is_error,num_turns,permission_denials,subtype; the subtype is reported, not judged here
+      (PLAN-ci-rca-turn-budget.yaml step 5 judges it)
     fix_if: >-
-      No run line yet: no real failure has started the investigator since the merge; record UNPROVEN and re-run later.
-      More keys, or two lines for one run: a command still prints the result; remove it in a fix PR the same day
+      No run= line at all: no real failure has started the investigator since the merge; record UNPROVEN and re-run
+      later. summaries=0 on any run: the summary was not printed, a FAIL; read that job's log for why and fix it in a fix
+      PR the same day. summaries above 1, or more keys: a command still prints the result; remove it the same day
     hermetic: false
     graduation: not-applicable
     after_merge: true
@@ -184,7 +188,7 @@ context:
   - "Measured on the smoke run of eab9e71c (job 162845174218): the result file is one JSON object with type, subtype, is_error, num_turns and a permission_denials list among 26 keys; the log holds one line with that literal today."
   - "rec-4441's proof (class_tally --reconcile, PLAN-ci-rca-failure-class-tally.yaml step 5) reads stored reds, never the job log."
   - "Plan from main at eab9e71c or later (PR 3933): check() is unchanged by it. Both workflows call it as their agent step's last line (ci-rca.yml rca_agent, ci-rca-smoke.yml)."
-  - "The smoke select job runs the smoke when a file a smoke step names changes; scripts/ci/ci_rca_steps.sh is named by three steps, so the merge commit gets a smoke run. In the smoke the filed id is smoke-N (CI_RCA_SMOKE_SINK)."
+  - "The smoke select job runs the smoke when a file a smoke step names changes; scripts/ci/ci_rca_steps.sh is named by two of them (reference and rca_agent), so the merge commit gets a smoke run. In the smoke the filed id is smoke-N (CI_RCA_SMOKE_SINK)."
   - "Other readers of the result file read the file, not the log: scripts.ci_rca.fallback, the mark subcommand, scripts.ci_rca.smoke verify."
   - "No real main failure has gone through the PR 3933 setup yet (Release Prep, 2026-12-29); step 4 is this plan's real-run proof and may be the first such run."
   - "red_overlap 2026-12-30: blocked by rec-7630 (slo_breached, no shared file). Deferral: rec-7630 is the Terraform apply workflow's sign-in, a deliberate red the operator deferred on 2026-12-29 and rec-7548 fixes; this plan edits none of its files and nothing here can repair or worsen it. The build re-runs red_overlap before it starts."
@@ -194,6 +198,18 @@ context:
   - "Prototype 2026-12-30 on origin/main 0e9977fc (/mnt/project-files/ci-rca-check-prints-filed-ids/prototype.patch, code only, no tests): tests/ci_rca, test_ci_rca_filing.py, test_ci_rca_fallback.py and test_ci_rca_range_step.py give 487 passed and one failure, test_check_writes_last_filed_rec, the planned one."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:c45d42f8c046d8ceb26f0c3138204229e205ed1c8ca4c7d8863cfd68eb77977d"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/163328923558
+    blocking: 3
+    nits: 2
+    findings:
+      - {id: '5d:context[0]', severity: blocking, origin: judgement, anchor: 'context[0]', subject: 'the pointer to a recorded confirmation is removed; the confirmation itself is now recorded in context', disposition: fixed}
+      - {id: '6:context[11]', severity: blocking, origin: judgement, anchor: 'context[11]', subject: 'the operator confirmed the plan on 2026-12-30 14:11Z on a card naming the changed assertion; recorded in context', disposition: fixed}
+      - {id: '12c:verification_plan[step=4].command', severity: blocking, origin: judgement, anchor: 'verification_plan[step=4].command', subject: 'step 4 prints one line per qualifying run with its summary count, pages 1 to 3, and reads summaries=0 as a FAIL', disposition: fixed}
+      - {id: '5d:context[5]', severity: nit, origin: judgement, anchor: 'context[5]', subject: 'two smoke steps name the script, not three', disposition: fixed}
+      - {id: '5d:scope[scripts/ci_rca/filing.py]', severity: nit, origin: judgement, anchor: 'scope[scripts/ci_rca/filing.py]', subject: 'a denials entry that is no object prints unrecognised and has a test case; --summary wins over --all', disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
