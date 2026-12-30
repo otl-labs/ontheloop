@@ -1,0 +1,263 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: package-version-expiry
+intent: >-
+  The data-lake bucket stops keeping every overwritten build package for ever: one lifecycle rule removes noncurrent versions
+  under lambda-packages/ 30 days after they are overwritten. Current packages never expire, the deploy history under
+  deploy-records/ keeps every version, and every existing recovery window, cleanup guard and backup stays as it is.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+implementation_declared: false
+plan_path: docs/plans/PLAN-package-version-expiry.yaml
+phase: >-
+  ad_hoc_rec (rec-4729, Medium, ws-agents-in-github). Names no tier_item, so the Tier Item Freshness Gate is skipped. One
+  rule is added to an existing terraform/personal resource; no IAM, workflow or Lambda-packaged file changes.
+closes_criteria: []
+cites: [dec:192, dec:277, dec:283, dec:290]
+scope:
+  - file: terraform/personal/ducklake_lambdas.tf
+    action: Modify
+    purpose: >-
+      The locals block gains lambda_packages_data_prefix = "lambda-packages" with a comment saying that only the lifecycle
+      rule reads it, as a group of its own with a blank line on each side so that terraform fmt re-aligns no existing line (check
+      with git diff -U0 that the diff under terraform/ is additions only). No s3_key value and no IAM resource is rewired to it (agreed with rec-6662 and rec-4253: s3_key values
+      stay literal).
+  - file: terraform/personal/main.tf
+    action: Modify
+    purpose: >-
+      aws_s3_bucket_lifecycle_configuration.data_lake gains one rule, id lambda-packages-noncurrent-reclaim, status Enabled,
+      filter prefix "${local.lambda_packages_data_prefix}/", noncurrent_version_expiration noncurrent_days = 30, expiration
+      expired_object_delete_marker = true, abort_incomplete_multipart_upload days_after_initiation = 1, and nothing else. The
+      header comment above the resource names it. No other rule, the versioning block and the bucket policy do not change.
+  - file: tests/checks/iam_tf/test_lambda_packages_retention.py
+    action: Create
+    purpose: >-
+      Reads the real terraform/personal tree and pins the rule exactly (the three nodes in VP 1; the one real-tree node asserts
+      both the rule's shape and the local with the s3_key sweep): one rule on the package
+      prefix, exactly the four blocks above with exactly those bodies, id and status and no other argument, the local declared
+      once as lambda-packages, every s3_key in the tree under that prefix, and no dynamic block or for_each anywhere in the
+      lifecycle resource. Seventeen red cases on changed text.
+bundled_recommendations: [rec-4729]
+followon_recs: []
+infrastructure_dependencies:
+  - "terraform/personal aws_s3_bucket_lifecycle_configuration.data_lake: one in-place update (a rule added), applied by terraform-apply-sandbox.yml from the build's merge. No resource is created, replaced or destroyed and no IAM changes. Timing: the three pre-deploy steps run before merge; steps 4 to 6 run after the apply."
+  - "The apply is the operator's own step and cannot be undone: from the first lifecycle run after it (within about a day), S3 permanently deletes every package version under lambda-packages/ that was overwritten more than 30 days earlier, and keeps doing so. constraints[0] says how the approval is given."
+acceptance_criteria:
+  - The data_lake lifecycle configuration has exactly one rule on the lambda-packages/ prefix, and it expires noncurrent versions after 30 days, removes expired delete markers and aborts incomplete multipart uploads after one day.
+  - "Covers: the rule that names local.lambda_packages_data_prefix or a literal beginning lambda-packages in aws_s3_bucket_lifecycle_configuration.data_lake, as HCL text in terraform/personal/*.tf. It passes only as exactly the four blocks of scope with id and status. Refused: no rule, two rules, an expiration by days or date, any other window, newer_noncurrent_versions, a transition or any other block or argument, a disabled rule, a literal, slashless or narrower prefix, a local with another value, an s3_key outside the prefix, and the word dynamic or for_each anywhere in that resource outside a comment. Not covered: a second lifecycle resource on the bucket (test_ducklake_maintenance_tf_invariants.py refuses that one), and a rule written outside terraform/personal."
+  - No rule reaches deploy-records/, and bucket versioning stays Enabled (the existing test_no_rule_reclaims_deploy_record_history keeps passing unchanged).
+  - No existing lifecycle rule, recovery window, cleanup guard or backup setting changes; the diff under terraform/ is additions only.
+  - After the apply, the apply run is green, and so is the next DuckLake deploy whose deploy-maintenance job ran (a gate-skipped run does not count).
+  - By the proof due date (seven days after the apply; the first reading is taken no sooner than two days after it), no version under lambda-packages/ that was overwritten more than 32 days earlier remains, and deploy-records/ still holds its old versions.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The package rule is exactly the noncurrent-only shape, and each changed form is refused.
+    command: bin/venv-python -m pytest tests/checks/iam_tf/test_lambda_packages_retention.py::test_lambda_packages_rule_expires_only_noncurrent_versions tests/checks/iam_tf/test_lambda_packages_retention.py::test_the_good_fixture_passes tests/checks/iam_tf/test_lambda_packages_retention.py::test_a_changed_rule_fails -q
+    expected: exit 0; every node passes
+    expected_literals: [" passed"]
+    fix_if: a node fails or is missing; fix the Terraform text or create the node. Never loosen an assertion to pass (Decision 235)
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: package-version-expiry-rule
+  - step: 2
+    phase: pre-deploy
+    action: The standing lifecycle guards still pass with the new rule and local (coverage of every *_data_prefix local, per-rule shape, deploy-records/ untouched), and Terraform formatting holds.
+    command: bin/venv-python -m pytest tests/checks/iam_tf/test_ducklake_maintenance_tf_invariants.py tests/checks/iam_tf/test_telemetry_infra_pins.py -q && { ! command -v terraform >/dev/null 2>&1 || terraform fmt -check terraform/personal/main.tf terraform/personal/ducklake_lambdas.tf; }
+    expected: exit 0
+    fix_if: a node fails; fix the Terraform text, never the older assertion. A formatting failure is fixed with terraform fmt on the two files
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: these older nodes already have graduated records of their own, and terraform fmt needs the terraform binary the replay does not carry
+  - step: 3
+    phase: pre-deploy
+    action: The full tier passes on the committed tree (handoff_policy).
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0 and a verified head
+    fix_if: a failure; fix forward on the branch, never skip a check
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: post-deploy
+    action: The apply run of the build's merge finished green.
+    command: >-
+      : "${MERGE_SHA:?set MERGE_SHA to the build merge commit}" && gh api "repos/otl-labs/ontheloop/actions/workflows/terraform-apply-sandbox.yml/runs?head_sha=$MERGE_SHA&per_page=20" --jq '[.workflow_runs[] | select(.event == "push")][0] | "\(.html_url) \(.status) \(.conclusion)"' | tee /dev/stderr | grep -qE ' completed success$'
+    expected: exit 0; the printed line is the run's address followed by completed success. The apply run itself shows no plan. The names-only plan is the "terraform/personal speculative plan (trusted, Decision 238)" comment on the build PR, read before merge and before the operator is asked; its counts line reads 0 to import, 0 to add, 1 to change, 0 to destroy and its table has the one row aws_s3_bucket_lifecycle_configuration.data_lake, update.
+    fix_if: >-
+      waiting or in progress: the apply waits for the operator's approval (constraints[0]); repeat after it. failure or cancelled: read
+      the failed job and follow docs/contracts/deploy-paths.yaml's reconcile row; change nothing in the rule to get green. A build
+      PR plan comment with any other count or row: do not merge and do not ask the operator; report to the plan owner
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: only the merge to main starts the apply of this change
+    after_merge_due_days: 3
+  - step: 5
+    phase: post-deploy
+    action: The first DuckLake deploy that ships code after the apply is green, so uploads to lambda-packages/ and installs still work.
+    command: >-
+      : "${APPLY_DONE:?set APPLY_DONE to the updated_at of the apply run, as 2027-01-05T12:00:00Z}" && for R in $(gh api "repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?branch=main&per_page=100" --jq "[.workflow_runs[] | select(.created_at > \"$APPLY_DONE\" and .status == \"completed\")] | reverse | .[].id"); do J=$(gh api "repos/otl-labs/ontheloop/actions/runs/$R/jobs?per_page=100" --jq '[.jobs[] | select(.name == "deploy-maintenance" or .name == "maintenance-smoke") | "\(.name)=\(.conclusion)"] | sort | join(" ")'); case "$J" in *deploy-maintenance=skipped*|"") continue;; esac; echo "https://github.com/otl-labs/ontheloop/actions/runs/$R $J"; break; done | tee /dev/stderr | grep -qE ' deploy-maintenance=success maintenance-smoke=success$'
+    expected: >-
+      exit 0; the printed line is the oldest run after the apply whose deploy-maintenance job ran (the job that builds and
+      uploads every DuckLake package), and both that job and maintenance-smoke (which reads the fresh deploy record and invokes
+      the installed code) read success. A run whose gate decided not to deploy concludes success with deploy-maintenance
+      skipped; it uploaded nothing, is passed over and is never evidence for this step.
+    fix_if: >-
+      no line: no deploy has shipped code since the apply (a Terraform-only merge such as this build's own is gate-skipped);
+      repeat after the next merge that changes DuckLake Lambda source, and never force a redeploy without the operator's word.
+      a line that does not read success for both jobs: read the failed job; if it names an S3 upload or a package read, report
+      to the plan owner at once, since the rule is the only change here that touches packages
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: a deploy that uploads packages runs only from main after a code change
+    after_merge_due_days: 14
+  - step: 6
+    phase: post-deploy
+    action: >-
+      The operator pastes this read-only block into AWS CloudShell twice: once before approving the apply (the baseline, which is
+      also the count of versions the apply will delete) and once at least two days after the apply. It prints the rule as S3
+      holds it and, for each of the two prefixes, the number of versions that were overwritten more than 32 days ago. It prints
+      no key and no value. The build thread posts both outputs as one comment on the build PR, naming the merge commit.
+    command: >-
+      B=agent-platform-data-lake; C=$(date -u -d '32 days ago' +%Y-%m-%dT%H:%M:%SZ); aws s3api get-bucket-lifecycle-configuration --bucket "$B" --output text --query "Rules[?ID=='lambda-packages-noncurrent-reclaim'].[ID,Status,Filter.Prefix,NoncurrentVersionExpiration.NoncurrentDays]"; for P in lambda-packages/ deploy-records/; do echo "$P $(aws s3api list-object-versions --bucket "$B" --prefix "$P" --output json --query 'Versions[].[Key,LastModified]' | jq --arg c "$C" '[(. // []) | group_by(.[0])[] | sort_by(.[1]) | . as $v | range(0; length-1) | select($v[.+1][1] <= $c)] | length')"; done
+    expected: >-
+      The CLI prints LastModified in UTC, which the text comparison relies on. Before the apply: no rule line, and a count above
+      0 for both prefixes. At least two days after it: the rule line reads
+      lambda-packages-noncurrent-reclaim Enabled lambda-packages/ 30, the lambda-packages/ count is 0, and the deploy-records/
+      count is not below its baseline.
+    fix_if: >-
+      lambda-packages/ above 0 after two days: S3 runs lifecycle once a day and a large first pass can take longer; repeat daily
+      until the due date, then report the counts to the plan owner. deploy-records/ below its baseline: stop and tell the operator
+      at once, because the deploy history must keep every version. A baseline of 0 under lambda-packages/: the premise is wrong;
+      tell the operator before he approves. A baseline of 0 under deploy-records/: the later reading cannot show that history
+      was kept; say so to the operator before he approves and record the step as unproven for that prefix, never as a pass. A
+      LastModified value that is not UTC: report to the plan owner before recording a result. An AccessDenied: the block needs the operator's admin CloudShell, since agent sessions
+      are denied version listings outside the DuckLake data prefixes
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: the rule exists in S3 only after the apply, and S3 removes eligible versions on its daily lifecycle run
+    after_merge_due_days: 7
+test_obligations:
+  - source: terraform/personal/main.tf
+    behavior: the lambda-packages/ rule expires noncurrent versions only, after 30 days, with the delete-marker clean-up and one-day multipart abort
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_lambda_packages_retention.py::test_lambda_packages_rule_expires_only_noncurrent_versions
+    red_green_expectation: red before (the local and the rule do not exist), green after
+  - source: terraform/personal/ducklake_lambdas.tf
+    behavior: lambda_packages_data_prefix is declared once as lambda-packages and every s3_key is under it
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_lambda_packages_retention.py::test_lambda_packages_rule_expires_only_noncurrent_versions
+    red_green_expectation: red before (the local is not declared), green after
+  - source: tests/checks/iam_tf/test_lambda_packages_retention.py
+    behavior: the guard refuses each changed form of the rule
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_lambda_packages_retention.py::test_a_changed_rule_fails
+    red_green_expectation: red before (the file does not exist), green after
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    No code that takes items and acts on each is added or changed: the rule is declarative S3 configuration and S3 itself
+    removes the versions. What is removed is stated in infrastructure_dependencies and approved by the operator by name.
+constraints:
+  - "The apply is the operator's, by name (coordinator.yaml always_ask: manual or admin steps). The build asks him once, in words that say what is deleted and that it cannot be undone, and shows him step 6's baseline count. With PLAN-applies-wait-for-approval (rec-7548) built, his approval of the apply run on GitHub is the step, and the build PR may merge on green before it. If that build is not on main, the merge itself starts the apply, so the build PR is not merged until he has given those words."
+  - "Terraform hold: nothing under terraform/personal is pushed or merged until the coordinator relays that Release Prep's permanent AWS fix is in. The build starts only then."
+  - "What is lost: any package version under lambda-packages/ (the fixed keys, and the few overwritten per-commit or pull-request keys) once it has been noncurrent for 30 days. Current objects are never removed by this rule, so the fixed keys Terraform's s3_key values name, the per-commit copies and pull-request uploads all stay."
+  - "Protection stays as it is: no change to another rule, to versioning, to SNAPSHOT_RETAIN_DAYS, to the cleanup guards, to the catalog backups or to deploy-records/. The diff under terraform/ is additions only."
+  - "Public repository (Decision 290): no account number, no figure from the AWS export and no cost figure in the plan, the PR, commits or recs. Step 6 prints counts only."
+  - "The cleanup of accumulated per-commit copies (lambda-packages/<commit>/) is out of scope by the operator's note; rec-7720 owns it. This rule still expires any overwritten version under them, as the constraint on current objects states."
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator's brief: item 2 of his cost audit note, 2026-12-29 (accepted; relayed by the coordinator with his message of 23:56Z). His three proof points are steps 1-2, steps 4-5 and step 6."
+  - "Nothing reads a package by version id (read on main b7d17cf0): no s3_object_version in any .tf; no list-object-versions, VersionId or get_object version argument in scripts/, src/ or .github/ for this prefix. Lambda keeps its own copy of installed code and layers."
+  - "Readers of old packages all read current objects by key: fetch_reviewed and the superseded-by pointer (scripts/ci/ducklake_artifacts.py, lambda-packages/<commit>/), the restore rehearsal (scripts/ducklake_smoke/restore_rehearsal.py:120, the deploy record's commit) and pull-request uploads (lambda-packages/pr/<sha>/, rec-6662). Side-by-side DuckLake layers (rec-4253) publish under their own fixed keys, also current."
+  - "The window is this rule's own, pinned by the new test. test_noncurrent_days_bound_to_snapshot_retain_days also holds every noncurrent-only rule to SNAPSHOT_RETAIN_DAYS, so a later change to that constant fails one of the two tests until someone decides the package window on purpose. Decided with notice: fail-loud is wanted here."
+  - "Guard route: an update of aws_s3_bucket_lifecycle_configuration is not in the apply guard's fail-closed set (environment-taxonomy.yaml guard_classification), so today it would apply at merge with no approval; constraints[0] covers both states."
+  - "Order with PLAN-ducklake-layers-side-by-side (rec-4253, PR 3909, also held): it edits ducklake_lambdas.tf but not its locals block's dispatch_plan lines, and not main.tf. Either order merges; the later build takes main in first (GitHub update-branch). CI Reform's statement of 2026-12-29 that it has no open change to either .tf file was relayed by the coordinator and cannot be traced from the tree; the build takes main in and re-reads both .tf files before its first edit."
+  - "Step 6 is the operator's: agent sessions hold no S3 route here and are denied s3:ListBucketVersions outside the DuckLake data prefixes (terraform/bootstrap/agent_session_user.tf, DenyStateAndConvergenceVersionList). UNPROVEN until then: the size of the backlog, and that the first pass finishes within two days."
+  - "S3 counts a version's age from the moment it was overwritten and acts on its daily run; step 6 measures that moment (the next version's LastModified) and allows two days of slack with its 32-day cut-off."
+  - "Plan-time prototype, outside the repository and not traceable from the tree: /mnt/project-files/package-version-expiry-rec-4729/prototype.patch on main b7d17cf0 (19 new nodes pass and the real-tree node is red without the Terraform change). It is a starting point only; steps 1 to 3 on the build head are the evidence."
+  - "rec-4729 was filed 2026-10-29 for both halves; narrowed 2026-12-29 to this half, with rec-7720 (Low) for the per-commit copies."
+  - "Delete licence (Decision 192's 2026-09-21 update grants none here): it rests on the operator's approval by name and on the evidence above that nothing reads a package by version id. The rule joins that update's roster of *_data_prefix locals, each covered by a rule."
+  - "Decision-scout r1 (head f5095cff) NO_FLAGS; Decisions triaged: 273 of 273; Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1; Serves: NS.9 3/5. CITE: 192, 277, 283, 290."
+  - "red_overlap 2026-12-30: blocked by rec-7630 alone (slo_breached, no shared file). Deferral: rec-7630 is a deliberate failure the operator deferred on 2026-12-29; its fix is rec-7548, and nobody here repairs, re-runs or closes it."
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: NO_FLAGS
+    scout_input_fingerprint: v1:f329b27fe56188bc6d6859822a94bce4e4ed86381deb58ef359316f213ecf5e4
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 3
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/162915946524
+    findings:
+      - {id: "12c:verification_plan[step=5]", severity: blocking, origin: mechanical, anchor: "verification_plan[step=5]", subject: "step 5 took a gate-skipped deploy run as a deploy; it now needs deploy-maintenance and maintenance-smoke success", disposition: fixed}
+      - {id: "5d:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "the new test refuses dynamic and for_each in the lifecycle resource", disposition: fixed}
+      - {id: "5d:context", severity: nit, origin: judgement, anchor: "context", subject: "the prototype and the CI Reform statement are marked untraced, and the build re-reads both .tf files on main", disposition: fixed}
+      - {id: "5d:acceptance_criteria[3]", severity: nit, origin: mechanical, anchor: "acceptance_criteria[3]", subject: "the new local is a blank-line-separated group so terraform fmt re-aligns nothing", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/162924042122
+    findings:
+      - {id: "5d:verification_plan[step=2]", severity: nit, origin: judgement, anchor: "verification_plan[step=2]", subject: "VP 2: where the terraform binary is absent, run the pytest half and name the required terraform-validate CI job as the formatting verifier (Decision 119)", disposition: build-note}
+      - {id: "5d:context", severity: nit, origin: judgement, anchor: "context", subject: "list in the build report what stays untraced: the prototype patch, PR 3909's change set, the backlog size and the first-pass duration; re-scout only if plan_fingerprint has moved", disposition: build-note}
+      - {id: "5d:verification_plan[step=6]", severity: nit, origin: judgement, anchor: "verification_plan[step=6]", subject: "VP 6 compares timestamps as text and assumes the CLI prints UTC; if the first output's LastModified values are not UTC, report to the plan owner before recording a result", disposition: build-note}
+      - {id: "5d:constraints[5]", severity: nit, origin: judgement, anchor: "constraints[5]", subject: "the per-commit constraint says the rule still expires overwritten versions under those keys", disposition: applied-wording}
+      - {id: "9:context", severity: nit, origin: judgement, anchor: "context", subject: "before /implement is dispatched the coordinator records what clears the rec-7630 block: the operator's deferral of 2026-12-29 or rec-7548 landing", disposition: build-note}
+      - {id: "12c-1:test_obligations[1]", severity: nit, origin: mechanical, anchor: "test_obligations[1]", subject: "the scope row says the one real-tree node asserts both the rule and the local with the s3_key sweep", disposition: applied-wording}
+      - {id: "12b:affected_artifacts", severity: nit, origin: judgement, anchor: "affected_artifacts", subject: "no Lambda artifact is affected; the Terraform change is covered by VP steps 4 to 6 and needs no artifact row", disposition: build-note}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/162931800220
+    findings:
+      - {id: "5d:verification_plan[step=4]", severity: blocking, origin: judgement, anchor: "verification_plan[step=4]", subject: "step 4 named a run summary that carries no plan; it now names the trusted plan comment on the build PR, read before merge", disposition: fixed}
+      - {id: "5d:verification_plan[step=2]", severity: nit, origin: judgement, anchor: "verification_plan[step=2]", subject: "step 2 runs terraform fmt only where the binary exists; the required terraform-validate CI job is the verifier elsewhere", disposition: fixed}
+      - {id: "5d:verification_plan[step=6]", severity: nit, origin: judgement, anchor: "verification_plan[step=6]", subject: "step 6 states the UTC assumption and handles a zero deploy-records/ baseline and a non-UTC value", disposition: fixed}
+      - {id: "5d:acceptance_criteria[5]", severity: nit, origin: judgement, anchor: "acceptance_criteria[5]", subject: "the criterion reads by the proof due date, first reading no sooner than two days after the apply", disposition: fixed}
+      - {id: "9:context", severity: nit, origin: judgement, anchor: "context", subject: "the checklist names what clears the rec-7630 block before the build starts", disposition: fixed}
+      - {id: "12b:affected_artifacts", severity: nit, origin: judgement, anchor: "affected_artifacts", subject: "the report step notes that no Lambda artifact row exists for a Terraform-only change", disposition: fixed}
+      - {id: "5b:plan_obligations", severity: nit, origin: mechanical, anchor: "plan_obligations", subject: "the report step carries any plan_obligations row printed as not evaluated", disposition: fixed}
+  - gate: plan-critique
+    round: 4
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/162936078319
+    findings:
+      - {id: "5d:verification_plan[step=6]", severity: nit, origin: judgement, anchor: "verification_plan[step=6]", subject: "VP 6: tell the operator the baseline is a lower bound on what the first pass deletes; a 0 count before the apply goes to fix_if, not a failed step", disposition: build-note}
+      - {id: "5d:acceptance_criteria[5]", severity: nit, origin: judgement, anchor: "acceptance_criteria[5]", subject: "due days run from the merge: record the apply time in the proof row, and if the apply lagged the merge tell the plan owner before VP 6 falls due", disposition: build-note}
+      - {id: "5d:verification_plan[step=5]", severity: nit, origin: judgement, anchor: "verification_plan[step=5]", subject: "VP 5: a printed run with maintenance-smoke skipped or a cancelled run is no evidence and no failed job; repeat after the next deploying run", disposition: build-note}
+      - {id: "5d:execution_steps", severity: nit, origin: judgement, anchor: "execution_steps", subject: "the build merge carries no Resolves trailer; the proof PR carries Resolves: rec-4729", disposition: build-note}
+      - {id: "5d:scope[tests/checks/iam_tf/test_lambda_packages_retention.py]", severity: nit, origin: judgement, anchor: "scope[tests/checks/iam_tf/test_lambda_packages_retention.py]", subject: "measure the new test file at build time; over the 500 default, split the red cases into a sibling module, never raise a budget", disposition: build-note}
+      - {id: "9:roadmap_items", severity: nit, origin: mechanical, anchor: "roadmap_items", subject: "note in the build report that the T4.23 intersection is on tests/ only and the phase is ad_hoc_rec (rec-4729)", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+  - The coordinator has relayed that the Terraform hold is lifted
+  - "The coordinator has said what clears the rec-7630 red_overlap block for this dispatch: rec-7630 closed by its fix (rec-7548), or the operator's deferral of 2026-12-29 relayed for this build. Without one of the two the build does not start."
+execution_steps:
+  - tests/checks/iam_tf/test_lambda_packages_retention.py -- create it from the prototype patch; run it red against main first.
+  - terraform/personal/ducklake_lambdas.tf and terraform/personal/main.tf -- as scope says; the prototype patch is the tested form. terraform fmt both.
+  - Break step (implement skill) against the Covers criterion.
+  - Write ontheloop/verification_registry/entries/package-version-expiry-rule.yaml for step 1's graduation.
+  - Execute Verification Plan steps 1 to 3 -- loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - Ask the operator once, per constraints[0], giving him step 6's block for the baseline; merge through scripts.session.merge_pr only as that constraint allows.
+  - After the apply, run steps 4 to 6 as they fall due and record them in the proof file (docs/plans/proof/package-version-expiry.yaml); step 6's evidence is the PR comment.
+  - 'Report: what was implemented, verification results; note that no Lambda artifact row exists for this Terraform-only change, and any plan_obligations row the tool printed as not evaluated'
+rollback: >-
+  Revert the build commit and apply: the rule is removed and no further version is deleted. Versions S3 has already removed
+  cannot be brought back.
