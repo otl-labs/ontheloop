@@ -81,3 +81,13 @@ def test_decision_is_recorded() -> None:
     (number,) = recorded
     for amended in sorted(_AMENDED):
         assert f"> **Amended by Decision {number} (" in entries[amended], amended
+
+
+def test_two_tier_full_row_names_main_only() -> None:
+    rows = [line for line in Path("AGENTS.md").read_text(encoding="utf-8").splitlines() if line.startswith("| Full |")]
+    assert len(rows) == 1
+    when = rows[0].split("|")[2].strip()
+    assert "post-merge on `main`" in when
+    for word in ("handoff", "hand-off", "local"):
+        assert word not in when.lower(), word
+    assert when == yaml.safe_load(_GIT_OPS.read_text(encoding="utf-8"))["two_tier_presubmit_model"]["full"]["when"]
