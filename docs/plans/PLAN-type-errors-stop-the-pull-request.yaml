@@ -14,7 +14,7 @@ phase: >-
   ad_hoc_rec (soft-warn exception category): rec-4269 (Medium, ws-ci-reform) with rec-6453, operator-approved
   2026-12-30. No tier_item criterion is claimed.
 closes_criteria: []
-cites: ["dec:161"]
+cites: ["dec:161", "dec:208", "dec:254", "dec:281", "dec:325"]
 amends: ["dec:161"]
 introduces: [fast-tier-mypy-decision]
 scope:
@@ -33,7 +33,10 @@ scope:
       cannot be read, or when the pins (lines "mypy...==" and "types-...==" of the requirements_dev role's file) or pyproject.toml's
       [tool.mypy] table differ from the base. It runs mypy_baseline.mypy_stdout, keeps the error lines under the source
       roots, leaves out import-not-found for a module whose first name is not a source root's, and compares each file's
-      count with load_baseline(). It fails under one label with registry.failure_detail naming the files, and prints every
+      count with load_baseline(). A file over it is then compared with its own count on the base, read by mypy_stdout in a
+      temporary copy that git archive makes of pyproject.toml and the source roots; a file with no more errors than there is
+      reported and does not fail. That second look runs only on a would-be failure, never in a whole-tree read, and excuses
+      nothing when the base copy cannot be made. The check fails under one label with registry.failure_detail naming the files, and prints every
       error line of a failing file. A run that mypy says it stopped early, with no file over its baseline, fails too. With no
       source file changed it declares examined(0). scripts.dependency_graph is imported inside the function, because
       it loads networkx.
@@ -41,9 +44,9 @@ scope:
   - file: scripts/checks/typing/mypy_baseline.py
     action: Modify
     purpose: >-
-      _run_mypy's body moves to mypy_stdout(failed, only=None), which returns mypy's text or None and holds the
+      _run_mypy's body moves to mypy_stdout(failed, only=None, tree=None), which returns mypy's text or None and holds the
       proof-of-execution guard unchanged; with `only` it passes --follow-imports=silent and those files in place of the
-      source roots. _run_mypy keeps its name, result and command line and parses that text. validate_mypy_ratchet, --seed
+      source roots, and with `tree` it runs in that copy of the project. _run_mypy keeps its name, result and command line and parses that text. validate_mypy_ratchet, --seed
       and --update are unchanged.
     new_imports: []
   - file: scripts/checks/typing/_manifest.py
@@ -77,9 +80,9 @@ item_outcomes:
   not_pipeline_reason: One check is added to the fast tier; nothing takes items from a source and acts on each.
 infrastructure_dependencies: []
 acceptance_criteria:
-  - The fast tier fails a change after which a changed source file, or a source file that imports one, holds more mypy errors than its baseline allows, and prints each of that file's error lines.
-  - A change that moves the mypy or stub-package pins in requirements-dev.txt, or pyproject.toml's [tool.mypy] table, has the fast tier read every source root against the same baseline.
-  - An error count at or below the file's baseline, an error in a test file, and a missing third-party package never fail the check; mypy missing, crashed or stopped early does.
+  - The fast tier fails a change after which a changed source file, or a source file that imports one, holds more mypy errors than its baseline allows and than it held on the change's base, and prints each of that file's error lines.
+  - A change that moves the mypy or stub-package pins in requirements-dev.txt, or pyproject.toml's [tool.mypy] table, has the fast tier read every source root against the same baseline, with no look at the base.
+  - An error count at or below the file's baseline or its count on the base, an error in a test file, and a missing third-party package never fail the check; mypy missing, crashed or stopped early does.
   - validate_mypy_ratchet stays registered for the full tier with the same command line, no existing test is removed or changed, and no saved check is retired or edited (mypy-moved-from-same-diff-proof, which names test_mypy_baseline.py, is kept).
   - >-
     Covers: added, edited and untracked .py files under the source roots pyproject.toml declares; files that name one of
@@ -163,7 +166,7 @@ verification_plan:
     graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
 test_obligations:
   - source: scripts/checks/typing/validate_mypy_changed.py
-    behavior: a new type error in a changed file or a direct user of one fails, and nothing within the baseline does
+    behavior: a new type error in a changed file or a direct user of one fails, and nothing within the baseline or already on the base does
     verification_step: 1
     test_selector: tests/checks/typing/test_validate_mypy_changed.py::test_a_change_that_breaks_an_unchanged_user_fails_and_prints_the_line
     red_green_expectation: red before (no such check), green after
@@ -190,10 +193,10 @@ context:
     cmsg_01DE2cGfmCsT1URMgE9SxkYhBu4ZSZtTMEP4otnkRmAMqw ("Stop a pull request when it adds a type error?"). It names the
     changed files, the files that use them directly, and the whole tree for a checker upgrade.
   - >-
-    Measured on main 306aed91b with a prototype of this scope. 44 merges replayed: the check stops be978483c (PR 4081)
+    Measured on main 306aed91b with a prototype of this scope. Its fast tier's tests pass (8731 passed in 406 s on 4 cores). 44 merges replayed: the check stops be978483c (PR 4081)
     and no other. Median 7 files read for a merge; 0.2 to 3.5 s after the import graph, which the fast tier has already built.
-    Whole tree about 43 s, only for a changed checker. Seeded faults: rec-4269.
-  - "Sizes in the prototype: mypy_baseline.py 302 lines, the new module 124; plan_obligations gives the headroom."
+    Whole tree about 43 s, only for a changed checker, inside Decision 208's 270 s non-test half (median 130 s). Seeded faults: rec-4269.
+  - "Sizes in the prototype: mypy_baseline.py 302 lines, the new module about 160; plan_obligations gives the headroom."
   - >-
     Selection (selection_budget on 306aed91b): breach, test half 336-1283 s against 1110 s, from docs/DECISIONS.md together
     with a check manifest; neither can leave the build. Declared: PRs 3944 and 3908, whose predictions were higher
@@ -204,7 +207,12 @@ context:
     its own plan in review; the type error of rec-7816 and rec-7817 is repaired on main (PR 4088; full runs from
     52825264814 on are green) and this plan stops the next one.
   - "PLAN-ci-rca-taxonomy-split (unbuilt) moves rows of ontheloop/ci_rca/taxonomy.yaml; whichever builds second puts the new row where the file then keeps them."
-gate_rounds: []
+  - >-
+    Decision-scout round 1 (head 7aeb1957): FLAGS_FOUND. Decisions triaged: 277 of 277. Roadmap items intersected: 5; CONFLICT:
+    0; RELATED: 5. CITE 161, 208, 254, 281, 325. Serves: mission 2/5. spirit:254 WARN (a change that added no error would wait
+    on a red main) is folded: the check now compares with the base, so an inherited error never fails a change.
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:3598ff47b696a1970d5b218b6b5be5f80a9abd4f02bfe61f43ecd2409e1f2ec5"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -217,7 +225,7 @@ execution_steps:
   - Move _run_mypy's body to mypy_stdout; tests/checks/typing/test_mypy_baseline.py passes with no existing test edited.
   - Write validate_mypy_changed.py, its manifest Entry, its taxonomy row, its classification row and the amendment_log row; see the tests pass.
   - Fill the sidecar's number and date and place both blocks in docs/DECISIONS.md.
-  - Break step -- try to get a wrong answer past what acceptance_criteria[4] says it covers, relative and function-level imports included.
+  - Break step -- try to get a wrong answer past what acceptance_criteria[4] says it covers, relative and function-level imports and an error inherited from main included.
   - Execute Verification Plan -- run each step; loop until pass
   - Graduation walk for steps 1 and 2 -- write their entries under ontheloop/verification_registry/entries/ as the implement skill says
   - Set implementation_declared in this plan's own file as the implement skill's commit flow says
