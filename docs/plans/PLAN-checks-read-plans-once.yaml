@@ -1,0 +1,205 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: checks-read-plans-once
+intent: >-
+  The fast-tier checks stop reading the same plan and contract files again and again inside one run, so broad build PRs with every
+  test green stop failing on the fixed 270 s limit for work that is not tests. Every finding stays the same (rec-7734).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-checks-read-plans-once.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7734 (High, ws-ci-reform). No tier_item is claimed.
+closes_criteria: []
+cites: [dec:208, dec:235]
+amends: []
+introduces: []
+scope:
+  - file: scripts/contract_rules.py
+    action: Modify
+    purpose: >-
+      parse_yaml remembers what each text parsed to, for the life of the process, and gives every caller its own deep copy: the value
+      it keeps is one no caller ever receives, so a caller may change what it gets. The memory is bounded by a count of texts, oldest
+      out first, and a function clears it. Only a str is remembered; any other input, and a text that fails to parse, goes to the
+      loader each time, so a YAML error is raised on every call as now. The loader, the returned values and every message are unchanged.
+  - file: scripts/checks/roadmap/validate_plan_documents.py
+    action: Modify
+    purpose: >-
+      _changed_sidecar_digest answers None, with no git call, for a plan whose approved-text sidecar is not among the sidecars the
+      run's one status-aware diff adds, modifies or leaves untracked (_plan_category_verdicts.changed_sidecar_slugs, already read once
+      per run by this check). Only a sidecar in that set still reaches approved_text.sidecar_state and its digest. A test seam or a
+      plans_dir fixture keeps today's path. Findings, advisories and messages unchanged.
+  - file: tests/test_contract_rules_parse_once.py
+    action: Create
+    purpose: >-
+      TestParseOnce: the loader runs once for a text parsed twice (counted, never timed); a change made to the first value returned,
+      or to a later one, is not seen by the next caller; shared anchors stay shared inside one returned value; a text that does not
+      parse raises on each call; a non-str input is not remembered; the bound drops the oldest text; clearing empties it.
+  - file: tests/checks/roadmap/test_validate_plan_documents_sidecar_reads.py
+    action: Modify
+    purpose: >-
+      New TestOneDiffRead, in a real git repository under tmp_path: a committed, unchanged sidecar costs no sidecar_state call and no
+      git show; a sidecar modified in the working tree, staged, or untracked still yields its digest; a deleted one yields None. The
+      existing test is untouched.
+bundled_recommendations: [rec-7734]
+followon_recs: [rec-7735]
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Existing checks reach the same findings with fewer reads; nothing new takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - Within one process, parse_yaml calls the YAML loader once for each distinct text, and what it returns equals what the loader returns for that text.
+  - No caller can change what another caller of parse_yaml receives, whichever of them asked first.
+  - validate_plan_documents runs no git command for a plan whose sidecar the diff does not touch, and reports exactly what main's code reports.
+  - "Covers: a sidecar that is committed and unchanged, modified in the working tree, staged, untracked, or deleted. Not covered: a renamed sidecar as one event; the diff is read with renames off, so it is a delete and an add."
+  - The 270 s limit, every check's file scope, every finding and every message are unchanged.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The loader runs once per distinct text and no caller's change reaches another caller.
+    command: bin/venv-python -m pytest tests/test_contract_rules_parse_once.py::TestParseOnce -q
+    expected: exit 0; red before (the test file does not exist).
+    fix_if: the loader is called again for a known text, a returned value is shared between callers, or an error is remembered
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: parse-yaml-parses-each-text-once
+  - step: 2
+    phase: pre-deploy
+    action: The plan check asks git about a sidecar only when the diff touches it, and still returns the digest of one it does.
+    command: bin/venv-python -m pytest tests/checks/roadmap/test_validate_plan_documents_sidecar_reads.py::TestOneDiffRead -q
+    expected: exit 0; red before (the class does not exist).
+    fix_if: an untouched sidecar still costs a git call, or a modified, staged or untracked one loses its digest
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: plan-documents-asks-git-only-for-changed-sidecars
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Over every tracked YAML file in the repository, parse_yaml returns, on a first and on a second call, what the loader itself
+      returns, and the second call does not reach the loader. About 15 s.
+    command: |-
+      bin/venv-python -c '
+      import subprocess, yaml
+      from pathlib import Path
+      from scripts import contract_rules as cr
+      loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+      names = subprocess.run(["git", "ls-files", "-z", "--", "*.yaml", "*.yml"], capture_output=True, check=True).stdout.decode().split("\0")
+      calls, real, same, bad = [], yaml.load, 0, 0
+      def counted(text, Loader):
+          calls.append(1)
+          return real(text, Loader=Loader)
+      for name in filter(None, names):
+          text = Path(name).read_text(encoding="utf-8")
+          try:
+              want = real(text, Loader=loader)
+          except yaml.YAMLError:
+              bad += 1
+              continue
+          first = cr.parse_yaml(text)
+          yaml.load = counted
+          second = cr.parse_yaml(text)
+          yaml.load = real
+          assert first == want and second == want and repr(second) == repr(want), name
+          assert first is not second or not isinstance(first, (dict, list)), name
+          same += 1
+      assert same > 1500 and not calls, (same, len(calls))
+      print("YAML_IDENTICAL", same, bad)'
+    expected: exit 0 and YAML_IDENTICAL with a count above 1500; red before (the second call reaches the loader, so calls is not empty).
+    fix_if: a value differs from the loader's, or a repeated text is parsed again; fix the memory and never the comparison
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Reads every tracked YAML file, about 15 s, which is too slow for a standing guard; step 1 holds the rule on small inputs.
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      Main's validate_plan_documents and this branch's judge this branch's tree and report the same failures, in a temporary
+      worktree of origin/main. About 40 s.
+    command: |-
+      H=$(pwd -P); B=$(cd "$(mktemp -d)" && pwd -P)/base; git fetch -q origin main && git worktree add -q --detach "$B" origin/main
+      scan() { (cd "$1" && OTL_PROJECT_ROOT="$H" "$H/bin/venv-python" -c '
+      import contextlib, io, os
+      from scripts.checks import _common
+      from scripts.checks.roadmap import validate_plan_documents as m
+      assert m.__file__.startswith(os.getcwd()) and str(_common.ROOT) == os.environ["OTL_PROJECT_ROOT"]
+      failed, out = [], io.StringIO()
+      with contextlib.redirect_stdout(out):
+          m.validate_plan_documents(failed)
+      print(len(failed)); print(failed); print(out.getvalue())'); }
+      scan "$B" > "$B.old" & scan "$H" > "$B.new"; wait
+      test -s "$B.new" && cmp "$B.old" "$B.new" && echo VERDICTS_IDENTICAL; rc=$?
+      git worktree remove --force "$B"; (exit $rc)
+    expected: exit 0 and VERDICTS_IDENTICAL.
+    fix_if: the outputs differ; the new path lost or added a finding, so fix the check and never the comparison
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Compares this branch with origin/main in a temporary worktree, which means nothing once both hold the same code; steps 1 and 2 are the standing guards.
+  - step: 5
+    phase: pre-deploy
+    action: The existing suites of both files pass and no existing test line is removed.
+    command: >-
+      bin/venv-python -m pytest tests/test_contract_rules.py tests/checks/roadmap/test_validate_plan_documents.py
+      tests/checks/roadmap/test_validate_plan_documents_category_verdicts.py -q
+      && test -z "$(git diff origin/main...HEAD -- tests | grep -E '^-[^-]')"
+    expected: exit 0
+    fix_if: a test fails (the behaviour moved) or an existing test line was changed
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Existing suites that every full tier already runs, plus a claim about this branch's own diff.
+  - step: 6
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and steps 1 and 2 carry the durable regressions.
+test_obligations:
+  - source: scripts/contract_rules.py
+    behavior: a text parsed twice reaches the YAML loader once, and each caller gets a value of its own
+    verification_step: 1
+    test_selector: tests/test_contract_rules_parse_once.py::TestParseOnce
+    red_green_expectation: red before (no such file; the loader runs on every call), green after
+  - source: scripts/checks/roadmap/validate_plan_documents.py
+    behavior: a sidecar the diff does not touch costs no git call, and one it touches still yields its digest
+    verification_step: 2
+    test_selector: tests/checks/roadmap/test_validate_plan_documents_sidecar_reads.py::TestOneDiffRead
+    red_green_expectation: red before (no such class; every sidecar costs a git show), green after
+constraints:
+  - Never raise the 270 s limit, narrow a check's file scope, drop a finding, or move a check to another tier (Decisions 208, 235).
+  - Tests count work done and never assert a duration; runner speed varies about 2 times.
+  - No existing test line or manifest entry is changed; test-file edits only add tests.
+  - parse_yaml keeps its signature and its loader; no caller of it is edited.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Why: over 600 pr-validate runs on 2026-12-27..29 the non-test half measured p50 130 s and p99 267 s against 270 s; runs 52160976958 (300.7 s) and 52562739193 (328.8 s, then 284.1 s) passed it with every test green. No check dominates (194 checks); the cost is repeated reads. Numbers and method: rec-7734."
+  - "Measured on main 431597e7, every glob gate open, 174 s locally: parse_yaml 13,446 calls, 9,630 of them a text already parsed (13.0 s; a deep copy of each costs 1.0 s in all; 2.5 MB of text held); approved_text.sidecar_state 474 git show calls from validate_plan_documents (22.6 s), two for each of 237 sidecars."
+  - "Prototype, findings identical: validate_plan_documents 29.1 s to 7.7 s; the memory nets 12.0 s across the run. On GitHub validate_plan_documents is p50 11.4 s and p90 17.4 s today. The build report's phase times from the pr-validate selection-manifest artifact are the receipt; no step asserts a duration."
+  - "Both reads use one base: sidecar_state is called with _common.status_diff_base(), the base get_status_aware_diff resolves, so the diff's A, M and ?? rows are the sidecars sidecar_state calls added or changed. Step 4 and TestOneDiffRead prove it."
+  - "The first caller must not hold the remembered value: the prototype returned the parsed object itself on a miss, which lets that caller change what later callers get. Keep a private value and copy on every return."
+  - "The bound matters in a test session, where thousands of fixture texts pass through parse_yaml; one fast-tier run reads about 4,300 distinct documents, so a bound of 8,192 texts loses nothing there."
+  - "Selection budget on the four scope paths: predicted outcome breach (178 of 1,719 test modules; test half 416 to 1,624 s against the 1,110 s cap). The high end is 2.3 times the priced cost of about 714 s and passes the cap for any cost above 482 s; PR 3955 at cost 1,004 s ran its test half in 816 and 876 s. Editing scripts/contract_rules.py alone predicts the same, so no split of this plan clears it. If the build's pr-validate test half does breach, stop and report to the coordinator; never --ignore-budget."
+  - "Left out, filed as rec-7735: ast.parse of a source already parsed in the run (17,267 repeats, 24.6 s, 56 call sites). Sharing one walk per tree was measured and is small (2.0 of 8.7 s in validate_recs_read_topology)."
+  - "Open recs that stay open: rec-5435 (re-derive the 270 s budget; the next plan of this thread), rec-4127 (content-scaled checks; this plan removes most of validate_plan_documents' and validate_tier_floor's growth with the plan count), rec-6138."
+  - "Overlaps 2026-12-30: of 33 open PRs none edits a scope file. PR 3955 edits scripts/validate.py, which this plan does not touch."
+  - "Operator sign-off: Benjamin 2026-12-30 00:14Z, project thread: chose 'Cut checks, then adjust for speed', then 'write the plan'."
+  - "Existing tests reach both changed functions: tests/test_contract_rules.py kept; tests/checks/roadmap/test_validate_plan_documents.py kept. Graduated shard plan-phase-cost-acceptance kept, its test and command unchanged."
+  - "red_overlap on 431597e7: blocked on rec-7630 (rule slo_breached). This line is the logged deferral of /plan Step 8 (red-main-recovery.yaml): rec-7630 is a known failure this plan neither causes nor repairs, tracked by rec-7548."
+  - "Decision-scout verdict + CITE list (verbatim decision ids): pending round 1."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/test_contract_rules_parse_once.py first; see it fail on the unchanged loader. Then the memory in scripts/contract_rules.py.
+  - TestOneDiffRead in tests/checks/roadmap/test_validate_plan_documents_sidecar_reads.py; see it fail. Then _changed_sidecar_digest in validate_plan_documents.py.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with "Resolves rec-7734" in the form its trailer rule gives; read the rec back as closed.
+  - 'Report: what was implemented, verification results, and the phase times of validate_plan_documents and validate_tier_floor from the pr-validate selection-manifest artifact when they are among the ten it lists'
+rollback: Revert the build commit. No stored data changes.
