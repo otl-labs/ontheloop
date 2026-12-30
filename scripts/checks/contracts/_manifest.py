@@ -347,6 +347,7 @@ ENTRIES: tuple[Entry, ...] = (
             "config/release/classification_rows.yaml",
             "role:decisions_index",
             "docs/contracts/executor-personas.yaml",
+            "scripts/personas/persona_index.py",
             "ontheloop/*.yaml",
             "docs/contracts/ports.yaml",
             "scripts/CLAUDE.md",

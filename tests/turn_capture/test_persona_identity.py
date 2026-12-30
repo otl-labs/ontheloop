@@ -9,6 +9,7 @@ from typing import Any
 
 import yaml
 
+from scripts.personas import persona_index
 from src.turn_capture.persona_identity import PERSONA_SKILLS, PLUGIN_PREFIX, persona_of, skill_name
 from src.turn_capture.record_turn import record_turn
 from tests.fixtures.turn_capture_corpus import (
@@ -217,7 +218,7 @@ def test_no_open_bound_reads_no_persona() -> None:
 
 
 def test_persona_skills_equal_the_verdict_personas_rows() -> None:
-    contract = yaml.safe_load((ROOT / "docs/contracts/executor-personas.yaml").read_text(encoding="utf-8"))
+    contract = persona_index.load(ROOT)
     want = {}
     for row in contract["personas"]:
         if row["kind"] != "verdict":

@@ -380,7 +380,9 @@ def _workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, advisory: str | 
     """A main checkout under GITHUB_WORKSPACE whose advisory_runs row defaults line is replaced by `advisory`."""
     main = tmp_path / "ws" / "main"
     (main / "docs/contracts").mkdir(parents=True)
-    (main / route.PERSONAS_CONTRACT).write_text((ROOT / route.PERSONAS_CONTRACT).read_text(encoding="utf-8"))
+    (main / "ontheloop/agents").mkdir(parents=True)
+    for rel in route.persona_index.rels():
+        (main / rel).write_text((ROOT / rel).read_text(encoding="utf-8"))
     text = (ROOT / route.CONFIG).read_text(encoding="utf-8")
     if advisory is not None:
         row = "  - id: gates.code_reviewer.advisory_runs\n"
