@@ -2,6 +2,111 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 330: A batch that passes its full tests and SIT's checks goes to PROD with no operator approval; a change to PROD's Terraform still waits, and a failed PROD check is fixed forward (amends Decisions 24, 249, 252, 254 and 296) (Decided)
+
+```yaml
+number: 330
+status: Decided
+decided_date: "2026-12-30"
+kind:
+  value: direction
+  justification: >-
+    Clause 1 removes a human gate: the operator's approval of each promotion to PROD. Undone, every promotion waits
+    for it again.
+amends: [24, 249, 252, 254, 296]
+serves: [NS.9]
+plan: automatic-promotion-decision
+significance:
+  value: numbered_decision
+  justification: >-
+    Durable and reversal-relevant: it decides what reaches production unattended, across five entries. An
+    environment-taxonomy.yaml note (considered) records each tier's gating, not the ruling behind it, and a dated note
+    cannot change a ratified clause.
+```
+
+**Status:** Decided
+**Date:** 2026-12-30
+**Warehouse ID:** dec-330 (per Decision 84 backfill)
+
+**Problem:** Decision 252 cl.6 puts one operator approval on every promotion to PROD, and its cl.4 resets SIT before
+each one. The operator ruled on 2026-11-20 that promotion is automated. Code already ships to production with no
+approval once its full tier passes (Decision 249), so that gate would add a wait, and an approval given nearly always
+tells nothing apart (NS.9).
+
+**Intent:** What has passed every check reaches PROD by itself, and the operator's approval is kept for the changes
+where a refusal is plausible.
+
+**Decision:**
+1. **No approval per promotion (amends 24, 252 cl.6, 254 cl.5, 296 cl.2).** PROD stays promote-only. A batch is promotable
+   when its full tier and SIT's checks have both passed on its head commit, and it is then promoted with no operator
+   approval. A red in a later batch does not withdraw it. PROD takes the artifacts SIT ran, the same zips by
+   CodeSha256. "Same saved plan" reads as each account's own saved plan of that commit, since one file cannot serve
+   two accounts. The cloud executor's engine moves the same way, so 296's Intent, a pin that only a human moves,
+   no longer holds for that plane. The executor still may not change its own engine (Decisions 117 and 185).
+2. **What still waits.** A batch that changes terraform/personal waits for one operator approval, given on the PROD
+   plan that is then applied, before any of it reaches PROD. That holds IAM changes and, by the operator's ruling of
+   2026-12-27, every other Terraform change to PROD. Later promotions wait behind it; merges, full tiers and SIT go on.
+   The telemetry content reader's deploy waits by itself (Decision 272). A batch that needs a table or column added in
+   PROD waits for the operator to run that step (Decisions 222 cl.3 and 284 cl.4). rec-5033 asks the operator whether the
+   pipeline may run it, and about Decision 143's second approver for the maintenance function. SIT's fail-closed set
+   (252 cl.6) and the bootstrap and Organization roots (Decision 257, 252 cl.7) keep their gates.
+3. **One batch, two checks at once (amends 252 cl.6, 254 cl.5).** SIT takes each batch once, Terraform before code,
+   beside that batch's full tier. So SIT may run a commit that is not green, and PROD never does. SIT applies Terraform
+   behind 252 cl.6's guard; the ruling of 2026-12-27 binds PROD's account.
+4. **SIT's data (amends 252 cl.4).** SIT keeps a baseline copy of PROD that no batch writes. Each batch runs on its own
+   throwaway copy of the baseline's catalog, in place of the weekly reset and the reset before each promotion. The
+   pipeline refreshes the baseline from PROD before a batch when it is over a day old or a promotion has changed the
+   data's shape since. Copies still never delete objects (252 cl.4). Until rec-5031 builds the copies, batches take turns
+   on SIT's one catalog.
+5. **Changes of data shape.** A batch that changes the DuckDB engine pin or the catalog schema promotes the same way
+   (cl.2's step apart), after a snapshot of PROD's catalog. No release from before it is promoted again. Promotion
+   starts only once PROD's catalog is on RDS (Decision 253).
+6. **PROD's own check fails: fix forward.** The run stays red and files a Critical rec, alerts the operator by a route that
+   does not depend on PROD, and starts an agent, as a red main starts ci-rca. Later promotions pause, all but the
+   repair's, until PROD's check passes. The agent finds the cause and may order the last good release promoted again when
+   that is quicker; it writes no fix (Decision 72). The coordinator dispatches the fix, or a
+   revert within Decision 226 cl.4's limits (Decision 229 cl.2). None of these promotions needs an approval unless
+   clause 2 asks for one; a fix that needs a plan keeps the plan's sign-off. Promoting an earlier release moves code
+   only: Terraform, catalog and data go only forward, and a red Terraform record heals by Decision 283 cl.2.
+7. **Until it is built (re-decides 249 cl.1, as 252 cl.9 asks).** Today's account keeps its present rules (Decisions 249,
+   254, 272 and 277) until rec-5033 lands. From then its code, the content reader's apart (cl.2), arrives only by
+   promotion, and 249 cl.2's channel ends. Break-glass stays the operator's (249 cl.4).
+
+**Options considered:** one operator approval per promotion (rejected by the operator: it gates every change to catch
+none in particular); restoring PROD automatically when its check fails (rejected for now: it acts before the cause is
+known and cannot undo data; slow-recovery reopens it); resetting SIT before each promotion (rejected: every batch would
+wait for a restore, and a batch could write what the next one reads); automating Terraform other than IAM as well
+(not taken: the operator's ruling of 2026-12-27 stands); keeping an approval for the executor's engine alone (not
+taken: Decision 117's boundary keeps the executor off it, and T4.21's check enforces that before the loop runs).
+
+**Coverage (Decision 181 cl.2):** the text, its notes, the tiers' rows and T2.58 c3 --
+tests/checks/decisions/test_sit_decision_records.py; cl.2's reader -- validate_content_reader_lock. Not covered until
+built: cl.1, cl.2 and cl.5 to cl.7 -- rec-5033; cl.3 -- rec-5028; cl.4 -- rec-5030 and rec-5031.
+
+```yaml reversal-conditions
+decision: 330
+review_by: 2027-06-16
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: slow-recovery
+    kind: manual
+    description: "Twice in a quarter a bad release stays in PROD for over an hour when promoting the last good one would have fixed it: re-decide clause 6 for an automatic restore."
+  - id: terraform-wait
+    kind: manual
+    description: "Clause 2's approval holds promotions for over a day in most weeks: re-decide which PROD Terraform, IAM excepted, may go unattended."
+  - id: escaped-defect
+    kind: manual
+    description: "Twice in a quarter a promoted batch breaks PROD in a way SIT could have shown: re-decide what clause 1 asks SIT to check."
+  - id: batch-copy-fails
+    kind: manual
+    description: "A batch's own catalog copy proves too slow, or its writes reach the baseline: re-decide clause 4."
+```
+
+**Related:** Decisions 24, 72, 77, 117, 143, 185, 222, 226, 229, 249, 252, 253, 254, 257, 272, 277, 281, 283, 284, 296;
+rec-4223, rec-5028, rec-5030, rec-5031, rec-5033, rec-7782; T2.57, T2.58, T4.21.
+
+---
+
 ## Decision 329: Every change to terraform/personal waits for the operator's approval before CI signs in to apply it; the guard and the plan review inform that approval (amends Decisions 77, 158, 249, 265, 277 and 283) (Decided)
 
 ```yaml
@@ -2722,6 +2827,8 @@ rec-5593, rec-5594, rec-5683, rec-5849; T2.58, T4.1, T4.21, T4.22, T4.24.
 > **Amended by Decision 301 (2026-12-07):** Clauses 3 and 6 name no config/engine_pin.yaml: the pin is a requirement set that hash-locks the build's wheel and its dependencies, installed with hash checking into an isolated environment; its operator-only merge and boundary_patterns entry are unchanged (Decision 301 cl.7).
 
 > **Amended by Decision 324 (2026-12-29):** Clause 3 also binds before the opening day for outside pull requests, if that comes before a public release. For each area opened to them, everything here but the area's own tests that judges a change or can reach a credential, agents' engine commands included, takes that area's code only from a build a pin names (Decision 324 cl.6).
+
+> **Amended by Decision 330 (2026-12-30):** Clause 2's "promoted behind the operator's approval" ends: PROD still runs only what ran on SIT, promoted with no operator approval once its batch passes (Decision 330 cl.1); a batch that changes PROD's Terraform waits for one (cl.2). So for the cloud executor the Intent's pin moves with the promotion, not by a human; it still may not change its own engine (Decisions 117 and 185). The other planes are unchanged.
 
 ---
 
@@ -6001,6 +6108,8 @@ conditions:
 
 > **Amended by Decision 325 (2026-12-30):** Clause 7's per-PR GitHub run (rec-5019) is not built, and Decision 325 is the later Decision that clause names: the fast tier is the only presubmit now, on the operator's choice of 2026-12-30 and without the 30 days of measures, which had that run to measure. Decision 203's gate keeps its destination and form refusals as clause 7 said (Decision 325 cl.3).
 
+> **Amended by Decision 330 (2026-12-30):** Clause 5: once SIT is the first deploy tier it takes each batch once, Terraform and code, beside that batch's full tier, so it neither waits for the last-green ref nor applies on every push. PROD takes only a batch that passed both. What is promotable is Decision 330 cl.1's; rec-5033 builds it.
+
 ---
 
 ## Decision 253: The DuckLake catalog moves to RDS PostgreSQL -- SIT is born on it, PROD follows once SIT's reset has rehearsed the restore, and SIT's instance runs only while a pipeline uses it (amends Decisions 107 and 214) (Decided)
@@ -6183,6 +6292,8 @@ conditions:
 > **Update (2026-11-20):** Clause 7's admin tier for terraform/organization runs as Decision 256 cl.3 directs: the operator pastes agent-prepared blocks into AWS CloudShell in the management account, the one-time seed as root and every later sitting signed in with MFA as the console-only IAM user org-admin-operator, switched in the console to role OrganizationAdmin; the apply comes only after deploy-paths.yaml pre_merge_live_plan, one sitting at a time and never beside another admin apply. No agent environment and no CI role holds a management-account identity. Outside Terraform those blocks run only the seed's IAM creates (the operator user, its group agent-platform-org-admin-operators with the group's inline policy and the user's membership, and the OrganizationAdmin role with its inline policy), the state bucket's create-bucket, the PROD invitation and an emergency detach-policy. The operator alone signs up an account, creates the tfvars parameter in the console, seeds the user, group and role as root, sets the user's password and MFA, accepts the invitation in PROD as the break-glass user, and removes or closes an account (deploy-paths.yaml admin_out_of_band.organization_provisioning; procedure in terraform/organization/CLAUDE.md; PLAN-sit-organization).
 
 > **Update (2026-12-03, PLAN-sit-tfvars-write-decision, rec-5975):** The 2026-11-20 Update's list of out-of-Terraform acts gains one: writing the value of the organization tfvars parameter /secret/agent-platform-terraform-organization-tfvars, an ssm put-parameter of that one SecureString under the aws/ssm key (Decision 237 cl.4), in a block the operator pastes as OrganizationAdmin, whose grant (Sid TfvarsWrite) names that parameter's ARN alone (Decision 237 cl.2). It covers every later edit of that value, not only the SIT account's e-mail. The block takes a new value at a prompt that does not echo it and prints names, counts and the parameter Version, never the value, which the operator still sets out of band (Decision 237 cl.3). Creating the parameter stays the operator's console act.
+
+> **Amended by Decision 330 (2026-12-30):** The title's and clause 6's one human gate ends: a batch that passes its full tier and SIT's checks is promoted with no operator approval, and only a change to PROD's Terraform waits for one. In clause 6, SIT takes each batch once, beside its full tier, in place of every merge behind 249 cl.2, and "same saved plan" reads as each account's own plan of the same commit. Clause 4's weekly reset and reset before each promotion give way to a baseline refreshed from PROD and a throwaway catalog copy for each batch. The 2026-11-12 Update's last-green ref stays necessary, never sufficient, for PROD.
 
 > **Update (2026-12-30, PLAN-organization-in-its-own-account, rec-7724):** Clause 2's new workload-free management account now exists: the operator signed it up and created its Organization, with all features, in its console, and terraform/organization's first apply there adopts that Organization by import. Creating it joins the 2026-11-20 Update's list of acts the operator alone does outside Terraform. The first Organization, applied on 2026-11-20, is managed from today's account, so clause 2's invitation and clause 8's SCPs cannot reach that account until it is removed. Its Terraform stays as applied at commit db1aa0ec and changes only from that commit, each change reviewed in a pull request to main: rec-7723 retires its trail, rec-7725 moves SIT and rec-7726 removes it; rec-5065 then invites today's account. In the new account every block that writes first runs one account check: the operator types the account number, which this repository never holds, and the block stops unless it is the caller's number, the caller manages the Organization and no PlatformAdmin role exists there. OrganizationAdmin gains one read for that check, iam:GetRole on PlatformAdmin's ARN alone. Coverage (Decision 181 cl.2): a test runs every script in terraform/organization/sittings/ against a wrong account; the blocks that later write the tfvars value or detach a policy in an emergency (rec-7725) or send the PROD invitation (rec-5065) are held to the check by the procedure in terraform/organization/CLAUDE.md, not by a test, until their plans add them there.
 
@@ -6402,6 +6513,8 @@ conditions:
 > **Amended by Decision 272 (2026-11-17):** For the telemetry content reader's channel only, clause 2's watched paths are the reader's protective set; its other bundled files ship with the next deploy the operator approves (Decision 272 cl.1).
 
 > **Update (2026-11-10):** Decision 252 fires the tier-stood-up condition ahead of the tier and replaces the green-streak train that clause 1 calls future state (see the note on Decision 73): the PROD promotion item re-decides clause 1. Until then clause 2 holds, and SIT deploys keep it (Decision 252 cl.6).
+
+> **Amended by Decision 330 (2026-12-30):** Clause 1 is re-decided: once rec-5033 lands, code reaches PROD only by promotion, and clause 2's channel to it ends. Until then clauses 1 to 3 hold for today's account, while SIT takes its batches under Decision 330 cl.3; clause 4's break-glass stays the operator's.
 
 > **Amended by Decision 329 (2026-12-30):** Clause 5's Terraform apply on push now waits for the tf-gated-apply approval before its job holds the apply role; code deploys are unchanged.
 
@@ -17701,6 +17814,8 @@ terraform/
 > **Amended by Decision 249 (2026-11-07):** The `sandbox` line's "Auto-deploys on every push to main" no longer holds for Lambda code: code deploys ship only the newest main commit whose full tier passed (Decision 249 cl.2); Terraform apply stays on push.
 
 > **Amended by Decision 252 (2026-11-10):** The separate staging and production accounts return as the SIT and PROD member accounts of a company Organization (Decision 252 cl.2); the 2026-05 note's single-account model ends when SIT is stood up.
+
+> **Amended by Decision 330 (2026-12-30):** The `production` line's manual trigger and required reviewer, and "Human manually triggers promotion workflows", end: a batch that passed its full tier and SIT's checks is promoted by the pipeline with no operator approval (Decision 330 cl.1), and only a change to PROD's Terraform waits for one (cl.2). It holds once rec-5033 lands.
 
 ---
 
