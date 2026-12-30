@@ -309,7 +309,7 @@ def test_a_block_is_refused_only_in_the_contract_that_names_it() -> None:
         ("only the telemetry verbs (slice 2a-2)", "a work label (slice 2a-2)"),
         ("built by Plan 3 part 1", "a work label (Plan 3)"),
         ("a slice of rows, the plan, slice-2 and floorplan 3", None),
-        ("retried by scripts/validate.py", "code that does not ship (scripts/validate.py)"),
+        ("retried by scripts/checks/_terraform.py", "code that does not ship (scripts/checks/_terraform.py)"),
         ("tests/release/test_x.py::test_y holds it", "code that does not ship (tests/release/test_x.py)"),
         ("scripts.rec_relevance.probe decides", "code that does not ship (scripts.rec_relevance.probe)"),
         ("tests.release", "code that does not ship (tests.release)"),

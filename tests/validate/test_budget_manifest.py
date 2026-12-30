@@ -27,14 +27,14 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from scripts.checks import _budget_recs, registry
+from scripts.checks import _budget_assertion, _budget_recs, registry
 from scripts.checks.deps import affected_tests as at
 from scripts.checks.deps import module_cost_table as mct
 from scripts.checks.deps import selection_budget as sb
 from tests.fixtures.subprocess_stubs import _pre_mock_run
 from tests.fixtures.validate_module import _validate
 
-_CEILING = _validate._FORCED_FULL_SUITE_CEILING_SECONDS
+_CEILING = _budget_assertion._FORCED_FULL_SUITE_CEILING_SECONDS
 
 # Decision 182 repair, not a relaxation: a run with every phase at 0.0 is one whose whole elapsed is
 # UNATTRIBUTED, which the unwaivable non-test arm now claims. Cases naming a TEST-half arm therefore
@@ -85,8 +85,8 @@ def _drive_pre(
         patch("scripts.checks._common.get_changed_files", return_value=[]),
         patch("scripts.checks._common.run", side_effect=_pre_mock_run),
         patch.object(registry, "pre_sequence", return_value=pre_sequence_stub(checks=())),
-        patch("validate._file_budget_breach_rec"),
-        patch("validate._file_budget_bypass_rec"),
+        patch("scripts.checks._budget_assertion._file_budget_breach_rec"),
+        patch("scripts.checks._budget_assertion._file_budget_bypass_rec"),
     ]
     if test_phase_s is None:
         contexts.append(patch("time.monotonic", side_effect=itertools.chain([0.0], itertools.repeat(elapsed))))
@@ -269,7 +269,7 @@ class TestBudgetBlockCarriesTheSplit:
             stub_manifest={"full_suite_forced": False},
             test_phase_s=60.0,
             n_selected=12,
-            extra_patches=(patch("validate.build_budget_record", spy),),
+            extra_patches=(patch("scripts.checks._budget_assertion.build_budget_record", spy),),
         )
         assert code == 0
 
@@ -318,8 +318,8 @@ class TestNewOutcomesFileNoRec:
             elapsed=400.0,
             test_phase_s=20.0,
             extra_patches=(
-                patch("validate._file_budget_breach_rec", breach),
-                patch("validate._file_budget_bypass_rec", bypass),
+                patch("scripts.checks._budget_assertion._file_budget_breach_rec", breach),
+                patch("scripts.checks._budget_assertion._file_budget_bypass_rec", bypass),
             ),
         )
         assert code == 1
@@ -339,8 +339,8 @@ class TestNewOutcomesFileNoRec:
             test_phase_s=sb.TEST_BASE_SECONDS + 40.0,
             n_selected=200,
             extra_patches=(
-                patch("validate._file_budget_breach_rec", breach),
-                patch("validate._file_budget_bypass_rec", bypass),
+                patch("scripts.checks._budget_assertion._file_budget_breach_rec", breach),
+                patch("scripts.checks._budget_assertion._file_budget_bypass_rec", bypass),
             ),
         )
         assert code == 0
