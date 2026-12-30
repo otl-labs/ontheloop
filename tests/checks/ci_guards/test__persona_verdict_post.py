@@ -74,6 +74,8 @@ RED = [
     ("condition", "condition is not", lambda d: _post(d).update({"if": "${{ always() }}"})),
     ("job-continue-on-error", "sets continue-on-error", lambda d: _post(d).update({"continue-on-error": True})),
     ("container", "sets container", lambda d: _post(d).update({"container": "x"})),
+    ("job-env", "sets env", lambda d: _post(d).update({"env": {"X": "y"}})),
+    ("job-defaults", "sets defaults", lambda d: _post(d).update({"defaults": {"run": {"shell": "sh"}}})),
     (
         "pip-from-an-index",
         "pip lines are not exactly",
@@ -123,6 +125,11 @@ RED = [
         "download-of-the-prepared-inputs",
         "downloads",
         lambda d: _post(d)["steps"].insert(8, _prepared_download(d)),
+    ),
+    (
+        "gh-token-in-the-posting-step",
+        "post step env",
+        lambda d: _named(d, "Post the check runs")["env"].update({"GH_TOKEN": "${{ github.token }}"}),
     ),
     ("no-pull-request-read", "permissions are not exactly", lambda d: _post(d)["permissions"].pop("pull-requests")),
     (
@@ -245,6 +252,6 @@ def test_post_fallback_download_is_optional_and_ordered() -> None:
         "needs are not exactly" in m for m in _problems(lambda d: _post(d).update({"needs": ["prepare", "run", "keyprep"]}))
     )
     assert any(
-        "post step env" in m
-        for m in _problems(lambda d: _named(d, "Post the check runs")["env"].pop("PERSONA_FALLBACK_RESULT"))
+        "work-out step env" in m
+        for m in _problems(lambda d: _named(d, "Work out what to post")["env"].pop("PERSONA_FALLBACK_RESULT"))
     )

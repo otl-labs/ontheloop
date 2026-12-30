@@ -1,7 +1,7 @@
 """Resolve the pull request a verdict run judges, from GitHub-set workflow_run fields only (T4.2 c9 identity and allowlist).
 
-Never reads workflow_run.pull_requests[] or any trigger-run artifact. Also holds the one stdlib GitHub client the other
-verbs call through this module, so tests patch a single seam. Stdlib only.
+Never reads workflow_run.pull_requests[] or any trigger-run artifact. The other verbs call github_client's request through
+this module, so tests patch a single seam. Stdlib only.
 """
 
 from __future__ import annotations
@@ -9,59 +9,18 @@ from __future__ import annotations
 import json
 import os
 import re
-import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
 from typing import Any
 
-API = "https://api.github.com"
+from scripts.personas.github_client import API as API  # the other verbs read these through this module
+from scripts.personas.github_client import FAILED_READS as FAILED_READS
+from scripts.personas.github_client import OVERRIDE_WORKFLOW, request
+
 ALLOWED_ROLES = frozenset({"admin", "maintain"})
 AGENT_ROLES = frozenset({"write", "maintain", "admin"})
-OVERRIDE_WORKFLOW = ".github/workflows/persona-verdict-override.yml"
 RESOLUTION = Path("prepared") / "resolution.json"
 BODY_CAP = 64 * 1024
-READ_TRIES = 3
-RETRY_WITHIN = 30.0
-FAILED_READS: list[str] = []
-
-
-def request(
-    method: str, url: str, token: str | None, body: Any = None, accept: str = "application/vnd.github+json"
-) -> tuple[int, bytes]:
-    """GitHub's answer; a read that ends in neither 200 nor 404 is also kept in FAILED_READS, for a caller that needs all."""
-    status = 0
-    try:
-        status, raw = _answer(method, url, token, body, accept)
-        return status, raw
-    finally:
-        if method == "GET" and status not in (200, 404):
-            FAILED_READS.append(url)
-
-
-def _answer(method: str, url: str, token: str | None, body: Any, accept: str) -> tuple[int, bytes]:
-    """A read is tried again only while it fails fast, so a caller's own retry loop still ends within its job."""
-    data = json.dumps(body).encode("utf-8") if body is not None else None
-    headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "persona-verdict"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    if data is not None:
-        headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(url if url.startswith("https://") else API + url, data=data, headers=headers, method=method)
-    tries, started = READ_TRIES if method == "GET" else 1, time.monotonic()
-    for left in range(tries - 1, -1, -1):
-        try:
-            with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310 - fixed https host
-                return resp.status, resp.read()
-        except urllib.error.HTTPError as exc:
-            if exc.code < 500 or not left or time.monotonic() - started > RETRY_WITHIN:
-                return exc.code, exc.read()
-        except OSError:
-            if not left or time.monotonic() - started > RETRY_WITHIN:
-                raise
-        time.sleep(tries - left)
-    raise AssertionError("unreachable")
 
 
 def get_json(path: str, token: str | None) -> Any:
