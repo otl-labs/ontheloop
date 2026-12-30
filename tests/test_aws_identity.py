@@ -141,7 +141,7 @@ def test_profile_name_non_admin_refuses_an_admin_name(
 ) -> None:
     monkeypatch.delenv("AWS_ACCESS_KEY_ID", raising=False)
     monkeypatch.delenv("AWS_LAMBDA_FUNCTION_NAME", raising=False)
-    for admin in admin_profile_names():
+    for admin in [name for listed in admin_profile_names() for name in (listed, f"{listed}\n")]:
         monkeypatch.setenv("AWS_PROFILE", admin)
         assert aws_identity.main(["profile-name", "--non-admin"]) == 1
         out = capsys.readouterr()

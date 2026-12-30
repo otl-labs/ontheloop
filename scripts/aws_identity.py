@@ -94,7 +94,8 @@ def is_credentials_unavailable(exc: BaseException) -> bool:
 def profile_name(non_admin: bool = False) -> str:
     """Return the resolved profile name, or "" for the default chain; non_admin refuses an admin name."""
     name = resolve_aws_profile() or ""
-    if non_admin and name in admin_profile_names():
+    # A shell capture drops trailing newlines, so compare the name as the caller will receive it.
+    if non_admin and name.strip() in admin_profile_names():
         raise AdminProfileRefused("the resolved profile is an admin profile")
     return name
 
