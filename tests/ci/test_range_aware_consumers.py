@@ -21,8 +21,8 @@ import scripts.ops_portal.ci_rca_lifecycle as lifecycle
 import scripts.rec_trailer_acceptance as rta
 from scripts.ci import trailer_range as tr
 from scripts.ci.deploy_gate import FULL_TIER_JOB, FULL_TIER_STEP, GateError
+from scripts.ops_portal.closing_record_gate import AWAITING_PROOF_TAG, assert_closure_basis
 from scripts.ops_portal.closure_basis import attested_record_for
-from scripts.ops_portal.closure_gate import AWAITING_PROOF_TAG, assert_closure_basis
 from scripts.rec_trailer_acceptance_junit import junit_verdict
 from tests.fixtures import proof_repos
 

@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import email.message
+import io
 import json
+import urllib.error
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from scripts.personas import resolve_pr
+from scripts.personas import github_client, resolve_pr
 
 SHA = "b" * 40
 REPO = "o/r"
@@ -139,6 +142,35 @@ def test_allowlist_reads_the_agent_row_under_the_named_root(monkeypatch: pytest.
     assert resolve_pr.is_allowlisted(REPO, "a", "t", None, root=tmp_path) is False
 
 
+def test_unreadable_role_raises_and_an_unknown_account_does_not(monkeypatch: pytest.MonkeyPatch) -> None:
+    answers: list[tuple[int, bytes]] = [
+        (500, b"{}"),
+        (403, b"{}"),
+        (200, b"{}"),
+        (200, b"no json"),
+        (200, b'{"role_name": "write"}'),
+    ]
+    monkeypatch.setattr(resolve_pr, "agent_user_id", lambda: None)
+    for answer in answers:
+        monkeypatch.setattr(resolve_pr, "request", lambda *a, _answer=answer, **k: _answer)
+        with pytest.raises((RuntimeError, ValueError)):
+            resolve_pr.is_recorded_author(REPO, "a", "t", 21)
+        assert resolve_pr.is_allowlisted(REPO, "a", "t", 21) is False
+    monkeypatch.setattr(resolve_pr, "request", lambda *a, **k: (404, b"{}"))
+    assert resolve_pr.is_recorded_author(REPO, "a", "t", 21) is False
+
+
+def test_role_read_keeps_the_login_to_one_path_segment(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+    monkeypatch.setattr(resolve_pr, "request", _fake([_row()], role="read", seen=seen))
+    for login in ("a/permission?x=#", "dependabot[bot]"):
+        assert resolve_pr.is_recorded_author(REPO, login, "t") is False
+    assert seen == [
+        f"/repos/{REPO}/collaborators/a%2Fpermission%3Fx%3D%23/permission",
+        f"/repos/{REPO}/collaborators/dependabot[bot]/permission",
+    ]
+
+
 def test_agent_user_id_reads_the_row_and_fails_closed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from scripts.paths import contract_rel
 
@@ -256,3 +288,54 @@ def test_resolution_carries_the_pr_body(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(resolve_pr, "request", _fake([big]))
     out = resolve_pr.resolve(_event(), REPO, "t")
     assert out["body"] == "" and out["body_oversized"] is True
+
+
+class _Reply(io.BytesIO):
+    status = 200
+
+
+@pytest.mark.parametrize(
+    ("method", "answers", "status", "asked"),
+    [
+        ("GET", [502, OSError("reset"), 200], 200, 3),
+        ("GET", [502, 502, 502, 200], 502, 3),
+        ("GET", [404, 200], 404, 1),
+        ("POST", [502, 200], 502, 1),
+    ],
+    ids=["a-read-is-tried-again", "three-tries", "an-answer-is-final", "a-write-is-sent-once"],
+)
+def test_a_read_that_github_drops_is_tried_again(
+    monkeypatch: pytest.MonkeyPatch, method: str, answers: list[Any], status: int, asked: int
+) -> None:
+    seen: list[int] = []
+
+    def urlopen(req: Any, timeout: int) -> _Reply:
+        answer = answers[len(seen)]
+        seen.append(1)
+        if isinstance(answer, Exception):
+            raise answer
+        if answer != 200:
+            raise urllib.error.HTTPError(req.full_url, answer, "", email.message.Message(), io.BytesIO(b"{}"))
+        return _Reply(b"{}")
+
+    monkeypatch.setattr(github_client.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(github_client.time, "sleep", lambda seconds: None)
+    assert github_client.request(method, "/x", "t") == (status, b"{}") and len(seen) == asked
+
+
+@pytest.mark.parametrize(("seconds", "asked"), [(1.0, 3), (60.0, 1)], ids=["fast", "a-slow-read-is-not-tried-again"])
+def test_a_read_that_never_connects_raises(monkeypatch: pytest.MonkeyPatch, seconds: float, asked: int) -> None:
+    clock = [0.0]
+    seen: list[int] = []
+
+    def urlopen(req: Any, timeout: int) -> _Reply:
+        seen.append(1)
+        clock[0] += seconds
+        raise OSError("down")
+
+    monkeypatch.setattr(github_client.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(github_client.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(github_client.time, "monotonic", lambda: clock[0])
+    with pytest.raises(OSError, match="down"):
+        github_client.request("GET", "/x", "t")
+    assert len(seen) == asked

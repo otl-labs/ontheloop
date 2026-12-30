@@ -483,7 +483,7 @@ class TestGuardAccountingDeclaration:
     def test_the_check_is_on_neither_the_roster_nor_the_frozen_seed(self) -> None:
         from scripts.checks.hygiene.validate_check_accounting import _BASELINE_SEED  # noqa: PLC0415
 
-        roster = yaml.safe_load((_common.ROOT / "config" / "check_accounting_baseline.yaml").read_text(encoding="utf-8"))
+        roster = yaml.safe_load((_common.ROOT / "ontheloop/checks/accounting_baseline.yaml").read_text(encoding="utf-8"))
 
         assert "check_roadmap_regrowth" not in _BASELINE_SEED
         assert "check_roadmap_regrowth" not in roster["entries"]

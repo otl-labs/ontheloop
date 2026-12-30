@@ -12,7 +12,9 @@ import yaml
 
 import scripts.contract_rules as rules_mod
 import scripts.field_semantics_event_projection as proj_mod
+from scripts.checks.contracts._exemption_owners import exemption, load_owners
 from scripts.contract_rules import (
+    REPO_ROOT,
     DeclaredRule,
     check_rule_keys,
     declared_rules,
@@ -23,6 +25,8 @@ from scripts.contract_rules import (
     registry_values,
     split_ref,
 )
+from scripts.ops_portal import source_registry
+from tests.fixtures.source_registry import write_registry
 
 _D = "2026-05-01"
 _PROV_V1 = {
@@ -63,10 +67,8 @@ def _shape(rule: DeclaredRule) -> tuple:
 
 def test_ops_recommendations_declares_its_rule_list() -> None:
     cols = _by_column("ops_recommendations")
-    registry_doc = yaml.safe_load(
-        (rules_mod.REPO_ROOT / "config/agent/data_quality/source_registry.yaml").read_text(encoding="utf-8")
-    )
-    registry = [entry["canonical_id"] for entry in registry_doc["entries"]]
+    registry_doc = source_registry.load_entries(rules_mod.REPO_ROOT)
+    registry = sorted(entry["canonical_id"] for entry in registry_doc)
     expected: dict[str, dict[str, tuple]] = {
         "ulid": {"not_null": ({}, None)},
         "id": {
@@ -100,6 +102,7 @@ def test_ops_recommendations_declares_its_rule_list() -> None:
             "not_null": ({}, _D),
             "min_length": ({"value": 1}, _D),
             "acceptance_lint": ({"require_discrimination": True}, None),
+            "acceptance_closable": ({}, "2027-02-01"),
         },
         "verification": {"glossary_lint": ({"advisory": True}, None)},
         "dependencies": {
@@ -114,12 +117,15 @@ def test_ops_recommendations_declares_its_rule_list() -> None:
     actual = {col: {kind: _shape(rule) for kind, rule in kinds.items()} for col, kinds in cols.items()}
     assert actual == expected
     assert cols["acceptance"]["acceptance_lint"].exemption["class"] == "repository_state"
+    closable = cols["acceptance"]["acceptance_closable"].exemption
+    assert closable.keys() == {"class", "reason"}
+    joined = exemption("ops_recommendations", "acceptance", "acceptance_closable", closable, load_owners(REPO_ROOT))
+    assert (joined["class"], joined["owner"]) == ("temporary", "rec-6828")
     for column in ("title", "context", "verification"):
         assert cols[column]["glossary_lint"].exemption["class"] == "repository_state"
         assert cols[column]["glossary_lint"].exemption["owner"] == "scripts/ops_portal/write_validators.py"
-    assert all(
-        r.exemption is None for c in cols.values() for k, r in c.items() if k not in ("acceptance_lint", "glossary_lint")
-    )
+    producer = ("acceptance_lint", "acceptance_closable", "glossary_lint")
+    assert all(r.exemption is None for c in cols.values() for k, r in c.items() if k not in producer)
 
 
 def test_ops_decisions_keeps_only_its_not_null_rules() -> None:
@@ -141,11 +147,23 @@ def test_source_values_come_from_the_registry() -> None:
         repo_root=rules_mod.REPO_ROOT,
         registry_key_ref=rules_mod.REGISTRY_KEY_REF,
     )
-    registry = yaml.safe_load(
-        (rules_mod.REPO_ROOT / "config/agent/data_quality/source_registry.yaml").read_text(encoding="utf-8")
-    )
-    assert intents["source"]["accepted_values"]["values"] == [e["canonical_id"] for e in registry["entries"]]
+    registry = source_registry.load_entries(rules_mod.REPO_ROOT)
+    assert intents["source"]["accepted_values"]["values"] == sorted(e["canonical_id"] for e in registry)
     assert intents["source"]["not_null"] == {"exclude_before": _D}
+
+
+def test_registry_values_do_not_depend_on_the_part_a_row_stands_in(tmp_path: Path) -> None:
+    doc = {"allowed_values": {"registry_roles": list(source_registry.ROLES), "key": "canonical_id"}}
+    rows = [{"canonical_id": "b"}, {"canonical_id": "a"}]
+    write_registry(tmp_path, rows[:1], shipped=(rows[1],))
+    one = registry_values(tmp_path, doc)
+    write_registry(tmp_path, rows[1:], shipped=(rows[0],))
+    assert one == registry_values(tmp_path, doc) == ["a", "b"]
+    write_registry(tmp_path, [], shipped=(rows[0],)).unlink()
+    assert registry_values(tmp_path, doc) == ["b"]
+    source_registry.part_paths(tmp_path)[0].unlink()
+    with pytest.raises(ValueError, match="cannot read contract file"):
+        registry_values(tmp_path, doc)
 
 
 def test_layering_keeps_leg_subkeys() -> None:
@@ -225,11 +243,13 @@ def test_reader_failure_modes_and_fixture_fallback(tmp_path: Path) -> None:
         "source-lineage.yaml",
         "registry_key",
     )
-    with pytest.raises(ValueError, match="must name a registry and a key"):
+    with pytest.raises(ValueError, match="must name its registry_roles and a key"):
         registry_values(tmp_path, {})
     (tmp_path / "reg.yaml").write_text("entries: [{k: a}, {k: a}]\n", encoding="utf-8")
     with pytest.raises(ValueError, match="no values or duplicate"):
         registry_values(tmp_path, {"allowed_values": {"registry": "reg.yaml", "key": "k"}})
+    (tmp_path / "reg.yaml").write_text("entries: [{k: b}, {k: a}]\n", encoding="utf-8")
+    assert registry_values(tmp_path, {"allowed_values": {"registry": "reg.yaml", "key": "k"}}) == ["a", "b"]
     resolved = {"c": {"dq_intent": {"not_null": {"enforced": True}}}, "d": type("S", (), {"dq_intent": None})()}
     assert read_intents("fixture", resolved, contracts_dir=tmp_path, repo_root=tmp_path, registry_key_ref=("x", "y")) == {
         "c": {"not_null": {"enforced": True}},
@@ -317,3 +337,14 @@ def test_dependencies_reference_leg_is_not_exempt() -> None:
     leg = declared_rules("ops_recommendations")
     reference = [r for r in leg if (r.column, r.kind) == ("dependencies", "array_element_reference")]
     assert len(reference) == 1 and reference[0].exemption is None
+
+
+def test_the_parse_memory_clears_switches_off_bounds_and_reloads_a_value_too_deep_to_copy(monkeypatch):
+    rules_mod.clear_parse_memory()
+    monkeypatch.setattr(rules_mod, "_PARSE_MEMORY_MAX", 1)
+    assert [rules_mod.parse_yaml(t) for t in ("a: 1", "b: 2")] == [{"a": 1}, {"b": 2}]
+    assert len(rules_mod._parse_memory) == 1
+    assert rules_mod.parse_yaml("[" * 900 + "]" * 900)
+    monkeypatch.setattr(rules_mod, "PARSE_MEMORY_ON", False)
+    assert rules_mod.parse_yaml("a: 1") == {"a": 1}
+    rules_mod.clear_parse_memory()

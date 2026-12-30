@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from scripts.personas import app_token, findings_record, override, post_verdict, rescout, resolve_pr
+from tests.personas import posting
 
 ROOT = Path(__file__).resolve().parents[2]
 SHA = "e" * 40
@@ -26,7 +27,7 @@ PERMISSIVE = {"type": "object"}
 @pytest.fixture(autouse=True)
 def _setup(monkeypatch: pytest.MonkeyPatch) -> None:
     @contextlib.contextmanager
-    def session(repo: str, env: Any = None) -> Iterator[str]:
+    def session(repo: str, app: int) -> Iterator[str]:
         yield "app-token"
 
     monkeypatch.setattr(app_token, "session", session)
@@ -62,7 +63,7 @@ def _run(tmp: Path, monkeypatch: pytest.MonkeyPatch, route: str, out: Any, **ext
     (work / "results" / f"{route}.json").write_text(json.dumps(record))
     bodies: list[Any] = []
     monkeypatch.setattr(resolve_pr, "request", lambda m, u, t, b=None, accept="": (bodies.append(b), (201, CREATED))[1])
-    post_verdict.post_all(ROOT, work, "o/r", "t")
+    posting.post_all(ROOT, work, "o/r", "t")
     return bodies[0]["output"]
 
 
@@ -88,7 +89,7 @@ def test_fresh_routes_get_the_findings_line_and_carried_ones_do_not(tmp_path: Pa
         and rec["run_attempt"] == 1
     )
     assert rec["result"]["verdict"] == "REVISE" and "title" not in json.dumps(rec) and "model text" not in text.split("\n")[0]
-    assert lines[1:] == ["- src/x.py:1:testing: a title", "- src/x.py:2:testing: second"]
+    assert lines[1:] == ["```text", "- src/x.py:1:testing: a title", "- src/x.py:2:testing: second", "```"]
     no_ref = _run(tmp_path / "b", monkeypatch, CODE, out, run_ref=None)
     assert "text" not in no_ref
     fixture = _run(tmp_path / "c", monkeypatch, "canary_persona", {"outcome": "success", "verdict": "PROCEED", "findings": []})
@@ -121,7 +122,8 @@ def test_placement_after_record_and_input_lines_with_the_blocking_block_extended
     lines = text.split("\n")
     assert lines[0].startswith(override.RECORD_PREFIX)
     assert lines[1].startswith(rescout.INPUT_PREFIX) and lines[2].startswith(findings_record.LINE_PREFIX)
-    assert lines[3] == "- b:1: a title" and lines[4] == "- n:2: " + "n" * post_verdict.TITLE_CHARS and len(lines) == 5
+    assert lines[3] == "```text" and lines[4] == "- b:1: a title"
+    assert lines[5:] == ["- n:2: " + "n" * post_verdict.TITLE_CHARS, "```"]
 
 
 def test_failures_and_overrides_keep_a_findings_line_inside_the_text_limit(

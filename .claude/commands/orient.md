@@ -153,8 +153,8 @@ The one home of this rendering. Put the output of the Step 2 read at the top of 
 and open blockers first, then the other paused recs and the raised-due count line. A read that exits non-zero renders
 as **UNAVAILABLE**, never as "no pauses" or "no blockers" (Decision 215).
 
-Call bound (Decision 88): one `recs_by_tag` page per 100 paused recs plus one `recs_by_ids` call per 50 for their
-reasons, and one `recs_by_ids` call per 50 recs per level of the walk. This read is the one exception to the
+Call bound (Decision 88): one `recs_by_tag` page per 100 paused recs, read once more only when the pages came back
+short, plus one `recs_by_ids` call per 50 for their reasons, and one `recs_by_ids` call per 50 recs per level of the walk. This read is the one exception to the
 cache-only rule; it writes nothing, so "Write nothing" below is unchanged.
 
 ### Emergent North Stars rendering (deliverable Section 7)

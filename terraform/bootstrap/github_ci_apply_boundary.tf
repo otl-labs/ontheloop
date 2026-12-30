@@ -104,7 +104,8 @@ locals {
         Resource = ["*"]
       },
       {
-        # Deny IAM escalation: CreateRole/PutRolePolicy/AttachRolePolicy without the authority budget.
+        # Deny IAM escalation: CreateRole/PutRolePolicy/AttachRolePolicy/PutRolePermissionsBoundary without the
+        # authority budget.
         # StringNotEquals on iam:PermissionsBoundary: if the key is absent from the request context
         # (unbounded create/put), StringNotEquals evaluates to true -> Deny applies. Belt-and-suspenders
         # with the identity policy's conditional Allow (IAMRoleCreateBounded / IAMRoleWriteBounded).
@@ -121,7 +122,8 @@ locals {
         Action = [
           "iam:CreateRole",
           "iam:PutRolePolicy",
-          "iam:AttachRolePolicy"
+          "iam:AttachRolePolicy",
+          "iam:PutRolePermissionsBoundary"
         ]
         Resource = ["*"]
         Condition = {
@@ -337,16 +339,23 @@ locals {
         }
       },
       {
-        # PLAN-bootstrap-ci-gated-apply: bootstrap-apply may change a bounded role's grants after a names-only
-        # review, and this ceiling allows UpdateAssumeRolePolicy, DeleteRole, DetachRolePolicy, DeleteRolePolicy
-        # and PassRole on "*", so without this Deny such a grant could reach the protected roles. Compact on
-        # purpose (headroom): the six families cover every write a role takes (Attach, Create, Delete, Detach,
-        # Put, PassRole, Tag, Untag, Update); IAM's reads (Get*, List*, Simulate*, Generate*) match none. The
-        # account segment is * because a wider Deny is safe and saves bytes.
-        Sid      = "DenyBoundedWriteOnProtectedRoles"
+        # A boundary carrier writes only to agent-platform-* roles, OIDC providers and instance profiles; every other
+        # role, and every policy and user, is refused by the NotResource form, so a new role is protected without an
+        # edit here. The six families cover every write a role takes (Attach, Create, Delete, Detach, Put, PassRole,
+        # Tag, Untag, Update); IAM's reads (Get*, List*, Simulate*, Generate*) match none. The account segment is *
+        # because a wider Deny is safe and saves bytes.
+        Sid         = "DenyBoundedWriteOnProtectedRoles"
+        Effect      = "Deny"
+        Action      = ["iam:A*", "iam:C*", "iam:D*", "iam:P*", "iam:T*", "iam:U*"]
+        NotResource = ["arn:aws:iam::*:role/agent-platform-*", "arn:aws:iam::*:oidc-provider/*", "arn:aws:iam::*:instance-profile/*"]
+      },
+      {
+        # The agent-platform-* roles that no boundary carrier changes: the organization security roles and the apply
+        # role itself.
+        Sid      = "DenyWriteOnWatchedRoles"
         Effect   = "Deny"
         Action   = ["iam:A*", "iam:C*", "iam:D*", "iam:P*", "iam:T*", "iam:U*"]
-        Resource = ["arn:aws:iam::*:role/Platform*", "arn:aws:iam::*:role/bootstrap-*", "arn:aws:iam::*:role/github-settings-*", "arn:aws:iam::*:role/platform-security-*", "arn:aws:iam::*:role/ducklake-api-*", "arn:aws:iam::*:role/telemetry-content-*"]
+        Resource = ["arn:aws:iam::*:role/agent-platform-org-security-*", "arn:aws:iam::*:role/agent-platform-github-ci-apply"]
       },
       {
         # Decision 239 cl.5 as amended by Decision 270 cl.3: no boundary carrier creates, deletes, publishes, puts,

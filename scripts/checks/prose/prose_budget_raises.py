@@ -1,9 +1,9 @@
 """Prose budget-raise guardrail: Decision 128's raise-marker mechanism, applied to
-config/prose_budgets.yaml (self-contained mirror of
+ontheloop/checks/prose_budgets.yaml (self-contained mirror of
 scripts/checks/sloc/validate_sloc_budget_raises.py; upgraded to authorization by the
 Decision 165 marker-guard consolidation).
 
-An increase to any config/prose_budgets.yaml entry, or a brand-new registration, is a deliberate
+An increase to any ontheloop/checks/prose_budgets.yaml entry, or a brand-new registration, is a deliberate
 trade against the ambient-context budget and must be loud and Decision-cited, not a frictionless
 one-line YAML edit. This check diffs the registry against origin/main and retroactively re-scans
 every currently-committed marker; both shapes FAIL unless the changed/marked line carries an
@@ -32,8 +32,6 @@ from typing import Callable, Optional
 
 from scripts.checks import _common, _marker_guard, registry
 
-_BUDGETS_REL_PATH = "config/prose_budgets.yaml"
-
 # Deliberately never names "split" / "decompose" -- see module docstring.
 _RELIEF_VALVE_TEXT = (
     "Relief valves: relocate the content to docs/PROJECT_CONTEXT.md (L2) or a "
@@ -43,7 +41,7 @@ _RELIEF_VALVE_TEXT = (
 )
 
 _SPEC = _marker_guard.RegistrySpec(
-    rel_path=_BUDGETS_REL_PATH,
+    role="prose_budgets",
     token="raise-approved",
     gated_direction="up",
     extractor=_marker_guard.make_flat_extractor("raise-approved", value_type=int),
@@ -58,7 +56,7 @@ def validate_prose_budget_raises(
     failed: list[str],
     base_reader: Optional[Callable[[str], Optional[str]]] = None,
 ) -> None:
-    """Fail on an unauthorized config/prose_budgets.yaml increase, new registration, or a
+    """Fail on an unauthorized ontheloop/checks/prose_budgets.yaml increase, new registration, or a
     currently-committed marker that no longer authorizes its entry.
 
     Declares skipped when the registry file is absent or origin/main is unreachable (the diff leg's
@@ -66,14 +64,17 @@ def validate_prose_budget_raises(
     which the diff leg judged against its base value.
     """
     print(f"\n=== {_SPEC.label} ===")
-    current_path = _common.ROOT / _SPEC.rel_path
+    registry_path = _marker_guard.registry_rel(_SPEC)
+    current_path = _common.ROOT / registry_path
     if not current_path.exists():
-        print(f"  {_SPEC.rel_path} not found -- nothing to check.")
-        registry.skipped(f"{_SPEC.rel_path} not found")
+        print(f"  {registry_path} not found -- nothing to check.")
+        registry.skipped(f"{registry_path} not found")
         return
 
-    base_text = (base_reader or _marker_guard.default_base_reader)(_SPEC.rel_path)
-    diff_violations = _marker_guard.check_diff(_SPEC, base_reader=lambda _rel: base_text)
+    outer = base_reader or _marker_guard.default_base_reader
+    key = _marker_guard.base_registry_rel(_SPEC, outer)
+    base_text = outer(key)
+    diff_violations = _marker_guard.check_diff(_SPEC, base_reader=lambda rel: base_text if rel == key else outer(rel))
     violations = diff_violations + _marker_guard.check_present_markers(_SPEC)
 
     if violations:

@@ -152,6 +152,41 @@ def test_persona_week_fits_the_reader_memory(reader_con: Any) -> None:
     assert sum(r["transcript_row_count"] for r in rows) == _TRANSCRIPTS // _ROOTS * _AGENTS
 
 
+_CALLS_PER_RUN = 40
+
+
+def test_persona_tool_calls_week_fits_the_reader_memory(reader_con: Any, tmp_path: Path) -> None:
+    opens = {
+        **_common("cal"),
+        "session_id": _sid(f"n % {_AGENTS}"),
+        "session_started_at": f"{_START} + to_days(CAST(n % {_AGENTS} % 7 AS INTEGER))",
+        "observation_type": "'tool_call'",
+        "event_kind": "'open'",
+        "observation_id": "'c' || CAST(n AS VARCHAR)",
+        "name": "'tool' || CAST(n % 7 AS VARCHAR)",
+    }
+    closes = {**opens, "event_id": "'clo' || CAST(n AS VARCHAR)", "event_kind": "'close'", "outcome": "'error'"}
+    count = _AGENTS * _CALLS_PER_RUN
+    path = tmp_path / "calls.parquet"
+    writer = duckdb_connect.connect()
+    writer.execute("SET TimeZone='UTC'")
+    selects = [_select("telemetry_observations", count, opens), _select("telemetry_observations", count, closes)]
+    _write(writer, "telemetry_observations", selects, path)
+    writer.close()
+    view = f"{rt.TELEMETRY_CATALOG_ALIAS}.telemetry_observations"
+    ((sql_text,),) = reader_con.execute("SELECT sql FROM duckdb_views() WHERE view_name = 'telemetry_observations'").fetchall()
+    base_select = sql_text.split(" AS ", 1)[1].rstrip().rstrip(";")
+    reader_con.execute(f"CREATE OR REPLACE VIEW {view} AS {base_select} UNION ALL SELECT * FROM read_parquet('{path}')")
+    try:
+        params = {"persona": "all", "day_from": "2026-01-01", "day_to": "2026-01-07"}
+        rows = ev.execute(reader_con, verb="persona_tool_calls_window", params=params)
+    finally:
+        reader_con.execute(f"CREATE OR REPLACE VIEW {view} AS {base_select}")
+    assert len(rows) == _AGENTS
+    assert sum(r["tool_call_count"] for r in rows) == count
+    assert sum(r["tool_error_count"] for r in rows) == count
+
+
 _TOOL_OBS = 450_000
 _TOOL_THIRD = _TOOL_OBS // 3
 _TOOL_NAMES = ("srv-a", "srv-b", "srv-c", "srv-d", "srv-e")

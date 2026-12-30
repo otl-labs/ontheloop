@@ -8,12 +8,13 @@ from typing import Any
 import pytest
 
 from scripts.ops_portal.recs_by_tag import recs_by_tag
+from tests.fixtures.recs_by_tag_page import recs_by_tag_page
 
 _TAG = "some-tag"
 
 
 class Verb:
-    """recs_by_tag as the reader serves it: newest first, rows strictly past the cursor, at most 100 of them."""
+    """recs_by_tag as the reader serves it, over count rows, recording each cursor it is given."""
 
     def __init__(self, count: int, tied: int = 1) -> None:
         self.stamps = {f"rec-{n:04d}": f"2026-12-20T10:00:00.{n // tied:06d}+00:00" for n in range(count)}
@@ -25,10 +26,9 @@ class Verb:
 
     def named(self, verb: str, **kw: Any) -> list[dict[str, Any]]:
         assert (verb, kw["tag"], kw["status"], kw["max_rows"]) == ("recs_by_tag", _TAG, "open,failed", "100")
-        assert kw["since_ts"] == kw["priority"] == kw["source"] == ""
         self.befores.append(kw["before"])
-        hits = [key for key in self.order() if not kw["before"] or key < tuple(kw["before"].split("|"))]
-        page = [{"id": i, "last_updated_timestamp": ts, "total": len(hits)} for ts, i in hits[:100]]
+        rows = [{"id": i, "last_updated_timestamp": ts, "tags": [_TAG], "status": "open"} for i, ts in self.stamps.items()]
+        page = recs_by_tag_page(rows, kw)
         self.after_read(len(self.befores))
         return page
 

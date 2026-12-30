@@ -1,0 +1,346 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: telemetry-cleanup-twice-daily
+intent: >-
+  The guarded cleanup of the production telemetry catalog runs every 12 hours instead of weekly, so replaced files stop
+  piling up faster than one capped pass a week can remove them, with every delete cap, guard, wait and recovery window as
+  it is today (rec-7721, NS.6).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-telemetry-cleanup-twice-daily.yaml
+phase: >-
+  rec-7721: the cadence of the production telemetry cleanup that T2.36 (complete) put in production; closes no criterion. T2.18 c8 (co-tune G4's per-pass bound for the telemetry dead-file rate) stays open: this plan changes cadence and leaves G4 alone.
+closes_criteria: []
+cites: [dec:177, dec:192, dec:193, dec:235, dec:236, dec:246, dec:275, dec:276, dec:279, dec:282, dec:283, dec:284]
+amends: [dec:236, dec:284]
+introduces: [telemetry-cleanup-schedule-decision]
+scope:
+  - file: terraform/personal/ducklake_maintenance_telemetry.tf
+    action: Modify
+    purpose: >-
+      The ducklake_maintenance_telemetry_gc rule's schedule_expression becomes cron(5 4,16 * * ? *) (04:05 and 16:05 UTC every
+      day); its description, its tags and the file's cadence comments say so. The rule's name, target, input and permission,
+      every other rule and every alarm's metric, threshold, period and actions in the file are unchanged. One alarm description
+      is reworded: ducklake-telemetry-gc-liveness no longer says it is in ALARM until the first Sunday pass.
+  - file: terraform/personal/ducklake_maintenance_failure_alarms.tf
+    action: Modify
+    purpose: >-
+      Wording only: the ducklake-telemetry-gc-stuck description and the comment above the two stuck alarms stop calling the
+      telemetry cleanup weekly. Metric, dimension, period, statistic, threshold, missing-data posture and actions are unchanged.
+  - file: src/lambdas/ducklake_maintenance/_shared.py
+    action: Modify
+    purpose: >-
+      Add GcDebtBytes to CATALOG_METRICS, so each telemetry cleanup pass reports the bytes stored under its data path beyond
+      the catalog's live files (gc_ops already computes and emits it for the ops catalog). It is the reading step 6 proves the
+      backlog with.
+  - file: tests/checks/iam_tf/test_telemetry_production_maintenance_tf.py
+    action: Modify
+    purpose: >-
+      New node test_telemetry_gc_runs_twice_a_day_and_sunday_follows_the_dr_dump (rec-7721's acceptance): the rule's cron is
+      minute 5, hours 4 and 16, every day; the two hours are 12 apart; neither hour is one in which another non-gated rule of
+      the maintenance function starts; the 04:05 slot follows the Sunday 03:00 dump and the Sunday 03:45 ops cleanup; the rule
+      description names both slots, and neither it nor the ducklake-telemetry-gc-stuck description says weekly. New node test_a_changed_telemetry_gc_schedule_is_red makes each of those red by changing
+      the real block. New node test_the_contract_states_the_telemetry_gc_schedule reads the cron out of the Terraform rule and
+      finds it in docs/contracts/ducklake_maintenance.yaml with whitespace runs collapsed (governance.auth_type is a folded scalar). test_dr_dump_precedes_the_telemetry_gc keeps the dump before the
+      ops cleanup on the same day fields and the telemetry rule's 04:05 slot after both, and no longer requires the telemetry
+      rule to share their day fields. TestTelemetryMaintenanceSchedulePins::test_rules_target_the_production_telemetry_catalog
+      pins the new cron in place of the weekly one.
+  - file: tests/lambdas/ducklake_maintenance/test__shared.py
+    action: Modify
+    purpose: >-
+      test_catalog_metrics_is_the_closed_alarm_input_set gains GcDebtBytes.
+  - file: tests/lambdas/ducklake_maintenance/handler/test_gc_action.py
+    action: Modify
+    purpose: >-
+      test_gc_ops_on_a_telemetry_catalog_passes_a_catalog_bound_sink drives the per-catalog sink with GcDebtBytes and today
+      asserts it is dropped (one emit). It changes to expect GcReferencedMissing and GcDebtBytes both emitted with the
+      MetaSchema=ducklake_telemetry dimension, and a name outside CATALOG_METRICS (GcStorageObjects) dropped. It is the pin
+      for the sink; no second sink test is added.
+  - file: docs/contracts/ducklake_maintenance.yaml
+    action: Modify
+    purpose: >-
+      governance.auth_type states the new cron for the telemetry gc_ops rule, the lines that call the production telemetry
+      gc_ops weekly say every 12 hours, and one terse amendment_log row is added at the head. The telemetry audit invariant's
+      G4-headroom sentence is rewritten, not word-swapped: its 7 x D and 2,850-files-a-day figures are derived from a weekly
+      pass and are replaced by a shorter sentence that says a pass over G4's caps drains partially, or defers wholesale when no whole-day cutoff fits, and
+      cites Decision 193. The file is at its byte budget on main and the compaction tool selects no
+      row (every full amendment_log row marks a semantic break, Decision 282 cl.3), so the relief is Decision 275 cl.3's
+      second step: that shorter sentence, then detail of the same telemetry invariant note cut to a citation of its owning
+      Decision or plan, until wc -c is no larger than main's copy. No raise, and no amendment_log row is edited.
+  - file: docs/DECISIONS.md
+    action: Modify
+    purpose: >-
+      The three blocks of docs/plans/approved/telemetry-cleanup-twice-daily.yaml, word for word, N and DATE filled: a new
+      Decision at the head (the next free number at build time) that amends Decision 236 cl.5 and Decision 284 cl.4 and
+      states the 12-hour cadence, and an Amended-by line appended to each of Decisions 236 and 284
+      (Decision 276 cl.7: a ratified clause changes by an entry, not a dated note). The operator approves the wording
+      through the approval run (Decisions 246, 279).
+  - file: docs/plans/approved/telemetry-cleanup-twice-daily.yaml
+    action: Create
+    purpose: The approved wording (three blocks in docs/DECISIONS.md); lands with this plan, never edited by the build (Decision 279).
+bundled_recommendations: [rec-7721]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    The change moves when an existing pass runs and lets one existing metric out for the second catalog. What a pass selects,
+    defers or deletes, and the code that decides it, are untouched.
+infrastructure_dependencies:
+  - "terraform/personal: one in-place update of an EventBridge rule (schedule, description) and two alarm descriptions. CI's required terraform-validate check and the speculative-plan job on the PR are the verifiers (Decision 119); after the merge the saved plan is applied with no re-plan once the operator approves the apply in the tf-gated-apply Environment (his ruling of 2026-12-27, Decision 277 Update 2026-12-28; Decision 77 and environment-taxonomy.yaml stand as written until the entry that carries the ruling). No IAM, no create, no destroy."
+  - "Code: src/lambdas/ducklake_maintenance/_shared.py is packaged into the maintenance function, a terraform_personal_filemd5_coupled artifact; it ships through the governed deploy-ducklake-lambdas channel after merge (Decision 125), never a local build. Order is free: the schedule works without the metric, and the metric is only read by step 6."
+acceptance_criteria:
+  - The production telemetry cleanup is scheduled at 04:05 and 16:05 UTC every day, and at no other time.
+  - The Sunday 04:05 pass still starts after the weekly catalog dump and the ops cleanup, and no other non-gated scheduled rule of the maintenance function starts in the hours 04 and 16 UTC (the gated merge rule ticks in every hour and is unchanged).
+  - G4_MAX_DELETE_BYTES, G4_MAX_DELETE_FILES, G3_MAX_LIVE_BYTES_DROP, FILE_CLEANUP_GRACE_DAYS, SNAPSHOT_RETAIN_DAYS, the guard code, the bucket lifecycle rules, the dump schedule and every alarm's metric, threshold and period are byte-identical to main.
+  - Each telemetry cleanup pass reports GcDebtBytes for its own catalog.
+  - "Covers: a telemetry gc hour field written as a comma list of integers, and the other rules' hour fields written as */N or one integer. Not covered: a range, a named value or a step inside the telemetry gc hour field, each of which the schedule test fails as a changed schedule."
+  - After the change is live, within step 6's 30-day due date GcDeferredFiles for the telemetry catalog returns to 0, GcReferencedMissing stays 0, the stored bytes beyond the live files fall, and in step 5's reading of the first full UTC day after the apply every alarm of the telemetry catalog, and the function-failures alarm, that is in ALARM or changed state has a named cause other than the cleanup, a merge or a read of this catalog.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The schedule, its red cases, the kept order after the dump, the contract's cron and the metric the proof reads.
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/iam_tf/test_telemetry_production_maintenance_tf.py::test_telemetry_gc_runs_twice_a_day_and_sunday_follows_the_dr_dump
+      tests/checks/iam_tf/test_telemetry_production_maintenance_tf.py::test_a_changed_telemetry_gc_schedule_is_red
+      tests/checks/iam_tf/test_telemetry_production_maintenance_tf.py::test_the_contract_states_the_telemetry_gc_schedule
+      tests/checks/iam_tf/test_telemetry_production_maintenance_tf.py::test_dr_dump_precedes_the_telemetry_gc
+      tests/checks/iam_tf/test_telemetry_production_maintenance_tf.py::test_admin_cadence_minutes_are_distinct
+      tests/checks/iam_tf/test_telemetry_production_maintenance_tf.py::TestTelemetryMaintenanceSchedulePins::test_rules_target_the_production_telemetry_catalog
+      tests/lambdas/ducklake_maintenance/test__shared.py::test_catalog_metrics_is_the_closed_alarm_input_set
+      tests/lambdas/ducklake_maintenance/handler/test_gc_action.py::test_gc_ops_on_a_telemetry_catalog_passes_a_catalog_bound_sink
+      -q
+    expected: exit 0 with every test passing; red before (three nodes are absent, the closed set lacks the name and the sink test sees one emit where it expects two)
+    fix_if: the rule lost a slot, a slot collides or precedes the dump, the contract and the rule disagree, or a red case stays green
+    hermetic: true
+    expected_literals: [" passed"]
+    graduation: graduate
+    graduation_check_id: telemetry-cleanup-runs-twice-a-day
+  - step: 2
+    phase: pre-deploy
+    action: The protection values and guard code are untouched by the build.
+    command: >-
+      git diff --exit-code origin/main -- src/common/ducklake_maintenance_ops.py src/common/ducklake_maintenance.py
+      src/common/ducklake_gc_ops.py src/common/ducklake_gc_verification.py terraform/personal/main.tf
+      terraform/personal/ducklake_catalog_dr.tf terraform/personal/ducklake_maintenance.tf
+    expected: exit 0 and no output, on a branch that holds main's current tip
+    fix_if: any difference; this plan changes none of these files
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Compares this branch with its base at build time, a moment claim; the scope boundary check is the standing guard.
+  - step: 3
+    phase: pre-deploy
+    action: The Decision text on the branch is main plus the approved sidecar, at its approved digest.
+    command: bin/venv-python -m scripts.roadmap.approved_text verify --slug telemetry-cleanup-twice-daily --base origin/main --expect "$APPROVED_DIGEST"
+    expected: exit 0; APPROVED_DIGEST is the digest of the approval run the handoff names
+    fix_if: any edit to docs/DECISIONS.md other than the three blocks with N and DATE filled
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Compares this branch with its base at build time, a moment claim; validate_merge_step and validate_plan_documents are the standing guards.
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
+  - step: 5
+    phase: post-deploy
+    action: Two passes a day run in the two slots, none is stuck, nothing live is missing, and no telemetry alarm fired since the merge.
+    command: |
+      cw() { aws cloudwatch "$@" --profile agent_platform --region eu-west-2 --output json; }
+      day=$(date -u -d 'yesterday' +%F)
+      stat() { cw get-metric-statistics --namespace DuckLakeMaintenance --metric-name "$1" --dimensions Name=MetaSchema,Value=ducklake_telemetry --start-time "${day}T00:00:00Z" --end-time "${day}T23:59:59Z" --period 3600 --statistics "$2"; }
+      hours=$(stat GcDeletedSnapshots SampleCount | jq -c '[.Datapoints[] | .Timestamp[11:13]] | sort')
+      missing=$(stat GcReferencedMissing Maximum | jq '[.Datapoints[].Maximum] | max // -1')
+      cutoff=$(stat GcDrainCutoffDays Minimum | jq '[.Datapoints[].Minimum] | min // -1')
+      echo "day $day pass_hours $hours referenced_missing $missing min_cutoff_days $cutoff"
+      test "$hours" = '["04","16"]' || { echo "WAIT_OR_WRONG: passes ran in $hours"; exit 1; }
+      jq -en "$missing == 0 and $cutoff >= 7" >/dev/null || { echo "STUCK_OR_MISSING"; exit 1; }
+      moved=$(cw describe-alarms --query 'MetricAlarms[].{n:AlarmName,s:StateValue,t:StateUpdatedTimestamp}' | jq -c --arg d "${day}T00:00:00" '[.[] | select((.n | startswith("ducklake-telemetry-")) or .n == "ducklake-maintenance-function-failures") | select(.s == "ALARM" or .t >= $d) | .n] | sort')
+      echo "alarms_in_alarm_or_changed_since_day_start $moved"
+      test "$moved" = '[]'
+    expected: >-
+      One line with pass_hours ["04","16"], referenced_missing 0 and min_cutoff_days 7 or more, then
+      alarms_in_alarm_or_changed_since_day_start [], exit 0. The alarm reading is DescribeAlarms (the session identity holds
+      it; it does not hold DescribeAlarmHistory): an alarm of the telemetry catalog or the function-failures alarm that is in
+      ALARM, or whose state changed since the day began, is listed. A listed alarm whose named cause is not the cleanup, a merge or a read of this catalog (gc-liveness around a Sunday pass, for one) is a re-run on a later day, not a failure. Run on a UTC day that began after the merge's apply. WAIT_OR_WRONG with [] or ["04"]
+      before the apply's first full day is a wait, not a failure.
+    fix_if: >-
+      one slot only or other hours after a full day (read the merge's terraform apply run; deploy-paths.yaml's reconcile row
+      selects the recovery), STUCK_OR_MISSING (a pass deleted nothing or a live file is missing: tell the coordinator at once,
+      rec-7730 owns the stall), or an alarm is listed (read which and why; one whose cause is not the cleanup, a merge or a
+      read of this catalog is named with its cause in the proof comment and the step is re-run on a later day)
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The schedule exists only once the operator-approved Terraform apply has run after the merge, and the reading needs one full UTC day after it.
+    after_merge_due_days: 7
+  - step: 6
+    phase: post-deploy
+    action: The backlog has drained - no file is left waiting, nothing live is missing, and the stored bytes beyond the live files fell.
+    command: |
+      cw() { aws cloudwatch "$@" --profile agent_platform --region eu-west-2 --output json; }
+      series() { cw get-metric-statistics --namespace DuckLakeMaintenance --metric-name "$1" --dimensions Name=MetaSchema,Value=ducklake_telemetry --start-time "$(date -u -d '35 days ago' +%FT%TZ)" --end-time "$(date -u +%FT%TZ)" --period 3600 --statistics Maximum | jq -c '[.Datapoints[] | {at: .Timestamp, v: .Maximum}] | sort_by(.at)'; }
+      deferred=$(series GcDeferredFiles); missing=$(series GcReferencedMissing); debt=$(series GcDebtBytes)
+      echo "deferred_last4 $(echo "$deferred" | jq -c '.[-4:]')"
+      echo "debt_first $(echo "$debt" | jq -c '.[0]') debt_peak $(echo "$debt" | jq '[.[].v] | max') debt_last $(echo "$debt" | jq -c '.[-1]')"
+      echo "$debt" | jq -e 'length >= 4' >/dev/null || { echo "WAIT: fewer than four passes report GcDebtBytes"; exit 1; }
+      echo "$deferred" | jq -e '.[-4:] | map(.v) | max == 0' >/dev/null || { echo "WAIT: files still deferred"; exit 1; }
+      echo "$missing" | jq -e 'map(.v) | max == 0' >/dev/null || { echo "MISSING: a live file was missing"; exit 1; }
+      echo "$debt" | jq -e '.[-1].v < ([.[].v] | max)'
+    expected: >-
+      deferred_last4 with four passes at 0, then debt_last below debt_peak and true, exit 0. WAIT is a wait while the backlog
+      drains (at most the cap per pass) or until the governed deploy has shipped the metric.
+    fix_if: >-
+      still WAIT at the due date (read GcDrainCutoffDays: above 7 with deferred above 0 on every pass means more accumulates than
+      the passes may delete, and -1 means a stall, both rec-7730's subject and the operator's call; 7 means the pass was within
+      the caps and deferred nothing), or MISSING (the
+      referenced-missing alarm must have fired; tell the coordinator at once)
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the applied schedule, the governed code deploy and enough passes to drain a backlog of several weeks.
+    after_merge_due_days: 30
+test_obligations:
+  - source: terraform/personal/ducklake_maintenance_telemetry.tf
+    behavior: the telemetry cleanup runs at 04:05 and 16:05 UTC every day, the Sunday pass after the dump, in hours no other non-gated rule of the maintenance function starts in, and the rule's description names both slots and does not say weekly
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_telemetry_production_maintenance_tf.py::test_telemetry_gc_runs_twice_a_day_and_sunday_follows_the_dr_dump
+    red_green_expectation: red before (the node is absent and the rule is weekly), green after
+  - source: terraform/personal/ducklake_maintenance_failure_alarms.tf
+    behavior: the ducklake-telemetry-gc-stuck alarm's description does not call the cleanup weekly
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_telemetry_production_maintenance_tf.py::test_telemetry_gc_runs_twice_a_day_and_sunday_follows_the_dr_dump
+    red_green_expectation: red before (the stuck alarm's description says weekly), green after
+  - source: src/lambdas/ducklake_maintenance/_shared.py
+    behavior: a telemetry cleanup pass emits GcDebtBytes with its MetaSchema dimension
+    verification_step: 1
+    test_selector: tests/lambdas/ducklake_maintenance/handler/test_gc_action.py::test_gc_ops_on_a_telemetry_catalog_passes_a_catalog_bound_sink
+    red_green_expectation: red before (the closed set lacks the name, so the sink drops it), green after
+  - source: docs/contracts/ducklake_maintenance.yaml
+    behavior: the contract states the cron the Terraform rule carries, so the two cannot drift
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_telemetry_production_maintenance_tf.py::test_the_contract_states_the_telemetry_gc_schedule
+    red_green_expectation: red before (the node is absent), green after
+constraints:
+  - "OPERATOR GATE: no build starts before the operator's own later words confirming it (he runs a read-only measurement on 1 or 2 January 2027 and decides before 10 January). A merged plan is not that confirmation."
+  - "Protection stays exactly as it is: the 10 GiB and 20,000-file delete caps, the four guards G1-G4, the 7-day wait, the 30-day snapshot retention, the 30-day recovery window on deleted objects and the weekly catalog dump. Nothing is relaxed to make a pass or a proof go green (Decisions 55, 188, 193)."
+  - No agent runs or triggers gc_ops, a merge or any maintenance action (Decision 284 cl.4, Decision 143); the proof is scheduled passes read through CloudWatch.
+  - No agent runs terraform init, validate, plan or apply (Decisions 119 and 283); CI plans on the PR, and the apply of the saved plan waits for the operator's approval in the tf-gated-apply Environment (his ruling of 2026-12-27, Decision 277 Update 2026-12-28), by whatever path main holds at build time (rec-7548 owns the workflow change). The build merges only under the OPERATOR GATE above and asks him by name, with the run link, to approve the apply.
+  - "The repository is public: no account number, nothing from an AWS billing export and no cost figure in any file, commit, PR or comment."
+  - The merge cadence, the gated merge ticks, the ops catalog's weekly cleanup and every alarm's logic are unchanged; the ops series stays undimensioned (Decision 236 cl.5).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Decision-scout verdict + CITE list (verbatim decision ids): FLAGS_FOUND, CITE 236, 284, 276, 193, 192, 246, 279, 177, 275, 282, 283, 235. Decisions triaged: 273 of 273. Roadmap items intersected: 7; CONFLICT: 0; RELATED: 6. Serves: NS.6 2/5. Round 4 WARN Decision 276 cl.7 (a ratified clause changes by an entry, not a dated note) and NOTE Decision 284 cl.5: answered by the pivot from two dated notes to a short new Decision that amends 236 cl.5 and 284 cl.4; the form is on an operator card of 2026-12-30. It delegates no key (Decision 276 cl.1 is optional): the contract's closed schema (ContractGovernance, extra forbid) has no key for a schedule, which wording check round 3 showed. Earlier rounds: the Decision 88 NOTE is cleared; SPIRIT NOTE Decision 298: item_outcomes keeps its not-a-pipeline reason, step 6 is the closed-window reading, and rec-7729 owns the standing bound on a pass that defers files without stalling. Round 5 on the new-Decision form: WARN Decision 277 (Update 2026-12-28: every terraform/personal apply waits for the operator's approval) answered by rewording the apply lines, no pivot; NOTE Decision 284 cl.5 (amends, not supersedes: Decision 278 cl.3 and Decision 303's precedent) and SPIRIT NOTE Decision 276 (the entry states the schedule itself, no delegated key) go to the operator with the approval run. Roadmap T2.18 c8 named in phase."
+  - "Catalog egress (Decision 88 cl.1-2): 13 more catalog-attaching passes a week beside the 29 to 73 merge passes a day CloudWatch showed for this catalog on 12-23..12-29; no per-pass egress reading is available to agents, catalog_stats is the measurement path."
+  - "Brief: the operator's cost-audit note of 2026-12-29, item 3 (project thread; rec-7721 carries it). His note is the approach sign-off; the Decision wording is approved separately through the approval run."
+  - "Readings 2026-12-29 (CloudWatch, read-only): GcDeferredFiles for MetaSchema=ducklake_telemetry 6435 (11-29), 0 (12-06), 1137 (12-13), 5043 (12-20), 6164 (12-27); GcDrainCutoffDays 9 on 12-27; GcReferencedMissing 0 on every pass; the 12-27 pass ran 282 s of the 900 s timeout."
+  - "Slots, checked against the schedule_expression of every rule that targets the admin maintenance function (ducklake_maintenance.tf, ducklake_maintenance_telemetry.tf) and the dump's rule; the smoke sibling function and the workflow-dispatch schedules are separate functions and are not in the check: the maintenance function's other fixed rules start at :15, :30 and :50 of hours 0, 6, 12 and 18, and on Sunday 03:45; the dump is Sunday 03:00. Hours 04 and 16 hold none of them. Minute :05 is unchanged, so the gated merge's tick list (never in the three minutes up to another rule's start) needs no edit; test_admin_cadence_minutes_are_distinct stays green."
+  - "During a pass the gated merge ticks are throttled by reserved concurrency 1 and retried by Lambda's async queue, as on Sundays today; that now happens twice a day for the length of a pass. The function-failures alarm reads Errors and AsyncEventsDropped, not Throttles (PLAN-maintenance-failure-alarms)."
+  - "Limit this plan does not remove (rec-7730): a pass over the caps picks the youngest whole-day cutoff before its own start that fits, deletes what is older and defers the rest (12-27: cutoff 9 days, 6164 files deferred). With two passes a day the smallest set a pass can delete is what became deletable in the 12 hours between passes (one day under the weekly schedule); if that alone exceeds a cap no cutoff fits, the pass deletes nothing (GcDrainCutoffDays -1) and so does every later one. UNPROVEN that no such 12-hour block is waiting: agents cannot list the bucket; the operator's January measurement reads bytes waiting per 12-hour block, and the build's first precondition is his confirmation."
+  - "Dump interplay: a file is deleted no sooner than 7 days after it was replaced, and the dump is weekly, so the newest dump's files outlive it until the next dump. Under the weekly cleanup most had a further week. The new Decision's clause 4 says so; ducklake-catalog-dr-freshness alarms on a late dump."
+  - "Open dependency, owned by CI Reform's Neon-to-RDS catalog cutover plan (not drafted, no date; coordinator relay 2026-12-29): the pause of cleanup and merges around the production dump, restore and switch, and whether twice a day suits the smaller database. They bring both to this workspace before their critique."
+  - "The build asks the coordinator for a go-ahead before its first push."
+  - "Contract file: docs/contracts/ducklake_maintenance.yaml measures exactly its budget (50,463 bytes) on main b7d17cf0. Its governance.auth_type and two notes call the telemetry gc_ops weekly; the smoke gc and the ops gc_ops stay weekly and their words stay."
+  - "Follow-ups filed: rec-7729 (alarm when the cleanup falls behind, before it stops), rec-7730 (finer cut). The gc liveness alarm keeps its 7-day window; rec-7729 may tighten it."
+  - "Weakening walk (Decision 235 cl.1): planned assertion changes are test_rules_target_the_production_telemetry_catalog (acceptance_criteria[0]), test_dr_dump_precedes_the_telemetry_gc (acceptance_criteria[1]) test_catalog_metrics_is_the_closed_alarm_input_set and test_gc_ops_on_a_telemetry_catalog_passes_a_catalog_bound_sink (both acceptance_criteria[3])."
+  - "Kept graduated shards (the edits keep what each pins, or change it as planned above): admin-gc-ops-action-contract, ducklake-partition-actions-guards, gc-table-scope-stays-smoke-only, maintenance-failure-alarms-are-wired, maintenance-metric-catalog-dimension, telemetry-gc-enablement-baseline, telemetry-maintenance-schedule-pins."
+  - "PLAN-maintenance-function-own-database (rec-7670, unbuilt) also edits docs/contracts/ducklake_maintenance.yaml, _shared.py and test__shared.py, in other keys and symbols; whichever builds second brings main in, and the contract's byte target is main's copy at that build's time."
+  - "red_overlap 2026-12-30: blocked by rec-7630 (slo_breached, shared files none). Deferral: rec-7630 is a deliberate failure the operator deferred on 2026-12-29 17:21Z; its fix is rec-7548. This plan edits none of its files, and nobody here repairs, re-runs or closes it."
+  - "Proof: steps 5 and 6 are cited as owner comments on the build PR naming the main sha (post-merge-proof.yaml evidence_url_shapes pr_comment)."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:37db088a61096bc99f2002e1272798dff2bde7dfdc8f91b169cd76e1350361d6"}  # pragma: allowlist secret
+  - {gate: wording-check, round: 1, verdict: PASS, digest: 4d5de173de6880fad18830e2d0a65aa82bef1a28a4100653c936a25c0363f24a, base: 431597e7897b6c7ac39f07abe80a6a3162169ef7, selection: complete}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:77d29e82e65ea56ba8bd95ade3ffe93aecd573093a293358850b208741a83588"}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 3
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/162925303955
+    findings:
+      - {id: "12c:verification_plan[4].command", severity: blocking, origin: judgement, anchor: "verification_plan[4].command", subject: "step 5 reads alarm state with DescribeAlarms, which the session identity holds (run read-only 2026-12-30); no describe-alarm-history call remains", disposition: fixed}
+      - {id: "6:constraints[3]", severity: blocking, origin: judgement, anchor: "constraints[3]", subject: "CI applies the saved plan at merge; the operator approves only a routed tf-gated-apply; the merge waits on the operator gate; the last execution step says the same", disposition: fixed}
+      - {id: "12n:scope[5].purpose", severity: blocking, origin: judgement, anchor: "scope[5].purpose", subject: "amendment_compact --check selects no row (confirmed); the relief is Decision 275 cl.3's second step, a shorter G4-headroom sentence and detail cut to citation, no amendment_log row edited, no raise", disposition: fixed}
+      - {id: "6:scope[5].purpose", severity: nit, origin: judgement, anchor: "scope[5].purpose", subject: "the weekly-derived 7 x D and 2,850 figures are replaced, not word-swapped", disposition: fixed}
+      - {id: "5d:scope[2].purpose", severity: nit, origin: mechanical, anchor: "scope[2].purpose", subject: "step 6, here and in infrastructure_dependencies", disposition: fixed}
+      - {id: "5d:verification_plan[0].expected", severity: nit, origin: mechanical, anchor: "verification_plan[0].expected", subject: "four absent nodes", disposition: fixed}
+      - {id: "12c-1:test_obligations[1].behavior", severity: nit, origin: judgement, anchor: "test_obligations[1].behavior", subject: "the obligation names the two descriptions the test reads; the liveness alarm keeps its 7-day lookback and its words", disposition: fixed}
+      - {id: "5d:context[5]", severity: nit, origin: mechanical, anchor: "context[5]", subject: "the slot check is over the rules that target the admin maintenance function and the dump's rule", disposition: fixed}
+      - {id: "12o:verification_plan[2].graduation_waiver_reason", severity: nit, origin: mechanical, anchor: "verification_plan[2].graduation_waiver_reason", subject: "names validate_merge_step and validate_plan_documents", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 3
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/162932185330
+    findings:
+      - {id: "5d:scope[2].purpose", severity: blocking, origin: mechanical, anchor: "scope[2].purpose", subject: "handler/test_gc_action.py is in scope; its telemetry sink node expects GcDebtBytes emitted and is the sink pin in step 1, the obligation and the weakening walk; the duplicate node is dropped", disposition: fixed}
+      - {id: "5d:execution_steps[5]", severity: blocking, origin: mechanical, anchor: "execution_steps[5]", subject: "the step says one terse row and the shorter sentence, and that no older amendment_log row is edited", disposition: fixed}
+      - {id: "5d:acceptance_criteria[1]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[1]", subject: "the criterion says non-gated and names the gated merge rule as unchanged", disposition: fixed}
+      - {id: "12c-1:test_obligations[0].behavior", severity: nit, origin: judgement, anchor: "test_obligations[0].behavior", subject: "the obligation says non-gated rule of the maintenance function", disposition: fixed}
+      - {id: "5d:verification_plan[4].expected", severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "expected names the re-run for a listed alarm with a non-cleanup cause", disposition: fixed}
+      - {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "the gc-liveness description is reworded; its metric, threshold, period and actions stay", disposition: fixed}
+      - {id: "11:acceptance_criteria[5]", severity: nit, origin: judgement, anchor: "acceptance_criteria[5]", subject: "the alarm clause is bound to step 5's reading of the first full UTC day after the apply", disposition: fixed}
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:ebba54849d1b81918692750ff74e5d7252d27bab9e496369f6d505fba87b7767"}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 2
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/162941370055
+    findings:
+      - {id: "5d:approved_text.blocks[decision-236-amendment].after", severity: blocking, origin: judgement, anchor: "approved_text.blocks[decision-236-amendment].after", subject: "re-read _drain_walk: the amendment and the context line now say a capped pass defers the rest, and only a 12-hour block over a cap stalls; new wording check and approval run", disposition: fixed}
+      - {id: "5d:verification_plan[5].fix_if", severity: blocking, origin: mechanical, anchor: "verification_plan[5].fix_if", subject: "fix_if reads a cutoff above 7 with files deferred as falling behind, -1 as a stall, 7 as within the caps", disposition: fixed}
+      - {id: "12o:verification_plan[0].graduation_check_id", severity: nit, origin: mechanical, anchor: "verification_plan[0].graduation_check_id", subject: "execution_steps names the registry shard the build writes", disposition: fixed}
+      - {id: "12c-1:test_obligations", severity: nit, origin: judgement, anchor: "test_obligations", subject: "the build note says step 3 and validate_merge_step hold the approved words", disposition: fixed}
+      - {id: "11:acceptance_criteria[5]", severity: nit, origin: judgement, anchor: "acceptance_criteria[5]", subject: "the criterion names step 6's 30-day due date", disposition: fixed}
+      - {id: "5d:scope[3].purpose", severity: nit, origin: mechanical, anchor: "scope[3].purpose", subject: "the contract test collapses whitespace before matching the cron", disposition: fixed}
+      - {id: "6:approved_text.blocks[decision-236-amendment].after", severity: nit, origin: judgement, anchor: "approved_text.blocks[decision-236-amendment].after", subject: "the amendment says every alarm's logic", disposition: fixed}
+  - {gate: wording-check, round: 2, verdict: PASS, digest: 7734c20b7b5152550208667e8f2bd4e8a05f3bc528c473366f120376b47c1383, base: 243d6dd36e9d9ae5dc3572cfef0802029c7ec23a, selection: complete}  # pragma: allowlist secret
+  - {gate: wording-check, round: 3, verdict: FAIL, digest: 43d790603aa4295fb19ebf7cc9066d2d78a7ee3584b8767d0abdb1064635551d, base: 243d6dd36e9d9ae5dc3572cfef0802029c7ec23a, selection: complete}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 4, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:ec3bd14cb78e70da2ac2abd479e47946a7e9901b053e0282214bbde98ee1a84c"}  # pragma: allowlist secret
+  - {gate: wording-check, round: 4, verdict: PASS, digest: 6cf391cba316d049497c046f430336db851a63e5b3b993cd81e2c1a5666e310e, base: 243d6dd36e9d9ae5dc3572cfef0802029c7ec23a, selection: complete}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 5, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:9b9723a63de71454cdd7203be0cbe66e27e5edff7674831f4b17b50588382e26"}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 4
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/162963275193
+    category_consistency: [{entry: "The production telemetry catalog's guarded cleanup runs every 12 hours in place of weekly -- guards, caps, waits and recovery windows unchanged (amends Decision 236 clause 5 and Decision 284 clause 4) (Decided)", verdict: PASS}]
+    findings:
+      - {id: "11:acceptance_criteria[5]", severity: nit, origin: judgement, anchor: "acceptance_criteria[5]", subject: "the alarm clause now says every listed alarm has a named cause other than the cleanup, a merge or a read", disposition: applied-wording}
+      - {id: "12c-1:test_obligations[1].behavior", severity: nit, origin: judgement, anchor: "test_obligations[1].behavior", subject: "the rule description moved to row 0, whose source holds it", disposition: applied-wording}
+      - {id: "12n:scope[6].purpose", severity: nit, origin: judgement, anchor: "scope[6].purpose", subject: "the replacement G4 sentence also names the wholesale defer", disposition: applied-wording}
+      - {id: "5d:scope[3].purpose", severity: nit, origin: judgement, anchor: "scope[3].purpose", subject: "update the test module docstring that says no extra node is collected when adding the two standalone nodes", disposition: build-note}
+      - {id: "12c:verification_plan[4].command", severity: nit, origin: judgement, anchor: "verification_plan[4].command", subject: "in step 5 make the describe-alarms reading cover every page before relying on the alarm list", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+  - The operator's confirmation to build is in the thread, and the coordinator has given the go-ahead for the first push
+execution_steps:
+  - "Precondition: the operator's own words confirming the build after his January measurement, and the coordinator's go-ahead for the first push. Without both, stop."
+  - tests/checks/iam_tf/test_telemetry_production_maintenance_tf.py , tests/lambdas/ducklake_maintenance/test__shared.py and tests/lambdas/ducklake_maintenance/handler/test_gc_action.py -- add and change the nodes; see step 1 fail.
+  - terraform/personal/ducklake_maintenance_telemetry.tf -- the cron, the description, the tags and the cadence comments; terraform fmt.
+  - terraform/personal/ducklake_maintenance_failure_alarms.tf -- the description and the comment.
+  - src/lambdas/ducklake_maintenance/_shared.py -- add GcDebtBytes to CATALOG_METRICS.
+  - docs/contracts/ducklake_maintenance.yaml -- the cron, the cadence words, one terse row, the shorter G4-headroom sentence; no older amendment_log row is edited (amendment_compact selects none); measure with wc -c against main's copy.
+  - docs/DECISIONS.md -- place the sidecar's three blocks word for word with N (the next free Decision number) and DATE filled; never edit the sidecar (Decisions 246, 279).
+  - "Weakening walk (Decision 235 cl.1): run validate_weakening_candidates and record each candidate it prints in weakening_dispositions (a permitted field edit). The four planned changes are named in context; any other candidate: fix the code, never the assertion."
+  - "Build notes (critique round 4): update the docstring of tests/checks/iam_tf/test_telemetry_production_maintenance_tf.py, which says no extra node is collected, when adding the two standalone nodes. In step 5, make the describe-alarms reading cover every page (the CLI's own pagination on, no --max-items; say so in the proof comment) before relying on the list."
+  - "Build notes: write ontheloop/verification_registry/entries/telemetry-cleanup-runs-twice-a-day.yaml for step 1's graduate (a sanctioned path, no scope row). The approved words in docs/DECISIONS.md are held by step 3 and validate_merge_step, not by a test obligation row."
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - "Merge per git-ops.yaml with the Resolves trailer handled as post-merge-proof.yaml directs. The apply of the saved plan waits for the operator's approval in tf-gated-apply (Decision 277 Update 2026-12-28): ask him by name with the run link. Steps 5 and 6 read days after that apply; then the proof PR."
+  - 'Report: what was implemented, verification results'
+rollback: >-
+  Revert the build commit; the apply, approved by the operator like the first, returns the rule to weekly and the next governed deploy stops the extra metric. Files a
+  pass deleted stay recoverable for 30 days as noncurrent versions. No data or schema change.

@@ -26,15 +26,21 @@ _SDIST_GENERATED = ("PKG-INFO", "setup.cfg", "src/ontheloop.egg-info/")
 
 
 class BuildFailedError(RuntimeError):
-    """The build backend refused the tree; the message carries the end of its output."""
+    """The tree cannot be built: a package file is missing from it, or the backend refused it and its output's end is here."""
 
 
 def _tracked(root: Path, prefix: str) -> dict[str, bytes]:
+    gone = [p for p in release_table.deleted_paths(root) if p.startswith(prefix)]
+    if gone:
+        raise BuildFailedError(f"deleted here but not staged: {', '.join(gone)}; stage the deletion or restore the file")
     return {p[len(prefix) :]: (root / p).read_bytes() for p in release_table.tracked_paths(root) if p.startswith(prefix)}
 
 
 def build(dest: Path, root: Path | None = None) -> tuple[Path, Path]:
-    """Build the sdist, and the wheel from that sdist, into dest without network access; return (wheel, sdist)."""
+    """Build the sdist, and the wheel from that sdist, into dest without network access; return (wheel, sdist).
+
+    The backend is this environment's setuptools, whichever version that is: the pin in pyproject.toml is for installs.
+    """
     root = root or _common.ROOT
     with tempfile.TemporaryDirectory() as scratch:
         tree = Path(scratch) / "tree"
@@ -42,7 +48,8 @@ def build(dest: Path, root: Path | None = None) -> tuple[Path, Path]:
             target = tree / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
-        command = [sys.executable, "-m", "build", "--no-isolation", "--outdir", str(dest), str(tree)]
+        options = ["--no-isolation", "--skip-dependency-check", "--outdir", str(dest)]
+        command = [sys.executable, "-m", "build", *options, str(tree)]
         result = _common.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=scratch)
     if result.returncode != 0:
         raise BuildFailedError((result.stdout + result.stderr)[-2000:])
@@ -82,7 +89,7 @@ def _cannot_ship(path: str, table: release_table.Table) -> str | None:
         return f"{release_table.describe(path, row)}: only a file whose whole row is a bucket that ships may be packaged"
     is_code = PurePosixPath(path).suffix == ".py" or PurePosixPath(path).name == TYPE_MARKER
     if not is_code and (path not in table.files or row.bucket != _DATA_BUCKET):
-        return f"{path}: a data file needs its own {_DATA_BUCKET} row in {release_table.CONTRACT_REL}"
+        return f"{path}: a data file needs its own {_DATA_BUCKET} row in {release_table.ROWS_REL}"
     return None
 
 

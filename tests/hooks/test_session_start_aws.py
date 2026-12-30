@@ -39,11 +39,14 @@ def _run(
     with_config: bool = True,
     transport: str | None = "execute_api",
     project: Path | None = None,
+    transport_answer: str | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     root = tmp_path / "repo"
     (root / "bin").mkdir(parents=True)
     if project is not None:
         answer = _LOADER_ANSWER.format(python=sys.executable, repo=_REPO, project=project)
+    elif transport_answer is not None:
+        answer = f'if [ "$1" = "-c" ]; then case "$2" in *api_transport*) {transport_answer};; esac; exit 0; fi'
     else:
         answer = _ENV_ANSWER
     helper_body = helper_body.replace(_STUB_ANSWER, answer)
@@ -202,5 +205,26 @@ def test_transport_warning_on_a_bad_clone_value(tmp_path: Path) -> None:
     )
     helper = f'if [ "$1" = "-c" ]; then exit 0; fi\necho "{_SESSION_ARN}"\n'
     result, _ = _run(tmp_path / "a", helper, transport=None, project=project)
+    assert result.returncode == 0
+    assert "OTL_OPS_VERBS_TRANSPORT is not execute_api" in result.stdout
+
+
+_OK_HELPER = f'{_STUB_ANSWER}\necho "{_SESSION_ARN}"\n'
+
+
+def test_stderr_noise_does_not_trip_the_transport_warning(tmp_path: Path) -> None:
+    result, _ = _run(tmp_path, _OK_HELPER, transport_answer='echo "RuntimeWarning: noise" >&2; echo True')
+    assert result.returncode == 0
+    assert "OK: user/agent-platform-session" in result.stdout
+    assert "WARNING" not in result.stdout and "noise" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ['echo "RuntimeWarning: noise" >&2; echo False', "echo True >&2", "echo True; exit 1"],
+    ids=["false-with-noise", "true-on-stderr-only", "true-then-failure"],
+)
+def test_transport_warning_needs_true_on_stdout_and_exit_zero(tmp_path: Path, answer: str) -> None:
+    result, _ = _run(tmp_path, _OK_HELPER, transport_answer=answer)
     assert result.returncode == 0
     assert "OTL_OPS_VERBS_TRANSPORT is not execute_api" in result.stdout

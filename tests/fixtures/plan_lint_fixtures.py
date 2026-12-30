@@ -13,10 +13,12 @@ import time
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 from scripts.paths import role_rel
 from tests.fixtures.declared_testpaths import declare_source_roots
+from tests.fixtures.structural_registry import CLASS_TABLE, class_table_under_root
 
 ROWS = {
     "pre_glob_closure": True,
@@ -47,10 +49,10 @@ def write_yaml(root: Path, rel: str, data: Any) -> Path:
 
 def write_contract(root: Path, gating: dict[str, bool] | None = None, frozen: list[dict[str, str]] | None = None) -> Path:
     rows = {name: {"gating": flag} for name, flag in {**ROWS, **(gating or {})}.items()}
-    data = {"derived_findings": {"rows": rows}, "frozen_companions": frozen or []}
+    write_yaml(root, role_rel("plan_obligation_rows"), {"registration_surfaces": {}, "frozen_companions": frozen or []})
     if not (root / "pyproject.toml").exists():
         declare_source_roots(root)
-    return write_yaml(root, "docs/contracts/plan-obligations.yaml", data)
+    return write_yaml(root, "docs/contracts/plan-obligations.yaml", {"derived_findings": {"rows": rows}})
 
 
 def make_plan(*rows: tuple[str, str, str], **extra: Any) -> dict[str, Any]:
@@ -71,7 +73,7 @@ def coverage_plan(
 
 
 def write_baseline(root: Path, names: list[str]) -> None:
-    write_yaml(root, "config/check_accounting_baseline.yaml", {"entries": names})
+    write_yaml(root, "ontheloop/checks/accounting_baseline.yaml", {"entries": names})
 
 
 def write_class_d(root: Path, rel: str, *, with_log: bool) -> None:
@@ -87,9 +89,11 @@ def write_shard(root: Path, check_id: str, node_id: str) -> str:
     return rel
 
 
-def write_structural_registry(root: Path, limit: int) -> None:
+def write_structural_registry(root: Path, limit: int, monkeypatch: pytest.MonkeyPatch) -> None:
     classes = [{"slug": "contracts", "include": ["docs/contracts/*.yaml"], "governed": True, "limit": limit}]
-    write_yaml(root, "config/structural_size_budgets.yaml", {"exclusions": {}, "classes": classes, "budgets": {}})
+    write_yaml(root, CLASS_TABLE, {"exclusions": {}, "classes": classes})
+    write_yaml(root, "ontheloop/checks/structural_size_budgets.yaml", {"budgets": {}})
+    class_table_under_root(monkeypatch)
 
 
 def write_closure_repo(root: Path) -> None:

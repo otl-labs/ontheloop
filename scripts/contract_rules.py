@@ -11,11 +11,15 @@ under write_time_exemptions keyed by the rule's kind.
 
 from __future__ import annotations
 
+import copy
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 
 import yaml
+
+from scripts.paths import role_rel, role_table
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CONTRACTS_DIR = REPO_ROOT / "docs" / "contracts"
@@ -38,9 +42,36 @@ class DeclaredRule:
 _SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
-def parse_yaml(text: str) -> Any:
-    """yaml.safe_load through libyaml when the build has it (the contract tree is parsed hundreds of times per run)."""
+PARSE_MEMORY_ON = True  # off only in tests that count loader constructions
+_PARSE_MEMORY_MAX = 8192  # one fast-tier run reads about 4,300 distinct documents
+# The values held here are never handed out, so no caller can change what a later caller receives.
+_parse_memory: OrderedDict[tuple[type, str], Any] = OrderedDict()
+
+
+def clear_parse_memory() -> None:
+    _parse_memory.clear()
+
+
+def _load(text: str) -> Any:
     return yaml.load(text, Loader=_SAFE_LOADER)  # noqa: S506 -- a safe loader, chosen for speed
+
+
+def parse_yaml(text: str) -> Any:
+    """yaml.safe_load through libyaml when the build has it, parsing each distinct text once per process: the
+    contract and plan files are read hundreds of times per run. Every caller gets its own copy."""
+    if not PARSE_MEMORY_ON or type(text) is not str:
+        return _load(text)
+    key = (_SAFE_LOADER, text)
+    if key in _parse_memory:
+        kept = _parse_memory[key]
+    else:
+        kept = _parse_memory[key] = _load(text)
+        if len(_parse_memory) > _PARSE_MEMORY_MAX:
+            _parse_memory.popitem(last=False)
+    try:
+        return copy.deepcopy(kept)
+    except RecursionError:  # the loader accepts nesting deeper than a copy can walk
+        return _load(text)
 
 
 def load_yaml(path: Path) -> dict[str, Any]:
@@ -111,16 +142,29 @@ def layer_rules(table_id: str, name: str, inherited: dict[str, Any], local: dict
     return merged
 
 
-def registry_values(root: Path, target_doc: dict[str, Any]) -> list[str]:
+def registry_rels(target_doc: dict[str, Any]) -> list[str]:
+    """The registry files source-lineage names, in order: each registry_roles file, or the one `registry` path that a
+    merge-base tree from before the registry split carries."""
     allowed = target_doc.get("allowed_values") or {}
-    registry, key = allowed.get("registry"), allowed.get("key")
-    if not registry or not key:
-        raise ValueError("source-lineage allowed_values must name a registry and a key")
-    entries = load_yaml(root / registry).get("entries") or []
-    values = [entry[key] for entry in entries]
+    if allowed.get("registry"):
+        return [allowed["registry"]]
+    roles = {name: role_table()[name] for name in allowed.get("registry_roles") or []}
+    return [row.path if row.root == "release" else role_rel(name) for name, row in roles.items()]
+
+
+def registry_values(root: Path, target_doc: dict[str, Any]) -> list[str]:
+    """The registry's values, sorted, so which file or line a row stands on never changes the generated file.
+
+    Only the first file has to exist: a project can have no rows of its own.
+    """
+    rels, key = registry_rels(target_doc), (target_doc.get("allowed_values") or {}).get("key")
+    if not rels or not key:
+        raise ValueError("source-lineage allowed_values must name its registry_roles and a key")
+    present = [rel for rel in rels if rel == rels[0] or (root / rel).exists()]
+    values = [entry[key] for rel in present for entry in load_yaml(root / rel).get("entries") or []]
     if not values or len(set(values)) != len(values):
-        raise ValueError(f"registry {registry} yields no values or duplicate {key} values")
-    return values
+        raise ValueError(f"registry {' and '.join(present)} yields no values or duplicate {key} values")
+    return sorted(values)
 
 
 def _resolved_value(spec: Any, name: str) -> Any:

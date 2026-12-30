@@ -52,6 +52,7 @@ def _run_main_under_seams(preflight_report: Path) -> None:
 
 
 class TestYamlParseBudget:
+    @pytest.mark.reads_old_commit("rec-7448: session preflight itself reads old commits")
     def test_one_main_call_keeps_pure_python_yaml_under_budget(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """Measures the credentials-unavailable branch of main() over the REAL repo tree (never a
         tmp fixture -- the resolver is not overridden here).
@@ -149,6 +150,7 @@ class TestYamlParseSpy:
         assert len(log.pure_entries) == 1
         assert log.pure_entries[0].stack == (f"inner_{suffix}.py:inner", f"outer_{suffix}.py:outer")
 
+    @pytest.mark.reads_old_commit("rec-7448: session preflight itself reads old commits")
     def test_guard_sees_a_disabled_libyaml_loader(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """Mutation proof: with the libyaml loader disabled, the same seam list goes OVER budget
         and the overage is attributed to contracts.py:load_all_contracts -- proof the guard can

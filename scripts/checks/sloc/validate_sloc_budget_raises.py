@@ -1,7 +1,7 @@
 """SLOC budget-raise guardrail (Decision 128, amends Decision 102; upgraded to authorization
 by the Decision 165 marker-guard consolidation).
 
-A `config/sloc_budgets.yaml` entry increase, or a brand-new >500-SLOC registration, is a
+An `ontheloop/checks/sloc_budgets.yaml` entry increase, or a brand-new >500-SLOC registration, is a
 deliberate trade against model-portability (large files degrade comprehension on lower-tier
 models) and must be loud and Decision-cited, not a frictionless one-line YAML edit. This check
 diffs the registry against origin/main and retroactively re-scans every currently-committed
@@ -25,10 +25,8 @@ from typing import Callable, Optional
 
 from scripts.checks import _common, _marker_guard, registry
 
-_BUDGETS_REL_PATH = "config/sloc_budgets.yaml"
-
 _SPEC = _marker_guard.RegistrySpec(
-    rel_path=_BUDGETS_REL_PATH,
+    role="sloc_budgets",
     token="raise-approved",
     gated_direction="up",
     extractor=_marker_guard.make_flat_extractor("raise-approved", value_type=int),
@@ -42,7 +40,7 @@ def validate_sloc_budget_raises(
     failed: list[str],
     base_reader: Optional[Callable[[str], Optional[str]]] = None,
 ) -> None:
-    """Fail on an unauthorized config/sloc_budgets.yaml increase, new >500 registration, or a
+    """Fail on an unauthorized ontheloop/checks/sloc_budgets.yaml increase, new >500 registration, or a
     currently-committed marker that no longer authorizes its entry.
 
     Declares skipped when the registry file is absent or origin/main is unreachable (the diff leg's
@@ -50,14 +48,17 @@ def validate_sloc_budget_raises(
     which the diff leg judged against its base value.
     """
     print(f"\n=== {_SPEC.label} ===")
-    current_path = _common.ROOT / _SPEC.rel_path
+    registry_path = _marker_guard.registry_rel(_SPEC)
+    current_path = _common.ROOT / registry_path
     if not current_path.exists():
-        print(f"  {_SPEC.rel_path} not found -- nothing to check.")
-        registry.skipped(f"{_SPEC.rel_path} not found")
+        print(f"  {registry_path} not found -- nothing to check.")
+        registry.skipped(f"{registry_path} not found")
         return
 
-    base_text = (base_reader or _marker_guard.default_base_reader)(_SPEC.rel_path)
-    diff_violations = _marker_guard.check_diff(_SPEC, base_reader=lambda _rel: base_text)
+    outer = base_reader or _marker_guard.default_base_reader
+    key = _marker_guard.base_registry_rel(_SPEC, outer)
+    base_text = outer(key)
+    diff_violations = _marker_guard.check_diff(_SPEC, base_reader=lambda rel: base_text if rel == key else outer(rel))
     violations = diff_violations + _marker_guard.check_present_markers(_SPEC)
 
     if violations:

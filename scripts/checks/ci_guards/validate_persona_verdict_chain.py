@@ -1,7 +1,7 @@
 """Shape check for the verdict chain workflows (PLAN-persona-verdict-chain; T4.2 c8, c9 and c12; Decision 205 cl.2).
 
 Refuses an unsafe shape of .github/workflows/persona-verdict-trigger.yml (a secretless pull_request trigger),
-persona-verdict.yml (the workflow_run verdict workflow on main's definition, two upstreams, and the keyed jobs keyprep,
+persona-verdict.yml (the workflow_run verdict workflow on main's definition, four upstreams, and the keyed jobs keyprep,
 smoke and refusal whose pins live in _persona_verdict_keyed.py) or
 persona-verdict-override.yml (the operator-gated override, PLAN-persona-verdict-override): any widened trigger,
 permission, secret, Environment or OIDC grant, any unpinned action, any python step off the pinned argv, working directory
@@ -47,7 +47,18 @@ PR_TYPES = ["opened", "ready_for_review", "reopened", "synchronize"]
 MKDIR = 'mkdir -p "$RUNNER_TEMP/work"'
 RUN_PREFIX = 'python3 -I "$GITHUB_WORKSPACE/main/scripts/personas/run.py" '
 VERBS = frozenset(
-    {"resolve", "route", "fetch", "review-context", "materialise", "post", "wake", "inference-smoke", "key-refusal"}
+    {
+        "resolve",
+        "route",
+        "fetch",
+        "review-context",
+        "materialise",
+        "work-out",
+        "post",
+        "wake",
+        "inference-smoke",
+        "key-refusal",
+    }
 )
 REGION_ACTION = "./.github/actions/aws-region"
 KEYED_ENVIRONMENTS = frozenset({"smoke", "run", "run-fallback", "post"})
@@ -59,7 +70,7 @@ JOB_PERMISSIONS: dict[str, dict[str, str]] = {
     "prepare": {"contents": "read", "pull-requests": "read", "actions": "read", "checks": "read"},
     "run": {"contents": "read", "id-token": "write"},
     "run-fallback": {"contents": "read", "id-token": "write"},
-    "post": {"checks": "read", "contents": "read", "actions": "read", "id-token": "write"},
+    "post": {"checks": "read", "contents": "read", "pull-requests": "read", "actions": "read", "id-token": "write"},
     "wake": {"contents": "read", "actions": "read", "checks": "read", "pull-requests": "write"},
     "keyprep": {"contents": "read"},
     "smoke": {"contents": "read", "id-token": "write"},
@@ -80,12 +91,12 @@ ARTIFACT_DIRS = {
     "persona-verdict-wheels": "wheels",
 }
 RUN_CONDITION = CONDITIONS["run"]
-UPSTREAMS = ["persona-verdict-trigger", "persona-verdict-override", "CI"]
+UPSTREAMS = ["persona-verdict-trigger", "persona-verdict-override", "CI", "terraform-plan-trusted"]
 VERDICT_RUN_NAME = "persona-verdict ${{ github.event.workflow_run.event }} ${{ github.event.workflow_run.head_sha }}"
 VERDICT_GROUP = (
     "persona-verdict-${{ github.event.workflow_run.head_repository.full_name }}-"
     "${{ github.event.workflow_run.path }}-"
-    "${{ github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_branch || "
+    "${{ startsWith(github.event.workflow_run.event, 'pull_request') && github.event.workflow_run.head_branch || "
     "github.event.workflow_run.id }}"
 )
 OVERRIDE_RUN_NAME = (

@@ -23,6 +23,7 @@ import re
 from pathlib import Path
 from typing import Any, Callable
 
+from scripts.checks.contracts._exemption_owners import load_owners, owned_intents
 from scripts.contract_rules import check_rule_keys, not_null_declared, read_intents
 from src.common.ducklake_partition_spec import PartitionSpecError, parse_partition_by, validate_partition_spec
 from src.telemetry.identity import KEY_PLANS
@@ -108,13 +109,14 @@ def _validate_partition_by(table_id: str, partition_by: str | None, columns: dic
 
 
 def _effective_intents(table_id: str, resolved_fields: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    return read_intents(
+    intents = read_intents(
         table_id,
         resolved_fields,
         contracts_dir=_CONTRACTS_DIR,
         repo_root=_REPO_ROOT,
         registry_key_ref=_REGISTRY_KEY_REF,
     )
+    return owned_intents(table_id, intents, load_owners(_REPO_ROOT))
 
 
 def _check_rule_keys(table_id: str, name: str, intent: dict[str, Any]) -> None:

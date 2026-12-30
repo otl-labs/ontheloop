@@ -18,6 +18,7 @@ from scripts.ci_rca.taxonomy import load_taxonomy
 from scripts.ops_portal.ci_rca_runtime import _run_ci_rca_cross_check
 from scripts.ops_portal.ci_rca_schema import _PORTAL_OWNED_KEYS, class_key
 from tests.fixtures.portal_project import use_portal_root
+from tests.fixtures.recs_by_tag_page import recs_by_tag_page
 
 ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime(2026, 12, 23, 12, tzinfo=timezone.utc)
@@ -60,7 +61,7 @@ class _Warehouse:
             return next(r["history"] for r in self.reds if r["id"] == params["id"])
         if verb == "recs_by_tag":
             assert params["status"] == "all"
-            return [{"id": i, "status": r["status"]} for i, r in self.recs.items() if params["tag"] in r["tags"]]
+            return recs_by_tag_page(({"last_updated_timestamp": _ago(0), **r, "id": i} for i, r in self.recs.items()), params)
         assert verb == "recs_by_ids"
         return [dict(self.recs[i]) for i in params["ids"].split(",") if i in self.recs]
 
@@ -192,11 +193,28 @@ def test_a_late_or_failed_tally_exits_nonzero(capsys: pytest.CaptureFixture[str]
     assert "reader down" in capsys.readouterr().err
 
 
-def test_a_full_page_of_class_recs_is_an_error() -> None:
+@pytest.mark.parametrize("count", [99, 100, 101, 250])
+def test_class_recs_are_read_past_a_full_page(count: int) -> None:
     warehouse = _Warehouse([])
-    warehouse.recs = {f"rec-{i}": {"tags": ["t"], "status": "open"} for i in range(100)}
-    with pytest.raises(RuntimeError, match="full page"):
-        class_tally.read_class_recs(warehouse, "t")
+    warehouse.recs = {f"rec-{i}": {"id": f"rec-{i}", "tags": ["t"], "status": "open"} for i in range(count)}
+    assert sorted(r["id"] for r in class_tally.read_class_recs(warehouse, "t")) == sorted(warehouse.recs)
+
+
+def test_a_short_read_of_class_recs_is_an_error_and_records_nothing() -> None:
+    class _Cut(_Warehouse):
+        """Announces one class rec more than it returns."""
+
+        def named(self, verb: str, **params: str) -> list[dict]:
+            page = super().named(verb, **params)
+            return [{**r, "total": r["total"] + 1} for r in page] if verb == "recs_by_tag" else page
+
+    warehouse = _Cut(_returning())
+    warehouse.recs = {
+        f"rec-{i}": {"id": f"rec-{i}", "tags": [class_tally.class_tag(KEY)], "status": "closed"} for i in range(900, 1000)
+    }
+    with pytest.raises(RuntimeError, match="101 recs announced, only 100 returned"):
+        warehouse.tally()
+    assert warehouse.writes == []
 
 
 def test_reconcile_exits(capsys: pytest.CaptureFixture[str]) -> None:
@@ -360,7 +378,7 @@ def test_an_incomplete_read_raises() -> None:
 
     class _Short(_Warehouse):
         def named(self, verb: str, **params: str) -> list[dict]:
-            return [{"id": "rec-5"}] if verb == "recs_by_tag" else []
+            return [{"id": "rec-5", "total": 1}] if verb == "recs_by_tag" else []
 
     with pytest.raises(RuntimeError, match="rec-5"):
         class_tally.read_class_recs(_Short([]), "t")

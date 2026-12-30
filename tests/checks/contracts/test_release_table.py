@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from scripts.checks.contracts import release_table as rt
+from tests.fixtures.release_table import put
 
 TEXT = """
 exact_only: [docs/contracts/]
@@ -91,6 +92,26 @@ def test_tracked_paths_include_untracked_new_file(tmp_path: Path) -> None:
         rt.tracked_paths(plain)
 
 
+def test_tracked_paths_exclude_deleted_file(tmp_path: Path) -> None:
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    for name in ("kept.txt", "gone.txt", "staged.txt", "back.txt"):
+        (tmp_path / name).write_text(name, encoding="utf-8")
+    (tmp_path / "dangling").symlink_to("nowhere")
+    git("add", "-A")
+    assert rt.deleted_paths(tmp_path) == []
+    for name in ("gone.txt", "back.txt"):
+        (tmp_path / name).unlink()
+    git("rm", "-q", "--cached", "staged.txt")
+    (tmp_path / "staged.txt").unlink()
+    (tmp_path / "back.txt").write_text("again", encoding="utf-8")
+    (tmp_path / "new.txt").write_text("new", encoding="utf-8")
+    assert rt.deleted_paths(tmp_path) == ["gone.txt"]
+    assert rt.tracked_paths(tmp_path) == ["back.txt", "dangling", "kept.txt", "new.txt"]
+
+
 def test_cli_path_and_list(capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
     assert rt.main(["--path", "scripts/checks/registry.py"]) == 0
     assert capsys.readouterr().out.strip() == "scripts/checks/registry.py core_engine"
@@ -162,3 +183,33 @@ def test_reasoned_row_loads_as_repository_only() -> None:
     assert row == rt.Row("bucket", bucket="repository_only")
     assert row.reason == {"repository_only": "one_off", "why": "x"}
     assert rt.describe("src/a.py", row) == "src/a.py repository_only"
+
+
+@pytest.mark.parametrize(
+    ("contract", "rows", "says"),
+    [
+        ("pins: {}\nfiles: {}\n", "exact_only: []\ndirectories: {}\nfiles: {}\n", "files belongs in"),
+        ("pins: {}\n", "directories: {}\nfiles: {}\n", "must hold exactly"),
+        ("pins: {}\n", "exact_only: []\ndirectories: {}\nfiles: {}\npins: {}\n", "must hold exactly"),
+        ("pins: {}\n", "- a\n", "not a YAML mapping"),
+        ("pins: {}\n", "exact_only: []\ndirectories: {}\nfiles: {a: x, a: y}\n", "duplicate key"),
+    ],
+)
+def test_rows_in_two_places_or_half_a_rows_file_are_refused(tmp_path: Path, contract: str, rows: str, says: str) -> None:
+    put(tmp_path, rt.CONTRACT_REL, contract)
+    put(tmp_path, rt.ROWS_REL, rows)
+    with pytest.raises(ValueError, match=says):
+        rt.load(tmp_path / rt.CONTRACT_REL)
+
+
+def test_a_lost_rows_file_is_an_error_and_never_an_empty_table(tmp_path: Path) -> None:
+    put(tmp_path, rt.CONTRACT_REL, "pins: {}\n")
+    with pytest.raises(OSError, match="classification_rows"):
+        rt.load(tmp_path / rt.CONTRACT_REL)
+
+
+def test_a_relative_contract_path_still_reads_the_rows_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    put(tmp_path, rt.CONTRACT_REL, "pins: {}\n")
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(OSError, match="classification_rows"):
+        rt.load(Path(rt.CONTRACT_REL))

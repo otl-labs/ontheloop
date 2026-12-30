@@ -34,6 +34,12 @@ _REPO_ROOT = _Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+# Ahead of the imports below: once scripts.checks moves into the package, they are what fails without it.
+if __name__ == "__main__":
+    from scripts.checks.deps.package_install import require_package
+
+    require_package()
+
 from scripts.checks import _common, registry, validation_result  # noqa: E402
 
 # Not a facade re-export: the pure (env-only, no-I/O) budget-record builder the fast-tier budget
@@ -75,9 +81,9 @@ from scripts.checks._source_roots import import_env, require_source_roots  # noq
 # public constant names below. module_cost_table.read_at_base_ref is called via the MODULE ATTRIBUTE
 # (same binding style) so every seam pin (`monkeypatch.setattr(module_cost_table, "read_at_base_ref",
 # ...)`) binds. Module-style rather than `from ... import <name>` so no second CEILING-bearing name
-# enters this namespace. Both modules define no check and import only stdlib at module scope, so
+# enters this namespace. All three define no check and import only stdlib at module scope, so
 # --terraform-only is unaffected; derive_affected_tests stays the function-scope import below.
-from scripts.checks.deps import module_cost_table, selection_budget  # noqa: E402
+from scripts.checks.deps import module_cost_table, runner_speed, selection_budget  # noqa: E402
 
 # Bound, never restated: the fast tier's FLOOR total (the two budgets' sum) and the derived
 # forced-run ceiling. Both names are kept for their existing readers.
@@ -243,7 +249,7 @@ def main() -> None:
         "--update-sloc-budgets",
         action="store_true",
         help="Requires a feature branch (refused on main, like every validate.py invocation). "
-        "Regenerate config/sloc_budgets.yaml from the current tree (downward-only ratchet): "
+        "Regenerate ontheloop/checks/sloc_budgets.yaml from the current tree (downward-only ratchet): "
         "lowers shrunk budgets, drops files now <=500. Never raises an existing budget and never "
         "seeds a newly-oversized file (Decision 128) -- decompose it, or register it manually with "
         "a `# raise-approved: dec-NNN` marker.",
@@ -422,7 +428,7 @@ def main() -> None:
                     diff_manifest=diff_manifest,
                     phase_times=phase_times,
                 )
-                record.update(extra_keys)
+                record.update(extra_keys, runner_speed=runner_speed.measure())
                 _affected_selection["manifest"]["budget"] = record
                 write_manifest(_affected_selection["manifest"])
             except Exception as exc:  # noqa: BLE001 -- Decision 55: never alters the budget verdict

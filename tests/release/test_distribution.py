@@ -114,6 +114,19 @@ def test_a_tracked_file_outside_src_is_refused_in_the_sdist(tmp_path: Path, name
     assert f"the sdist holds {name}; only src/, pyproject.toml and LICENSE may" in found
 
 
+def test_a_deleted_package_file_stops_the_build_until_it_is_staged(tmp_path: Path) -> None:
+    root = _project(tmp_path / "repo", {"other.txt": ""})
+    name = distribution.SOURCE + "ontheloop/cli.py"
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    (root / "other.txt").unlink()
+    assert name in {distribution.SOURCE + p for p in distribution._tracked(root, distribution.SOURCE)}
+    (root / name).unlink()
+    with pytest.raises(distribution.BuildFailedError, match=f"not staged: {name};"):
+        distribution.build(tmp_path / "dist", root)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    assert name not in {distribution.SOURCE + p for p in distribution._tracked(root, distribution.SOURCE)}
+
+
 _DATA = distribution.SOURCE + "ontheloop/rules.yaml"
 _DEFAULT = {distribution.BUILD_ROOT: "core_engine"}
 
@@ -159,6 +172,19 @@ def test_a_refused_build_reports_the_backend_output(tmp_path: Path) -> None:
     root = _project(tmp_path / "repo", {distribution.BUILD_ROOT + "pyproject.toml": "[project]\nname = 1\n"})
     with pytest.raises(distribution.BuildFailedError, match="invalid pyproject.toml config"):
         distribution.build(tmp_path / "dist", root)
+
+
+def test_the_build_backend_is_one_exact_version() -> None:
+    needs = [Requirement(line) for line in _PYPROJECT["build-system"]["requires"]]
+    assert [(need.name, [spec.operator for spec in need.specifier]) for need in needs] == [("setuptools", ["=="])]
+
+
+def test_a_build_uses_the_environments_backend_whatever_the_pin(tmp_path: Path) -> None:
+    manifest = (ROOT / distribution.BUILD_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    other = re.sub(r"setuptools==[\d.]+", "setuptools==77.0.1", manifest)
+    assert other != manifest
+    root = _project(tmp_path / "repo", {distribution.BUILD_ROOT + "pyproject.toml": other})
+    assert all(archive.is_file() for archive in distribution.build(tmp_path / "dist", root))
 
 
 def _pins(name: str) -> dict[str, str]:

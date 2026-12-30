@@ -13,11 +13,13 @@ import pytest
 
 from scripts.personas import app_token, oidc_assume, override, post_verdict, resolve_pr
 from src.data.handlers import github_app_token
+from tests.personas import posting
 
 ROOT = Path(__file__).resolve().parents[2]
 REPO = "o/r"
 SHA = "e" * 40
 APP_ID = 424242
+APP_ID_READER = override.app_id
 GH_TOKEN = "gh-read-token"  # pragma: allowlist secret
 APP_TOKEN = "ghs_" + "B" * 36
 SUB = "repo:o/r:environment:persona-verdict-app"
@@ -107,7 +109,7 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 def test_every_gh_token_read_happens_before_the_first_oidc_request(wired: dict[str, Any], tmp_path: Path) -> None:
     work = _prepare(tmp_path, {BLOCK: BLOCK_OUT, OTHER: PROCEED_OUT})
-    assert post_verdict.post_all(ROOT, work, REPO, GH_TOKEN) == [
+    assert posting.post_all(ROOT, work, REPO, GH_TOKEN) == [
         f"persona-verdict/{BLOCK}",
         f"persona-verdict/{OTHER}",
     ]
@@ -119,7 +121,7 @@ def test_every_gh_token_read_happens_before_the_first_oidc_request(wired: dict[s
 
 def test_the_posts_carry_the_app_token_and_the_reads_carry_gh_token(wired: dict[str, Any], tmp_path: Path) -> None:
     work = _prepare(tmp_path, {BLOCK: BLOCK_OUT})
-    post_verdict.post_all(ROOT, work, REPO, GH_TOKEN)
+    posting.post_all(ROOT, work, REPO, GH_TOKEN)
     assert [e for e in wired["log"] if e[0] == "POST"] == [("POST", APP_TOKEN)]
     assert {e[1] for e in wired["log"] if e[0] == "read"} == {GH_TOKEN}
     assert [c[0] for c in FakeApi.instances[0].calls][-1] == "DELETE"
@@ -127,7 +129,7 @@ def test_the_posts_carry_the_app_token_and_the_reads_carry_gh_token(wired: dict[
 
 def test_zero_bodies_make_no_oidc_request(wired: dict[str, Any], tmp_path: Path) -> None:
     work = _prepare(tmp_path, {})
-    assert post_verdict.post_all(ROOT, work, REPO, GH_TOKEN) == []
+    assert posting.post_all(ROOT, work, REPO, GH_TOKEN) == []
     assert not [e for e in wired["log"] if e[0] == "oidc"] and FakeApi.instances == []
 
 
@@ -137,17 +139,57 @@ def test_a_created_run_from_another_app_stops_before_the_second_post_and_revokes
     wired["app"] = 15368
     work = _prepare(tmp_path, {BLOCK: BLOCK_OUT, OTHER: PROCEED_OUT})
     with pytest.raises(RuntimeError, match="not from the verdict App"):
-        post_verdict.post_all(ROOT, work, REPO, GH_TOKEN)
+        posting.post_all(ROOT, work, REPO, GH_TOKEN)
     assert len([e for e in wired["log"] if e[0] == "POST"]) == 1
     assert [c[0] for c in FakeApi.instances[0].calls][-1] == "DELETE"
+
+
+def test_every_created_run_is_checked_for_the_verdict_app(
+    wired: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    apps = iter([APP_ID, 15368])
+    monkeypatch.setattr(resolve_pr, "request", lambda *a, **k: (201, json.dumps({"app": {"id": next(apps)}}).encode()))
+    work = _prepare(tmp_path, {BLOCK: BLOCK_OUT, OTHER: PROCEED_OUT})
+    with pytest.raises(RuntimeError, match="not from the verdict App"):
+        posting.post_all(ROOT, work, REPO, GH_TOKEN)
+    assert next(apps, None) is None and [c[0] for c in FakeApi.instances[0].calls][-1] == "DELETE"
 
 
 def test_an_exception_mid_post_revokes(wired: dict[str, Any], tmp_path: Path) -> None:
     wired["post_error"] = OSError("network")
     work = _prepare(tmp_path, {BLOCK: BLOCK_OUT, OTHER: PROCEED_OUT})
     with pytest.raises(OSError):
-        post_verdict.post_all(ROOT, work, REPO, GH_TOKEN)
+        posting.post_all(ROOT, work, REPO, GH_TOKEN)
     assert [c[0] for c in FakeApi.instances[0].calls][-1] == "DELETE"
+
+
+def _event(work: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(post_verdict.verdict_inputs, "work_out", lambda *a: None)
+    (work / "event.json").write_text(json.dumps({"workflow_run": {"head_sha": SHA}}))
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(work / "event.json"))
+    monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
+
+
+@pytest.mark.parametrize("row", ["null", "missing", "unreadable"])
+def test_a_bad_row_fails_before_any_network_call(
+    wired: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], row: str
+) -> None:
+    monkeypatch.setattr(override, "app_id", APP_ID_READER)
+    cfg = tmp_path / "root/docs/contracts"
+    cfg.mkdir(parents=True)
+    if row == "null":
+        (cfg / "project-configuration.yaml").write_text(
+            "settings:\n  - id: gates.verdict_app.app_id\n    defaults: {local: null, cloud: null}\n"
+        )
+    elif row == "missing":
+        (cfg / "project-configuration.yaml").write_text("settings: []\n")
+    monkeypatch.setattr(override, "ROOT", tmp_path / "root")
+    work = _prepare(tmp_path / "w", {BLOCK: BLOCK_OUT})
+    monkeypatch.chdir(work)
+    monkeypatch.setenv("GH_TOKEN", GH_TOKEN)
+    _event(work, monkeypatch)
+    assert posting.run_steps() == 1 and not (work / "to-post.json").exists()
+    assert "PERSONA-VERDICT FAIL Refused" in capsys.readouterr().out and FakeApi.instances == []
 
 
 def test_a_revoke_that_raises_makes_main_exit_non_zero(
@@ -163,7 +205,8 @@ def test_a_revoke_that_raises_makes_main_exit_non_zero(
     work = _prepare(tmp_path, {BLOCK: BLOCK_OUT})
     monkeypatch.chdir(work)
     monkeypatch.setenv("GH_TOKEN", GH_TOKEN)
-    assert post_verdict.main([]) == 1
+    _event(work, monkeypatch)
+    assert posting.run_steps() == 1
     out = capsys.readouterr().out
     assert "APP-TOKEN FAIL revoke:GitHubApiError" in out and "PERSONA-VERDICT posted" not in out
 
@@ -207,7 +250,7 @@ SIGTERM_CHILD = textwrap.dedent(
             def client(self, name): return self
             def get_parameter(self, **kw): return {{"Parameter": {{"Value": "pem"}}}}
     sys.modules["boto3"] = Boto
-    override.app_id = lambda: 5
+
     oidc_assume.token = lambda env=None: "a.b.c"
     oidc_assume.claims = lambda jwt: {{"sub": {sub!r}, "job_workflow_ref": {ref!r}}}
     CREDS = {{"AccessKeyId": "k", "SecretAccessKey": "s", "SessionToken": "t"}}
@@ -216,7 +259,7 @@ SIGTERM_CHILD = textwrap.dedent(
     github_app_token.GitHubApi = Api
     os.environ.update(GITHUB_REPOSITORY={repo!r}, PERSONA_AWS_REGION="xx-test-1")
     try:
-        with app_token.session({repo!r}):
+        with app_token.session({repo!r}, 5):
             os.kill(os.getpid(), signal.SIGTERM)
     except KeyboardInterrupt:
         print("interrupted revoked=%d" % len(revoked))
@@ -237,5 +280,6 @@ def test_a_foreign_app_failure_prints_one_fixed_line_and_exits_one(
     work = _prepare(tmp_path, {BLOCK: BLOCK_OUT})
     monkeypatch.chdir(work)
     monkeypatch.setenv("GH_TOKEN", GH_TOKEN)
-    assert post_verdict.main([]) == 1
+    _event(work, monkeypatch)
+    assert posting.run_steps() == 1
     assert "PERSONA-VERDICT FAIL RuntimeError" in capsys.readouterr().out

@@ -169,7 +169,7 @@ class TestContractShape:
         row = doc["sanction_rows"]["roadmap_liveness_baseline_shrink"]
         assert row["trigger"]["kind"] == "scope_contains_file"
         assert row["trigger"]["file"] == "docs/ROADMAP-PLATFORM.yaml"
-        assert row["sanctions"]["path_template"] == "config/roadmap_liveness_baseline.yaml"
+        assert row["sanctions"]["path_template"] == "ontheloop/roadmap/liveness_baseline.yaml"
         assert row.get("prohibited_field_edits") == []
 
         entries = [e for e in doc["amendment_log"] if e.get("date") == "2026-09-08"]
@@ -184,12 +184,12 @@ class TestContractShape:
     def test_secrets_baseline_retired_from_unmodelled_companions(self) -> None:
         """PLAN-secrets-baseline-sanction-row: .secrets.baseline is no longer an unmodelled
         companion -- it is now the secrets_baseline_regeneration sanction row's own subject --
-        while config/composite_action_body_baseline.yaml remains unmodelled (still below the
+        while ontheloop/checks/composite_action_body_baseline.yaml remains unmodelled (still below the
         evidence bar for its own trigger rule)."""
         doc = _load_contract()
         companions = {row["path"] for row in doc["unmodelled_companions"]}
         assert ".secrets.baseline" not in companions
-        assert "config/composite_action_body_baseline.yaml" in companions
+        assert "ontheloop/checks/composite_action_body_baseline.yaml" in companions
         row = doc["sanction_rows"]["secrets_baseline_regeneration"]
         assert row["trigger"]["kind"] == "scope_file_in_secrets_baseline"
         assert row["sanctions"]["path_template"] == ".secrets.baseline"
@@ -396,7 +396,7 @@ class TestPlanDefectLoop:
     def test_hand_written_test_clause_records_the_two_plan_time_declarations(self) -> None:
         ineligible = _load_contract()["sanction_row_eligibility"]["ineligible"]
         assert "tests/test_session_preflight_decomposition.py's frozen_report_key set" in ineligible
-        assert "config/structural_size_budgets.yaml" in ineligible
+        assert "ontheloop/checks/structural_size_budgets.yaml" in ineligible
         assert "declared at plan time, never sanctioned" in ineligible
 
     def test_one_amendment_log_entry_names_this_plan(self) -> None:

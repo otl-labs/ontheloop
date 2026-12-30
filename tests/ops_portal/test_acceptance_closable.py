@@ -298,6 +298,13 @@ CONFORMING_SITES = [
     ),
     ("reversal_review", lambda: __import__("scripts.preflight.reversal_reviews", fromlist=["x"]).acceptance_for(5)),
     ("actions_capacity", lambda: __import__("scripts.ci.actions_capacity_alarm", fromlist=["x"]).acceptance_for("cls")),
+    *(
+        (
+            "full_tier_batch_alarm",
+            lambda cls=cls: __import__("scripts.ci.batch_alarm", fromlist=["x"]).acceptance_for(cls, "a" * 40),
+        )
+        for cls in ("batch_aborted", "last_green_stale")
+    ),
     ("ci_rca", lambda: _dedup_acceptance()),
     (
         "ci_rca_probe_health",
@@ -315,6 +322,8 @@ CONFORMING_SITES = [
         "workflow_dispatch_integrity",
         lambda: __import__("scripts.convergence_health.dispatch_integrity", fromlist=["x"]).acceptance_for("oidc_subject"),
     ),
+    ("tf_drift", lambda: f"{registered_probe('tf_drift', '--assert-record')} green"),
+    ("reconcile_starved", lambda: f"{registered_probe('reconcile_starved', '--assert-record')} green"),
     ("manual", lambda: __import__("scripts.ducklake_smoke.lambda_ops_gates", fromlist=["x"]).READ_YOUR_WRITE_ACCEPTANCE),
     ("manual", lambda: __import__("scripts.ducklake_smoke.lambda_ops_gates", fromlist=["x"]).ROW_RULES_ACCEPTANCE),
     ("manual", lambda: __import__("scripts.ops_portal.maintenance_ops", fromlist=["x"]).SELFTEST_ROUNDTRIP_ACCEPTANCE),

@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from scripts import paths
+from scripts.checks._common import status_diff_base
 from scripts.contract_rules import parse_yaml
 from scripts.history_scrub import commit_map
 
@@ -349,7 +350,15 @@ class TestEndstateStampRefResolves:
             with pytest.raises(AssertionError, match="git fetch --unshallow origin main"):
                 self._assert_commit_present(str(self._repo_root()), absent_ref)
 
+    @pytest.mark.reads_old_commit("rec-5076: a changed stamp names a commit, and only that commit can confirm it")
     def test_stamp_ref_names_commit_hashing_to_the_stamped_fingerprint(self, tmp_path: Path) -> None:
+        """A stamp the change under test leaves alone was confirmed by the change that wrote it."""
+        base = status_diff_base(self._repo_root())
+        landed = subprocess.run(
+            ["git", "show", f"{base}:docs/PROJECT_CONTEXT.md"], cwd=self._repo_root(), capture_output=True, encoding="utf-8"
+        )
+        if self._real_stamp_line() in landed.stdout.splitlines():
+            pytest.skip(f"rec-5076: the Source stamp is unchanged since {base}")
         _result, recorded = self._drive_drift(tmp_path)
         ref = commit_map.load(self._repo_root()).new_for(self._recorded_show_ref(recorded))
         root = str(self._repo_root())

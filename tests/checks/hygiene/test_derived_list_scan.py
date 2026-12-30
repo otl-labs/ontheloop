@@ -16,6 +16,7 @@ import pytest
 from scripts.checks._source_roots import SourceRoot
 from scripts.checks.hygiene import derived_list_rank as rank_mod
 from scripts.checks.hygiene import derived_list_scan as scan_mod
+from tests.fixtures.project_root import fixture_project  # noqa: F401
 
 _ROOT = Path(__file__).resolve().parents[3]
 _FIRST_PARTY = {
@@ -158,7 +159,7 @@ def test_markers_disposition_a_candidate(tmp_path: Path) -> None:
 def test_generated_files_are_skipped(tmp_path: Path) -> None:
     files = _shapes()
     body = _yaml_map("workflows", WORKFLOWS, "{tier: x}")
-    files["config/structural_size_budgets.yaml"] = "generated_pinned:\n  - config/pinned.yaml\n"
+    files["ontheloop/checks/structural_size_budgets.yaml"] = "generated_pinned:\n  - config/pinned.yaml\n"
     files["config/pinned.yaml"] = body
     files["config/bannered.yaml"] = "# GENERATED -- DO NOT EDIT\n" + body
     got = _classes(_repo(tmp_path / "r", files))
@@ -167,9 +168,9 @@ def test_generated_files_are_skipped(tmp_path: Path) -> None:
 
 
 def test_generated_roster_that_is_unreadable_or_malformed_skips_nothing(tmp_path: Path) -> None:
-    files = {"config/structural_size_budgets.yaml": "generated_pinned: [unclosed\n"}
+    files = {"ontheloop/checks/structural_size_budgets.yaml": "generated_pinned: [unclosed\n"}
     assert scan_mod._generated(_repo(tmp_path / "a", files)) == set()
-    files = {"config/structural_size_budgets.yaml": "generated_pinned: not-a-list\n"}
+    files = {"ontheloop/checks/structural_size_budgets.yaml": "generated_pinned: not-a-list\n"}
     assert scan_mod._generated(_repo(tmp_path / "b", files)) == set()
     assert scan_mod._generated(tmp_path / "missing") == set()
 
@@ -387,3 +388,18 @@ class TestManifestParse:
         text = 'import s\nE = (s.Entry(name="a", module="scripts.x.a"), Entry(name="b"), Entry(name=1), other(name="c"))\n'
         parsed = scan_mod.parse_manifest(text, "m.py")
         assert parsed.names == ("a", "b") and parsed.modules == ("scripts.x.a", "")
+
+
+def test_main_without_root_scans_the_active_project(
+    fixture_project: Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[Path] = []
+
+    def stop(root: Path, **_kwargs: object) -> dict[str, object]:
+        seen.append(root)
+        raise scan_mod.ScanError("stop")
+
+    monkeypatch.setattr(scan_mod, "scan", stop)
+    assert scan_mod.main(["--no-history"]) == 2
+    assert seen == [fixture_project]

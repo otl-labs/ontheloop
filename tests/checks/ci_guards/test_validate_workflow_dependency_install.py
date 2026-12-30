@@ -16,7 +16,10 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+import yaml
+
 from scripts.checks import registry
+from scripts.checks.ci_guards import _manifest
 from scripts.checks.ci_guards.validate_workflow_dependency_install import (
     _blank_shell_comments,
     _module_needs_third_party,
@@ -25,6 +28,9 @@ from scripts.checks.ci_guards.validate_workflow_dependency_install import (
     check_workflow_dependency_installs,
     validate_workflow_dependency_install,
 )
+from scripts.paths import use_project
+from tests.fixtures.declared_testpaths import declare_source_roots
+from tests.fixtures.project_root import fixture_project, make_fixture_project  # noqa: F401
 
 _MODULE = "scripts.checks.ci_guards.validate_workflow_dependency_install"
 _NEEDS_INSTALL = "scripts.checks.misc.validate_ghas_probe"
@@ -243,6 +249,21 @@ class TestNeedResolutionHelpers:
     def test_module_needs_third_party_is_false_for_a_module_outside_the_graph(self) -> None:
         assert _module_needs_third_party("scripts.this_module_does_not_exist_xyz") is False
 
+    def test_modules_are_read_from_the_project_root(self, tmp_path: Path) -> None:
+        project = make_fixture_project(tmp_path)
+        declare_source_roots(project)
+        source = project / Path(*_NO_INSTALL_NEEDED.split(".")).with_suffix(".py")
+        source.parent.mkdir(parents=True)
+        source.write_text("import yaml\n", encoding="utf-8")
+        _module_needs_third_party.cache_clear()
+        try:
+            assert _module_needs_third_party(_NO_INSTALL_NEEDED) is False
+            _module_needs_third_party.cache_clear()
+            with use_project(project):
+                assert _module_needs_third_party(_NO_INSTALL_NEEDED) is True
+        finally:
+            _module_needs_third_party.cache_clear()
+
 
 class TestAccountingDeclaration:
     """Decision 170: examined()/skipped() on every reachable exit path, with a non-vacuous branch
@@ -262,7 +283,9 @@ class TestAccountingDeclaration:
         assert failed
 
     def test_pass_branch_prints_a_distinct_message_and_declares_examined(self, tmp_path: Path, capsys) -> None:
-        steps = _step("Install deps", "pip install pyyaml") + _step("Run probe", f"python -m {_NEEDS_INSTALL}")
+        steps = _step("Install deps", "pip install pyyaml -e packages/ontheloop-py") + _step(
+            "Run probe", f"python -m {_NEEDS_INSTALL}"
+        )
         _write_workflow(tmp_path, "w.yml", _workflow(steps))
         with patch(f"{_MODULE}._workflow_shell_bodies._common.ROOT", tmp_path):
             with registry.outcome_scope("validate_workflow_dependency_install"):
@@ -290,3 +313,38 @@ class TestAccountingDeclaration:
         out = capsys.readouterr().out
         assert "no script-invoking job found" in out
         assert "dependency-install guard: enforced over" not in out
+
+
+def test_a_job_that_imports_the_package_without_installing_it_fails(fixture_project: Path) -> None:  # noqa: F811
+    """rec-6815: the registered check itself refuses the job, and passes once the install names the package."""
+    run = _step("run", f"python -m {_NEEDS_INSTALL}")
+    results = {}
+    for install in ("pip install pyyaml", "pip install pyyaml -e packages/ontheloop-py"):
+        _write_workflow(fixture_project, "w.yml", _workflow(_step("install", install) + run))
+        failed: list[str] = []
+        validate_workflow_dependency_install(failed)
+        results[install] = failed
+
+    assert "imports the ontheloop package" in results["pip install pyyaml"][0]
+    assert results["pip install pyyaml -e packages/ontheloop-py"] == []
+
+
+def test_every_live_job_that_runs_moving_code_installs_the_package() -> None:
+    failed: list[str] = []
+    validate_workflow_dependency_install(failed)
+    assert failed == []
+
+
+def test_the_telemetry_content_record_job_installs_the_package() -> None:
+    """rec-7469: two merges crossed and this job lacked the install; its script reaches the package through imports."""
+    path = Path(__file__).resolve().parents[3] / ".github" / "workflows" / "deploy-telemetry-content.yml"
+    steps = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["record"]["steps"]
+    installs = [step["run"] for step in steps if "pip install" in step.get("run", "")]
+
+    assert any("-e packages/ontheloop-py" in run for run in installs)
+
+
+def test_every_pull_request_runs_the_check() -> None:
+    """It follows imports through all of scripts/, so any script's new import can make a job need the package."""
+    entry = next(e for e in _manifest.ENTRIES if e.name == "validate_workflow_dependency_install")
+    assert entry.pre and entry.pre_globs is None

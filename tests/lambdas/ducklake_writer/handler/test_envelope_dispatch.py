@@ -297,6 +297,19 @@ def test_row_rule_violation_maps_to_422(monkeypatch):
     assert "row rule min_length violated" in body["error"]
 
 
+def test_a_refused_close_maps_to_422_and_says_if_it_awaits_proof(monkeypatch):
+    def _refuse(payload, con):
+        raise h.ClosureRecordError("PROOF-GATED: held", True)
+
+    monkeypatch.setattr(h, "_open_writer_connection", FakeCon)
+    monkeypatch.setitem(h._ACTIONS, "update_ops", _refuse)
+    r = h.handler({"action": "update_ops"})
+    body = json.loads(r["body"])
+    assert r["statusCode"] == 422
+    assert (body["ok"], body["error_type"], body["awaiting_proof"]) == (False, "closure_record", True)
+    assert "PROOF-GATED: held" in body["error"]
+
+
 def test_handler_unmapped_exception_is_typed_500(monkeypatch, capsys):
     def _raise():
         raise KeyError("pass" + "word=hunter2 s3://bucket/key")
@@ -341,3 +354,27 @@ def test_handler_non_object_body_is_400():
     for raw in ("[1]", '"text"', "[" * 100000):
         r = h.handler({"body": raw})
         assert r["statusCode"] == 400 and json.loads(r["body"])["error_type"] == "bad_request"
+
+
+def test_partition_probe_reads_the_merge_result_before_it_measures(monkeypatch):
+    """DuckDB 2.x streams results: a table function whose result is not read may not have finished its work."""
+    monkeypatch.setattr(rt, "create_scd2_tables", lambda con, force_recreate=False: None)
+    monkeypatch.setattr(rt, "write_scd2", lambda *a, **k: None)
+    monkeypatch.setattr(
+        smoke_actions, "_partition_layout", lambda *a: {"value_tuples": {1: (2026,)}, "path_prefixes": {1: "p"}, "total": 1}
+    )
+
+    class Con:
+        unread = ""
+
+        def execute(self, sql, params=None):
+            self.unread = sql
+            return self
+
+        def fetchall(self):
+            self.unread = ""
+            return []
+
+    con = Con()
+    smoke_actions.action_partition_probe({}, con)
+    assert con.unread == ""

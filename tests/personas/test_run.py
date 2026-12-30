@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import subprocess
 import sys
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import pytest
 from scripts.personas import run
 
 ROOT = Path(__file__).resolve().parents[2]
+PACKAGE_SOURCE = ROOT / "packages/ontheloop-py/src"  # run.py puts it on sys.path; the verdict jobs install no package
 PIN_ENV = "OTL_PROJECT_ROOT"
 STDLIB = set(sys.stdlib_module_names)
 APP_TOKEN_ALLOWED = {"boto3", "botocore", "jwt", "cryptography", "yaml", "src"}
@@ -28,6 +30,7 @@ ALLOWED = {
     "keyed_reads": set(),
     "transcript_stage": {"boto3", "botocore", "jsonschema", "yaml", "src"},
     "post_verdict": {"yaml", "jsonschema", "pydantic", *APP_TOKEN_ALLOWED},
+    "verdict_poster": {*APP_TOKEN_ALLOWED},
     "app_token": APP_TOKEN_ALLOWED,
     "wake": {"yaml"},
     "egress_probe": set(),
@@ -88,8 +91,31 @@ def test_main_root_is_derived_from_the_file_and_goes_first(monkeypatch: pytest.M
         run.importlib, "import_module", lambda name: type("M", (), {"main": staticmethod(lambda a: called.append(name) or 0)})
     )
     assert run.main(["post"]) == 0
-    assert sys.path[0] == str(ROOT) and called == ["scripts.personas.post_verdict"]
+    assert sys.path[0] == str(ROOT) and called == ["scripts.personas.verdict_poster"]
     assert sys.path.count(str(ROOT)) == 1
+
+
+def test_a_verb_finds_the_main_checkouts_package_from_an_isolated_start(tmp_path: Path) -> None:
+    # As the verdict jobs start it: -I, no package installed (-S), another working directory. The root ontheloop/ content
+    # folder alone would import as an empty namespace package, whose origin is None.
+    main = tmp_path / "main"
+    package = main / "packages/ontheloop-py/src/ontheloop/__init__.py"
+    verb = "import ontheloop\n\n\ndef main(argv):\n    print(ontheloop.__spec__.origin)\n    return 0\n"
+    files = {
+        main / "ontheloop/project.yaml": "",
+        package: "",
+        main / "scripts/__init__.py": "",
+        main / "scripts/personas/__init__.py": "",
+        main / "scripts/personas/run.py": Path(run.__file__).read_text(encoding="utf-8"),
+        main / "scripts/personas/wake.py": verb,
+    }
+    for path, text in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    command = [sys.executable, "-I", "-S", str(main / "scripts/personas/run.py"), "wake"]
+    env = {"PERSONA_SNAPSHOT": str(tmp_path / "snapshot")}
+    result = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8")
+    assert (result.returncode, result.stdout.strip()) == (0, str(package)), result.stderr
 
 
 def test_override_render_verb_dispatches_to_override_main(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -144,12 +170,15 @@ def _imports(path: Path) -> set[str]:
 def _closure(module: str, seen: set[str]) -> set[str]:
     external: set[str] = set()
     path = ROOT / (module.replace(".", "/") + ".py")
+    if module.split(".")[0] == "ontheloop":
+        base = PACKAGE_SOURCE.joinpath(*module.split("."))
+        path = base / "__init__.py" if base.is_dir() else base.with_suffix(".py")
     if module in seen or not path.exists():
         return external
     seen.add(module)
     for name in _imports(path):
         top = name.split(".")[0]
-        if top == "scripts":
+        if top in ("scripts", "ontheloop"):
             external |= _closure(name, seen)
         elif top not in STDLIB and top != "__future__":
             external.add(top)

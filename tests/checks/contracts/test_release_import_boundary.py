@@ -72,6 +72,14 @@ class Repo:
         (self.path / old).unlink()
         self.write(new, text)
 
+    def write_all(self, files: dict[str, str]) -> None:
+        for rel, text in files.items():
+            self.write(rel, text)
+
+    def rebase(self) -> None:
+        self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
     def rows(self, old: str, new: str) -> None:
         assert old in _TABLE
         self.write(release_table.CONTRACT_REL, _TABLE.replace(old, new))
@@ -141,6 +149,17 @@ def test_edge_already_at_the_base_passes_and_cannot_return(repo: Repo) -> None:
     _one(repo.check(), "scripts.legacy", "scripts.own.tool")
 
 
+def test_a_base_with_a_rows_file_is_exported_with_it(repo: Repo) -> None:
+    repo.write(release_table.CONTRACT_REL, "pins: {}\n")
+    repo.write(release_table.ROWS_REL, f"exact_only: []\n{_TABLE}")
+    assert repo.check() == []
+    repo.commit()
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    assert repo.check() == []
+    repo.write("scripts/clean.py", f"from scripts.own import tool\n{_BODY}")
+    _one(repo.check(), "scripts.clean", "scripts.own.tool")
+
+
 def test_removing_one_edge_never_buys_another(repo: Repo) -> None:
     repo.write("scripts/legacy.py", _BODY)
     repo.write("scripts/clean.py", f"from scripts.own import tool\n{_BODY}")
@@ -190,6 +209,111 @@ def test_module_split_into_a_package_keeps_one_edge(repo: Repo) -> None:
     assert repo.check() == []
     repo.write("scripts/legacy/more.py", "from scripts.own import tool\n")
     assert len(repo.check()) == 1
+
+
+_IMPORTS = "from scripts.own import tool\n"
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "second", "edge"),
+    [
+        (
+            {"packages/dist/src/lib/old.py": f"{_IMPORTS}{_BODY}"},
+            {"packages/dist/src/lib/old/__init__.py": "", "packages/dist/src/lib/old/part.py": _IMPORTS},
+            {"packages/dist/src/lib/old/third.py": _IMPORTS},
+            ("packages/dist/src/lib/old/third.py", "scripts.own.tool"),
+        ),
+        (
+            {"tools/old.py": _BODY, "scripts/clean.py": f"import tools.old\n{_BODY}"},
+            {"tools/old/__init__.py": "", "tools/old/part.py": "", "scripts/clean.py": f"import tools.old.part\n{_BODY}"},
+            {"tools/old/third.py": "", "scripts/clean.py": f"import tools.old.part, tools.old.third\n{_BODY}"},
+            ("scripts.clean", "tools/old/third.py"),
+        ),
+        (
+            {"scripts/own/loose/old.py": _BODY, "scripts/clean.py": f"import scripts.own.loose.old\n{_BODY}"},
+            {
+                "scripts/own/loose/old/__init__.py": "",
+                "scripts/own/loose/old/part.py": "",
+                "scripts/clean.py": f"import scripts.own.loose.old.part\n{_BODY}",
+            },
+            {
+                "scripts/own/loose/old/third.py": "",
+                "scripts/clean.py": f"import scripts.own.loose.old.part, scripts.own.loose.old.third\n{_BODY}",
+            },
+            ("scripts.clean", "scripts.own.loose.old.third"),
+        ),
+    ],
+    ids=["importer-by-path", "target-by-path", "target-in-a-plain-folder"],
+)
+def test_a_split_outside_the_roots_keeps_one_edge(
+    repo: Repo, before: dict[str, str], after: dict[str, str], second: dict[str, str], edge: tuple[str, str]
+) -> None:
+    repo.write_all(before)
+    repo.rebase()
+    old = next(iter(before))
+    repo.git("rm", "-q", old)
+    repo.write_all(after)
+    assert repo.check() == []
+    repo.write_all(second)
+    _one(repo.check(), *edge)
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "edge"),
+    [
+        (
+            {"packages/dist/src/lib/old.py": f"{_IMPORTS}{_BODY}", "packages/dist/src/lib/old/__init__.py": ""},
+            {"packages/dist/src/lib/old/part.py": _IMPORTS},
+            ("packages/dist/src/lib/old/part.py", "scripts.own.tool"),
+        ),
+        (
+            {"packages/dist/src/lib/old.py": f"{_IMPORTS}{_BODY}"},
+            {
+                "packages/dist/src/lib/old.py": _BODY,
+                "packages/dist/src/lib/old/__init__.py": "",
+                "packages/dist/src/lib/old/part.py": _IMPORTS,
+            },
+            ("packages/dist/src/lib/old/part.py", "scripts.own.tool"),
+        ),
+        (
+            {"scripts/own/loose/old.py": _BODY, "scripts/clean.py": f"import scripts.own.loose.old\n{_BODY}"},
+            {
+                "scripts/own/loose/old.py": _BODY,
+                "scripts/own/loose/old/__init__.py": "",
+                "scripts/own/loose/old/part.py": "",
+                "scripts/clean.py": f"import scripts.own.loose.old.part\n{_BODY}",
+            },
+            ("scripts.clean", "scripts.own.loose.old.part"),
+        ),
+        (
+            {"packages/dist/src/lib/old.py": f"{_IMPORTS}{_BODY}"},
+            {"packages/dist/src/lib/old/part.py": _IMPORTS},
+            ("packages/dist/src/lib/old/part.py", "scripts.own.tool"),
+        ),
+        (
+            {"packages/dist/src/lib/old.py": f"{_IMPORTS}{_BODY}"},
+            {"packages/dist/src/lib/older/__init__.py": "", "packages/dist/src/lib/older/part.py": _IMPORTS},
+            ("packages/dist/src/lib/older/part.py", "scripts.own.tool"),
+        ),
+    ],
+    ids=[
+        "the-package-was-already-there",
+        "the-importer-is-still-there",
+        "the-target-is-still-there",
+        "the-folder-is-no-package",
+        "the-name-only-begins-alike",
+    ],
+)
+def test_a_split_pays_only_for_the_module_it_replaced(
+    repo: Repo, before: dict[str, str], after: dict[str, str], edge: tuple[str, str]
+) -> None:
+    repo.write_all(before)
+    repo.rebase()
+    old = next(iter(before))
+    if old not in after:
+        repo.git("rm", "-q", old)
+    repo.write_all(after)
+    _one(repo.check(), *edge)
 
 
 @pytest.mark.parametrize(
@@ -371,3 +495,74 @@ def test_a_target_outside_the_linter_graph_is_seen(
     for rel, text in files.items():
         repo.write(rel, text)
     _one(repo.check(), importer, target)
+
+
+_PUB_ROWS = "files:\n  scripts/own/pub.py: core_engine\n  scripts/own/deep/pub.py: core_engine\n  tools/pub.py: core_engine\n"
+
+
+def _shipped_under(repo: Repo, package_init: str, text: str) -> None:
+    """A shipping module in each repository_only package, already at the base, and one package __init__.py."""
+    repo.rows("files:\n", _PUB_ROWS)
+    repo.write_all({"scripts/own/pub.py": "PUB = 1\n", "scripts/own/deep/pub.py": "", "tools/pub.py": "", package_init: text})
+    repo.rebase()
+
+
+@pytest.mark.parametrize(
+    ("package_init", "text", "target"),
+    [
+        ("scripts/own/__init__.py", "import scripts.own.pub\n", "scripts.own"),
+        ("scripts/own/__init__.py", "from scripts.own import pub\n", "scripts.own"),
+        ("scripts/own/__init__.py", "def f():\n    from scripts.own.pub import PUB\n", "scripts.own"),
+        ("scripts/own/__init__.py", "from scripts.own.deep import pub\n", "scripts.own"),
+        ("tools/__init__.py", "import tools.pub\n", "tools/__init__.py"),
+    ],
+)
+def test_a_repository_only_parent_package_is_an_edge(repo: Repo, package_init: str, text: str, target: str) -> None:
+    _shipped_under(repo, package_init, "READY = 1\n")
+    assert repo.check() == []
+    repo.write("scripts/clean.py", text)
+    _one(repo.check(), "scripts.clean", target)
+
+
+def test_parent_package_edges_at_the_base_pass_and_a_new_one_fails(repo: Repo) -> None:
+    _shipped_under(repo, "scripts/own/__init__.py", "READY = 1\n")
+    repo.write("scripts/clean.py", "from scripts.own import pub\n")
+    repo.rebase()
+    assert ("scripts.clean", "scripts.own") in rib.read_side(repo.path).edges
+    repo.write("scripts/clean.py", "from scripts.own import pub\nfrom scripts.own.deep import pub as deep\n")
+    assert repo.check() == []
+    repo.write(".claude/hooks/hook.py", "from scripts.own import pub\n")
+    _one(repo.check(), ".claude/hooks/hook.py", "scripts.own")
+
+
+@pytest.mark.parametrize(
+    ("text", "statement"),
+    [("", "__all__: list[str] = []\n"), ('\ufeff"""Only a docstring."""\n', "from __future__ import annotations\n")],
+)
+def test_a_parent_package_that_runs_nothing_is_no_edge_until_it_gains_a_statement(
+    repo: Repo, text: str, statement: str
+) -> None:
+    _shipped_under(repo, "scripts/own/__init__.py", text)
+    repo.write("scripts/clean.py", "from scripts.own import pub\n")
+    assert repo.check() == []
+    repo.rebase()
+    repo.write("scripts/own/__init__.py", text + statement)
+    found = sorted(f.split(" ships but imports ")[0].split(": ")[1] for f in repo.check())
+    assert found == ["scripts.clean", "scripts.own.deep.pub", "scripts.own.pub"]
+
+
+def test_a_new_shipped_module_under_a_repository_only_package_is_an_edge(repo: Repo) -> None:
+    repo.rows("files:\n", "files:\n  scripts/own/pub.py: core_engine\n  packages/dist/src/lib/__init__.py: repository_only\n")
+    repo.write_all({"scripts/own/__init__.py": "READY = 1\n", "packages/dist/src/lib/__init__.py": "READY = 1\n"})
+    repo.rebase()
+    repo.write("scripts/own/pub.py", "")
+    _one(repo.check(), "scripts.own.pub", "scripts.own")
+    repo.rebase()
+    repo.write("packages/dist/src/lib/sub/__init__.py", "")
+    _one(repo.check(), "packages/dist/src/lib/sub/__init__.py", "packages/dist/src/lib/__init__.py")
+
+
+def test_an_unreadable_parent_package_fails(repo: Repo) -> None:
+    repo.write("tools/__init__.py", "def broken(:\n")
+    failed = repo.check()
+    assert len(failed) == 1 and "this tree: SyntaxError" in failed[0], failed

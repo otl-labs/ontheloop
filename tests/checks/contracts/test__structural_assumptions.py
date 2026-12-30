@@ -83,7 +83,7 @@ def test_new_rows_grow_only_the_sibling(root: Path) -> None:
     ports_path = _REPO / "docs/contracts/ports.yaml"
     assert "structural_assumptions" not in yaml.safe_load(ports_path.read_text(encoding="utf-8"))
     assert ports_path.stat().st_size < _CAP
-    budgets = yaml.safe_load((_REPO / "config/structural_size_budgets.yaml").read_text(encoding="utf-8"))
+    budgets = yaml.safe_load((_REPO / "ontheloop/checks/structural_size_budgets.yaml").read_text(encoding="utf-8"))
     assert "ports.yaml" not in budgets["byte_budgets"]
     data = _sibling_data()
     data["structural_assumptions"] = data["structural_assumptions"][:_MOVED] + [

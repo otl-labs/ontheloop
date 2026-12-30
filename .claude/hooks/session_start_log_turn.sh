@@ -18,7 +18,7 @@
 # when a live tip is wanted. (1) One read-only `ls-remote origin refs/heads/main` yields the live tip S (no local write,
 # no prompt). (2) base is merge-base HEAD S, accepted at once when it equals HEAD or S, else only in a non-shallow
 # repository. (3) Only when unresolved, the repository was shallow at the hook's start and GITHUB_ACTIONS is not true,
-# it retries once a second until one wall-clock deadline (10 s, or --base-wait-seconds=0..60 for tests), then prints
+# it retries once a second until one wall-clock deadline (6 s, or --base-wait-seconds=0..60 for tests), then prints
 # unknown, never the tracking ref. (4) Only when the live read fails and the repository was not shallow at the start does
 # it use the tracking-ref merge-base. Without a timeout binary no network call is made. Every git call here runs under the
 # remaining deadline.
@@ -34,7 +34,7 @@ now_us() {
     [[ -n "$t" ]] && printf '%s' "$((10#$t))"
 }
 
-wait_s=10
+wait_s=6
 for arg in "$@"; do
     if [[ "$arg" == --base-wait-seconds=* && "${arg#--base-wait-seconds=}" =~ ^([0-9]|[1-5][0-9]|60)$ ]]; then wait_s="${arg#--base-wait-seconds=}"; fi
 done

@@ -13,9 +13,12 @@ from typing import Any
 from src.common import ducklake_maintenance as maint
 
 # table -> the size at which DuckLake stops adding files to one output (its per-table target_file_size option).
-BOUNDED_TABLES: dict[str, str] = {"telemetry_transcripts": "128MB"}
+BOUNDED_TABLES: dict[str, str] = {"telemetry_transcripts": "64MB"}
 # A file this large is finished: later passes leave it alone instead of joining it to a second nearly full one.
-FINISHED_FILE_BYTES = 100_000_000
+FINISHED_FILE_BYTES = 40_000_000
+# Reading any row fetches its file's whole text column, so a smaller, tighter file is a cheaper one-session read (rec-7439).
+# The catalog keeps the option after a code revert: going back means setting "snappy" here, not removing the call.
+BOUNDED_COMPRESSION = "zstd"
 MERGE_MEMORY_LIMIT = "900MB"
 MERGE_TEMP_DIRECTORY = "/tmp/merge-spill"  # noqa: S108 -- the function's only writable path
 MERGE_MAX_TEMP_SIZE = "400MB"
@@ -41,7 +44,8 @@ def merge_table(con: Any, table: str, *, catalog: str, schema: str = "main") -> 
         return
     deadline = time.monotonic() + MERGE_BUDGET_SECONDS
     _bound_memory(con)
-    con.execute(f"CALL {catalog}.set_option('target_file_size', '{target}', schema => '{schema}', table_name => '{table}')")
+    for option, value in (("target_file_size", target), ("parquet_compression", BOUNDED_COMPRESSION)):
+        con.execute(f"CALL {catalog}.set_option('{option}', '{value}', schema => '{schema}', table_name => '{table}')")
     merge = (
         f"SELECT * FROM ducklake_merge_adjacent_files('{catalog}', '{table}', schema => '{schema}', "
         f"max_compacted_files => 1, max_file_size => {FINISHED_FILE_BYTES})"

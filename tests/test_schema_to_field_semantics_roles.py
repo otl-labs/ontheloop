@@ -1,7 +1,7 @@
 """Role-served paths of scripts/schema_to_field_semantics.py and the manifest copies held equal to the roles (rec-6215).
 
 Separate module because tests/test_schema_to_field_semantics.py sits at its SLOC cap (Decision 128). The holding test
-reads docs/contracts/path-roles.yaml (Decision 301 cl.4): a repointed role row selects it, and it fails closed when a
+reads scripts/paths/roles.yaml (Decision 301 cl.4): a repointed role row selects it, and it fails closed when a
 manifest pre_globs copy of a schema file is left behind.
 """
 
@@ -9,12 +9,16 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+import yaml
 
 import scripts.checks.contracts._manifest as contracts_manifest
 import scripts.checks.ops_governance._manifest as ops_governance_manifest
+from scripts import contract_rules
+from scripts.checks import registry
 from scripts.checks._schema import Entry
 from scripts.checks.ops_governance import validate_field_semantics_drift as drift
 from scripts.paths import PathRoleError, ProjectRootNotFound, role_rel
@@ -50,6 +54,35 @@ def test_paths_follow_the_roles(tmp_path: Path) -> None:
         assert mod.generate()["ops_tables"]
     with pytest.raises(AttributeError):
         mod.no_such_name  # noqa: B018
+
+
+def test_the_projection_reads_the_parts_the_contract_names(tmp_path: Path) -> None:
+    mod = _load()
+    made_up = {name: tmp_path / f"{name}.yaml" for name in ("first_part", "second_part", "third_part")}
+    for name, part in made_up.items():
+        entry = {
+            "canonical_id": name,
+            "acceptance_probes": [f"bin/x -m {name} --assert-clear"],
+            "monitor_closes": ["--assert-clear"],
+        }
+        part.write_text(yaml.safe_dump({"entries": [entry]}), encoding="utf-8")
+    table = {**contract_rules.role_table(), **{n: SimpleNamespace(root="release", path=str(p)) for n, p in made_up.items()}}
+    lineage = {"allowed_values": {"registry_roles": list(made_up), "key": "canonical_id"}}
+    with (
+        mock.patch.object(mod, "_registry_doc", return_value=lineage),
+        mock.patch.object(contract_rules, "role_table", return_value=table),
+    ):
+        assert "the roles first_part and second_part and third_part" in mod._generated_header()
+        probes = mod.generate()["ops_tables"]["ops_recommendations"]["monitor_closed_probes"]
+        assert probes == {name: [f"bin/x -m {name} --assert-clear"] for name in made_up}
+        made_up["second_part"].unlink()
+        assert list(mod.generate()["ops_tables"]["ops_recommendations"]["monitor_closed_probes"]) == [
+            "first_part",
+            "third_part",
+        ]
+        made_up["first_part"].unlink()
+        with pytest.raises(ValueError, match="first_part"):
+            mod.generate()
 
 
 def test_unregistered_module_load_still_generates() -> None:
@@ -92,7 +125,7 @@ def _role_mismatches(entries: tuple[Entry, ...], roles: dict[str, str]) -> list[
     problems: list[str] = []
     named: set[str] = set()
     for entry in entries:
-        for glob in entry.pre_globs or ():
+        for glob in registry.entry_globs(entry) or ():
             role_name = _ROLE_BY_BASENAME.get(glob.rsplit("/", 1)[-1])
             if role_name is None:
                 continue

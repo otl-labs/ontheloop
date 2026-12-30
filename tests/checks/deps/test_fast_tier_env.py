@@ -23,6 +23,7 @@ import yaml
 
 from scripts.checks.deps import fast_tier_env as fte
 from scripts.checks.deps.fast_tier_harness_support import requirement_rels
+from scripts.checks.deps.package_install import EXTRAS, PACKAGE
 from scripts.paths import release_root
 from tests.fixtures.project_root import fixture_project  # noqa: F401
 
@@ -55,9 +56,13 @@ class FakeRunner:
 def repo(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     root.mkdir()
-    for name in requirement_rels():
+    for name in ("requirements.txt", *requirement_rels()):
         (root / name).write_text(f"# {name}\n", encoding="utf-8")
     return root
+
+
+def _recorded(repo: Path) -> list[str]:
+    return ["-c", str(repo / "requirements.txt"), "-c", str(repo / "requirements-dev.txt")]
 
 
 @pytest.fixture
@@ -273,8 +278,17 @@ class TestEnvBuild:
         assert python == env_dir / "bin" / "python"
         assert runner.commands == [
             ["/opt/uv", "venv", "--python", sys.executable, str(env_dir)],
-            ["/opt/uv", "pip", "install", "--python", str(python), "-r", str(repo / "requirements-fast.txt")],
-            ["/opt/uv", "pip", "install", "--python", str(python), "-r", str(repo / "requirements-dev.txt")],
+            [
+                "/opt/uv",
+                "pip",
+                "install",
+                "--python",
+                str(python),
+                "-r",
+                str(repo / "requirements-fast.txt"),
+                *_recorded(repo),
+            ],
+            ["/opt/uv", "pip", "install", "--python", str(python), "-r", str(repo / "requirements-dev.txt"), *_recorded(repo)],
         ]
         assert (env_dir / ".ready").read_text(encoding="utf-8").strip() == fp
         assert sorted(p.name for p in cache.iterdir() if p.is_dir()) == [fp]
@@ -286,8 +300,8 @@ class TestEnvBuild:
 
         assert runner.commands == [
             [sys.executable, "-m", "venv", str(cache / fp)],
-            [str(python), "-m", "pip", "install", "-r", str(repo / "requirements-fast.txt")],
-            [str(python), "-m", "pip", "install", "-r", str(repo / "requirements-dev.txt")],
+            [str(python), "-m", "pip", "install", "-r", str(repo / "requirements-fast.txt"), *_recorded(repo)],
+            [str(python), "-m", "pip", "install", "-r", str(repo / "requirements-dev.txt"), *_recorded(repo)],
         ]
 
     def test_reuses_a_matching_ready_stamp(self, repo: Path, cache: Path, use_uv: None) -> None:
@@ -306,9 +320,10 @@ class TestEnvBuild:
         assert tomorrow_fp != today_fp
         assert len(runner.commands) == 3
 
-    def test_requirements_change_changes_fingerprint(self, repo: Path, cache: Path, use_uv: None) -> None:
+    @pytest.mark.parametrize("name", ["requirements.txt", "requirements-fast.txt", "requirements-dev.txt"])
+    def test_requirements_change_changes_fingerprint(self, repo: Path, cache: Path, use_uv: None, name: str) -> None:
         _, before = _ensure(repo, cache, FakeRunner())
-        (repo / "requirements-dev.txt").write_text("changed\n", encoding="utf-8")
+        (repo / name).write_text("changed\n", encoding="utf-8")
 
         _, after = _ensure(repo, cache, FakeRunner())
 
@@ -487,6 +502,24 @@ class TestInstallSequenceMatchesCi:
         ]
 
         assert installed == list(requirement_rels())
+        assert re.findall(r"-c\s+(\S+)", step["run"]) == list(fte.constraint_rels())
+        assert re.findall(r"-e\s+\"(\S+)\"", step["run"]) == [PACKAGE + EXTRAS]
+
+    @pytest.mark.parametrize("uv", [True, False])
+    def test_the_package_is_installed_last_from_its_own_checkout(
+        self, repo: Path, cache: Path, monkeypatch: pytest.MonkeyPatch, uv: bool
+    ) -> None:
+        monkeypatch.setattr(fte.shutil, "which", lambda name: "/opt/uv" if uv else None)
+        package = repo / PACKAGE
+        package.mkdir(parents=True)
+        (package / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+        runner = FakeRunner()
+
+        fte.ensure_env(repo, cache_root=cache, runner=runner, today=DAY)
+
+        assert runner.commands[-1][-6:] == ["-e", f"{package}{EXTRAS}", *_recorded(repo)]
+        assert "install" in runner.commands[-1]
+        assert "-r" not in runner.commands[-1]
 
 
 class TestCli:

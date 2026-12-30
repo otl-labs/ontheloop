@@ -165,7 +165,7 @@ def test_compaction_bounds_files_and_preserves_rows(lake: Any) -> None:
     assert default_processed == 0 and _snapshots(con) == snapshots_before_default
 
     con.execute("BEGIN TRANSACTION")
-    con.execute(_rewrite_sql(", delete_threshold=0.0"))
+    con.execute(_rewrite_sql(", delete_threshold=0.0")).fetchall()
     assert _delete_files(con) == deletes_before  # a compaction is invisible inside its own transaction
     con.execute("ROLLBACK")
 
@@ -212,7 +212,7 @@ def test_update_races_conflict_in_both_directions(lake: Any) -> None:
     other = con.cursor()
 
     con.execute("BEGIN TRANSACTION")
-    con.execute(_rewrite_sql(", delete_threshold=0.0"))
+    con.execute(_rewrite_sql(", delete_threshold=0.0")).fetchall()
     _update_suffix(other, 5, 5)
     with pytest.raises(Exception) as first:
         con.execute("COMMIT")
@@ -221,7 +221,7 @@ def test_update_races_conflict_in_both_directions(lake: Any) -> None:
     other.execute("BEGIN TRANSACTION")
     _update_suffix(other, 6, 6)
     con.execute("BEGIN TRANSACTION")
-    con.execute(_rewrite_sql(", delete_threshold=0.0"))
+    con.execute(_rewrite_sql(", delete_threshold=0.0")).fetchall()
     con.execute("COMMIT")
     with pytest.raises(Exception) as second:
         other.execute("COMMIT")

@@ -39,6 +39,10 @@ BOUNDARY = [
     "scripts/session/protected_action_approvals.py",
     "scripts/session/handoff_push_parse.py",
     "scripts/session/__init__.py",
+    "scripts/paths/__init__.py",
+    "scripts/paths/roots.py",
+    "scripts/paths/roles.py",
+    "scripts/paths/contracts.py",
     "scripts/__init__.py",
     "bin/venv-python",
 ]
@@ -53,7 +57,11 @@ CONTENT_DEPLOY_PATHS = [
     "scripts/ci/telemetry_content_deploy.sh",
     "scripts/checks/ci_guards/validate_content_reader_lock.py",
 ]
-PROTECTED_ACTION_GATE_PATHS = BOUNDARY[-10:]
+_GATE_CONTRACT = "docs/contracts/protected-actions.yaml"
+PROTECTED_ACTION_GATE_PATHS = [
+    *yaml.safe_load((ROOT / _GATE_CONTRACT).read_text(encoding="utf-8"))["gate"]["modules"],
+    _GATE_CONTRACT,
+]
 
 
 def _registered() -> dict[str, int]:
@@ -151,12 +159,12 @@ def test_content_deploy_channel_paths_are_protected_owned_and_in_boundary() -> N
     assert det.ownership_violations(det.PROTECTED, head, caps) == []
     for path in CONTENT_DEPLOY_PATHS:
         assert any(path.startswith(p) for p in caps)
-        owned = "\n".join(line for line in head.splitlines() if path not in line)
+        owned = "\n".join(line for line in head.splitlines() if not det._owned(path, line))
         assert any(path in v for v in det.ownership_violations(det.PROTECTED, owned, caps))
 
 
 def test_protected_action_gate_paths_are_protected() -> None:
-    assert len(PROTECTED_ACTION_GATE_PATHS) == 10
+    assert len(PROTECTED_ACTION_GATE_PATHS) == len(set(PROTECTED_ACTION_GATE_PATHS)) >= 14
     assert all(path in det.PROTECTED for path in PROTECTED_ACTION_GATE_PATHS)
     head = (ROOT / det.CODEOWNERS_REL).read_text(encoding="utf-8")
     caps = yaml.safe_load((ROOT / det.CAPABILITIES_REL).read_text(encoding="utf-8"))["boundary_patterns"]
@@ -192,7 +200,7 @@ def test_narrowing_against_base() -> None:
 
 
 def _declared() -> registry._Declaration:
-    declaration = registry._CURRENT_DECLARATION
+    declaration = registry.pop_declaration()
     assert declaration is not None
     return declaration
 
@@ -205,7 +213,8 @@ def test_ratchet_skips_leg_e_when_origin_unreachable_or_batch_fails(monkeypatch:
     monkeypatch.setattr(_common, "origin_main_reachable", lambda _root: True)
     monkeypatch.setattr(det, "_batched_base_reader", lambda _root, _paths: None)
     det.validate_detector_ratchet(failed)
-    assert failed == [] and "skipped" in (_declared().unit or "") and _declared().kind == "examined"
+    declared = _declared()
+    assert failed == [] and "skipped" in (declared.unit or "") and declared.kind == "examined"
 
 
 def test_edits_check_skips_when_base_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:

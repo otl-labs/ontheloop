@@ -211,7 +211,7 @@ class TestLiveMarkerCorpusInvariant:
     def _live_marker_entries(self) -> list[tuple[RegistrySpec, str, str]]:
         found: list[tuple[RegistrySpec, str, str]] = []
         for spec in self._SPECS:
-            path = _common.ROOT / spec.rel_path
+            path = _common.ROOT / _marker_guard.registry_rel(spec)
             if not path.exists():
                 continue
             entries = spec.extractor(path.read_text(encoding="utf-8"))
@@ -223,7 +223,7 @@ class TestLiveMarkerCorpusInvariant:
     def test_live_markers_across_all_five_registries_are_authorization_clean(self) -> None:
         bodies = load_decision_bodies()
         for spec, key, marker in self._live_marker_entries():
-            assert not authorization_failure(marker, key, bodies, spec.mention_candidates), (spec.rel_path, key, marker)
+            assert not authorization_failure(marker, key, bodies, spec.mention_candidates), (spec.label, key, marker)
 
     # Whole-file scanning is semantically exact for these four ONLY: each is built by
     # make_flat_extractor (every non-blank, non-full-line-comment line is a candidate) with
@@ -254,7 +254,7 @@ class TestLiveMarkerCorpusInvariant:
         extracted = sum(1 for spec, _key, _marker in self._live_marker_entries() if spec in self._FLAT_SCAN_SPECS)
         independent_count = 0
         for spec in self._FLAT_SCAN_SPECS:
-            path = _common.ROOT / spec.rel_path
+            path = _common.ROOT / _marker_guard.registry_rel(spec)
             if not path.exists():
                 continue
             marker_re = re.compile(rf"#\s*{re.escape(spec.token)}:\s*dec-\d+")
@@ -274,40 +274,40 @@ class TestRetroactiveScanWiredIntoAllFourGenericConsumers:
     it. A dropped `+ check_present_markers(_SPEC)` call reds exactly that consumer's test."""
 
     def test_sloc_wires_in_retroactive_scan(self, tmp_path: Path) -> None:
-        config_dir = tmp_path / "config"
-        config_dir.mkdir()
+        checks_dir = tmp_path / "ontheloop/checks"
+        checks_dir.mkdir(parents=True, exist_ok=True)
         body = "budgets:\n  scripts/x.py: 800  # raise-approved: dec-999999 bogus\n"
-        (config_dir / "sloc_budgets.yaml").write_text(body, encoding="utf-8")
+        (checks_dir / "sloc_budgets.yaml").write_text(body, encoding="utf-8")
         with patch("scripts.checks._common.ROOT", tmp_path):
             failed: list[str] = []
             sloc_module.validate_sloc_budget_raises(failed, base_reader=lambda rel: body)
         assert failed, "unauthorized marker present in an unchanged entry must still be caught"
 
     def test_prose_wires_in_retroactive_scan(self, tmp_path: Path) -> None:
-        config_dir = tmp_path / "config"
-        config_dir.mkdir()
+        checks_dir = tmp_path / "ontheloop/checks"
+        checks_dir.mkdir(parents=True, exist_ok=True)
         body = "S1:\n  root_ambient_load_set: 40000  # raise-approved: dec-999999 bogus\n"
-        (config_dir / "prose_budgets.yaml").write_text(body, encoding="utf-8")
+        (checks_dir / "prose_budgets.yaml").write_text(body, encoding="utf-8")
         with patch("scripts.checks._common.ROOT", tmp_path):
             failed: list[str] = []
             prose_module.validate_prose_budget_raises(failed, base_reader=lambda rel: body)
         assert failed, "unauthorized marker present in an unchanged entry must still be caught"
 
     def test_coverage_wires_in_retroactive_scan(self, tmp_path: Path) -> None:
-        config_dir = tmp_path / "config"
-        config_dir.mkdir()
+        checks_dir = tmp_path / "ontheloop/checks"
+        checks_dir.mkdir(parents=True, exist_ok=True)
         body = "entries:\n  scripts/x.py: 60.0  # baseline-lowered: dec-999999 bogus\n"
-        (config_dir / "coverage_baseline.yaml").write_text(body, encoding="utf-8")
+        (checks_dir / "coverage_baseline.yaml").write_text(body, encoding="utf-8")
         with patch("scripts.checks._common.ROOT", tmp_path):
             failed: list[str] = []
             coverage_module.validate_coverage_baseline_edits(failed, base_reader=lambda rel: body)
         assert failed, "unauthorized marker present in an unchanged entry must still be caught"
 
     def test_mypy_wires_in_retroactive_scan(self, tmp_path: Path) -> None:
-        config_dir = tmp_path / "config"
-        config_dir.mkdir()
+        checks_dir = tmp_path / "ontheloop/checks"
+        checks_dir.mkdir(parents=True, exist_ok=True)
         body = "entries:\n  scripts/x.py: 5  # raise-approved: dec-999999 bogus\n"
-        (config_dir / "mypy_baseline.yaml").write_text(body, encoding="utf-8")
+        (checks_dir / "mypy_baseline.yaml").write_text(body, encoding="utf-8")
         with patch("scripts.checks._common.ROOT", tmp_path):
             failed: list[str] = []
             mypy_module.validate_mypy_baseline_edits(failed, base_reader=lambda rel: body)
@@ -377,7 +377,7 @@ class TestDefaultBaseReader:
     def test_returns_stdout_on_success(self) -> None:
         fake_result = type("FakeResult", (), {"returncode": 0, "stdout": "budgets:\n  scripts/x.py: 1\n"})()
         with patch("scripts.checks._common.run", return_value=fake_result):
-            assert _marker_guard.default_base_reader("config/sloc_budgets.yaml") == "budgets:\n  scripts/x.py: 1\n"
+            assert _marker_guard.default_base_reader("ontheloop/checks/sloc_budgets.yaml") == "budgets:\n  scripts/x.py: 1\n"
 
     def test_reads_origin_main_not_head(self) -> None:
         """Pins the argv contract: `git show origin/main:<path>`, never `HEAD:<path>` -- the
@@ -385,13 +385,13 @@ class TestDefaultBaseReader:
         else pins it post-consolidation."""
         mock_result = MagicMock(returncode=0, stdout="budgets:\n  scripts/x.py: 1\n")
         with patch("scripts.checks._common.run", return_value=mock_result) as mock_run:
-            _marker_guard.default_base_reader("config/sloc_budgets.yaml")
-        assert mock_run.call_args.args[0] == ["git", "show", "origin/main:config/sloc_budgets.yaml"]
+            _marker_guard.default_base_reader("ontheloop/checks/sloc_budgets.yaml")
+        assert mock_run.call_args.args[0] == ["git", "show", "origin/main:ontheloop/checks/sloc_budgets.yaml"]
 
     def test_returns_none_on_nonzero_exit(self) -> None:
         fake_result = type("FakeResult", (), {"returncode": 1, "stdout": ""})()
         with patch("scripts.checks._common.run", return_value=fake_result):
-            assert _marker_guard.default_base_reader("config/sloc_budgets.yaml") is None
+            assert _marker_guard.default_base_reader("ontheloop/checks/sloc_budgets.yaml") is None
 
 
 class TestCheckDiffAndCheckPresentMarkersDirectly:
@@ -581,7 +581,7 @@ class TestIncumbentSpecsUnaffectedByStateFields:
 
     def test_five_directly_importable_specs_round_trip_check_diff_against_their_own_current_text(self) -> None:
         for spec in self._SPECS:
-            path = _common.ROOT / spec.rel_path
+            path = _common.ROOT / _marker_guard.registry_rel(spec)
             if not path.exists():
                 continue
             current_text = path.read_text(encoding="utf-8")
@@ -590,7 +590,7 @@ class TestIncumbentSpecsUnaffectedByStateFields:
                 return _text
 
             violations = check_diff(spec, base_reader=_reader)
-            assert violations == [], (spec.rel_path, violations)
+            assert violations == [], (spec.label, violations)
 
 
 class TestCoverageGrandfatheredCommentsAreNotMarkers:
@@ -602,7 +602,7 @@ class TestCoverageGrandfatheredCommentsAreNotMarkers:
     their source files), so this asserts its presence, never an exact size."""
 
     def test_grandfathered_comments_carry_no_baseline_lowered_token(self) -> None:
-        raw_text = (_common.ROOT / coverage_module._SPEC.rel_path).read_text(encoding="utf-8")
+        raw_text = (_common.ROOT / _marker_guard.registry_rel(coverage_module._SPEC)).read_text(encoding="utf-8")
         assert "# grandfathered dec-159" in raw_text, "expected the grandfathered roster comments to survive"
 
         entries = coverage_module._SPEC.extractor(raw_text)

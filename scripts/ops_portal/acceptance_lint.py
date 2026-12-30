@@ -140,6 +140,50 @@ def is_pure_node_id_command(cmd: str) -> bool:
     return classify_grammar(cmd).arm == GRAMMAR_SINGLE_NODE_CHAIN and pytest_in_command_position(tokens)
 
 
+_SHELL_OPERATORS = frozenset("&;|<>()")
+
+
+def _active_shell_syntax(cmd: str) -> Optional[str]:
+    """The first character bash would act on beyond plain words and quotes (a newline, an expansion, a control operator,
+    a redirection or a subshell), else None. A scan that follows bash quoting; it never runs the text."""
+    quote = ""
+    chars = iter(cmd)
+    for ch in chars:
+        if ch in "\n\r":
+            return "a newline"
+        if quote == "'":
+            quote = "" if ch == "'" else quote
+        elif ch == "\\":
+            if next(chars, "\n") in "\n\r":
+                return "a newline"
+        elif ch in "$`":
+            return ch
+        elif quote:
+            quote = "" if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch in _SHELL_OPERATORS:
+            return ch
+    return None
+
+
+def _asks_for_help(token: str) -> bool:
+    return token.startswith("--h") or re.fullmatch(r"-[a-zA-Z]*h[a-zA-Z]*", token) is not None
+
+
+def _not_closable_reason(cmd: str, source: str) -> Optional[str]:
+    if len(cmd) >= 2 and cmd.startswith("`") and cmd.endswith("`"):
+        return "the command is wrapped in backticks; closure reads the raw text, so drop them"
+    if is_pure_node_id_command(cmd) or starts_with_registered_probe(cmd, source):
+        found = _active_shell_syntax(cmd)
+        if found:
+            return f"the command carries shell syntax ({found}) outside single quotes; name plain arguments only"
+        if any(_asks_for_help(t) for t in control_segments(cmd)[0]):
+            return "a help flag exits 0 without checking anything"
+        return None
+    return "it is neither of the admitted shapes"
+
+
 def lint_acceptance_command(
     acceptance: object,
     *,
@@ -209,21 +253,17 @@ def lint_acceptance_command(
             return False, error_msg
 
     if closable_for_source is not None:
-        if cmd.startswith("`") and cmd.endswith("`") and len(cmd) >= 2:
-            error_msg = (
-                f"ERROR: acceptance is not closable for source '{closable_for_source}': the command is wrapped in "
-                "backticks.\n"
-                f"  Command: {cmd}\n"
-                "  FIX: drop the backticks; the closure reads the raw text, where the wrapping changes the verdict.\n"
-            )
-            return False, error_msg
-        if not is_pure_node_id_command(cmd) and not starts_with_registered_probe(cmd, closable_for_source):
+        refusal = _not_closable_reason(cmd, closable_for_source)
+        if refusal:
             registered = _registered_probes(closable_for_source)
             error_msg = (
-                f"ERROR: acceptance is not closable for source '{closable_for_source}'.\n"
+                f"ERROR: acceptance is not closable for source '{closable_for_source}': {refusal}.\n"
                 f"  Command: {cmd}\n"
                 "  Admitted shapes: (1) one pytest command of ::node_id targets; (2) one command segment starting "
                 f"with a probe registered for the source ({', '.join(registered) if registered else 'none registered'}).\n"
+                "  FIX: name the test the fix will add or change, 'bin/venv-python -m pytest tests/<file>.py::<test> -q'; "
+                "it need not exist yet. For a wording or document fix, name the test that will pin the text. For a "
+                "'grep ... && pytest ...::node' chain, keep only the pytest command. Put any other check in verification.\n"
             )
             return False, error_msg
 

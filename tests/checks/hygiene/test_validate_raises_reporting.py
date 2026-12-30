@@ -33,7 +33,7 @@ _ROOT = Path(__file__).resolve().parents[3]
 _CHECK = "validate_raises_discrimination"
 _SHARD = "raises-discrimination-advisory-declares-examined"
 _SHARD_PATH = _ROOT / role_rel("verification_registry") / "entries" / f"{_SHARD}.yaml"
-_BASELINE_PATH = _ROOT / "config/check_accounting_baseline.yaml"
+_BASELINE_PATH = _ROOT / "ontheloop/checks/accounting_baseline.yaml"
 _MODULE_PATH = _ROOT / "scripts/checks/hygiene/validate_raises_discrimination.py"
 
 _LIVE_SITES: list[guard.RaisesSite] | None = None
@@ -132,6 +132,7 @@ class TestRegistrationSurfaces:
             "scripts/checks/hygiene/**",
             *COMMON_GLOBS,
             "scripts/checks/registry.py",
+            "packages/ontheloop-py/src/**",
         )
         assert entry.full_segment == "full_after_lint"
         dispatched = [step.name for step in registry.pre_sequence() + registry.full_sequence()]

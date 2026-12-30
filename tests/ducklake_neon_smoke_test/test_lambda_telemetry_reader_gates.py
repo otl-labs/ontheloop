@@ -86,6 +86,7 @@ def wired(monkeypatch):
         "window": _j(200, EMPTY_OK),
         "usage": {name: _j(200, EMPTY_OK) for name in USAGE_VERBS},
         "persona": _j(200, EMPTY_OK),
+        "tool_calls": _j(200, EMPTY_OK),
         "bad_persona": _j(400, INPUT_400),
         "keys": _j(200, EMPTY_OK),
         "absent": _j(200, EMPTY_OK),
@@ -115,6 +116,8 @@ def wired(monkeypatch):
                 return state["bad_persona"] if params["persona"] != "all" else state["persona"]
             if verb == "session_transcript_keys":
                 return state["keys"]
+            if verb == "persona_tool_calls_window":
+                return state["tool_calls"]
             params = payload.get("params") or {}
             refused = MARKER in str(params.get("session_id", "")) or params.get("max_rows") == 0
             if verb == "session_state_and_duration":
@@ -161,6 +164,7 @@ def test_happy_path_prints_the_fixed_line(wired, capsys):
         "persona_runs_window",
         "session_transcript_keys",
         "persona_runs_window",
+        "persona_tool_calls_window",
         "session_state_and_duration",
         "session_state_and_duration",
         "session_tree_rows",
@@ -280,13 +284,24 @@ def test_reader_gate_reads_the_usage_verbs(wired, capsys):
         wired["usage"][verb] = _j(200, EMPTY_OK)
 
 
+_RUN_IDS = {"tenant_id": "01TENANT", "project_id": "01PROJECT"}
+
+
+@pytest.mark.parametrize("name", sorted(_RUN_IDS))
+@pytest.mark.parametrize("value", [None, "", "  ", 7])
+def test_reader_gate_refuses_a_persona_run_without_its_ids(wired, capsys, name, value):
+    row = {**dict.fromkeys(VERB_FIELDS["persona_runs_window"]), **_RUN_IDS, name: value}
+    wired["persona"] = _j(200, {"ok": True, "rows": [row], "row_count": 1})
+    _gate_fails(wired, capsys, "lists a run without its tenant_id and project_id")
+
+
 def test_reader_gate_reads_persona_runs_window(wired, capsys):
     lambda_telemetry_reader_gates.lambda_telemetry_reader()
     capsys.readouterr()
     sent = [p["params"] for p, _ in wired["sent"] if p.get("verb") == "persona_runs_window"]
     assert [p["persona"] for p in sent] == ["all", "not-a-registered-persona"]
     assert all(p["day_from"] == p["day_to"] for p in sent)
-    columns = dict.fromkeys(VERB_FIELDS["persona_runs_window"])
+    columns = {**dict.fromkeys(VERB_FIELDS["persona_runs_window"]), **_RUN_IDS}
     saved = wired["persona"]
     wired["persona"] = _j(200, {"ok": True, "rows": [columns], "row_count": 1})
     lambda_telemetry_reader_gates.lambda_telemetry_reader()
@@ -304,7 +319,7 @@ def test_reader_gate_reads_persona_runs_window(wired, capsys):
 
 def test_reader_gate_reads_one_sessions_transcript_keys(wired, capsys):
     def run(rows):
-        listing = [{**dict.fromkeys(VERB_FIELDS["persona_runs_window"]), **row} for row in rows]
+        listing = [{**dict.fromkeys(VERB_FIELDS["persona_runs_window"]), **_RUN_IDS, **row} for row in rows]
         wired["persona"] = _j(200, {"ok": True, "rows": listing, "row_count": len(listing)})
         wired["sent"].clear()
         lambda_telemetry_reader_gates.lambda_telemetry_reader()
@@ -323,3 +338,18 @@ def test_reader_gate_reads_one_sessions_transcript_keys(wired, capsys):
     row = dict.fromkeys(VERB_FIELDS["session_transcript_keys"], PLANTED)
     wired["keys"] = _j(200, {"ok": True, "rows": [row], "row_count": 1})
     _gate_fails(wired, capsys, "returned rows for an absent session")
+
+
+def test_reader_gate_reads_persona_tool_calls(wired, capsys):
+    columns = dict.fromkeys(VERB_FIELDS["persona_tool_calls_window"])
+    recorded = {**columns, "tool_calls_recorded": True, "tool_call_count": 0, "tool_error_count": 0, "tool_counts": []}
+    unrecorded = {**columns, "tool_calls_recorded": False}
+    wired["tool_calls"] = _j(200, {"ok": True, "rows": [recorded, unrecorded], "row_count": 2})
+    lambda_telemetry_reader_gates.lambda_telemetry_reader()
+    capsys.readouterr()
+    (params,) = [p["params"] for p, _ in wired["sent"] if p.get("verb") == "persona_tool_calls_window"]
+    assert params["persona"] == "all" and params["day_from"] == params["day_to"]
+    wired["tool_calls"] = _j(200, {"ok": True, "rows": [{"persona": PLANTED}], "row_count": 1})
+    _gate_fails(wired, capsys, "persona_tool_calls_window rows do not carry")
+    wired["tool_calls"] = _j(200, {"ok": True, "rows": [{**unrecorded, "tool_call_count": 0}], "row_count": 1})
+    _gate_fails(wired, capsys, "persona_tool_calls_window counts an unrecorded run")

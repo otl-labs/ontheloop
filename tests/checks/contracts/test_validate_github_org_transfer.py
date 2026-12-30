@@ -204,7 +204,7 @@ class TestValidateGithubOrgTransfer:
         assert not set(module.ROW_EVALUATORS) & set(module.PENDING_STATIC_ROWS)
 
     def test_is_registered_and_dispatched(self) -> None:
-        assert "validate_github_org_transfer" in registry._REGISTRY
+        assert registry.get_check("validate_github_org_transfer").name == "validate_github_org_transfer"
         entry = next(e for e in _manifest.ENTRIES if e.name == "validate_github_org_transfer")
         assert entry.pre is True
 

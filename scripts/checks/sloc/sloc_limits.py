@@ -5,6 +5,7 @@ from __future__ import annotations
 from scripts.checks import _common, registry
 from scripts.checks.sloc._shared import _SLOC_LIMIT as SLOC_LIMIT
 from scripts.checks.sloc._shared import _WAIVER_PATTERN, iter_gated_py_files
+from scripts.paths import role_rel
 
 _BUDGETS_HEADER = (
     "# SLOC budget registry (Decision 102, amends Decision 43; whole-repo per Decision 130).\n"
@@ -16,10 +17,10 @@ _BUDGETS_HEADER = (
 
 
 def _load_sloc_budgets() -> dict[str, int]:
-    """Load config/sloc_budgets.yaml; return {} if absent or empty."""
+    """Load ontheloop/checks/sloc_budgets.yaml; return {} if absent or empty."""
     import yaml as _yaml  # noqa: PLC0415
 
-    budget_path = _common.ROOT / "config" / "sloc_budgets.yaml"
+    budget_path = _common.ROOT / role_rel("sloc_budgets")
     if not budget_path.exists():
         return {}
     data = _yaml.safe_load(budget_path.read_text(encoding="utf-8")) or {}
@@ -27,7 +28,7 @@ def _load_sloc_budgets() -> dict[str, int]:
 
 
 def _update_sloc_budgets() -> None:
-    """Regenerate config/sloc_budgets.yaml with a downward-only ratchet.
+    """Regenerate ontheloop/checks/sloc_budgets.yaml with a downward-only ratchet.
 
     - Lowers any registered budget whose file shrank (never below its current SLOC).
     - Drops registered files now at or under the SLOC limit, or deleted.
@@ -62,7 +63,7 @@ def _update_sloc_budgets() -> None:
 
     yaml_body = _yaml.safe_dump({"budgets": new_budgets}, default_flow_style=False, sort_keys=True)
 
-    budget_path = _common.ROOT / "config" / "sloc_budgets.yaml"
+    budget_path = _common.ROOT / role_rel("sloc_budgets")
     budget_path.write_text(header + yaml_body, encoding="utf-8")
 
     print(f"SLOC budgets updated: {len(lowered)} lowered, {len(dropped)} dropped (no auto-seed; Decision 128).")
@@ -77,7 +78,7 @@ def _update_sloc_budgets() -> None:
 _DECOMPOSE_FIRST_TEXT = (
     "Decision 128: decompose into a facade package first (an __init__.py facade re-exporting the public surface, "
     f"cohesive submodules each under budget), because the {SLOC_LIMIT}-SLOC limit keeps files readable by lower-tier models. "
-    "A raise is a deliberate hand edit of config/sloc_budgets.yaml carrying an inline `# raise-approved: dec-NNN "
+    "A raise is a deliberate hand edit of ontheloop/checks/sloc_budgets.yaml carrying an inline `# raise-approved: dec-NNN "
     "<reason>` marker whose cited Decision authorises the entry (Decision 165; see docs/contracts/marker-grammar.yaml)."
 )
 
@@ -118,7 +119,7 @@ def validate_sloc_limits(failed: list[str]) -> None:
                 )
         else:
             errors.append(
-                f"{rel}: {sloc} SLOC exceeds limit {SLOC_LIMIT} and is not registered in config/sloc_budgets.yaml. "
+                f"{rel}: {sloc} SLOC exceeds limit {SLOC_LIMIT} and is not registered in ontheloop/checks/sloc_budgets.yaml. "
                 f"{_DECOMPOSE_FIRST_TEXT} "
                 f"A bare '# complexity-waiver: decision-43' no longer authorises unbounded SLOC."
             )

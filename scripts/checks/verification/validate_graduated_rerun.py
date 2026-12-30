@@ -1,10 +1,12 @@
 """Standing re-run of graduated verification records, full tier only (rec-4831).
 
 Every live record is a standing regression guard. Records the test suite already runs (test_selector, and
-command_exit_zero over exactly [bin/venv-python|python, -m, pytest, ...]) are SUITE-COVERED: only their pinned
-node ids are resolved statically, unless an argument can select an integration-marked test (the full tier's
-unit run passes -m "not integration"), in which case the record is RUN. RUN records execute in a bounded pool;
-command-slot records run in a child process under a wall-clock limit whose process group is killed on expiry.
+command_exit_zero over exactly [bin/venv-python|python, -m, pytest, ...], or over [bash, -c, script] holding only
+such commands, and command_output_matches over such an argv whose pattern is only a passed count, which is then not
+asserted) are SUITE-COVERED: only their pinned node ids are resolved statically, unless an argument can select
+an integration-marked test (the full tier's unit run passes -m "not integration"), in which case the record is RUN.
+RUN records execute in a bounded pool; command-slot records run in a child process under a wall-clock limit whose
+process group is killed on expiry.
 A non-PASS record is re-run once, alone; red only if that also fails (otherwise reported load-sensitive).
 Red records not on known_red.yaml fail; the list is strict (a listed record that passes, is not live or is
 duplicated fails). The shrink-only leg lives in validate_known_red_shrinks (fast tier).
@@ -31,15 +33,19 @@ import yaml
 from scripts.checks import _common, registry
 from scripts.checks.verification import _graduated_rerun_nodes as nodes
 from scripts.checks.verification.validate_known_red_shrinks import known_red_rel
-from scripts.paths import ENV_VAR, release_root
+from scripts.paths import ENV_VAR, current
 from scripts.verification_graduation import GraduationError, load_entries, materialize_check_in_tree
 
 RECORD_TIMEOUT_S = 300
-HEAD_ROOT = release_root()
 _CHILD_SLOTS = frozenset({"command_exit_zero", "command_output_matches", "metric_under_threshold", "test_selector"})
 _MODULE = "scripts.checks.verification.validate_graduated_rerun"
 _PYTEST_HEADS = ("bin/venv-python", "python")
 _RG_STUB = '#!/bin/sh\necho "rg: command not found (stubbed: the CI runner has no ripgrep)" >&2\nexit 127\n'
+
+
+def head_root() -> Path:
+    """The checkout under test, where the child finds the scripts package; --root names the tree it judges."""
+    return current().project_root
 
 
 @dataclass(frozen=True)
@@ -58,26 +64,13 @@ def _first_line(text: str) -> str:
     return ""
 
 
-def _pytest_args(row: dict) -> list[str] | None:
-    """The pytest argument list of a suite-covered shape, else None."""
-    spec = row.get("check_spec") or {}
-    slot = row.get("primitive_slot")
-    if slot == "test_selector":
-        return [str(spec.get("node_id", ""))]
-    if slot == "command_exit_zero":
-        argv = [str(a) for a in spec.get("command") or []]
-        if len(argv) >= 3 and argv[0] in _PYTEST_HEADS and argv[1:3] == ["-m", "pytest"]:
-            return argv[3:]
-    return None
-
-
 def _static_verdict(row: dict, root: Path) -> Outcome | None:
     """An Outcome for a suite-covered record (green or unresolved-red), or None when it must be RUN."""
-    args = _pytest_args(row)
-    if args is None or nodes.can_select_integration(args, root):
+    lists = nodes.pytest_arg_lists(row, root, _PYTEST_HEADS)
+    if lists is None or any(nodes.can_select_integration(args, root) for args in lists):
         return None
     ident = (row.get("check_id", "?"), row.get("guard_target", ""))
-    missing = nodes.unresolved_nodes(args, root)
+    missing = [node_id for args in lists for node_id in nodes.unresolved_nodes(args, root)]
     if missing:
         return Outcome(*ident, red=True, detail=f"pinned test id does not resolve: {missing[0]}")
     return Outcome(*ident, red=False)
@@ -118,7 +111,7 @@ def _run_child_with_stub(row: dict, root: Path, stub_dir: str) -> tuple[bool, st
     cmd = [sys.executable, "-m", _MODULE, "--check-id", str(row["check_id"]), "--root", str(root)]
     proc = subprocess.Popen(
         cmd,
-        cwd=str(HEAD_ROOT),
+        cwd=str(head_root()),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,

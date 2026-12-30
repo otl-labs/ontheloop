@@ -8,7 +8,13 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.checks.structural import _classify
+import pytest
+import yaml
+
+from scripts.checks.structural import _classify, size_limits
+from scripts.paths import role, role_rel, use_project
+from tests.fixtures.project_root import make_fixture_project, with_own_roles
+from tests.fixtures.structural_registry import write_registry
 
 _REGISTRY_YAML = """\
 schema_version: 1
@@ -58,9 +64,8 @@ long_line_budgets: {}
 
 
 def _write_registry(tmp_path: Path) -> None:
-    config_dir = tmp_path / "config"
-    config_dir.mkdir(exist_ok=True)
-    (config_dir / "structural_size_budgets.yaml").write_text(_REGISTRY_YAML, encoding="utf-8")
+    (tmp_path / "config").mkdir(exist_ok=True)
+    write_registry(tmp_path, _REGISTRY_YAML)
 
 
 def _clear_cache() -> None:
@@ -221,3 +226,132 @@ class TestIterMeasuredFiles:
         assert "terraform/deleted.tf" not in measured
         assert "config/pinned_no_banner.yaml" not in measured
         assert measured.get("terraform/main.tf") == "terraform"
+
+
+class TestCompose:
+    def test_both_files_make_one_registry(self, tmp_path: Path) -> None:
+        root = with_own_roles(make_fixture_project(tmp_path))
+        write_registry(root, _REGISTRY_YAML)
+        _clear_cache()
+        with use_project(root):
+            assert _classify.load_registry() == yaml.safe_load(_REGISTRY_YAML)
+
+    def test_a_project_with_no_class_table_gets_the_shipped_one(self, tmp_path: Path) -> None:
+        root = with_own_roles(make_fixture_project(tmp_path))
+        rosters = root / role_rel("structural_size_budgets")
+        rosters.parent.mkdir(parents=True, exist_ok=True)
+        rosters.write_text("schema_version: 1\nbudgets: {a.yaml: 7}\n", encoding="utf-8")
+        shipped = yaml.safe_load(role("structural_size_classes").read_text(encoding="utf-8"))
+        _clear_cache()
+        with use_project(root):
+            assert _classify.load_registry() == {**shipped, "budgets": {"a.yaml": 7}}
+
+    @pytest.mark.parametrize(
+        ("classes", "rosters", "named"),
+        [
+            ({"budgets": {}}, {}, "budgets"),
+            ({"classes": [{"slug": "a", "defer_to_incumbent": {}}]}, {}, "defer_to_incumbent"),
+            ({}, {"classes": []}, "classes"),
+            ({}, {"exclusions": {}}, "exclusions"),
+            ({"classes": [{"slug": "a"}]}, {"defer_to_incumbent": {"b": {}}}, "names no class"),
+            ({"classes": [{"slug": "a"}]}, {"defer_to_incumbent": ["a"]}, "must map"),
+            ([], {}, "must each be a mapping"),
+            ({}, "budgets", "must each be a mapping"),
+            ({}, {"defer_to_incumbent": []}, "must map"),
+            ({}, {"defer_to_incumbent": False}, "must map"),
+        ],
+    )
+    def test_a_registry_that_does_not_compose_raises(self, classes: object, rosters: object, named: str) -> None:
+        with pytest.raises(ValueError, match=named):
+            _classify.compose(classes, rosters)
+
+    @pytest.mark.parametrize("text", ["[]", "false", "0", "''"])
+    def test_a_falsy_rosters_file_that_is_no_mapping_raises(self, tmp_path: Path, text: str) -> None:
+        root = with_own_roles(make_fixture_project(tmp_path))
+        rosters = root / role_rel("structural_size_budgets")
+        rosters.parent.mkdir(parents=True, exist_ok=True)
+        rosters.write_text(text, encoding="utf-8")
+        _clear_cache()
+        with use_project(root), pytest.raises(ValueError, match="must each be a mapping"):
+            _classify.load_registry()
+
+
+class TestContractRows:
+    ROWS, OWNER = "config/rows.yaml", "docs/contracts/full.yaml"
+
+    def _judge(self, root: Path, registry: dict) -> list[str]:
+        for rel, text in (
+            (self.ROWS, "a: 1\n"),
+            (self.OWNER, f"rows are in {self.ROWS}\n"),
+            ("docs/contracts/b.yaml", "b: 1\n"),
+            ("docs/contracts/longer.yaml", f"{self.ROWS}.bak, old/{self.ROWS} and {self.ROWS}-2\n"),
+        ):
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(text, encoding="utf-8")
+        (root / "docs/contracts/binary.yaml").write_bytes(b"\xff\xfe")
+        return _classify.rows_file_violations(registry, root)
+
+    def test_a_rows_file_is_measured_as_the_contracts_class(self, tmp_path: Path) -> None:
+        root = with_own_roles(make_fixture_project(tmp_path))
+        write_registry(root, _REGISTRY_YAML + f"contract_rows:\n  {self.ROWS}: {self.OWNER}\n")
+        _clear_cache()
+        with use_project(root):
+            assert _classify.classify_path(self.ROWS, text="# GENERATED -- DO NOT EDIT\n") == "contracts"
+            assert _classify.classify_path("config/other.yaml", text="") == "config"
+
+    @pytest.mark.parametrize("value", [ROWS, "5", "[]"])
+    def test_a_roster_that_is_no_mapping_lists_no_file(self, tmp_path: Path, value: str) -> None:
+        root = with_own_roles(make_fixture_project(tmp_path))
+        write_registry(root, _REGISTRY_YAML + f"contract_rows: {value}\n")
+        _clear_cache()
+        with use_project(root):
+            assert _classify.classify_path(self.ROWS, text="") == "config"
+
+    def test_one_named_rows_file_per_contract_passes(self, tmp_path: Path) -> None:
+        assert self._judge(tmp_path, {"contract_rows": {self.ROWS: self.OWNER}}) == []
+        assert self._judge(tmp_path, {}) == []
+
+    @pytest.mark.parametrize(
+        ("registry", "said"),
+        [
+            ({"contract_rows": [ROWS]}, "must be a mapping"),
+            ({"contract_rows": ROWS}, "must be a mapping"),
+            ({"contract_rows": []}, "must be a mapping"),
+            ({"contract_rows": None}, "must be a mapping"),
+            ({"contract_rows": {ROWS: 5}}, "both text"),
+            ({"contract_rows": {ROWS: [OWNER]}}, "both text"),
+            ({"contract_rows": {5: OWNER, ROWS: OWNER}}, "both text"),
+            ({"contract_rows": {"config/gone.yaml": OWNER}}, "names no data file"),
+            ({"contract_rows": {"docs/contracts/b.yaml": OWNER}}, "names no data file"),
+            ({"contract_rows": {ROWS: OWNER}, "exclusions": {"suffixes": [".yaml"]}}, "the exclusions skip"),
+            ({"contract_rows": {ROWS: "docs/contracts/b.yaml"}}, "no contract that names this file"),
+            ({"contract_rows": {ROWS: "docs/contracts/gone.yaml"}}, "no contract that names this file"),
+            ({"contract_rows": {ROWS: ROWS}}, "no contract that names this file"),
+            ({"contract_rows": {ROWS: "docs/contracts/longer.yaml"}}, "no contract that names this file"),
+            ({"contract_rows": {ROWS: "docs/contracts/binary.yaml"}}, "cannot be read"),
+            ({"contract_rows": {ROWS: "docs/contracts/" + "a" * 5000}}, "cannot be read"),
+            ({"contract_rows": {"a" * 5000: OWNER}}, "cannot be read"),
+            ({"contract_rows": {ROWS: OWNER, "config/second.yaml": OWNER}}, "already has the rows file"),
+            ({"contract_rows": {ROWS: OWNER}, "budgets": {ROWS: 501}}, "also sits in `budgets`"),
+            (
+                {"contract_rows": {ROWS: OWNER}, "classes": [{"slug": "a"}, {"slug": "b", "defer_to_incumbent": {ROWS: {}}}]},
+                "also sits in `defer_to_incumbent`",
+            ),
+            ({"contract_rows": {ROWS: OWNER}, "long_line_budgets": {ROWS: 2001}}, "also sits in `long_line_budgets`"),
+        ],
+    )
+    def test_each_way_round_the_limits_fails(self, tmp_path: Path, registry: dict, said: str) -> None:
+        found = self._judge(tmp_path, registry)
+        assert any(said in line for line in found) and all(line.startswith("E5: ") for line in found)
+
+    def test_the_size_check_runs_this_leg(self) -> None:
+        found = size_limits.escape_violations({"classes": [{"slug": "residual"}], "contract_rows": {"config/gone.yaml": "x"}})
+        assert any(line.startswith("E5: contract_rows `config/gone.yaml`") for line in found)
+
+    def test_the_relief_text_names_the_step_before_the_raise(self) -> None:
+        table = yaml.safe_load(role("structural_size_classes").read_text(encoding="utf-8"))
+        text = next(row for row in table["classes"] if row["slug"] == "contracts")["relief_valve"]
+        steps = [
+            text.index(step) for step in ("compact amendment_log", "second subject", "contract_rows", "a loud cited raise")
+        ]
+        assert steps == sorted(steps)

@@ -10,17 +10,18 @@ describe, no tree, or a supplied prefix that is not an upper-case word and an un
 Fails on: a name read with no home, or with two; a row that names a variable nothing reads; a deploy_output,
 process_handoff or github_gating row whose file is absent, is not spelled as git lists it, is the contract itself or
 never names the variable; a vendor_inputs row whose settings row does not export the variable, or whose basis is no
-clause of an existing Decision; a pending owner that does not resolve or is a closed or deferred roadmap item; a name the
-base's shrinking lists lack; a one_run_override that a file under setter_trees names; a read whose name does not resolve
-and whose function has no computed row, or makes another number of such reads than its row covers; a computed row for a
-function that makes none, or that lists a name its file never writes; a tree with no file to read; a file that does not
-parse or is not UTF-8. A settings row's exports never cover a read (cl.3). An unreachable origin/main
-skips only the comparison with the base's lists, and says so.
+clause of an existing Decision or cites one whose own text the check cannot find; a pending owner that does not resolve
+or is a closed or deferred roadmap item; a name the base's shrinking lists lack; a one_run_override that a file under
+setter_trees names; a read whose name does not resolve and whose function has no computed row, or makes another number
+of such reads than its row covers; a computed row for a function that makes none, or that lists a name its file never
+writes; a tree with no file to read; a file that does not parse or is not UTF-8. A settings row's exports never cover a
+read (cl.3). An unreachable origin/main skips only the comparison with the base's lists, and says so.
 
 A secret's home is a secret or private row, a deploy_output or workflow_pending; a repository variable's is
-github_gating, deploy_output or workflow_pending, never a row (cl.5). The file named for either is outside .github/, or
-the workflow that reads a new secret could stand as its own setter. _environment_read_scan.py and _workflow_name_scan.py
-say what a read is and what each does not see.
+github_gating, deploy_output or workflow_pending, never a row (cl.5); a github_gating or workflow_pending row is also
+the home of a Python read of its name, so one row serves a name both read. The file named for either is outside
+.github/, or the workflow that reads a new secret could stand as its own setter. _environment_read_scan.py and
+_workflow_name_scan.py say what a read is and what each does not see.
 """
 
 from __future__ import annotations
@@ -30,16 +31,17 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import Annotated, Literal, Self
+from typing import Annotated, Self
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from scripts.checks import _common, _marker_guard, registry
 from scripts.checks.contracts._environment_read_scan import ModuleReads, scan
 from scripts.checks.contracts._workflow_name_scan import scan as workflow_scan
 from scripts.checks.contracts.release_table import tracked_paths
 from scripts.checks.decisions.consolidation import partition
+from scripts.contracts_schema import ContractMeta
 from scripts.decisions.ids import BadDecisionId, parse_decision_id
 from scripts.decisions_md import decision_rels, parse_decisions_md
 from scripts.paths import contract_rel, role_rel
@@ -87,11 +89,8 @@ class BaseLists(BaseModel):
     workflow_pending: dict[str, object] | None = None
 
 
-_Envelope = Literal["id", "class", "contract_version", "status", "ratified_via", "description", "subject", "evaluator"]
-
-
 class Contract(_Strict):
-    contract: dict[_Envelope, object]
+    contract: dict[str, object]
     amendment_log: list[dict[str, object]]
     semantics: dict[str, _Text]
     trees: Annotated[list[_Text], Field(min_length=1)]
@@ -108,6 +107,14 @@ class Contract(_Strict):
     workflow_pending: dict[str, _Text]
     computed: dict[str, Annotated[list[_Text], Field(min_length=1)] | _Text]
     computed_reads: dict[str, Annotated[int, Field(ge=2)]]
+
+    @field_validator("contract")
+    @classmethod
+    def _envelope_keys_are_the_shared_ones(cls, envelope: dict[str, object]) -> dict[str, object]:
+        shared = {field.alias or name for name, field in ContractMeta.model_fields.items()}
+        if odd := sorted(envelope.keys() - shared):
+            raise ValueError(f"contract holds a key the shared envelope lacks: {', '.join(odd)}")
+        return envelope
 
     @model_validator(mode="after")
     def _semantics_cover_the_keys(self) -> Self:
@@ -246,10 +253,12 @@ def _check_overrides(contract: Contract, root: Path, tracked: list[str]) -> list
 
 def _check_names(contract: Contract, read: dict[str, str], variables: set[str], elsewhere: set[str]) -> list[str]:
     declared, prefixes = contract.names(), tuple(contract.supplied_prefixes)
+    # a workflow row is also the home of a Python read of its name; _check_workflow_names still wants a workflow read
+    homes = variables | declared.keys() | contract.github_gating.keys() | contract.workflow_pending.keys()
     findings = [
         f"{at} reads {name}, which has no home: give a setting a row in {_SETTINGS_REL}, or name its class in {CONTRACT_REL}"
         for name, at in sorted(read.items())
-        if name not in variables and name not in declared and not name.startswith(prefixes)
+        if name not in homes and not name.startswith(prefixes)
     ]
     findings += [
         f"{name} has more than one home: keep one"
@@ -408,7 +417,7 @@ def findings_for(root: Path, base_reader: Callable[[str], str | None]) -> tuple[
 def validate_environment_reads(
     failed: list[str], root: Path | None = None, base_reader: Callable[[str], str | None] | None = None
 ) -> None:
-    """Fail if the Python under trees reads an environment name that no settings row and no contract row covers."""
+    """Fail if the Python under trees, or a workflow under workflow_trees, reads a name no settings or contract row covers."""
     print(f"\n=== {_CHECK_LABEL} ({CONTRACT_REL}) ===")
     base = root if root is not None else _common.ROOT
     findings, count, unlisted = findings_for(base, base_reader or _marker_guard.default_base_reader)

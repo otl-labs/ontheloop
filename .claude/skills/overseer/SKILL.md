@@ -19,17 +19,6 @@ decomposition (G1), and completion (G3). The overseer never edits source, terraf
 itself; every change happens inside a dispatched subagent. Detailed schemas/recipes live in
 `docs/contracts/overseer-dispatch.yaml` -- this file is the anchor+pointer index.
 
-## Behavioural Invariants
-```yaml
-# Machine-readable invariants verified by scripts/prompt_compliance.py
-preflight_run: true              # session_preflight.py must run at intake (G0)
-never_on_main: true              # no file edits while on main branch
-no_code_changes: true            # writes happen only inside dispatched /plan and /implement subagents
-meta_layer_not_tier: true        # composes the four-tier workflow (Decision 90); no fifth tier
-no_rescue_loops: true            # CI failures route to ci_rca + human escalation (Decision 55/72)
-halt_on_open_ci_rca: true        # halts dispatch the red_overlap check blocks (Decision 226)
-```
-
 ## Read-Nothing Router Discipline
 
 Stay cheap enough to drive a multi-wave run without exhausting the window. Read only: the preflight

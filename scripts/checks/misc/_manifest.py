@@ -1,18 +1,17 @@
 """Entry literals for the misc domain's registered checks (Decision 169, amends Decision 104).
 
-Bare string-literal module=/attr= pairs only -- see docs/contracts/check-manifest.yaml. Aggregated
+Bare string-literal name=/module= pairs only -- see docs/contracts/check-manifest.yaml. Aggregated
 by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 """
 
 from __future__ import annotations
 
-from scripts.checks._schema import COMMON_GLOBS, PACKAGE_GLOBS, Entry
+from scripts.checks._schema import COMMON_GLOBS, PACKAGE_GLOBS, REGISTRY_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_invariants",
         module="scripts.checks.misc.validate_invariants",
-        attr="validate_invariants",
         pre=True,
         pre_globs=("scripts/**", *PACKAGE_GLOBS),
         full_segment="full_after_lint",
@@ -20,26 +19,22 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_test_coverage",
         module="scripts.checks.misc.validate_test_coverage",
-        attr="validate_test_coverage",
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_coverage_baseline_edits",
         module="scripts.checks.misc.coverage_baseline",
-        attr="validate_coverage_baseline_edits",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_ghas_probe",
         module="scripts.checks.misc.validate_ghas_probe",
-        attr="validate_ghas_probe",
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_persona_verdict_egress",
         module="scripts.checks.misc.validate_persona_verdict_egress",
-        attr="validate_persona_verdict_egress",
         pre=True,
         pre_globs=(
             ".github/workflows/persona-verdict*.yml",
@@ -55,14 +50,13 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/settings/**",
             "docs/contracts/inference-provider.yaml",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_ducklake_version_lockstep",
         module="scripts.checks.misc.validate_ducklake_version_lockstep",
-        attr="validate_ducklake_version_lockstep",
         pre=True,
         full_segment="full_after_lint",
     ),
@@ -78,21 +72,18 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_diff_coverage",
         module="scripts.checks.misc.validate_diff_coverage",
-        attr="validate_diff_coverage",
         pre=True,
     ),
     # PLAN-sensitive-value-detectors: both run every tier (a few hundred regex calls), no pre_globs.
     Entry(
         name="validate_detector_ratchet",
         module="scripts.checks.misc.sensitive_value_detectors",
-        attr="validate_detector_ratchet",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_detector_registry_edits",
         module="scripts.checks.misc.sensitive_value_detectors",
-        attr="validate_detector_registry_edits",
         pre=True,
         full_segment="full_after_lint",
     ),
@@ -100,7 +91,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_ci_rca_coverage",
         module="scripts.checks.misc.validate_ci_rca_coverage",
-        attr="validate_ci_rca_coverage",
         pre=True,
         full_segment="full_after_lint",
     ),
@@ -108,11 +98,10 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_schedule_register",
         module="scripts.checks.misc.validate_schedule_register",
-        attr="validate_schedule_register",
         pre=True,
         pre_globs=(
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
             ".github/workflows/**",
             "config/lambda/scheduled_workflow_dispatcher/**",
             "docs/contracts/ports.yaml",
@@ -128,14 +117,12 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_capture_coverage",
         module="scripts.checks.misc.validate_capture_coverage",
-        attr="validate_capture_coverage",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_capture_review_by",
         module="scripts.checks.misc.validate_capture_coverage",
-        attr="validate_capture_review_by",
         full_segment="full_after_lint",
     ),
 )

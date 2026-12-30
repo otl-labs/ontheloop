@@ -16,6 +16,7 @@ import yaml
 
 from scripts.checks import _common, _marker_guard, _marker_guard_state_options
 from scripts.checks._marker_guard import RegistrySpec, check_diff, check_present_markers, check_state_diff
+from tests.fixtures.project_root import fixture_project  # noqa: F401
 
 
 def _extract(text: str) -> dict[str, _marker_guard.StateEntry]:
@@ -310,3 +311,76 @@ def test_kind_rule_through_authorization_failure(tmp_path: Path, monkeypatch: py
     assert fails("dec-250", "docs/x.py", {250: stub, 301: declared["mechanism"]}) is True
     assert fails("dec-250", "docs/x.py", {250: stub, 301: declared["direction"]}) is False
     assert fails("dec-250", "docs/x.py", {250: stub, 301: _entry(301, "direction")}) is True
+
+
+_SHIPPED, _OWN = "scripts/paths/roles.yaml", "ontheloop/paths/roles.yaml"
+_FORMER = "docs/contracts/path-roles.yaml"
+_HEAD_REL = "ontheloop/checks/sloc_budgets.yaml"
+
+
+def _role_table(rows: str, roots: str = "{project: project_root, instance: instance_root}") -> str:
+    return f"roots: {roots}\nroles:\n{rows}"
+
+
+def test_registry_rel_resolves_each_locator() -> None:
+    registry_rel = _marker_guard.registry_rel
+    assert registry_rel(_spec(rel_path="", role="sloc_budgets")) == "ontheloop/checks/sloc_budgets.yaml"
+    assert registry_rel(_spec(rel_path="", contract="ports.yaml")) == "docs/contracts/ports.yaml"
+    assert registry_rel(_spec()) == "config/opt_state.yaml"
+    for broken in (_spec(rel_path=""), _spec(role="sloc_budgets"), _spec(rel_path="", role="plans", contract="ports.yaml")):
+        with pytest.raises(ValueError, match="option state guard"):
+            registry_rel(broken)
+
+
+@pytest.mark.parametrize(
+    ("table", "expected", "tables"),
+    [
+        (_role_table("  sloc_budgets: {root: project, path: old/sloc.yaml, required: true}\n"), "old/sloc.yaml", [_OWN]),
+        (_role_table("  sloc_budgets: {root: instance, path: old/s.yaml, required: true}\n"), "ontheloop/old/s.yaml", [_OWN]),
+        (_role_table("  plans: {root: project, path: docs/plans/, required: true}\n"), _HEAD_REL, [_OWN]),
+        ("roots: [unterminated\n", _HEAD_REL, []),
+        ("? [a, b]\n: 1\n", _HEAD_REL, []),
+        ("", _HEAD_REL, [_FORMER]),
+        (None, _HEAD_REL, [_FORMER]),
+    ],
+)
+def test_base_read_follows_base_role_table(
+    fixture_project: Path,  # noqa: F811
+    table: str | None,
+    expected: str,
+    tables: list[str],
+) -> None:
+    spec = _spec(rel_path="", role="sloc_budgets")
+    asked: list[str] = []
+
+    def reader(rel: str) -> str | None:
+        asked.append(rel)
+        return table if rel == _SHIPPED else None if rel in (_OWN, _FORMER) else "a=strong\n"
+
+    head = fixture_project / "ontheloop/checks/sloc_budgets.yaml"
+    head.parent.mkdir(parents=True)
+    head.write_text("a=strong\n", encoding="utf-8")
+    assert check_state_diff(spec, base_reader=reader) == []
+    assert asked == [_SHIPPED, *tables, expected]
+    assert _marker_guard.base_registry_rel(_spec(), reader) == "config/opt_state.yaml"
+
+
+@pytest.mark.parametrize("place", ["own", "former"])
+def test_base_read_finds_a_row_in_the_projects_own_and_in_the_former_table(place: str) -> None:
+    row = "  sloc_budgets: {root: project, path: old/sloc.yaml, required: true}\n"
+    own = {_SHIPPED: _role_table("  plans: {root: project, path: docs/plans/, required: true}\n"), _OWN: f"roles:\n{row}"}
+    files = own if place == "own" else {_FORMER: _role_table(row)}
+    assert _marker_guard.base_registry_rel(_spec(rel_path="", role="sloc_budgets"), files.get) == "old/sloc.yaml"
+
+
+def test_base_corpus_reads_base_decision_roles(capsys: pytest.CaptureFixture[str]) -> None:
+    table = _role_table(
+        "  decisions: {root: project, path: old/D.md, required: true}\n"
+        "  decisions_archive: {root: project, path: old/A.md, required: true}\n"
+    )
+    archived = _DEC.replace("Decision 7", "Decision 8")
+    files = {"docs/contracts/path-roles.yaml": table, "old/D.md": _DEC, "old/A.md": archived}
+    bodies, violations = _marker_guard_state_options.base_corpus(_spec(fresh_mention=True), files.get)
+    assert violations == []
+    assert bodies is not None and sorted(bodies) == [7, 8]
+    assert "SKIP" not in capsys.readouterr().out

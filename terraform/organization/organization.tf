@@ -1,5 +1,10 @@
 # The Organization, its root features and the two OUs (rec-5026). Member accounts are added by the
 # child plans (rec-5064 SIT, rec-5065 PROD). FullAWSAccess stays attached where AWS puts it.
+import {
+  to = aws_organizations_organization.this
+  id = var.organization_id
+}
+
 resource "aws_organizations_organization" "this" {
   feature_set                   = "ALL"
   enabled_policy_types          = ["SERVICE_CONTROL_POLICY"]

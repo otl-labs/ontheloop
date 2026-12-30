@@ -236,3 +236,16 @@ def test_ingest_line_carries_the_run_fields_and_counts_without_emf_or_the_deadli
     assert "ingest_staged_transcripts" not in log.DATA_VERBS
     for other in ("append_telemetry", "begin_blobs", "register_tenant", "describe"):
         assert not set(log.INGEST_FIELDS) & set(line_for(other)), other
+
+
+def test_every_verb_counts_its_own_5xx_beside_its_other_metrics(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "agent-platform-ducklake-telemetry-writer")
+    for verb in (*_DATA_VERBS, "ingest_staged_transcripts", "describe", "unknown"):
+        good, bad = line_for(verb), line_for(verb, 500)
+        assert "HandledFailures" not in good and "HandledFailures" not in line_for(verb, 422)
+        assert (bad["HandledFailures"], bad["FunctionName"]) == (1, "agent-platform-ducklake-telemetry-writer")
+        before = good["_aws"]["CloudWatchMetrics"] if "_aws" in good else []
+        *others, last = bad["_aws"]["CloudWatchMetrics"]
+        assert others == before
+        assert (last["Namespace"], last["Dimensions"]) == ("DuckLakeInvocation", [["FunctionName"]])
+        assert last["Metrics"] == [{"Name": "HandledFailures", "Unit": "Count"}]

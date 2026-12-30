@@ -55,7 +55,8 @@ _CLOSURE_INPUTS: dict[str, tuple[str, ...]] = {
         "scripts/checks/_common.py",
         "scripts/checks/registry.py",
         ".github/workflows/ci.yml",
-        "config/agent/data_quality/source_registry.yaml",
+        "config/agents/source_registry.yaml",
+        "ontheloop/agents/source_registry.yaml",
         "docs/ROADMAP-PLATFORM.yaml",
         "docs/ROADMAP-PLATFORM-ARCHIVE.yaml",
     ),
@@ -81,8 +82,9 @@ _CLOSURE_INPUTS: dict[str, tuple[str, ...]] = {
         ".claude/skills/planning/SKILL.md",
         "docs/contracts/instruction-architecture.yaml",
         "scripts/prompt_compliance.py",
-        "logs/.retro-lite-log.jsonl",
-        "logs/.execution-state.json",
+        ".claude/settings.json",
+        ".claude/hooks/never_on_main.py",
+        "scripts/checks/roadmap/_manifest.py",
         "scripts/checks/contracts/_shared.py",
         "scripts/checks/contracts/validate_prompt_compliance.py",
         "scripts/checks/_common.py",
@@ -111,7 +113,7 @@ _CLOSURE_INPUTS: dict[str, tuple[str, ...]] = {
     # module-scope import of ducklake_partition_spec.
     "validate_maintenance_policy_matrix": (
         "config/ops_verbs/field_semantics.static.yaml",
-        "docs/contracts/path-roles.yaml",
+        "ontheloop/paths/roles.yaml",
         "src/common/ducklake_maintenance_scope.py",
         "src/common/ducklake_scd2_schema.py",
         "src/common/ducklake_named_reads.py",
@@ -137,7 +139,7 @@ class TestPromotedGateClosures:
 
     @staticmethod
     def _covered(name: str, path: str) -> bool:
-        globs = next(e for e in _manifest.ENTRIES if e.name == name).pre_globs or ()
+        globs = registry.entry_globs(next(e for e in _manifest.ENTRIES if e.name == name)) or ()
         return any(fnmatch(path, glob) for glob in globs)
 
     @pytest.mark.parametrize(
@@ -162,7 +164,7 @@ class TestRoadmapArchiveGlobs:
 
     @staticmethod
     def _globs(name: str) -> tuple[str, ...]:
-        return next(e for e in _manifest.ENTRIES if e.name == name).pre_globs or ()
+        return registry.entry_globs(next(e for e in _manifest.ENTRIES if e.name == name)) or ()
 
     @pytest.mark.parametrize("name", _NAMES)
     @pytest.mark.parametrize("path", ["docs/ROADMAP-PLATFORM-ARCHIVE.yaml", "scripts/roadmap/roadmap_archive.py"])
@@ -179,7 +181,7 @@ class TestStructuralAssumptionsGlob:
 
     def test_a_sibling_only_diff_matches_the_ports_gate(self) -> None:
         entry = next(e for e in _manifest.ENTRIES if e.name == "validate_ports_contract")
-        assert any(fnmatch("docs/contracts/structural-assumptions.yaml", glob) for glob in entry.pre_globs or ())
+        assert any(fnmatch("docs/contracts/structural-assumptions.yaml", glob) for glob in registry.entry_globs(entry) or ())
 
 
 class TestGithubOrgTransferPromotedUngated:
@@ -237,7 +239,7 @@ class TestTelemetryFieldRealizationRegistered:
 
     def test_pre_globs_cover_the_inputs(self) -> None:
         entry = next(e for e in _manifest.ENTRIES if e.name == "validate_telemetry_field_realization")
-        globs = set(entry.pre_globs or ())
+        globs = set(registry.entry_globs(entry) or ())
         for needed in (
             "docs/contracts/telemetry_*.yaml",
             "config/session_capture/parser_versions.yaml",
@@ -264,14 +266,14 @@ class TestProjectConfigurationRuleLInputs:
         ],
     )
     def test_rule_l_input_matches_a_pre_glob(self, path: str) -> None:
-        globs = next(e for e in _manifest.ENTRIES if e.name == "validate_project_configuration").pre_globs or ()
+        globs = registry.entry_globs(next(e for e in _manifest.ENTRIES if e.name == "validate_project_configuration")) or ()
         assert any(fnmatch(path, glob) for glob in globs)
 
     def test_contract_files_paths_match_a_pre_glob(self) -> None:
-        files = yaml.safe_load(
-            (Path(__file__).resolve().parents[3] / "docs/contracts/project-configuration.yaml").read_text(encoding="utf-8")
-        )["files"]
-        globs = next(e for e in _manifest.ENTRIES if e.name == "validate_project_configuration").pre_globs or ()
+        files = yaml.safe_load((Path(__file__).resolve().parents[3] / "scripts/paths/files.yaml").read_text(encoding="utf-8"))[
+            "files"
+        ]
+        globs = registry.entry_globs(next(e for e in _manifest.ENTRIES if e.name == "validate_project_configuration")) or ()
         for path in [files["project_file"], *files["retired"]]:
             assert any(fnmatch(path, glob) for glob in globs), path
 
@@ -281,10 +283,18 @@ class TestPathRolesGlob:
 
     @pytest.mark.parametrize(
         "path",
-        ["docs/contracts/path-roles.yaml", "docs/contracts/release-classification.yaml", "docs/decisions-index.json"],
+        [
+            "docs/contracts/path-roles.yaml",
+            "scripts/paths/files.yaml",
+            "scripts/paths/roles.yaml",
+            "ontheloop/paths/roles.yaml",
+            "docs/contracts/release-classification.yaml",
+            "config/release/classification_rows.yaml",
+            "docs/decisions-index.json",
+        ],
     )
     def test_a_table_only_diff_matches_the_project_configuration_gate(self, path: str) -> None:
-        globs = next(e for e in _manifest.ENTRIES if e.name == "validate_project_configuration").pre_globs or ()
+        globs = registry.entry_globs(next(e for e in _manifest.ENTRIES if e.name == "validate_project_configuration")) or ()
         assert any(fnmatch(path, glob) for glob in globs)
 
 
@@ -301,5 +311,9 @@ def test_role_reading_entries_select_on_the_role_table() -> None:
     }
     entries = {entry.name: entry for entry in _manifest.ENTRIES}
     assert names <= set(entries)
+    shipped_only = {"validate_ops_rule_source", "validate_write_time_enforcement_conformance"}
     for name in sorted(names):
-        assert any(fnmatch("docs/contracts/path-roles.yaml", g) for g in entries[name].pre_globs), name
+        assert any(fnmatch("scripts/paths/roles.yaml", g) for g in registry.entry_globs(entries[name]) or ()), name
+        assert name in shipped_only or any(
+            fnmatch("ontheloop/paths/roles.yaml", g) for g in registry.entry_globs(entries[name]) or ()
+        ), name

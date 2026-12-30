@@ -47,13 +47,26 @@ class TestVerificationManifest:
         assert "validate_vp_replay" in full_names
 
 
+def test_post_merge_proof_wakes_on_the_author_rule_files():
+    entry = next(e for e in _manifest.ENTRIES if e.name == "validate_post_merge_proof")
+    for path in (
+        "scripts/personas/resolve_pr.py",
+        "scripts/personas/execute.py",
+        "scripts/personas/override.py",
+        "scripts/personas/shown_text.py",
+        "scripts/session/merge_checks.py",
+        "scripts/ci/push_scope.py",
+    ):
+        assert path in entry.pre_globs, path
+
+
 class TestGatedEntryInputClosures:
     """A gated check's pre_globs must cover EVERY path its implementation reads. Under-inclusion
     is a recall bug: a diff that touches an uncovered input silently skips the check in --pre."""
 
     @staticmethod
     def _globs(name: str) -> set[str]:
-        return set(next(e for e in _manifest.ENTRIES if e.name == name).pre_globs or ())
+        return set(registry.entry_globs(next(e for e in _manifest.ENTRIES if e.name == name)) or ())
 
     @pytest.mark.parametrize(
         "name",

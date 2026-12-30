@@ -2,7 +2,8 @@
 
 Stdlib and pyyaml only (scripts.paths reads the role list through pyyaml): scripts/validate.py imports this on every
 --pre, including CI jobs that carry only pyyaml and pydantic.
-PR CI runs the fast tier on requirements-fast.txt + requirements-dev.txt (no duckdb, psycopg2, pytz or radon); the agent
+PR CI runs the fast tier on requirements-fast.txt + requirements-dev.txt at the versions requirements.txt and
+requirements-dev.txt record (no duckdb, psycopg2, pytz or radon); the agent
 container's full .venv has them, so duckdb-dependent failures pass locally and go red in CI. Re-executing --pre in an
 environment built the way CI builds it closes that gap.
 """
@@ -22,8 +23,13 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from scripts.checks.deps.fast_tier_harness_support import HarnessError, environment_fingerprint, requirement_rels
-from scripts.paths import ENV_VAR, PathRoleError, ProjectRootNotFound, current, release_root
+from scripts.checks.deps.fast_tier_harness_support import (
+    HarnessError,
+    environment_fingerprint,
+    package_args,
+    requirement_rels,
+)
+from scripts.paths import ENV_VAR, PathRoleError, ProjectRootNotFound, current, role_rel
 
 FULL_ENV_BANNER = "CI-parity: OFF (--full-env) -- this --pre result is not CI-predictive"
 READY_NAME = ".ready"
@@ -86,12 +92,18 @@ def _held(lock_path: Path, *, blocking: bool) -> Iterator[bool]:
         yield _acquire(handle, blocking)
 
 
+def constraint_rels() -> tuple[str, ...]:
+    """The files PR CI takes package versions from; requirements-fast.txt itself holds floors only."""
+    return (Path(role_rel("requirements_in")).with_suffix(".txt").as_posix(), role_rel("requirements_dev"))
+
+
 def _fingerprint(repo_root: Path, today: str) -> str:
     try:
         base = environment_fingerprint(repo_root)
-    except HarnessError as exc:
+        recorded = hashlib.sha256((repo_root / constraint_rels()[0]).read_bytes()).hexdigest()
+    except (HarnessError, OSError) as exc:
         raise FastTierEnvError(str(exc)) from exc
-    return hashlib.sha256(f"{base}\n{today}".encode()).hexdigest()
+    return hashlib.sha256(f"{base}\n{recorded}\n{today}".encode()).hexdigest()
 
 
 def _is_ready(env_dir: Path, fingerprint: str) -> bool:
@@ -114,8 +126,11 @@ def _build(env_dir: Path, repo_root: Path, run: Runner) -> None:
     else:
         run([sys.executable, "-m", "venv", str(env_dir)], repo_root)
         installs = [[str(python), "-m", "pip", "install", "-r", str(repo_root / name)] for name in requirement_rels()]
+    if package := package_args(repo_root):
+        installs.append([*installs[-1][:-2], *package])
+    recorded = [arg for name in constraint_rels() for arg in ("-c", str(repo_root / name))]
     for install in installs:
-        run(install, repo_root)
+        run([*install, *recorded], repo_root)
 
 
 def _prune(cache_root: Path, keep: str) -> None:
@@ -221,7 +236,7 @@ def reexec_pre_if_needed(argv: Sequence[str], environ: Mapping[str, str]) -> Non
     flush_and_exec(
         [str(python), "-m", "scripts.validate", *argv[1:]],
         child_env(environ, python, fingerprint, project_root=project_root),
-        release_root(),
+        project_root,
     )
 
 
