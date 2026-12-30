@@ -178,7 +178,5 @@ def validate_shipped_decision_citations(failed: list[str], root: Path | None = N
             f"shipped decision citations: this diff takes them from {len(before)} to {len(head)} "
             f"in files a release ships{note}: {'; '.join(_risen(before, head))}; {FIX}"
         )
-    print(
-        f"  {len(changed)} changed shipping file(s) judged; comments, docstrings and citations built at run time are not"
-    )
+    print(f"  {len(changed)} changed shipping file(s) judged; comments, docstrings and citations built at run time are not")
     registry.examined(len(changed), unit="shipping_files")
