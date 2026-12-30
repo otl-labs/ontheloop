@@ -14,6 +14,7 @@ from scripts.checks.roadmap import (
     _plan_render_refusal,
     _plan_rescout_wiring,
     _plan_sidecar_approval,
+    _plan_sidecar_reads,
 )
 from scripts.paths import role, role_rel
 from scripts.roadmap import approved_text_provenance as prov
@@ -95,7 +96,10 @@ def _changed_sidecar_digest(slug: str, base: str) -> str | None:
 
     if not _has_sidecar(slug):
         return None
-    if approved_text.sidecar_state(slug, _common.ROOT, base) not in ("added", "changed"):
+    if _plan_sidecar_reads.untouched(slug, base) or approved_text.sidecar_state(slug, _common.ROOT, base) not in (
+        "added",
+        "changed",
+    ):
         return None
     return approved_text.digest(approved_text.load_sidecar(slug, _common.ROOT))
 
@@ -213,6 +217,7 @@ def validate_plan_documents(
     if injected:
         sys.path.insert(0, root_str)
     try:
+        _plan_sidecar_reads.hold()
         from scripts.roadmap import vp_evidence  # noqa: PLC0415
         from scripts.roadmap.plan_document import (  # noqa: PLC0415
             CONTEXT_BLOCK_LINE_ADVISORY,
@@ -300,5 +305,6 @@ def validate_plan_documents(
         print(f"  ERROR: Could not import plan_document: {exc}")
         failed.append("Plan document schema validation")
     finally:
+        _plan_sidecar_reads.release()
         if injected and root_str in sys.path:
             sys.path.remove(root_str)
