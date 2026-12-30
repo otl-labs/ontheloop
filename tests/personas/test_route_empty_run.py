@@ -327,6 +327,10 @@ def _had_a_failed_read_elsewhere_in_the_step(api: GitHub, patch: pytest.MonkeyPa
     patch.setattr(route, "work_out", failing)
 
 
+def _has_an_event_that_names_no_kind(api: GitHub, patch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _event(event="")
+
+
 def _raises(api: GitHub, patch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     _after_a_posted_gate(api, tmp_path)
 
@@ -350,6 +354,7 @@ def _raises(api: GitHub, patch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         _turns_success_into_failure,
         _meets_an_unposted_refusal,
         _matches_no_open_pull_request,
+        _has_an_event_that_names_no_kind,
         _had_a_failed_read,
         _had_a_short_read,
         _had_a_failed_read_elsewhere_in_the_step,
