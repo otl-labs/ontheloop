@@ -73,6 +73,13 @@ class TestPushDecision:
         verdict = handoff_evidence.decide_push(wt, sha)
         assert (verdict.kind, verdict.rule) == ("pass", "ok")
 
+    @pytest.mark.parametrize("sha", ["--all", "main..HEAD"])
+    def test_deny_on_what_rev_parse_echoes_without_resolving(self, tmp_path: Path, sha: str) -> None:
+        work = _make_repo(tmp_path)
+        wt = _new_branch_worktree(work, "claude/feature")
+        _commit_file(wt, "src/thing.py", "print(1)\n")
+        assert handoff_evidence.decide_push(wt, sha).rule == "unresolvable_sha"
+
     def test_deny_on_unresolvable_sha(self, tmp_path: Path) -> None:
         work = _make_repo(tmp_path)
         wt = _new_branch_worktree(work, "claude/feature")

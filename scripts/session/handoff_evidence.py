@@ -129,7 +129,7 @@ def _is_exempt(paths: list[str], clause: dict | None) -> bool:
 
 
 def decide_push(worktree: Path, pushed_sha: str) -> Verdict:
-    ok, _ = _run(["rev-parse", f"{pushed_sha}^{{tree}}"], worktree)
+    ok, _ = _run(["rev-parse", "--verify", "--end-of-options", f"{pushed_sha}^{{tree}}"], worktree)
     if not ok:
         return Verdict("deny", "unresolvable_sha", f"cannot resolve tree for {pushed_sha}")
 
