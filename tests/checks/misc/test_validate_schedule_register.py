@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 
 from scripts.checks.misc.validate_schedule_register import render_aws_cron, validate_schedule_register
+from tests.fixtures import port_registry
 
 _REPO = Path(__file__).resolve().parents[3]
 _REGISTER = "config/lambda/scheduled_workflow_dispatcher/schedules.yaml"
@@ -32,7 +34,8 @@ def _tree(
     (tmp_path / "docs/contracts").mkdir(parents=True)
     for name in _CONTRACTS:
         shutil.copy(_REPO / f"docs/contracts/{name}.yaml", tmp_path / f"docs/contracts/{name}.yaml")
-    (tmp_path / "ontheloop").mkdir()
+    (tmp_path / port_registry.STATUS_REL).parent.mkdir(parents=True)
+    shutil.copy(_REPO / port_registry.STATUS_REL, tmp_path / port_registry.STATUS_REL)
     (tmp_path / _PROJECT).write_text(project, encoding="utf-8")
     register = tmp_path / _REGISTER
     register.parent.mkdir(parents=True)
@@ -179,6 +182,12 @@ def test_adapter_without_ports_entry_is_a_finding(tmp_path: Path, capsys: pytest
     assert "FAIL" in capsys.readouterr().out
 
 
+def test_a_registry_without_the_scheduling_port_is_a_finding(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = _tree(tmp_path)
+    port_registry.change(root, lambda d: d.update(ports=[p for p in d["ports"] if p["id"] != "scheduling"]))
+    assert "docs/contracts/ports.yaml: no scheduling port" in _output(root, capsys)
+
+
 def test_tight_floor_needs_eventbridge(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     tight = {"w": _row(liveness_floor="tight")}
     github = "schema_version: 1\n"
@@ -215,13 +224,20 @@ def test_missing_ports_contract_is_a_finding(tmp_path: Path, capsys: pytest.Capt
     assert "FAIL" in capsys.readouterr().out
 
 
+def test_a_missing_build_status_file_is_a_finding(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = _tree(tmp_path)
+    (root / port_registry.STATUS_REL).unlink()
+    assert port_registry.STATUS_REL in _output(root, capsys)
+
+
 def test_adapter_not_marked_implemented_is_a_finding(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     root = _tree(tmp_path)
-    ports_file = root / "docs/contracts/ports.yaml"
-    ports = yaml.safe_load(ports_file.read_text(encoding="utf-8"))
-    for port in ports["ports"]:
-        if port["id"] == "scheduling":
-            for adapter in port["adapters"]:
-                adapter["status"] = "pending"
-    ports_file.write_text(yaml.safe_dump(ports), encoding="utf-8")
+
+    def pending(registry: dict[str, Any]) -> None:
+        for port in registry["ports"]:
+            if port["id"] == "scheduling":
+                for adapter in port["adapters"]:
+                    adapter["status"] = "pending"
+
+    port_registry.change(root, pending)
     assert "is not an implemented adapter" in _output(root, capsys)
