@@ -40,12 +40,14 @@ Fail-closed rules:
 from __future__ import annotations
 
 import argparse
+import shlex
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from scripts.contract_rules import REGISTRY_KEY_REF, load_yaml, registry_rels
 from scripts.field_semantics_rule_projection import refuse_contract_overlap, validate_sidecar_rules
 from scripts.paths import role, role_rel
 from src.common.ducklake_partition_spec import (
@@ -55,6 +57,7 @@ from src.common.ducklake_partition_spec import (
     resolve_partition_block,
     validate_projection_partitions,
 )
+from src.row_rules.closure_record import monitor_closed_prefixes
 
 ROOT = Path(__file__).parent.parent
 _CONTRACTS_DIR = ROOT / "docs" / "contracts"
@@ -350,6 +353,20 @@ def _telemetry_joins() -> list[dict[str, str]]:
     return sorted(out, key=lambda j: j["join_id"])
 
 
+def _registry_doc() -> dict[str, Any]:
+    """The contract that names the source registry's parts, by role (allowed_values.registry_roles)."""
+    return load_yaml(_CONTRACTS_DIR / REGISTRY_KEY_REF[0])
+
+
+def _monitor_closed_probes() -> dict[str, list[str]]:
+    """Per source, the command prefixes the source registry says a monitor closes: what the writer's closing check reads.
+    Every part of the registry the contract names is read; only the first has to exist, as in registry_values."""
+    parts = [ROOT / rel for rel in registry_rels(_registry_doc())]
+    entries = [e for part in parts if part == parts[0] or part.exists() for e in load_yaml(part)["entries"]]
+    closed = {entry["canonical_id"]: monitor_closed_prefixes(entry) for entry in entries}
+    return {source: [shlex.join(prefix) for prefix in prefixes] for source, prefixes in closed.items() if prefixes}
+
+
 def generate(*, include_prose: bool = False) -> dict[str, Any]:
     """Build the full field_semantics document from contracts + sidecar.
 
@@ -401,6 +418,8 @@ def generate(*, include_prose: bool = False) -> dict[str, Any]:
             staged_path_rules={k: v.model_dump() for k, v in staged.items()} if staged else None,
         )
 
+    ops_tables["ops_recommendations"]["monitor_closed_probes"] = _monitor_closed_probes()
+
     dormant = sidecar.get("dormant_ops_tables", {})
     smoke = sidecar.get("smoke_ops_tables", {})
     refuse_contract_overlap((*_DORMANT_TABLE_IDS, *_SMOKE_TABLE_IDS), _CONTRACTS_DIR)
@@ -430,12 +449,14 @@ def generate(*, include_prose: bool = False) -> dict[str, Any]:
 
 def _generated_header() -> str:
     """The provenance header, built from this module's own constants so it cannot drift from them."""
+    registry_roles = " and ".join(_registry_doc()["allowed_values"]["registry_roles"])
     return (
         "# GENERATED -- DO NOT EDIT (scripts/schema_to_field_semantics.py)\n"
         f"# Source of truth: docs/contracts/<id>.yaml for the {len(_CONTRACT_TABLE_IDS)} Class A tables: "
         f"{', '.join(_CONTRACT_TABLE_IDS)}\n"
         "# Non-contract content (dormant and smoke ops tables, per-table ops keys, adapters block): "
         f"{role_rel('field_semantics_static')}\n"
+        f"# Command prefixes a monitor closes (monitor_closed_probes): the roles {registry_roles}\n"
         "# To update: edit the contract or sidecar, then run: bin/venv-python -m scripts.schema_to_field_semantics\n"
         "# Drift gate: bin/venv-python -m scripts.schema_to_field_semantics --check (non-zero on drift)\n"
     )

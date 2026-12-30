@@ -297,6 +297,19 @@ def test_row_rule_violation_maps_to_422(monkeypatch):
     assert "row rule min_length violated" in body["error"]
 
 
+def test_a_refused_close_maps_to_422_and_says_if_it_awaits_proof(monkeypatch):
+    def _refuse(payload, con):
+        raise h.ClosureRecordError("PROOF-GATED: held", True)
+
+    monkeypatch.setattr(h, "_open_writer_connection", FakeCon)
+    monkeypatch.setitem(h._ACTIONS, "update_ops", _refuse)
+    r = h.handler({"action": "update_ops"})
+    body = json.loads(r["body"])
+    assert r["statusCode"] == 422
+    assert (body["ok"], body["error_type"], body["awaiting_proof"]) == (False, "closure_record", True)
+    assert "PROOF-GATED: held" in body["error"]
+
+
 def test_handler_unmapped_exception_is_typed_500(monkeypatch, capsys):
     def _raise():
         raise KeyError("pass" + "word=hunter2 s3://bucket/key")
