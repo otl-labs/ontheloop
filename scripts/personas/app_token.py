@@ -1,6 +1,6 @@
 """The verdict App token for the post job (Decision 271 cl.4, Decision 273): one installation token per post run.
 
-session(repo, env) assumes the verdict App role through OIDC, reads the App key from SSM in this process, mints one
+session(repo, app, env) assumes the verdict App role through OIDC, reads the App key from SSM in this process, mints one
 installation token (checks write, metadata read), yields it and revokes it on exit, on SIGTERM and on SIGINT. The PEM, the
 JWT and the credentials are dropped before the token is yielded. Only fixed lines print: never a key, JWT, token,
 credential, ARN, account id or exception text. boto3 and jwt are imported only inside session(), so importing this module
@@ -17,7 +17,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
 
-from scripts.personas import oidc_assume, override
+from scripts.personas import oidc_assume
 from src.data.handlers import github_app_token
 
 KEY_PARAMETER = "/secret/agent-platform-persona-verdict-app-key"
@@ -110,12 +110,8 @@ def _mint(repo: str, env: Mapping[str, str], app: int, state: _State) -> None:
 
 
 @contextmanager
-def session(repo: str, env: Mapping[str, str] | None = None) -> Iterator[str]:
+def session(repo: str, app: int, env: Mapping[str, str] | None = None) -> Iterator[str]:
     env = os.environ if env is None else env
-    try:
-        app = override.app_id()
-    except override.Refused as exc:
-        raise _fail("row", type(exc).__name__) from None
     state = _State()
 
     def _terminate(signum: int, frame: Any) -> None:

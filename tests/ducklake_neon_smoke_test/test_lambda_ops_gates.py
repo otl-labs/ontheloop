@@ -119,18 +119,28 @@ def test_catalog_restore_drill_probe_lost_fails(monkeypatch):
 
 
 class _Calls(list):
-    """The row-rules table's (action, record) calls; calls on a dormant table land in .dormant as (table, action)."""
+    """The row-rules table's (action, record) calls; a dormant table's land in .dormant, the closing probe's in .closing."""
 
     def __init__(self) -> None:
         super().__init__()
         self.dormant: list[tuple[str, str]] = []
+        self.closing: list[dict] = []
 
 
 def _dormant_400(table, verb):
     return _Resp(400, {"ok": False, "error_type": "action", "error": f"{table!r} is dormant (write_boundary=dormant)"})
 
 
-def _row_rules_invoke(monkeypatch, *, answer, stored=0, dormant=_dormant_400):
+def _closing_answer(payload, *, refusal=(422, "closure_record"), status="open"):
+    """The deployed writer's answers to the closing probe: only a close that supplies a record is refused."""
+    if payload["action"] == "read_ops_current":
+        return _Resp(200, {"row_count": 1, "rows": [{"status": status}]})
+    if "closure_record" in payload:
+        return _Resp(refusal[0], {"ok": refusal[0] == 200, "error_type": refusal[1]})
+    return _Resp(200, {"ok": True})
+
+
+def _row_rules_invoke(monkeypatch, *, answer, stored=0, dormant=_dormant_400, closing=_closing_answer):
     """Wire the gate to a scripted writer/reader; returns the row-rules table's (action, record) calls."""
     monkeypatch.setattr(core, "_function_url", lambda role: f"https://{role}")
     calls = _Calls()
@@ -143,6 +153,10 @@ def _row_rules_invoke(monkeypatch, *, answer, stored=0, dormant=_dormant_400):
                 raise AssertionError(f"unexpected call on a dormant table: {table} {action}")
             calls.dormant.append((table, action))
             return dormant(table, action)
+        key = str(payload.get("key") or payload.get("record", {}).get("id"))
+        if key.startswith("test-cr-"):
+            calls.closing.append(payload)
+            return closing(payload)
         calls.append((action, payload.get("record", {})))
         if action == "write_ops":
             return answer(payload["record"])
@@ -171,6 +185,24 @@ def test_lambda_row_rules_ok(monkeypatch, capsys):
     assert "array_element_reference" in [c[0] for c in lambda_ops_gates.ROW_RULES_CASES]  # Decision 268's dangling case
     assert calls[-1][0] == "read_ops_current" and "update_ops" not in [a for a, _ in calls]
     assert sorted(calls.dormant) == sorted(lambda_ops_gates.dormant_refusal_cases())  # each pair sent exactly once
+    sent = [(c["action"], "closure_record" in c) for c in calls.closing]
+    assert sent == [("write_ops", False), ("update_ops", True), ("read_ops_current", False), ("update_ops", False)]
+    assert calls.closing[1]["closure_record"]["rec_id"] != calls.closing[1]["record"]["id"]
+
+
+def test_lambda_row_rules_fails_when_the_closing_check_is_not_live(monkeypatch):
+    """A writer that ignores the record, refuses for another reason or stores the refused close fails the deploy."""
+    for faults, message in (
+        ({"refusal": (200, None)}, "answered 200 instead of 422 closure_record"),
+        ({"refusal": (422, "row_rule")}, "answered 422 instead of 422 closure_record"),
+        ({"status": "closed"}, "expected \\['open'\\]"),
+    ):
+        calls = _row_rules_invoke(
+            monkeypatch, answer=_expected_422, closing=lambda payload, faults=faults: _closing_answer(payload, **faults)
+        )
+        with pytest.raises(smoke.SmokeTestFailure, match=message):
+            smoke.lambda_row_rules()
+        assert calls.closing[-1]["record"]["status"] == "closed" and "closure_record" not in calls.closing[-1]
 
 
 _DORMANT_FAILURES = {

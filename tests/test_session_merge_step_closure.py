@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from scripts.ops_portal import closure_gate
+from scripts.ops_portal.closing_record_gate import holds_record_for
 from scripts.session import merge_step as ms
 from scripts.session import merge_step_closure as msc
 from tests.fixtures import merge_step_repos as fx
@@ -111,7 +112,7 @@ def test_artifact_resolves_in_agrees_with_resolve_closure_artifact(tmp_path, mon
     assert closure_gate.artifact_resolves_in(token, None, repo) is False
     assert closure_gate.artifact_resolves_in("rec-3132", touched, repo) is False
     assert closure_gate.obligation_met({}, None, repo) is True
-    assert closure_gate.holds_record_for(None, "rec-1", "a") is False
+    assert holds_record_for(None, "rec-1", "a") is False
 
 
 def test_premerge_leg_reports_unavailable_and_passes_clean_rows(tmp_path, monkeypatch, capsys) -> None:

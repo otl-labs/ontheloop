@@ -108,7 +108,7 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 def _run(capfd: pytest.CaptureFixture[str]) -> tuple[str | None, str]:
     token = None
     try:
-        with app_token.session(REPO) as token:
+        with app_token.session(REPO, APP_ID) as token:
             pass
     except (app_token.AppTokenError, RuntimeError):
         pass
@@ -134,26 +134,6 @@ def test_a_good_session_mints_the_exact_request_and_revokes(wired: dict[str, Any
     assert lines[0] == f"OIDC-CLAIMS sub={SUB} job_workflow_ref={REF}"
     assert lines[1] == f"OIDC-ASSUME role={oidc_assume.APP_ROLE} expect=ok got=ok"
     assert lines[2:] == [f"APP-TOKEN minted app_id={APP_ID}", "APP-TOKEN revoked"]
-
-
-@pytest.mark.parametrize("row", ["null", "missing", "unreadable"])
-def test_a_bad_row_fails_before_any_network_call(
-    wired: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], row: str, tmp_path: Path
-) -> None:
-    monkeypatch.undo()
-    monkeypatch.setattr(oidc_assume, "token", lambda env=None: (_ for _ in ()).throw(AssertionError("network")))
-    monkeypatch.setattr(github_app_token, "GitHubApi", lambda *a, **k: (_ for _ in ()).throw(AssertionError("network")))
-    cfg = tmp_path / "docs/contracts"
-    cfg.mkdir(parents=True)
-    if row == "null":
-        (cfg / "project-configuration.yaml").write_text(
-            "settings:\n  - id: gates.verdict_app.app_id\n    defaults: {local: null, cloud: null}\n"
-        )
-    elif row == "missing":
-        (cfg / "project-configuration.yaml").write_text("settings: []\n")
-    monkeypatch.setattr(override, "ROOT", tmp_path)
-    token, out = _run(capfd)
-    assert token is None and out.strip() == "APP-TOKEN FAIL row:Refused"
 
 
 @pytest.mark.parametrize(
@@ -214,7 +194,7 @@ def test_a_failing_revoke_prints_one_line_and_raises(
 
     monkeypatch.setattr(github_app_token, "GitHubApi", Failing)
     with pytest.raises(app_token.AppTokenError):
-        with app_token.session(REPO):
+        with app_token.session(REPO, APP_ID):
             pass
     out = capfd.readouterr().out
     assert out.count("APP-TOKEN FAIL revoke:GitHubApiError") == 1 and "APP-TOKEN revoked" not in out and "boom" not in out
@@ -222,7 +202,7 @@ def test_a_failing_revoke_prints_one_line_and_raises(
 
 def test_an_exception_in_the_body_still_revokes(wired: dict[str, Any], capfd: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(ZeroDivisionError):
-        with app_token.session(REPO):
+        with app_token.session(REPO, APP_ID):
             raise ZeroDivisionError
     assert [c[0] for c in FakeApi.instances[0].calls][-1] == "DELETE" and "APP-TOKEN revoked" in capfd.readouterr().out
 
@@ -231,7 +211,7 @@ def test_the_handlers_are_restored(wired: dict[str, Any]) -> None:
     import signal
 
     before = (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT))
-    with app_token.session(REPO):
+    with app_token.session(REPO, APP_ID):
         assert signal.getsignal(signal.SIGTERM) is not before[0]
     assert (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)) == before
 

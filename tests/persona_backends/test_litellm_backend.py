@@ -654,3 +654,14 @@ def test_contract_without_wrap_up_sends_no_notice_and_no_marker():
     _, events = drive(t)
     assert "wrap_up" not in events[-1]
     assert not any(m["role"] == "user" and "Runtime notice" in m["content"] for m in t.calls[-1]["messages"])
+
+
+def test_a_whole_reads_contract_holds_a_result_until_the_blob_is_read(tmp_path):
+    data = yaml.safe_load(fakes.FIXTURE.read_text(encoding="utf-8"))
+    data["budget"]["whole_reads"] = [{"blob": "notes", "headings": ["## "], "verdicts": ["PROCEED"]}]
+    data["failure_outputs"].append({"id": "changes_unread", "meaning": "A result came before every line was read."})
+    shutil.copytree(fakes.PROMPT.parent, tmp_path / "rendered")
+    (tmp_path / "fixture_persona.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
+    script = [tool({"blob": "notes", "mode": "lines", "end": 1}), final(), final()]
+    result, _ = drive(T(script), contract=tmp_path / "fixture_persona.yaml")
+    assert result["failure"] == "changes_unread"

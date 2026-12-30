@@ -143,7 +143,7 @@ def decode(envelope: dict[str, Any]) -> str:
 _HOSTILE = "x'; DROP TABLE telemetry_transcripts; --"
 _EVENT_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 _LOG_FIELDS = {"event", "role", "verb", "status", "session_id", "day_from", "day_to", "rows", "masked_bytes", "mask_counts"}
-_LOG_FIELDS |= {"request_id"}
+_LOG_FIELDS |= {"request_id", "session_ids"}
 
 
 class _Context:
@@ -197,6 +197,7 @@ def test_served_set_is_the_content_verbs_and_nothing_else() -> None:
         "transcript_slice_masked",
         "transcript_search_masked",
         "transcript_window_search_masked",
+        "transcript_last_rows_masked",
     }
     assert h.SERVED_VERBS.isdisjoint(EVENT_READS) and h.SERVED_VERBS.isdisjoint(NAMED_READS)
 
