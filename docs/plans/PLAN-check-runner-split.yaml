@@ -265,8 +265,15 @@ verification_plan:
   - step: 8
     phase: pre-deploy
     action: The seven saved records that name a new home, and the one that leaves the known-red list, pass as the full tier runs them.
-    command: |-
-      for id in budget-block-carries-runner-speed budget-block-carries-selection-split fast-tier-non-test-budget-unwaivable fast-tier-test-budget-scales-with-breadth fast-tier-budget-breach-dominant-phase budget-breach-ci-telemetry-step-summary dq-unavailable-records-skip validate-attributes-label-to-check-net-zero; do bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id "$id" --root . || exit 1; done
+    command: >-
+      bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id budget-block-carries-runner-speed --root . &&
+      bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id budget-block-carries-selection-split --root . &&
+      bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id fast-tier-non-test-budget-unwaivable --root . &&
+      bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id fast-tier-test-budget-scales-with-breadth --root . &&
+      bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id fast-tier-budget-breach-dominant-phase --root . &&
+      bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id budget-breach-ci-telemetry-step-summary --root . &&
+      bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id dq-unavailable-records-skip --root . &&
+      bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id validate-attributes-label-to-check-net-zero --root .
     expected: exit 0
     fix_if: a record is red (fix the code or its guard fields, never its check_spec)
     hermetic: false
@@ -294,7 +301,7 @@ verification_plan:
   - step: 10
     phase: pre-deploy
     action: The standing suites around the runner pass.
-    command: bin/venv-python -m pytest tests/validate tests/checks/test__repository_steps.py tests/checks/test__data_quality.py tests/checks/test__budget_assertion.py tests/checks/contracts tests/checks/deps tests/release tests/test_aws_identity.py tests/test_sts_call_sites.py tests/settings tests/test_terraform_drift_acceptance.py -q -n 4
+    command: bin/venv-python -m pytest tests/validate tests/checks/test__repository_steps.py tests/checks/test__data_quality.py tests/checks/test__budget_assertion.py tests/checks/contracts tests/checks/deps tests/release tests/test_aws_identity.py tests/test_sts_call_sites.py tests/settings tests/test_terraform_drift_acceptance.py tests/test_import_governance.py -q -n 4
     expected: exit 0, no failures
     fix_if: an existing test fails (fix the code, never the assertion, Decision 235)
     hermetic: false
@@ -309,6 +316,17 @@ verification_plan:
     fix_if: the job fails on an import (a package it lacks is imported at module scope) or on the gate itself
     hermetic: false
     graduation: not-applicable
+  - step: 12
+    phase: pre-deploy
+    action: >-
+      The full tier. No build runs it in the session (Decision 325 cl.5): it is met by main's run that covers the merge. The step
+      exists because validate_handoff_full_tier asks a plan that declares the field for one.
+    command: bin/venv-python -m scripts.validate
+    expected: Recorded as expected until main's covering run has ended, then by that run's id and result.
+    fix_if: the covering run is red on a file or saved record this plan changed; repair forward (Decision 226)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
 test_obligations:
   - source: scripts/validate.py
     behavior: every step of the full tier has a body or fails by name, and a mode keeps its verdict
@@ -345,26 +363,84 @@ test_obligations:
     verification_step: 6
     test_selector: tests/test_aws_identity.py::test_only_missing_credentials_read_as_unavailable
     red_green_expectation: red before (no such test), green after
+  - source: .importlinter
+    behavior: the vendor package exceptions match the imports that exist
+    verification_step: 10
+    test_selector: tests/test_import_governance.py::TestRunImportContracts::test_passes_on_clean_tree
+    red_green_expectation: red once the calls have moved while the two exceptions stay (an unmatched exception is an error), green after
+  - source: config/release/classification_rows.yaml
+    behavior: the three files that ship and the three that do not each resolve to one bucket
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_release_table.py::test_dispatcher_files_resolve_to_one_bucket
+    red_green_expectation: red before (two split rows), green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: the pin equals the number of split rows left
+    verification_step: 10
+    test_selector: tests/checks/contracts/test_validate_release_classification.py::test_live_table_classifies_every_tracked_file
+    red_green_expectation: red once the two rows change while the pin stays, green after
+  - source: ontheloop/verification_registry/entries/budget-block-carries-runner-speed.yaml
+    behavior: the record still runs its own check and names the file its subject lives in
+    verification_step: 8
+    command: bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id budget-block-carries-runner-speed --root .
+    waiver_reason: Guard fields alone change; the record is itself a test, and step 8 runs it.
+  - source: ontheloop/verification_registry/entries/budget-block-carries-selection-split.yaml
+    behavior: the record still runs its own check and names the file its subject lives in
+    verification_step: 8
+    command: bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id budget-block-carries-selection-split --root .
+    waiver_reason: Guard fields alone change; the record is itself a test, and step 8 runs it.
+  - source: ontheloop/verification_registry/entries/fast-tier-non-test-budget-unwaivable.yaml
+    behavior: the record still runs its own check and names the file its subject lives in
+    verification_step: 8
+    command: bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id fast-tier-non-test-budget-unwaivable --root .
+    waiver_reason: Guard fields alone change; the record is itself a test, and step 8 runs it.
+  - source: ontheloop/verification_registry/entries/fast-tier-test-budget-scales-with-breadth.yaml
+    behavior: the record still runs its own check and names the file its subject lives in
+    verification_step: 8
+    command: bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id fast-tier-test-budget-scales-with-breadth --root .
+    waiver_reason: Guard fields alone change; the record is itself a test, and step 8 runs it.
+  - source: ontheloop/verification_registry/entries/fast-tier-budget-breach-dominant-phase.yaml
+    behavior: the record still runs its own check and names the file its subject lives in
+    verification_step: 8
+    command: bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id fast-tier-budget-breach-dominant-phase --root .
+    waiver_reason: Guard fields alone change; the record is itself a test, and step 8 runs it.
+  - source: ontheloop/verification_registry/entries/budget-breach-ci-telemetry-step-summary.yaml
+    behavior: the record still runs its own check and names the file its subject lives in
+    verification_step: 8
+    command: bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id budget-breach-ci-telemetry-step-summary --root .
+    waiver_reason: Guard fields alone change; the record is itself a test, and step 8 runs it.
+  - source: ontheloop/verification_registry/entries/dq-unavailable-records-skip.yaml
+    behavior: the record still runs its own check and names the file its subject lives in
+    verification_step: 8
+    command: bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id dq-unavailable-records-skip --root .
+    waiver_reason: Guard fields alone change; the record is itself a test, and step 8 runs it.
+  - source: ontheloop/verification_registry/known_red.yaml
+    behavior: a record that passes is not on the known-red list
+    verification_step: 8
+    command: bin/venv-python -m scripts.checks.verification.validate_graduated_rerun --check-id validate-attributes-label-to-check-net-zero --root .
+    red_green_expectation: red before (500 counted lines, 320 allowed), green after
 constraints:
   - No check or step runs less often or on less. registry.py, every check manifest and every workflow file stay as they are; the manifests' pre_globs keep naming _terraform.py and _scaffolding.py.
   - docs/DECISIONS.md and terraform/ are not touched.
-  - No size limit is raised and no .importlinter exception is added.
+  - No size limit is raised and no .importlinter exception is added. The amendment_log row stays one terse line (Decision 282 selects nothing there today).
   - The old names leave validate.py and _scaffolding.py; no re-export stays. A patch left on an old name then raises, instead of intercepting nothing while a test files a real budget recommendation.
   - A moved body keeps its text. Rewording or improving it is another change.
   - No rescue agents or workaround loops (Decision 55)
 context:
   - "Decisions 104 and 169 say validate.py retains only, among others, the budget assertion. Read as an upper bound, not a placement: 104 wants a thin entry point, 128 makes splitting the default, and validate.py keeps the step and its call. 169 rules _scaffolding.py out of a manifest table and names a cohesion split, which this is; registered checks still have one dispatch."
+  - "Decision-scout round 1 FLAGS_FOUND (one NOTE, Decision 169, folded). CITE 104, 128, 169, 293. Decisions triaged: 277 of 277. Roadmap items intersected: 19; CONFLICT: 0; RELATED: 19. Serves: NS.7 3/5."
+  - "Decision 169 calls a later _scaffolding.py split the ordinary facade-package pattern, and 128 cl.1 describes that as re-exporting the full surface. No facade stays here: a file that ships cannot re-export a module that does not, and a patch left on an old name must raise."
   - "Chosen over a step table in registry.py (it selects about 480 test modules, over the allowance, and ships names only we use) and over a scaffold kind in the manifests (it widens check-manifest.yaml for things that are not checks). A blind consult reached the same choice."
   - "Until registry.py is split (rec-6718), its full sequence still names both steps, so a tree without _repository_steps.py fails its full tier. That is meant: a missing step must fail, never be skipped."
   - "Not in this plan, both rec-6718's: _scaffolding.py's import of scripts.verifiers and _budget_recs.py's of scripts.rec_episode. The import boundary check already lists both edges; the _scaffolding.py to _terraform.py edge leaves the list."
-  - "Tried on main 145920ee as one local commit: validate.py 316 counted lines, _scaffolding.py 222, _budget_assertion.py about 215; every test named in step 10 and all saved records that name these files behaved as step 8 says. validate-import-closure-excludes-check-modules stays on the known-red list (three budget modules still load)."
+  - "Tried on main 145920ee as one local commit: validate.py 316 counted lines, _scaffolding.py 222, _budget_assertion.py about 215; every test named in step 10 and all saved records that name these files behaved as step 8 says; step 9's two outputs matched. validate-import-closure-excludes-check-modules stays on the known-red list (three budget modules still load)."
   - "Selection budget for this scope: 180 test modules, predicted test half 189 to 722 s against an allowance of 722 s, outcome breadth_waived. The breadth is declared and accepted; 145 of them come from scripts/validate.py and _scaffolding.py, which the change cannot avoid. No later run costs more."
   - "Overlap 2026-12-30: PR 4077 (plan for rec-7799) will move ensure_fresh_dq to the front of registry.py's full sequence. This plan finds steps by name, so either order works; whichever builds second rebases. PRs 3792 and 2731 also edit release-classification.yaml."
   - "red_overlap on 2055aad7: blocked on rec-7630 (slo_breached) and rec-7799 (overlap). This line is the logged deferral of /plan Step 8 (red-main-recovery.yaml): this plan neither causes nor repairs either. rec-7630 is tracked by rec-7548; rec-7799 is root-caused and being planned in PR 4077. Benjamin allowed both, 2026-12-29 and 2026-12-30 18:30Z."
   - "Kept shards whose test files change without a node id changing: aws-identity-caller-arn, aws-profile-literals-use-resolver-units, aws-profile-url-discovery-units, drift-check-reads-plan-workflow-line, deployed-names-found-in-longer-names, drift-workflow-routed-pending-dispatch, fast-tier-escalation-term-governed, gate-failure-summary-wired-in-validate-main, precommit-escalates-on-derived-global-input, prefixed-code-paths-found-in-shipped-contracts, selection-budget-census-clamp-mutant-caught, selection-budget-census-guards-repo-size-independent, shipped-contract-reads-declared-source-roots, sts-call-site-census, timestamps-in-shipped-rules-found, validate-full-env-banner, validate-main-never-reexecs."
   - "Unbuilt plans on the same files, whichever builds second rebases: personal-detail-commit-guards (_scaffolding.py, test_scaffold_gates.py), aws-profile-bash-readers-use-resolver (aws_identity.py), persona-host-onto-resolver (.importlinter), four that edit test_shipped_contract_form.py (contract-refusals-name-the-file, contract-test-cases-cannot-drift, scope-and-compaction-contracts-ship, wildcard-paths-reach-folders), and seven that add rows to release-classification.yaml."
   - "weakening_dispositions: the trial listed three candidates, all renames - test_identity_call_uses_profile_session, test_credential_classifier_message_fallback_when_botocore_unimportable, test_transient_init_signatures_exact_set. The build records one per candidate the check lists, key refactor, cite as path::Class::test_name."
-gate_rounds: []
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:de20647f79c008dda3019ed0074722c5a6ccc24f7c1b9602a0ac6d58b70e48d7"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
