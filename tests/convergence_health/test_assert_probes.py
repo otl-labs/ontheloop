@@ -91,6 +91,21 @@ class TestAssertConverged:
         ):
             assert probes.main_assert_converged(s3_client=object()) == 2
 
+    def test_a_waiting_apply_converges_and_a_failed_lookup_is_unmeasurable(self, token: None) -> None:
+        record = {"status": "green", "commit_sha": SHA, "timestamp": "2026-06-27T00:00:00Z"}
+        run = {"event": "push", "head_branch": "main", "status": "waiting", "html_url": "https://example.test/1"}
+
+        def _exit(caller: Any) -> int:
+            with (
+                patch(f"{MAIN}.read_convergence_record", return_value=record),
+                patch(f"{MAIN}.find_stuck_gated_approvals", return_value=[]),
+            ):
+                return probes.main_assert_converged(s3_client=object(), gh_caller=caller, git_runner=lambda cmd: "c1 msg")
+
+        assert _exit(lambda url: {"workflow_runs": [run]}) == 0
+        assert _exit(lambda url: {"workflow_runs": []}) == 1
+        assert _exit(lambda url: 1 / 0) == 2
+
     def test_never_escalates(self, token: None) -> None:
         with (
             patch("scripts.convergence_health.escalate.escalate") as esc,
