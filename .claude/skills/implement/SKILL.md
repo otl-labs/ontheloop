@@ -354,10 +354,11 @@ Then via GitHub MCP (owner/repo from `git remote get-url origin`):
    `bin/venv-python -m scripts.session.merge_pr --pr N --sha <the HEAD premerge
    printed> --message-file <file>` (report a gate refusal; never work around it), `bin/venv-python -m scripts.session.merge_step readback --slug
    {slug} --sha <merge sha>`, and unsubscribe.
-5. **Post-merge closeout fallback (Decision 201, conditional).** WAIT for the
-   `trailer-closure` job (`mcp__github__actions_list` by merge sha -> `get_job_logs`) to CONCLUDE, then follow the conditional fallback in
-   `docs/contracts/git-ops.yaml#resolves_trailer`: an acceptance-verdict refusal takes that clause's
-   route, a Decision 186 refusal or a writer ERROR takes the printed next step (a hand close only if its line shows holds, else a re-run), a `TRAILER-RANGE` line waits, a
-   merge-leg refusal permits the fallback (`resolves_trailer` FALLBACK), a missing trailer goes to
-   `merge_step recover` (no fallback); a PROOF-GATED refusal leaves the rec open for its first all-PASS proof merge and never takes the fallback; anything else waits.
-6. **Proof PR (proof-gated plan, `docs/contracts/post-merge-proof.yaml`).** After merge skip step 5's wait; run each gated after_merge step runnable now and write `docs/plans/proof/<slug>.yaml` per file_shape (UNPROVEN for a step not yet runnable, naming its filed open rec). Open it as its own PR through this Commit Flow from the commit on; at its merge run steps 4-5 (`premerge --slug`, readback, closeout).
+5. **Post-merge closeout (Decision 201).** The build ends after readback; it does not wait for the `trailer-closure` job.
+   That job closes each rec on its verdict, and its alarm step files a `trailer_unclosed` rec naming any rec it leaves
+   open or that stays open after its covering run. Whoever takes that rec follows
+   `docs/contracts/git-ops.yaml#resolves_trailer`: a hand close only where the job's line shows holds; a
+   `TRAILER-RANGE` rec waits for its covering run; a PROOF-GATED refusal leaves the rec open for its first all-PASS
+   proof merge and never takes the fallback. A trailer readback finds missing goes to `merge_step recover` before the
+   build ends.
+6. **Proof PR (proof-gated plan, `docs/contracts/post-merge-proof.yaml`).** After merge run each gated after_merge step runnable now and write `docs/plans/proof/<slug>.yaml` per file_shape (UNPROVEN for a step not yet runnable, naming its filed open rec). Open it as its own PR through this Commit Flow from the commit on; at its merge run steps 4-5 (`premerge --slug`, readback, closeout).
