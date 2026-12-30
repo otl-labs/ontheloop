@@ -187,8 +187,6 @@ def act(
 
 
 def _unclosed_fields(rec_id: str, row: Optional[dict[str, Any]], context: str) -> dict[str, Any]:
-    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
-
     row = row or {}
     return {
         "title": f"Merged rec left open: {rec_id} was named by a Resolves trailer and did not close",
@@ -202,8 +200,46 @@ def _unclosed_fields(rec_id: str, row: Optional[dict[str, Any]], context: str) -
         "verification_tier": "V2",
         "tags": [tag for tag in row.get("tags") or [] if tag.startswith("ws-")],
         "context": context,
-        "acceptance": f"{registered_probe('full_tier_batch_alarm', '--assert-closed')} {rec_id}",
+        "acceptance": _unclosed_acceptance(rec_id),
     }
+
+
+def _unclosed_acceptance(rec_id: str) -> str:
+    from scripts.ops_portal.acceptance_lint import registered_probe  # noqa: PLC0415
+
+    return f"{registered_probe('full_tier_batch_alarm', '--assert-closed')} {rec_id}"
+
+
+def _alarmed_rec(alarm: dict[str, Any]) -> Optional[str]:
+    found = _REC_RE.search(alarm.get("context") or "")
+    return found.group(1) if found else None
+
+
+def _unclosed_episode(
+    rec_id: str,
+    row: Optional[dict[str, Any]],
+    over: bool,
+    context: str,
+    run_url: str,
+    portal: Optional[Callable[[str, dict[str, Any]], Any]],
+    mine: list[dict[str, Any]],
+) -> str:
+    def build_close(existing: dict[str, Any]) -> dict[str, Any]:
+        status = row.get("status") if row else None
+        return {"status": "closed", "resolution": f"Cleared: {rec_id} reads {status} ({run_url})"}
+
+    result = run_episode(
+        source=ALARM_SOURCE,
+        over_threshold=over,
+        build_fields=lambda: _unclosed_fields(rec_id, row, context),
+        build_update=lambda existing: None,
+        build_close=build_close,
+        sub_key=lambda alarm: _class_matches(_UNCLOSED)(alarm) and _alarmed_rec(alarm) == rec_id,
+        sub_key_fields=("context",),
+        portal_caller=portal,
+        rows=mine,
+    )
+    return str(result["action"])
 
 
 def act_unclosed(
@@ -227,7 +263,7 @@ def act_unclosed(
         return {}
     reader = reader if reader is not None else make_reader()
     git = git or Git()
-    if readable:
+    if record is not None and readable:
         prev = record.get("prev")
     else:
         prev = (census_doc or {}).get("prev")
@@ -235,7 +271,7 @@ def act_unclosed(
         print("[batch_alarm] no prev to walk from; overdue leg skipped")
     open_alarms = find_recs(ALARM_SOURCE, status="open", rows=rows, reader=reader)
     mine = [r for r in open_alarms if _class_matches(_UNCLOSED)(r)]
-    alarmed = [m.group(1) for r in mine if (m := _REC_RE.search(r.get("context") or ""))]
+    alarmed = [rec_id for r in mine if (rec_id := _alarmed_rec(r))]
     named = unclosed_trailer.named_ids(census_doc, git, prev, parse_resolves_trailer, head)
     recs = unclosed_trailer.rows_by_id(reader, [*named, *alarmed])
     over = {
@@ -255,27 +291,8 @@ def act_unclosed(
                 continue
             sha, reason = over.get(rec_id, ("", ""))
             context = f"class={_UNCLOSED} rec={rec_id} merge={sha} reason={reason} run={run_url} {_NEXT_STEP.get(reason, '')}"
-
-            def matches(rec: dict[str, Any], rec_id: str = rec_id) -> bool:
-                found = _REC_RE.search(rec.get("context") or "")
-                return bool(found) and found.group(1) == rec_id and _class_matches(_UNCLOSED)(rec)
-
             with step(rec_id):
-                result = run_episode(
-                    source=ALARM_SOURCE,
-                    over_threshold=not clear,
-                    build_fields=lambda rec_id=rec_id, row=row, context=context: _unclosed_fields(rec_id, row, context),
-                    build_update=lambda existing: None,
-                    build_close=lambda existing, rec_id=rec_id, status=status: {
-                        "status": "closed",
-                        "resolution": f"Cleared: {rec_id} reads {status} ({run_url})",
-                    },
-                    sub_key=matches,
-                    sub_key_fields=("context",),
-                    portal_caller=portal,
-                    rows=mine,
-                )
-                actions[rec_id] = str(result["action"])
+                actions[rec_id] = _unclosed_episode(rec_id, row, not clear, context, run_url, portal, mine)
     return actions
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,7 +14,6 @@ from scripts.ci import batch_alarm as ba
 from scripts.ci import unclosed_trailer as ut
 from scripts.ci.deploy_gate import Git
 from scripts.ops_portal.closing_record_gate import AWAITING_PROOF_TAG
-from tests.ci.test_trailer_range import make_chain
 from tests.fixtures.portal_gate import assert_portal_gate_clean
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -85,7 +85,21 @@ def run(
 
 
 def chain(tmp_path: Path, *messages: str) -> tuple[list[str], Git]:
-    shas = make_chain(tmp_path, list(messages))
+    """Single-parent commits, oldest first; origin/main points at the tip."""
+    env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+
+    def git(*args: str) -> str:
+        result = subprocess.run(
+            ["git", *args], cwd=tmp_path, capture_output=True, text=True, check=True, env={**env, "PATH": "/usr/bin:/bin"}
+        )
+        return result.stdout.strip()
+
+    git("init", "-q", "-b", "main")
+    shas = []
+    for message in messages:
+        git("commit", "-q", "--allow-empty", "-m", message)
+        shas.append(git("rev-parse", "HEAD"))
+    git("update-ref", "refs/remotes/origin/main", shas[-1])
     return shas, Git(str(tmp_path))
 
 
