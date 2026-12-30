@@ -233,7 +233,9 @@ def test_plan_blob_heads_read_their_in_session_rows_by_head(monkeypatch: pytest.
     ]
     seen: dict[str, Any] = {}
 
-    def spy_pr_facts(get: Any, repo: str, number: int, actions: Any, in_session: Any, index: Any, pr: Any) -> PrFacts:
+    def spy_pr_facts(
+        get: Any, repo: str, number: int, actions: Any, in_session: Any, index: Any, pr: Any, *rest: Any
+    ) -> PrFacts:
         seen["in_session"] = in_session
         return plan_pr(number, [head("h1", 200.0, [rev("litellm:gha:1/1/r", "PROCEED")])])
 
@@ -241,8 +243,9 @@ def test_plan_blob_heads_read_their_in_session_rows_by_head(monkeypatch: pytest.
     pr_doc = {"created_at": "2026-11-28T08:00:00Z", "merged_at": "2026-11-28T12:00:00Z", "closed_at": "2026-11-28T12:00:00Z"}
     monkeypatch.setattr(tool, "make_git", lambda root: None)
     monkeypatch.setattr(tool.registration, "load_registration", lambda git, persona: reg)
-    monkeypatch.setattr(tool, "window_pr_numbers", lambda *a: ([7], {7: 1.0}, {}))
+    monkeypatch.setattr(tool, "window_pr_numbers", lambda *a: ([7], {7: 1.0}, {}, {}))
     monkeypatch.setattr(tool, "_single", lambda get, path: pr_doc)
+    monkeypatch.setattr(tool, "_list", lambda get, path: [{"filename": "docs/plans/PLAN-x.yaml"}])
     monkeypatch.setattr(tool, "earliest_run", lambda *a: None)
     monkeypatch.setattr(tool, "read_day", lambda: "2026-11-30")
     monkeypatch.setattr(tool, "pr_facts", spy_pr_facts)
@@ -343,8 +346,9 @@ def test_run_passes_rescout_heads_to_enrich(monkeypatch: pytest.MonkeyPatch) -> 
     pr_doc = {"created_at": "2026-11-28T08:00:00Z", "merged_at": "2026-11-28T12:00:00Z", "closed_at": "2026-11-28T12:00:00Z"}
     monkeypatch.setattr(tool, "make_git", lambda root: None)
     monkeypatch.setattr(tool.registration, "load_registration", lambda git, persona: reg)
-    monkeypatch.setattr(tool, "window_pr_numbers", lambda *a: ([7], {7: 1.0}, {}))
+    monkeypatch.setattr(tool, "window_pr_numbers", lambda *a: ([7], {7: 1.0}, {}, {}))
     monkeypatch.setattr(tool, "_single", lambda get, path: pr_doc)
+    monkeypatch.setattr(tool, "_list", lambda get, path: [{"filename": "docs/plans/PLAN-x.yaml"}])
     monkeypatch.setattr(tool, "earliest_run", lambda *a: None)
     monkeypatch.setattr(tool, "read_day", lambda: "2026-11-30")
     monkeypatch.setattr(tool, "pr_facts", lambda *a: plan_pr(7, [head("h1", 200.0, [rev("litellm:gha:1/1/r", "PROCEED")])]))
