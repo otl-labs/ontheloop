@@ -21,8 +21,9 @@ scope:
     purpose: >-
       parse_yaml remembers what each text parsed to under the loader in force (the key is the loader and the text, so a swapped
       _SAFE_LOADER parses again), for the life of the process, and gives every caller its own deep copy: the value it keeps is one
-      no caller ever receives, so a caller may change what it gets. The memory is bounded by a count of texts, oldest out first,
-      and a public function clears it. Only a str is remembered; any other input, and a text that fails to parse, goes to the
+      no caller ever receives, so a caller may change what it gets. The memory is bounded at 8,192 texts, oldest out first;
+      a public function clears it, and a module-level switch turns it off, so that every call goes to the loader as on main
+      (for tests that count parses; nothing in scripts/ turns it off). Only a str is remembered; any other input, and a text that fails to parse, goes to the
       loader each time, so a YAML error is raised on every call as now. The loader, the returned values and every message are unchanged.
   - file: scripts/checks/roadmap/validate_plan_documents.py
     action: Modify
@@ -39,22 +40,26 @@ scope:
       added. If any of the three commands exits non-zero the read is unusable and every sidecar takes today's path, which still
       asks for the approval record (Decision 246 cl.3). The read is not taken from _plan_category_verdicts.changed_sidecar_slugs,
       whose source, _common.get_status_aware_diff, drops a failed command's rows without saying so; neither of those is edited.
-      _changed_sidecar_digest keeps its call of two positional arguments (slug, base), which four existing tests stub as a
-      two-argument lambda; the run's read reaches it as a value held for the run and never as a third argument, and a call with
-      no such value (a direct call, as the existing tests make) keeps today's path. Findings, advisories and messages unchanged.
+      _changed_sidecar_digest keeps its call of two positional arguments (slug, base): four existing test call sites pass exactly
+      two (three lambdas that stub it and one direct call). The run's read reaches it as a value held for the run and never as a
+      third argument; validate_plan_documents sets that value on entry and clears it in a finally, so a run that raises leaves
+      nothing behind, and a call with no such value (a direct call, as the existing tests make) keeps today's path. Findings,
+      advisories and messages unchanged.
   - file: tests/test_contract_rules_parse_once.py
     action: Create
     purpose: >-
       TestParseOnce: the loader runs once for a text parsed twice (counted, never timed); a change made to the first value returned,
       or to a later one, is not seen by the next caller; shared anchors stay shared inside one returned value; a text parsed under one
       loader is parsed again after _SAFE_LOADER is swapped; a text that does not
-      parse raises on each call; a non-str input is not remembered; the bound drops the oldest text; clearing empties it.
+      parse raises on each call; a non-str input is not remembered; the bound drops the oldest text; clearing empties it; with
+      the switch off every call reaches the loader. It counts at the loader classes itself and does not use the spy fixture.
   - file: tests/fixtures/yaml_parse_spy.py
     action: Modify
     purpose: >-
-      install() clears parse_yaml's memory before it starts counting, so a test that counts loader constructions counts the parses
-      its own calls cause, whatever ran earlier in the process. Nine existing tests in six files count this way and fail without
-      it once the memory exists; none of their lines changes.
+      install() clears parse_yaml's memory and turns it off for the test (through monkeypatch, so it is back on at teardown), so
+      a test that counts loader constructions counts every parse its calls ask for, exactly as on main, whatever ran earlier in the
+      process and however often one text is parsed inside the test. These tests therefore never count fewer parses than they do
+      today. Eight test files use the fixture; none of their lines changes.
   - file: tests/checks/roadmap/test_validate_plan_documents_sidecar_reads.py
     action: Modify
     purpose: >-
@@ -63,8 +68,8 @@ scope:
       other words (status T) yields its digest as on main; a deleted one yields None; a modified sidecar whose name git quotes
       (a non-ASCII slug) reaches sidecar_state and yields its digest; an unchanged sidecar whose base object is missing (its
       loose object file removed, so the diff still exits 0 and git show fails) goes through sidecar_state as on main; and
-      when any command of the read exits non-zero, an unchanged sidecar goes through sidecar_state as on main. The existing test
-      is untouched.
+      when any command of the read exits non-zero, an unchanged sidecar goes through sidecar_state as on main. After
+      validate_plan_documents returns, and after it raises, no read is held. The existing test is untouched.
 bundled_recommendations: [rec-7734]
 followon_recs: [rec-7735]
 item_outcomes:
@@ -72,12 +77,12 @@ item_outcomes:
   not_pipeline_reason: Existing checks reach the same findings with fewer reads; nothing new takes items from a source and acts on each.
 infrastructure_dependencies: []
 acceptance_criteria:
-  - Within one process, parse_yaml calls the YAML loader at most once for each distinct text under one loader while the text stays in the memory (a text dropped at the bound, or parsed after the loader is swapped, is parsed again), and what it returns equals what the loader returns for that text.
+  - Within one process, parse_yaml calls the YAML loader at most once for each distinct text under one loader while the text stays in the memory of 8,192 texts and the memory is on (a text dropped at the bound, or parsed after the loader is swapped, is parsed again), and what it returns equals what the loader returns for that text.
   - No caller can change what another caller of parse_yaml receives, whichever of them asked first.
-  - validate_plan_documents runs three git commands per run to learn which sidecars changed and none for a plan whose sidecar did not, and reports exactly what main's code reports.
-  - "Covers: a sidecar that is committed and unchanged, modified in the working tree, staged, untracked, type-changed or deleted, one whose path git quotes, one whose base object is missing, and a run whose read fails. Not covered: a renamed sidecar as one event; the diff is read with renames off, so it is a delete and an add."
+  - The new read issues three git commands per run to learn which sidecars changed, and the check issues none for a plan whose sidecar did not; it reports exactly what main's code reports.
+  - "Covers: a sidecar that is committed and unchanged, modified in the working tree, staged, untracked, type-changed or deleted, one whose path git quotes, one whose base object is missing, and a run whose read fails. Not covered: a renamed sidecar as one event; the diff is read with renames off, so it is a delete and an add. Not covered: a sidecar whose working-tree bytes differ from its base only through a git clean filter (CRLF under core.autocrlf), which git diff does not list and main's byte comparison calls changed; no such filter applies to these files in this repository's checkouts or CI."
   - When any of those three commands fails, or a sidecar's base copy cannot be found, validate_plan_documents asks for the approval record exactly as main does (Decision 246 cl.3).
-  - Every existing test that counts YAML loader constructions passes unchanged, run in one process after other tests have parsed the same texts.
+  - Every existing test that counts YAML loader constructions passes unchanged and counts what it counts on main, run in one process after other tests have parsed the same texts, whether or not one text is parsed twice inside the test.
   - The 270 s limit, every check's file scope, every finding and every message are unchanged.
 verification_plan:
   - step: 1
@@ -189,7 +194,7 @@ verification_plan:
     action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
     command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
     expected: exit 0, and the validation result attests the current HEAD's tree
-    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree. A pr-validate test-half budget breach stops this step and is reported to the coordinator; never --ignore-budget
     hermetic: false
     graduation: waive
     graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and steps 1 and 2 carry the durable regressions.
@@ -207,9 +212,9 @@ test_obligations:
 constraints:
   - Never raise the 270 s limit, narrow a check's file scope, drop a finding, or move a check to another tier (Decisions 208, 235). Decision 208's reversal condition (a), a green non-test half above 216 s, has fired; re-deriving the limit is rec-5435's, and this plan only removes cost beneath it.
   - Tests count work done and never assert a duration; runner speed varies about 2 times.
-  - No existing test line is changed; test-file edits only add tests, and the spy fixture only gains its clearing call. The four existing stubs of _changed_sidecar_digest (two-argument lambdas) stay as they are.
+  - No existing test line is changed; test-file edits only add tests, and the spy fixture only gains its clearing call and its switch-off. The four existing call sites of _changed_sidecar_digest (three two-argument lambdas and one direct call) stay as they are.
   - parse_yaml keeps its signature and its loader; no caller of it is edited.
-  - A failed read of the changed sidecars never shortens the sidecar path; the approval lookup of Decision 246 cl.3 fails towards asking, as on main. The short cut is an absence test over raw NUL-separated paths, never a list of status letters, and it also needs the sidecar's base copy to be found, so a base that git show could not read keeps today's path. scripts/checks/_common.py and _plan_category_verdicts.py are not edited.
+  - A failed read of the changed sidecars never shortens the sidecar path; the approval lookup of Decision 246 cl.3 fails towards asking, as on main. The short cut is an absence test over raw NUL-separated paths, never a list of status letters, and it also needs the sidecar's base copy to be found, so a base that git show could not read keeps today's path. It assumes git diff and main's byte read agree, which holds where no clean filter rewrites these files (this repository's checkouts and CI). scripts/checks/_common.py and _plan_category_verdicts.py are not edited.
   - The diff base stays _common.status_diff_base(); no second base resolver (Decision 159).
   - No rescue agents or workaround loops (Decision 55)
 context:
@@ -217,9 +222,9 @@ context:
   - "Measured on main 431597e7, every glob gate open, 174 s locally: parse_yaml 13,446 calls, 9,630 of them a text already parsed (13.0 s; a deep copy of each costs 1.0 s in all; 2.5 MB of text held); approved_text.sidecar_state 474 git show calls from validate_plan_documents (22.6 s), two for each of 237 sidecars."
   - "Prototype (through changed_sidecar_slugs, before critique round 1), findings identical: validate_plan_documents 29.1 s to 7.7 s; the memory nets 12.0 s across the run. On GitHub validate_plan_documents is p50 11.4 s and p90 17.4 s today. The build report's phase times from the pr-validate selection-manifest artifact are the receipt; no step asserts a duration."
   - "Both reads use one base: sidecar_state is called with _common.status_diff_base(), and the new read diffs against that same value, so its A, M and untracked rows are the sidecars sidecar_state calls added or changed. Step 4 and TestOneDiffRead prove it. On main the check also reads _common.get_status_aware_diff twice per run (changed_sidecar_slugs and _plan_rescout_wiring.run); those stay."
-  - "Tried on main 7338f78c with the memory keyed by loader and text: 9 tests in 6 files that count loader constructions fail in one process (tests/session/preflight/test_yaml_parse_budget.py, test_context_docs.py, test_recs_cache_adhoc_lane.py, tests/roadmap/plan_document/test_loader_cli.py, tests/platform_roadmap_state/test_state_dict_and_feeds.py, tests/test_contracts.py); with the clearing call in tests/fixtures/yaml_parse_spy.py install() all 864 tests of the 29 files that watch YAML loading pass."
+  - "Tried on main 7338f78c with the memory keyed by loader and text: 9 tests in 6 files that count loader constructions fail in one process. A clearing call in install() makes them pass today, but only by luck in one of them: in tests/session/preflight/test_yaml_parse_budget.py one preflight run parses the live roadmap at scripts/platform_roadmap_state.py:81 (twice) before scripts/preflight/context_docs.py:336, so line 336 is a repeat, and the test's _check_endstate_drift frame is found only through line 367, which runs while the PROJECT_CONTEXT stamp is stale (traced 2026-12-30 on bf779822). So install() also turns the memory off: with that, the 8 files that use the fixture plus the three suites of step 5 pass in one process (251 passed, 1 skipped)."
   - "The first caller must not hold the remembered value: the prototype returned the parsed object itself on a miss, which lets that caller change what later callers get. Keep a private value and copy on every return."
-  - "The bound matters in a test session, where thousands of fixture texts pass through parse_yaml; one fast-tier run reads about 4,300 distinct documents, so a bound of 8,192 texts loses nothing there."
+  - "The switch exists for the spy fixture only. The bound matters in a test session, where thousands of fixture texts pass through parse_yaml; one fast-tier run reads about 4,300 distinct documents, so a bound of 8,192 texts loses nothing there."
   - "Selection budget on the first four scope paths (the fixture adds none that scripts/contract_rules.py does not already select): predicted outcome breach (178 of 1,719 test modules; test half 416 to 1,624 s against the 1,110 s cap). The high end is 2.3 times the priced cost of about 714 s and passes the cap for any cost above 482 s; PR 3955 at cost 1,004 s ran its test half in 816 and 876 s. Editing scripts/contract_rules.py alone predicts the same, so no split of this plan clears it. If the build's pr-validate test half does breach, stop and report to the coordinator; never --ignore-budget."
   - "Left out, filed as rec-7735: ast.parse of a source already parsed in the run (17,267 repeats, 24.6 s, 56 call sites). Sharing one walk per tree was measured and is small (2.0 of 8.7 s in validate_recs_read_topology)."
   - "Open recs that stay open: rec-5435 (re-derive the 270 s budget; the next plan of this thread), rec-4127 (content-scaled checks; this plan removes most of validate_plan_documents' and validate_tier_floor's growth with the plan count), rec-6138."
@@ -235,6 +240,7 @@ gate_rounds:
   - {gate: plan-critique, round: 1, verdict: REVISE, blocking: 2, nits: 4, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162935689092", findings: [{id: "5d:scope[1].purpose", severity: blocking, origin: judgement, anchor: "scope[1].purpose", subject: "the short cut's success signal had no source in scope; the check now makes its own two exit-code-checked git reads", disposition: fixed}, {id: "5d:constraints[2]", severity: blocking, origin: judgement, anchor: "constraints[2]", subject: "the memory broke tests that count loader constructions; keyed by loader, and the spy fixture clears it (in scope, step 5 runs them)", disposition: fixed}, {id: "12c:verification_plan[4].command", severity: nit, origin: mechanical, anchor: "verification_plan[4].command", subject: "step 5 now fails when git diff fails", disposition: fixed}, {id: "5d:verification_plan[3].expected", severity: nit, origin: judgement, anchor: "verification_plan[3].expected", subject: "step 3 drops the 1500 floor and skips a file it cannot decode", disposition: fixed}, {id: "5d:scope[1].purpose.diff-count", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "the one-diff wording is replaced; context names both existing readers", disposition: fixed}, {id: "6:constraints[0]", severity: nit, origin: judgement, anchor: "constraints[0]", subject: "constraint 0 names the fired reversal condition and rec-5435", disposition: fixed}]}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:bc31795608ba7ea10ba5f5ec05020c9f7cb6a9365ce70e5c5702078f1be8a3b1"}
   - {gate: plan-critique, round: 2, verdict: REVISE, blocking: 2, nits: 6, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162947867817", findings: [{id: "5c:scope[1].purpose", severity: blocking, origin: judgement, anchor: "scope[1].purpose", subject: "a path git quotes read as absent; both lists are now read with -z and compared raw, with a test for a non-ASCII slug", disposition: fixed}, {id: "5d:constraints[4]", severity: blocking, origin: judgement, anchor: "constraints[4]", subject: "an unlisted sidecar whose base copy cannot be read skipped the lookup; one cat-file --batch-check now gates the short cut, with a test", disposition: fixed}, {id: "5d:verification_plan[4].expected", severity: nit, origin: judgement, anchor: "verification_plan[4].grade", subject: "_changed_sidecar_digest keeps its two-argument call; the read is a value held for the run", disposition: fixed}, {id: "5d:scope[1].purpose.digest", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "a deleted or missing sidecar answers None before sidecar_state, as today", disposition: fixed}, {id: "5c:verification_plan[3].command", severity: nit, origin: judgement, anchor: "verification_plan[3].command", subject: "step 3 counts loader constructions at the loader classes", disposition: fixed}, {id: "5d:verification_plan[1].command", severity: nit, origin: judgement, anchor: "verification_plan[1].expected", subject: "step 5 reads numstat deletions and checks the two files left alone; the manifest clause is dropped from constraints[2]", disposition: fixed}, {id: "5b:plan_obligations", severity: nit, origin: judgement, anchor: "context[11]", subject: "context names the unbuilt PLAN-work-graph-edge-model on the same file", disposition: fixed}, {id: "11:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "criterion 1 says at most once per text per loader while it stays in the memory", disposition: fixed}]}
+  - {gate: plan-critique, round: 3, verdict: REVISE, blocking: 1, nits: 6, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162954593647", findings: [{id: "5d:verification_plan[4].expected", severity: blocking, origin: judgement, anchor: "verification_plan[4].expected", subject: "re-measured: the budget test passes only while the roadmap stamp is stale; the spy fixture now turns the memory off for its test, so no test line changes and step 3 stands", disposition: fixed}, {id: "5d:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "the run-held read is set on entry and cleared in a finally, with a test", disposition: fixed}, {id: "5d:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "criterion 3 counts the new read's three commands, not the check's total", disposition: fixed}, {id: "5d:context[4]", severity: nit, origin: mechanical, anchor: "context[4]", subject: "four call sites with two positional arguments: three lambdas and one direct call", disposition: fixed}, {id: "12o:execution_steps", severity: nit, origin: judgement, anchor: "execution_steps", subject: "an execution step names the two graduation shards", disposition: fixed}, {id: "5d:constraints[4]", severity: nit, origin: judgement, anchor: "constraints[4]", subject: "clean-filter sidecars are named as not covered and the assumption is stated", disposition: fixed}, {id: "12c:verification_plan[5].fix_if", severity: nit, origin: judgement, anchor: "verification_plan[5].fix_if", subject: "step 6 fix_if carries the budget stop rule", disposition: fixed}]}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -244,6 +250,7 @@ pre_implementation_checklist:
 execution_steps:
   - tests/test_contract_rules_parse_once.py first; see it fail on the unchanged loader. Then the memory in scripts/contract_rules.py.
   - TestOneDiffRead in tests/checks/roadmap/test_validate_plan_documents_sidecar_reads.py; see it fail. Then _changed_sidecar_digest in validate_plan_documents.py.
+  - After the verification gate, the implement skill's graduation walk writes ontheloop/verification_registry/entries/parse-yaml-parses-each-text-once.yaml and ontheloop/verification_registry/entries/plan-documents-asks-git-only-for-changed-sidecars.yaml; implement-scope-boundary.yaml's graduated_registry_shard sanction covers them, so they need no scope row.
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
   - Merge per git-ops.yaml with "Resolves rec-7734" in the form its trailer rule gives; read the rec back as closed.
   - 'Report: what was implemented, verification results, and the phase times of validate_plan_documents and validate_tier_floor from the pr-validate selection-manifest artifact when they are among the ten it lists'
