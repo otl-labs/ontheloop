@@ -24,7 +24,7 @@ scope:
       line (json.dumps with separators (",", ":"), keys in the order below) and exits 0 whatever the file holds. The
       dict has exactly four keys. subtype: the envelope's subtype when it is a str that fully matches [a-z_]{1,40},
       "unrecognised" when it is anything else. is_error: the envelope's value when it is a bool, else null. num_turns:
-      the envelope's value when it is an int and not a bool, else null. permission_denials: a list with one
+      the envelope's value when it is an int, not a bool, from 0 to 9999, else null. permission_denials: a list with one
       {"tool_name": NAME} object per entry of the envelope's list, NAME being the entry's tool_name when it is a str
       that fully matches [A-Za-z][A-Za-z_-]{0,79} (letters, underscore and hyphen, no digit) and "unrecognised" otherwise; an absent or non-list value gives []. A
       file that is missing, unreadable, not JSON or not a JSON object gives subtype "unreadable", null, null, []. No
@@ -60,8 +60,8 @@ scope:
     purpose: >-
       Three new tests of run_summary and --summary: test_summary_keeps_four_fields_and_nothing_else (a full envelope
       gives exactly the four keys, tool_input dropped), test_summary_replaces_values_outside_the_allowed_shapes (a
-      subtype with a space, a tool_name with a slash, a tool_name of twelve digits, a str num_turns and a str
-      is_error give "unrecognised" for each of the three names and null for the other two) and test_summary_of_a_file_that_is_no_envelope (missing file, plain text, a JSON
+      subtype with a space, a tool_name with a slash, a tool_name of twelve digits, a str num_turns, a
+      twelve-digit num_turns and a str is_error give "unrecognised" for each of the three names and null for the others) and test_summary_of_a_file_that_is_no_envelope (missing file, plain text, a JSON
       list: subtype "unreadable", exit 0, one line, empty stderr). No existing test in the file is edited.
 bundled_recommendations: [rec-2028]
 followon_recs: []
@@ -72,7 +72,7 @@ infrastructure_dependencies: []
 acceptance_criteria:
   - check prints the summary line and then the filed rec ids on one line when the result holds a FILED marker, and its stdout and stderr hold no other text of the result file.
   - "check without a FILED marker prints the summary line and its error line, exits 1, and its stdout and stderr hold no other text of the result file."
-  - "Covers: a result file that holds one JSON object, of which the summary carries subtype, is_error, num_turns and each permission_denials entry's tool_name, each only in the shape the filing.py scope row names. Not covered: a missing file, text that is not JSON and JSON that is not an object, which all print subtype unreadable; no other envelope field is printed in either case. Residual (Decision 290 cl.2): text inside a shape is still the investigator's, namely a subtype of lower-case letters and underscores up to 40 characters, a tool name of letters, underscores and hyphens up to 80 characters with no digit, and rec numbers of up to seven digits."
+  - "Covers: a result file that holds one JSON object, of which the summary carries subtype, is_error, num_turns and each permission_denials entry's tool_name, each only in the shape the filing.py scope row names. Not covered: a missing file, text that is not JSON and JSON that is not an object, which all print subtype unreadable; no other envelope field is printed in either case. Residual (Decision 290 cl.2): text inside a shape is still the investigator's, namely a subtype of lower-case letters and underscores up to 40 characters, a tool name of letters, underscores and hyphens up to 80 characters with no digit, a turn count from 0 to 9999, and rec numbers of up to seven digits."
   - check still writes the same rec_id line to GITHUB_OUTPUT, and mark, prompt and reference behave as before; their tests pass unchanged.
   - .github/workflows/ci-rca.yml, .github/workflows/ci-rca-smoke.yml and .claude/agents/scheduled/ci-rca.md are not edited.
   - The CI RCA Smoke run on the build's merge commit passes, and its job log holds one summary line with exactly the four keys and the filed line.
@@ -101,13 +101,13 @@ verification_plan:
     graduation_check_id: ci-rca-check-prints-no-agent-result
   - step: 2
     phase: pre-deploy
-    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
-    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
-    expected: exit 0, and the validation result attests the current HEAD's tree
-    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    action: Fast tier on the committed tree; pr-validate runs the same tier as the gate, and main's batched run is the merge's full run (Decision 325).
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails; fix the code, never the check
     hermetic: false
     graduation: waive
-    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+    graduation_waiver_reason: Runs registered checks that already guard every PR; graduate steps may not invoke scripts.validate.
   - step: 3
     phase: post-deploy
     action: Real run - the CI RCA Smoke run on the build's merge commit passes and prints the summary line, the filed line and no result envelope.
@@ -179,7 +179,7 @@ constraints:
   - "Decision 235 cl.5 floor: scripts/ci/ci_rca_steps.sh is a boundary_patterns path, so the one changed assertion (weakening_dispositions) is named here for the operator and no other existing assertion may change; one that fails means the code is wrong."
   - No rescue agents or workaround loops (Decision 55)
 context:
-  - "Operator: Benjamin approved planning and building this 2026-12-29 15:28Z (item 10 of the list he answered in the project chat). His confirmation of this plan, which names the changed assertion of test_check_writes_last_filed_rec, is recorded on the last line of this list."
+  - "Operator: Benjamin approved planning and building this 2026-12-29 15:28Z (item 10 of the list he answered in the project chat). "
   - "AGREED with the rec-5519 build thread 2026-12-30: PLAN-ci-rca-turn-budget.yaml step 5 (due 2027-01-06) greps each real run's job log for the literal \"permission_denials\", strips to the first {, and reads .subtype, .num_turns and .permission_denials[] with jq. The summary line keeps that shape, so that step's command runs unchanged on runs before and after this build and neither plan waits on the other. That thread ran its jq on the shape and got a run line. The investigator has no shell tool since PR 3933, so no Bash entry and no tool input is needed."
   - "Measured on the smoke run of eab9e71c (job 162845174218): the result file is one JSON object with type, subtype, is_error, num_turns and a permission_denials list among 26 keys; the log holds one line with that literal today."
   - "rec-4441's proof (class_tally --reconcile, PLAN-ci-rca-failure-class-tally.yaml step 5) reads stored reds, never the job log."
@@ -190,7 +190,8 @@ context:
   - "red_overlap 2026-12-30: blocked by rec-7630 (slo_breached, no shared file). Deferral: rec-7630 is the Terraform apply workflow's sign-in, a deliberate red the operator deferred on 2026-12-29 and rec-7548 fixes; this plan edits none of its files and nothing here can repair or worsen it. The build re-runs red_overlap before it starts."
   - "Open recs on the same script with other owners or none (rec-5495, rec-6168 ws-ci-reform, rec-2700) change other lines; none is bundled."
   - "Decision-scout verdict + CITE list: round 1 FLAGS_FOUND (one NOTE on Decision 290, folded: tool names carry no digit and printed rec numbers are bounded; the Covers criterion names the residual); CITE dec:235, dec:290. Decisions triaged: 273 of 273. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: none 2/5 -- a confidentiality fix under Decision 290, which no north star carries; engaged NS.8, NS.9."
-  - "Operator confirmation of this plan: pending."
+  - "Operator confirmation: Benjamin chose Write the plan 2026-12-30 14:11Z on a decision card that named the changed assertion of test_check_writes_last_filed_rec on the protected script (Decision 235 cl.1 and cl.5)."
+  - "Prototype 2026-12-30 on origin/main 0e9977fc (/mnt/project-files/ci-rca-check-prints-filed-ids/prototype.patch, code only, no tests): tests/ci_rca, test_ci_rca_filing.py, test_ci_rca_fallback.py and test_ci_rca_range_step.py give 487 passed and one failure, test_check_writes_last_filed_rec, the planned one."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:c45d42f8c046d8ceb26f0c3138204229e205ed1c8ca4c7d8863cfd68eb77977d"}
 pre_implementation_checklist:
@@ -207,6 +208,7 @@ execution_steps:
   - "Break step (the Covers criterion): try to get text of the result file past check with envelopes the criterion names as not covered, with odd values in the four fields and with odd ids in FILED markers."
   - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
   - Closure -- write step 1's registry shard (graduation_check_id) and set implementation_declared true in this plan.
-  - Merge per git-ops.yaml with the Resolves trailer for rec-2028; after the merge run steps 3 and 4 as proof rows and read rec-2028 back as closed.
+  - "Merge per git-ops.yaml. This plan is proof-gated (post-merge-proof.yaml): the build PR and its merge carry no Resolves trailer; the proof PR that first makes steps 3 and 4 both PASS carries Resolves: rec-2028 and closes it."
+  - "Proof PR: step 3 cites the smoke run, whose head sha is the implementation merge. Step 4 cites a comment on the proof PR that names the main sha and holds the printed run lines, because a CI RCA run may end red and still print the right line; until a real run exists its row is UNPROVEN and names rec-2028."
   - 'Report: what was implemented, verification results'
 rollback: Revert the build commit; check prints the result file again.
