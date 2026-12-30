@@ -6,6 +6,7 @@ from pathlib import Path
 
 import yaml
 
+from scripts.checks.contracts import _port_registry
 from tests.fixtures.decision_entry import decision_entry
 
 _REPO = Path(__file__).resolve().parents[3]
@@ -16,7 +17,7 @@ def _read(rel: str) -> str:
 
 
 def _ports() -> dict:
-    return yaml.safe_load(_read("docs/contracts/ports.yaml"))
+    return _port_registry.load()
 
 
 def _one(rows: list[dict], row_id: str) -> dict:

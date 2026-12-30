@@ -315,6 +315,7 @@ ENTRIES: tuple[Entry, ...] = (
             "docs/contracts/path-roles.yaml",
             "ontheloop/paths/roles.yaml",
             "docs/contracts/ports.yaml",
+            "role:port_build_status",
             "docs/contracts/structural-assumptions.yaml",
             "docs/contracts/inference-provider.yaml",
             "docs/contracts/import-boundary.yaml",
