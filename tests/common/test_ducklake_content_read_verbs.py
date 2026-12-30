@@ -30,6 +30,7 @@ def test_registries_are_disjoint_and_hold_exactly_the_served_verbs() -> None:
         "transcript_slice_masked",
         "transcript_search_masked",
         "transcript_window_search_masked",
+        "transcript_last_rows_masked",
     }
     assert set(cv.CONTENT_READS).isdisjoint(EVENT_READS)
     assert all("response" not in e.data for e in cv.CONTENT_READS.values())
@@ -94,6 +95,8 @@ def test_rendered_sql_has_no_placeholder_and_binds_only_known_names() -> None:
             "phrase",
             "fold",
             "producers",
+            "session_ids",
+            "last_rows",
         }
     search_sql = ev.render_sql(cv.CONTENT_READS["transcript_search_masked"])
     assert set(re.findall(r"\$([a-z_]+)", search_sql)) == {"session_id", "part_from", "part_to", "purposes", "from_row"}
@@ -159,7 +162,7 @@ def test_session_transcript_orders_by_the_declared_keys_in_order() -> None:
 
 def test_only_the_tree_read_leaves_the_text_out_until_its_page_is_known() -> None:
     late = [name for name, entry in cv.CONTENT_READS.items() if "x.* EXCLUDE (content)" in entry.sql]
-    assert late == ["session_transcript_masked", "transcript_window_search_masked"]
+    assert late == ["session_transcript_masked", "transcript_window_search_masked", "transcript_last_rows_masked"]
     assert not any("EXCLUDE (content)" in entry.sql for entry in EVENT_READS.values())
     before_page, after_page = cv.SESSION_TRANSCRIPT_SQL.split("), txt AS (", 1)
     assert "content," not in before_page.replace("EXCLUDE (content)", "").split("page AS (", 1)[1]

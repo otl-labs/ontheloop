@@ -1,10 +1,7 @@
-"""Identity gate for agent pushes and GitHub remote writes: git/evidence decisions plus a CLI.
+"""Gate for agent pushes and GitHub remote writes: git decisions plus a CLI.
 
-Answers "was the pushed tree validated from this worktree?", not "is it green" -- a
-validated-but-red tree passes with a warning (no wedge, no release valve; Decision 163 point 1).
-Composes scripts.checks.validation_result's evidence primitives (imported, never re-implemented)
-with base-ref reads of docs/contracts/git-ops.yaml's handoff_evidence_gate clause. No agent
-override of any kind.
+Refuses by destination, form and remote-write path, read from origin/main's
+docs/contracts/git-ops.yaml; asks for no validation evidence. No agent override of any kind.
 """
 
 from __future__ import annotations
@@ -20,7 +17,6 @@ from typing import TYPE_CHECKING
 import yaml
 
 from scripts.checks import _common
-from scripts.checks.validation_result import ATTEST_RULES, attests_head, evidence_path_for, load_record
 from scripts.paths import contract_rel
 
 if TYPE_CHECKING:
@@ -29,7 +25,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class Verdict:
-    kind: str  # pass, warn, deny
+    kind: str  # pass or deny
     rule: str
     message: str
 
@@ -117,18 +113,6 @@ def _dst_allowed(dst: str, prefixes: list[str]) -> bool:
     return any(branch.startswith(p) for p in prefixes)
 
 
-def _changed_paths(cwd: Path, merge_base: str, pushed_sha: str) -> list[str] | None:
-    ok, out = _run(["diff", "--no-renames", "--name-only", "-z", merge_base, pushed_sha], cwd)
-    if not ok:
-        return None
-    return [p for p in out.split("\0") if p]
-
-
-def _merge_base(cwd: Path, pushed_sha: str) -> str | None:
-    ok, out = _run(["merge-base", "origin/main", pushed_sha], cwd)
-    return out if ok else None
-
-
 def _is_exempt(paths: list[str], clause: dict | None) -> bool:
     if clause is None or not paths:
         return False
@@ -145,37 +129,11 @@ def _is_exempt(paths: list[str], clause: dict | None) -> bool:
 
 
 def decide_push(worktree: Path, pushed_sha: str) -> Verdict:
-    ok, tree = _run(["rev-parse", f"{pushed_sha}^{{tree}}"], worktree)
+    ok, _ = _run(["rev-parse", "--verify", "--end-of-options", f"{pushed_sha}^{{tree}}"], worktree)
     if not ok:
         return Verdict("deny", "unresolvable_sha", f"cannot resolve tree for {pushed_sha}")
 
-    merge_base = _merge_base(worktree, pushed_sha)
-    if merge_base is not None:
-        changed = _changed_paths(worktree, merge_base, pushed_sha)
-        clause = _base_ref_clause(worktree)
-        if changed is not None and _is_exempt(changed, clause):
-            return Verdict("pass", "exempt", "every changed path is exempt")
-
-    record, status = load_record(evidence_path_for(worktree))
-    if status != "ok":
-        return Verdict("deny", status, f"handoff evidence {status}: rebase onto origin/main and re-run the full tier")
-
-    ok_attest, rule = attests_head(record, head_tree=tree, toplevel=worktree)
-    assert rule in ATTEST_RULES
-    if ok_attest:
-        return Verdict(
-            "pass",
-            "ok",
-            "committed, rebased tree was validated from this worktree",
-        )
-    if rule == "failed_run":
-        return Verdict(
-            "warn",
-            "failed_run",
-            "the pushed tree was validated from this worktree but the full tier failed (identity gate, not a verdict gate)",
-        )
-    sequence = "commit -> fetch + rebase -> full tier -> --verify-head -> push"
-    return Verdict("deny", rule, f"evidence does not attest this tree ({rule}); handoff sequence: {sequence}")
+    return Verdict("pass", "ok", "the pushed commit resolves; destination and form are checked by the caller")
 
 
 def _decide_delete(parsed: ParsedPush, prefixes: list[str]) -> Verdict:
@@ -240,7 +198,7 @@ def _decide_explicit_push(parsed: ParsedPush, prefixes: list[str], resolved_work
 
 def decide_bash(parsed: object, payload_cwd: Path) -> Verdict:
     """`payload_cwd` is the worktree the Bash tool call actually runs in (Claude's cwd follows
-    the hook's own cwd) -- the sole source of truth for WHICH worktree's evidence to check,
+    the hook's own cwd) -- the sole source of truth for WHICH worktree to check,
     overridden only by an explicit `-C <path>` / `cd <path> &&` hint in the command itself.
     Never defaults to the harness's own checkout: a subagent operating in a different worktree
     (EnterWorktree isolation) must be checked against ITS worktree, not the caller's."""

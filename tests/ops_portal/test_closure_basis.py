@@ -34,9 +34,9 @@ _BUILDER_NAME = re.compile(
 )
 _BUILDERS = {
     "scripts/ops_portal/cli.py": {"approval_ref", "cli_close_basis"},
-    "scripts/ops_portal/closure_basis.py": {"_attested_keys", "approval_ref", "attested", "attested_record_for"},
-    "scripts/ops_portal/closure_gate.py": {"attested"},
+    "scripts/ops_portal/closure_basis.py": {"approval_ref", "attested", "attested_record_for"},
     "scripts/ops_portal/closure_verdict.py": {"approval_ref", "attested_record_for", "cli_close_basis"},
+    "src/row_rules/closure_record.py": {"_attested_keys", "approval_ref", "attested"},
 }
 
 
@@ -160,6 +160,8 @@ def _file_batch() -> None:
 
     record = {"head": "h", "alarm_fields": "readable", "range_status": "resolved", "aborted": ["a" * 40], "last_green": None}
     mod.act(record, main_validate_result="failure", plans_only="false", run_attempt=1, run_url="u", rows=[])
+    census = {"ids": ["rec-1"], "entries": [], "covers": True}
+    mod.act_unclosed(census, None, "h", 0.0, "u", rows=[], reader=MagicMock(named=MagicMock(return_value=[])))
 
 
 def _file_convergence() -> None:

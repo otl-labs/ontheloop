@@ -9,12 +9,15 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+import yaml
 
 import scripts.checks.contracts._manifest as contracts_manifest
 import scripts.checks.ops_governance._manifest as ops_governance_manifest
+from scripts import contract_rules
 from scripts.checks import registry
 from scripts.checks._schema import Entry
 from scripts.checks.ops_governance import validate_field_semantics_drift as drift
@@ -51,6 +54,35 @@ def test_paths_follow_the_roles(tmp_path: Path) -> None:
         assert mod.generate()["ops_tables"]
     with pytest.raises(AttributeError):
         mod.no_such_name  # noqa: B018
+
+
+def test_the_projection_reads_the_parts_the_contract_names(tmp_path: Path) -> None:
+    mod = _load()
+    made_up = {name: tmp_path / f"{name}.yaml" for name in ("first_part", "second_part", "third_part")}
+    for name, part in made_up.items():
+        entry = {
+            "canonical_id": name,
+            "acceptance_probes": [f"bin/x -m {name} --assert-clear"],
+            "monitor_closes": ["--assert-clear"],
+        }
+        part.write_text(yaml.safe_dump({"entries": [entry]}), encoding="utf-8")
+    table = {**contract_rules.role_table(), **{n: SimpleNamespace(root="release", path=str(p)) for n, p in made_up.items()}}
+    lineage = {"allowed_values": {"registry_roles": list(made_up), "key": "canonical_id"}}
+    with (
+        mock.patch.object(mod, "_registry_doc", return_value=lineage),
+        mock.patch.object(contract_rules, "role_table", return_value=table),
+    ):
+        assert "the roles first_part and second_part and third_part" in mod._generated_header()
+        probes = mod.generate()["ops_tables"]["ops_recommendations"]["monitor_closed_probes"]
+        assert probes == {name: [f"bin/x -m {name} --assert-clear"] for name in made_up}
+        made_up["second_part"].unlink()
+        assert list(mod.generate()["ops_tables"]["ops_recommendations"]["monitor_closed_probes"]) == [
+            "first_part",
+            "third_part",
+        ]
+        made_up["first_part"].unlink()
+        with pytest.raises(ValueError, match="first_part"):
+            mod.generate()
 
 
 def test_unregistered_module_load_still_generates() -> None:

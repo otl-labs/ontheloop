@@ -337,3 +337,14 @@ def test_dependencies_reference_leg_is_not_exempt() -> None:
     leg = declared_rules("ops_recommendations")
     reference = [r for r in leg if (r.column, r.kind) == ("dependencies", "array_element_reference")]
     assert len(reference) == 1 and reference[0].exemption is None
+
+
+def test_the_parse_memory_clears_switches_off_bounds_and_reloads_a_value_too_deep_to_copy(monkeypatch):
+    rules_mod.clear_parse_memory()
+    monkeypatch.setattr(rules_mod, "_PARSE_MEMORY_MAX", 1)
+    assert [rules_mod.parse_yaml(t) for t in ("a: 1", "b: 2")] == [{"a": 1}, {"b": 2}]
+    assert len(rules_mod._parse_memory) == 1
+    assert rules_mod.parse_yaml("[" * 900 + "]" * 900)
+    monkeypatch.setattr(rules_mod, "PARSE_MEMORY_ON", False)
+    assert rules_mod.parse_yaml("a: 1") == {"a": 1}
+    rules_mod.clear_parse_memory()
