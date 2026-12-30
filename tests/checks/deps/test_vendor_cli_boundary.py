@@ -191,7 +191,9 @@ def test_an_adapter_is_read_from_the_build_status_file(repo: Repo) -> None:
         "coupling_findings: []\n"
     )
     repo.write("docs/contracts/ports.yaml", ports)
-    boundary = "vendor_families: {aws: [boto3]}\nfamily_adapters: {aws: [blobs.s3, tables.s3]}\nneutral_imports: {yaml: parsing}\n"
+    boundary = (
+        "vendor_families: {aws: [boto3]}\nfamily_adapters: {aws: [blobs.s3, tables.s3]}\nneutral_imports: {yaml: parsing}\n"
+    )
     repo.write("docs/contracts/import-boundary.yaml", boundary)
     repo.write(role_rel(_port_registry.ROLE), status)
     repo.land()
