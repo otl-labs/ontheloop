@@ -141,7 +141,7 @@ CENSUS_STEPS = (
 
 
 def _census(r: rr.Rewritten, tmp_path: Path, mp: pytest.MonkeyPatch) -> tuple[Any, Any]:
-    ledger = r.root / "config" / "agent" / "decision_census.yaml"
+    ledger = r.root / "ontheloop/decisions/census.yaml"
 
     def outcome(anchor: str, merge: str) -> Any:
         mp.setattr(census_mod, "ANCHOR", anchor)

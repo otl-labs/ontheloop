@@ -74,12 +74,12 @@ class TestValidateSlocLimits:
 
     def _write_budget(self, tmp_path: Path, entries: dict[str, int]) -> None:
         """Write a sloc_budgets.yaml into tmp_path/config/."""
-        config_dir = tmp_path / "config"
-        config_dir.mkdir(exist_ok=True)
+        checks_dir = tmp_path / "ontheloop/checks"
+        checks_dir.mkdir(parents=True, exist_ok=True)
         lines = ["budgets:"]
         for k, v in entries.items():
             lines.append(f"  {k}: {v}")
-        (config_dir / "sloc_budgets.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (checks_dir / "sloc_budgets.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def test_registered_file_exceeds_budget_fails(self, tmp_path: Path) -> None:
         """A registered file whose current SLOC exceeds its budget fails the gate."""
@@ -206,7 +206,7 @@ class TestValidateSlocLimits:
         assert "scripts/shrunken.py" not in result
 
     def test_update_sloc_budgets_idempotent(self, tmp_path: Path) -> None:
-        """rec-2419: running --update-sloc-budgets twice leaves config/sloc_budgets.yaml
+        """rec-2419: running --update-sloc-budgets twice leaves ontheloop/checks/sloc_budgets.yaml
         byte-identical the second time (steady-state idempotency)."""
         scripts_dir = tmp_path / "scripts"
         scripts_dir.mkdir()
@@ -217,9 +217,9 @@ class TestValidateSlocLimits:
 
         with patch("scripts.checks._common.ROOT", tmp_path):
             _update_sloc_budgets()
-            first_pass = (tmp_path / "config" / "sloc_budgets.yaml").read_text(encoding="utf-8")
+            first_pass = (tmp_path / "ontheloop/checks/sloc_budgets.yaml").read_text(encoding="utf-8")
             _update_sloc_budgets()
-            second_pass = (tmp_path / "config" / "sloc_budgets.yaml").read_text(encoding="utf-8")
+            second_pass = (tmp_path / "ontheloop/checks/sloc_budgets.yaml").read_text(encoding="utf-8")
 
         assert first_pass == second_pass
 
@@ -233,10 +233,10 @@ class TestUpdateSlocBudgetsLoweringGap:
     def test_update_sloc_budgets_lowers_shrunken_oversized(self, tmp_path: Path) -> None:
         scripts_dir = tmp_path / "scripts"
         scripts_dir.mkdir()
-        config_dir = tmp_path / "config"
-        config_dir.mkdir()
+        checks_dir = tmp_path / "ontheloop/checks"
+        checks_dir.mkdir(parents=True, exist_ok=True)
         (scripts_dir / "shrunk_but_still_big.py").write_text("x = 1\n" * 550, encoding="utf-8")
-        (config_dir / "sloc_budgets.yaml").write_text("budgets:\n  scripts/shrunk_but_still_big.py: 700\n", encoding="utf-8")
+        (checks_dir / "sloc_budgets.yaml").write_text("budgets:\n  scripts/shrunk_but_still_big.py: 700\n", encoding="utf-8")
 
         with patch("scripts.checks._common.ROOT", tmp_path):
             _update_sloc_budgets()
@@ -251,10 +251,10 @@ class TestSlocRatchetAdvisoryEmission:
 
     @staticmethod
     def _write_budget(tmp_path: Path, rel: str, budget: int) -> None:
-        """Write a one-entry config/sloc_budgets.yaml under tmp_path."""
-        config_dir = tmp_path / "config"
-        config_dir.mkdir(exist_ok=True)
-        (config_dir / "sloc_budgets.yaml").write_text(f"budgets:\n  {rel}: {budget}\n", encoding="utf-8")
+        """Write a one-entry ontheloop/checks/sloc_budgets.yaml under tmp_path."""
+        checks_dir = tmp_path / "ontheloop/checks"
+        checks_dir.mkdir(parents=True, exist_ok=True)
+        (checks_dir / "sloc_budgets.yaml").write_text(f"budgets:\n  {rel}: {budget}\n", encoding="utf-8")
 
     @staticmethod
     def _run(tmp_path: Path, sloc: int, budget: int) -> list[str]:
@@ -365,7 +365,7 @@ class TestSlocLimitsAccountingDeclaration:
 
 class TestSlocLimitsOffAccountingRoster:
     """The touch-it-fix-it consequence, pinned hermetically: with validate_sloc_limits absent from
-    config/check_accounting_baseline.yaml and its module in the changed-file set,
+    ontheloop/checks/accounting_baseline.yaml and its module in the changed-file set,
     validate_check_accounting reports NO violation naming it. Re-implements the hygiene mirror's
     fixture style by hand rather than importing it (Decision 131)."""
 
@@ -399,7 +399,7 @@ status_vocabulary:
         contract_path.parent.mkdir(parents=True, exist_ok=True)
         contract_path.write_text(cls._CONTRACT, encoding="utf-8")
 
-        roster_path = tmp_path / "config" / "check_accounting_baseline.yaml"
+        roster_path = tmp_path / "ontheloop/checks/accounting_baseline.yaml"
         roster_path.parent.mkdir(parents=True, exist_ok=True)
         roster_path.write_text("entries: []\n", encoding="utf-8")
 

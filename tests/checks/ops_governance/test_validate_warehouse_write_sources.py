@@ -97,7 +97,7 @@ class TestValidateWarehouseWriteSources:
     def test_declares_examined_accounting_outcome(self, tmp_path: Path, capsys) -> None:
         """The check declares an examined() outcome, satisfying the check-accounting ratchet.
 
-        Red/green pair for this module's baseline exit (config/check_accounting_baseline.yaml):
+        Red/green pair for this module's baseline exit (ontheloop/checks/accounting_baseline.yaml):
         on origin/main the check declared nothing, so pop_declaration() returned None and the
         run's CheckOutcome status was "undeclared". The count is asserted as a positive floor,
         not an exact literal -- the scanned-file population grows.

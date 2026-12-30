@@ -37,7 +37,7 @@ def decision_entry(text: str, number: int) -> str:
 ENTRY = "## Decision 5: Persona entry (Decided)\n\n**Status:** Decided\n\n{}**Related:** none\n\n---\n\n"
 OPTS = "**Options considered:** a -- rejected: b.\n\n"
 CONTRACT_REL = "docs/contracts/decision-entry.yaml"
-EXEMPT_REL = "config/decision_options_exemptions.yaml"
+EXEMPT_REL = "ontheloop/decisions/options_exemptions.yaml"
 
 
 def gov(**keys: object) -> str:

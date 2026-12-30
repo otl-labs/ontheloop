@@ -5,11 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
-import yaml
-
 from scripts.checks.structural import _byte_budget, _classify
 from scripts.checks.structural._classify import effective_lines
 from scripts.checks.structural.size_limits import escape_violations, validate_structural_size_limits
+from scripts.paths import role_rel
+from tests.fixtures.structural_registry import write_registry
 
 _REPO = Path(__file__).resolve().parents[3]
 _ROW = {"slug": "contracts", "max_bytes": 1000, "relief_valve": "compact the log; split a subject"}
@@ -138,8 +138,7 @@ def _run_validator(root: Path, tracked: list[str]) -> list[str]:
 
 
 def test_contract_byte_companion_fails_growth_at_line_limit(tmp_path: Path) -> None:
-    (tmp_path / "config").mkdir()
-    (tmp_path / "config" / "structural_size_budgets.yaml").write_text(_REGISTRY, encoding="utf-8")
+    write_registry(tmp_path, _REGISTRY)
     contracts = tmp_path / "docs" / "contracts"
     contracts.mkdir(parents=True)
     path = contracts / "fixture.yaml"
@@ -153,12 +152,12 @@ def test_contract_byte_companion_fails_growth_at_line_limit(tmp_path: Path) -> N
 
 
 def test_real_registry_contracts_byte_companion() -> None:
-    reg = yaml.safe_load((_REPO / "config" / "structural_size_budgets.yaml").read_text(encoding="utf-8"))
+    reg = _classify.load_registry()
     row = next(r for r in reg["classes"] if r["slug"] == "contracts")
     assert isinstance(row["max_bytes"], int) and row["max_bytes"] <= _byte_budget._PERMITTED_MAX_BYTES["contracts"]
     roster = reg.get("byte_budgets") or {}
     assert _byte_budget.roster_violations(reg, _REPO) == []
-    text = (_REPO / "config" / "structural_size_budgets.yaml").read_text(encoding="utf-8")
+    text = (_REPO / role_rel("structural_size_budgets")).read_text(encoding="utf-8")
     for key in roster:
         line = next(ln for ln in text.splitlines() if ln.strip().startswith(f"{key}:"))
         assert "# raise-approved: dec-" in line

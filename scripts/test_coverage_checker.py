@@ -168,7 +168,7 @@ def _grandfathered_source_to_test(source_path: Path) -> Path | None:
 
 
 # The fixed rec-2709 roster: the 23 tests/ basenames grandfathered whole-repo by Decision 130
-# (config/sloc_budgets.yaml). A frozenset -- membership only, never mutated.
+# (ontheloop/checks/sloc_budgets.yaml). A frozenset -- membership only, never mutated.
 _ALL_MIRROR_TARGET_HOMES: frozenset[str] = frozenset(
     {
         "test_build_lambda_deploy.py",
@@ -479,7 +479,7 @@ def measure_per_file_coverage(source_files: list[Path]) -> dict[str, float | Non
 def check_per_file_coverage(source_files: list[Path]) -> list[str]:
     """Run pytest coverage for each source file and return baseline-aware failures.
 
-    A changed file WITH a `config/coverage_baseline.yaml` entry fails iff measured < that
+    A changed file WITH an `ontheloop/checks/coverage_baseline.yaml` entry fails iff measured < that
     entry's threshold; a file WITHOUT an entry fails iff measured < 100 (unchanged default).
     """
     from scripts.checks.misc import coverage_baseline

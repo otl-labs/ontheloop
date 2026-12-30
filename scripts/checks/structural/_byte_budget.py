@@ -3,7 +3,7 @@
 Pure functions over the parsed registry and file sizes, called branch-free from size_limits.py so that
 test__byte_budget.py is the mapped test for every line here. A class row carrying `max_bytes` has a per-file
 limit in raw UTF-8 bytes; the `byte_budgets:` roster grandfathers named files (keyed by bare file name) above
-it. Field semantics live in config/structural_size_budgets.yaml; the permitted maximum below is a reviewed code
+it. Field semantics live in config/structural_size_classes.yaml; the permitted maximum below is a reviewed code
 edit, never a config drop-in (the _PERMITTED_MAXIMA shape).
 """
 
