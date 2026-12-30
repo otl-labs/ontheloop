@@ -8,9 +8,10 @@ from pathlib import Path
 import pytest
 
 from scripts.checks import _common
-from scripts.checks.contracts import release_table
+from scripts.checks.contracts import _port_registry, release_table
 from scripts.checks.deps import _manifest
 from scripts.checks.deps import vendor_cli_boundary as vcb
+from scripts.paths import role_rel
 from tests.fixtures.declared_testpaths import declare_testpaths
 
 _BOUNDARY = """\
@@ -179,6 +180,25 @@ def test_only_the_vendors_own_adapter_may_gain_a_call(repo: Repo) -> None:
     repo.write("src/persona/fresh.py", "")
     repo.write("src/tables_extra.py", _AWS)
     _one(repo.check(), "src/tables_extra.py", "aws")
+
+
+def test_an_adapter_is_read_from_the_build_status_file(repo: Repo) -> None:
+    ports = "ports:\n  - {id: blobs, adapters: [{id: s3}]}\n  - {id: tables, adapters: [{id: s3}]}\n"
+    status = (
+        "ports:\n"
+        "  blobs: {adapters: {s3: {status: implemented, location: src/blobs.py}}, conformance_suite: {status: pending}}\n"
+        "  tables: {adapters: {s3: {status: pending}}, conformance_suite: {status: pending}}\n"
+        "coupling_findings: []\n"
+    )
+    repo.write("docs/contracts/ports.yaml", ports)
+    boundary = "vendor_families: {aws: [boto3]}\nfamily_adapters: {aws: [blobs.s3, tables.s3]}\nneutral_imports: {yaml: parsing}\n"
+    repo.write("docs/contracts/import-boundary.yaml", boundary)
+    repo.write(role_rel(_port_registry.ROLE), status)
+    repo.land()
+    repo.write("src/blobs.py", _AWS)
+    assert repo.check() == []
+    repo.write("src/tables/fresh.py", _AWS)
+    _one(repo.check(), "src/tables/fresh.py", "aws")
 
 
 def test_an_adapter_registered_in_the_same_change_excuses_nothing(repo: Repo) -> None:

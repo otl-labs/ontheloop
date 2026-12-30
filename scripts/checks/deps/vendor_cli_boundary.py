@@ -26,8 +26,10 @@ from pathlib import Path
 
 from scripts.checks import _common, registry
 from scripts.checks._testpaths import TestRootsError, require_test_roots
+from scripts.checks.contracts import _port_registry
 from scripts.checks.deps.validate_vendor_sdk_boundary import _BOUNDARY, _PORTS, _parse_boundary, _ports_adapters
 from scripts.checks.verification._graduation_git import GraduationError, read_blobs_at_ref
+from scripts.paths import role_rel
 
 PROGRAMS = ("aws", "docker", "gh")
 FIX = (
@@ -141,10 +143,11 @@ def _base(root: Path, base: str) -> tuple[dict[str, str], dict[str, str]]:
     """The base's Python files, and its adapter and boundary contracts."""
     try:
         listed = _python(_git(root, "ls-tree", "-rz", "--name-only", base), require_test_roots(root))
-        blobs = read_blobs_at_ref(base, [*listed, _BOUNDARY, _PORTS], root)
+        named = (_BOUNDARY, _PORTS, role_rel(_port_registry.ROLE))
+        blobs = read_blobs_at_ref(base, [*listed, *named], root)
     except (TestRootsError, GraduationError) as exc:
         raise ReadError(str(exc)) from exc
-    contracts = {rel: blobs.pop(rel) for rel in (_BOUNDARY, _PORTS) if rel in blobs}
+    contracts = {rel: blobs.pop(rel) for rel in named if rel in blobs}
     return blobs, contracts
 
 
@@ -157,10 +160,10 @@ def _families(text: str | None, where: str) -> dict:
     return boundary
 
 
-def adapter_locations(contracts: dict[str, str]) -> dict[str, list[str]]:
+def adapter_locations(contracts: dict[str, str], base: str) -> dict[str, list[str]]:
     """Vendor name -> the locations of the implemented adapters its family lists. A program is the family it is named after."""
     boundary = _families(contracts.get(_BOUNDARY), "base")
-    located, errs = _ports_adapters(contracts.get(_PORTS), "base")
+    located, errs = _ports_adapters(contracts.get(_PORTS), contracts.get(role_rel(_port_registry.ROLE)), base)
     if errs:
         raise ReadError("; ".join(errs))
     out: dict[str, list[str]] = {}
@@ -214,7 +217,7 @@ def validate_vendor_cli_boundary(failed: list[str], root: Path | None = None) ->
         if base is None:
             raise ReadError("none resolves, so new calls cannot be told from old ones; run git fetch origin main")
         blobs, contracts = _base(root, base)
-        before, places = _read(blobs, imports), adapter_locations(contracts)
+        before, places = _read(blobs, imports), adapter_locations(contracts, base)
     except (ReadError, OSError, UnicodeDecodeError, RuntimeError) as exc:
         failed.append(f"{label}: {side}: {exc}")
         return
