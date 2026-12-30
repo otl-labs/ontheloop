@@ -80,7 +80,10 @@ def join(shipped: Any, own: Any) -> dict[str, Any]:
     for name, implementation in pending.items():
         _give_owner(implementation, own["owning_items"]["personas"], name, "persona", index_rel)
     for name, capability in capabilities.items():
-        for binding in (capability.get("binding") or {}).values():
+        bindings = capability.get("binding", {})
+        if not isinstance(bindings, dict) or not all(isinstance(b, dict) for b in bindings.values()):
+            raise ValueError(f"{index_rel}: the binding of capability {name!r} is not a mapping of mappings")
+        for binding in bindings.values():
             _give_owner(binding, own["owning_items"]["capabilities"], name, "capability", index_rel)
     fixture["personas"] = list(own["fixture_personas"])
     out["apply_verdict_personas"] = list(own["apply_verdict_personas"])

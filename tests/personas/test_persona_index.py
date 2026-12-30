@@ -77,6 +77,9 @@ def test_the_join_leaves_both_parts_as_they_were() -> None:
         ),
         (lambda s, o: s.pop("personas"), "personas is not a list of mappings"),
         (lambda s, o: s.pop("fixture_kind"), f"belong in {OWN}"),
+        (lambda s, o: s["capability_vocabulary"]["capabilities"][0].update(binding=["x"]), "not a mapping of mappings"),
+        (lambda s, o: s["capability_vocabulary"]["capabilities"][0].update(binding=None), "not a mapping of mappings"),
+        (lambda s, o: s["capability_vocabulary"]["capabilities"][0].update(binding={"litellm": "x"}), "not a mapping of"),
     ],
 )
 def test_a_misfit_is_refused(change: Callable[[dict[str, Any], dict[str, Any]], Any], message: str) -> None:
