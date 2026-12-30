@@ -467,7 +467,7 @@ def test_run_assembles_the_read_back_from_stubbed_sources(monkeypatch: pytest.Mo
     git = FakeGit({(registration.REF, registration.PATH): CALIBRATING_TEXT}, {registration.PATH: [("r1", 50)]})
     git.files[("r1", registration.PATH)] = CALIBRATING_TEXT
     monkeypatch.setattr(tool, "make_git", lambda root: git)
-    monkeypatch.setattr(tool, "window_pr_numbers", lambda *a: ([], {}, {}))
+    monkeypatch.setattr(tool, "window_pr_numbers", lambda *a: ([], {}, {}, {}))
     monkeypatch.setattr(findings_read, "verdict_app_id", lambda root: 1)
     monkeypatch.setattr(findings_read, "read_actions", lambda *a: ([], []))
     monkeypatch.setattr(findings_read, "read_in_session", lambda *a: [])

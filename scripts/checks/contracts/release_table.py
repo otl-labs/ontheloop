@@ -1,7 +1,11 @@
-"""Loader and bucket lookup for docs/contracts/release-classification.yaml (rec-5563).
+"""Loader and bucket lookup for docs/contracts/release-classification.yaml (rec-5563) and its rows file (rec-6719).
 
 The sole read path for consumers of the release classification table. A lookup, not Decision 292 cl.5's path
 resolver (rec-5564's role-to-path seam). Never raises at import; load() raises ValueError on a bad table.
+
+The contract holds the rules and ROWS_REL the path tables (ROW_KEYS). A table is read from one place only: where a rows
+file stands beside the contract it holds all three keys and the contract none, and a contract that holds none of them
+needs the rows file, so a lost file never reads as an empty table.
 
 CLI: python -m scripts.checks.contracts.release_table --path P | --list KIND
 """
@@ -20,6 +24,8 @@ import yaml
 from scripts.checks import _common
 
 CONTRACT_REL = "docs/contracts/release-classification.yaml"
+ROWS_REL = "config/release/classification_rows.yaml"
+ROW_KEYS = ("exact_only", "directories", "files")
 REASONED = "repository_only"
 
 
@@ -89,6 +95,7 @@ class Table:
     directories: dict[str, Row]
     files: dict[str, Row]
     exact_only: tuple[str, ...]
+    rows_apart: bool = False
 
     def inherited(self, path: str) -> Row | None:
         best = ""
@@ -105,22 +112,47 @@ class Table:
         return self.inherited(path)
 
 
-def loads(text: str, label: str = "release classification") -> Table:
+def _mapping(text: str, label: str) -> dict[Any, Any]:
     try:
         data = yaml.load(text, Loader=_LOADER)  # noqa: S506 - SafeLoader subclass
     except yaml.YAMLError as exc:
         raise ValueError(f"{label}: {exc}") from exc
     if not isinstance(data, dict):
         raise ValueError(f"{label}: not a YAML mapping")
+    return data
+
+
+def loads(text: str, label: str = "release classification", rows_text: str | None = None) -> Table:
+    data = _mapping(text, label)
+    if rows_text is not None:
+        rows = _mapping(rows_text, ROWS_REL)
+        if set(rows) != set(ROW_KEYS):
+            raise ValueError(f"{ROWS_REL} must hold exactly {', '.join(ROW_KEYS)}")
+        if both := [k for k in ROW_KEYS if k in data]:
+            raise ValueError(f"{label}: {', '.join(both)} belongs in {ROWS_REL} only")
+        data = {**data, **rows}
     exact = data.get("exact_only", [])
     if not isinstance(exact, list) or not all(isinstance(e, str) for e in exact):
         raise ValueError("exact_only must be a list of directory strings")
-    return Table(data, _rows("directories", data.get("directories", {})), _rows("files", data.get("files", {})), tuple(exact))
+    directories, files = _rows("directories", data.get("directories", {})), _rows("files", data.get("files", {}))
+    return Table(data, directories, files, tuple(exact), rows_text is not None)
+
+
+def holds_rows(text: str) -> bool:
+    """Whether a contract text still carries the path tables itself, as every version before rec-6719 does."""
+    data = _mapping(text, CONTRACT_REL)
+    return any(k in data for k in ROW_KEYS)
 
 
 def load(path: Path | None = None) -> Table:
     target = path if path is not None else _common.ROOT / CONTRACT_REL
-    return loads(target.read_text(encoding="utf-8"), str(target))
+    text, full = target.read_text(encoding="utf-8"), target.absolute()
+    if full.parts[-3:] != Path(CONTRACT_REL).parts:
+        return loads(text, str(target))
+    rows = full.parents[2] / ROWS_REL
+    if not rows.is_file() and holds_rows(text):
+        return loads(text, str(target))
+    return loads(text, str(target), rows.read_text(encoding="utf-8"))
 
 
 def _listed(root: Path | None, *options: str) -> set[str]:

@@ -13,7 +13,8 @@ from scripts.checks.contracts import release_table
 from scripts.roadmap import plan_obligations, plan_rule_triggers
 from tests.fixtures import plan_lint_fixtures as fx
 
-TABLE = release_table.CONTRACT_REL
+TABLE = release_table.ROWS_REL
+LOG = release_table.CONTRACT_REL
 LISTING = {"files": {"kept/one.txt": "a", "README": "a"}, "directories": {"src/": "a", "kept/": "a"}, "exact_only": ["kept/"]}
 LISTING["ledger"] = {"homes": {"x": 1}, "paths": {"a": ["config/a.yaml"], "b": ["config/sub/"], "c": []}}
 SPEC = {"listing": "list.yaml", "entries": ["files", "directories"], "exact_only": "exact_only"}
@@ -22,7 +23,7 @@ SPEC = {"listing": "list.yaml", "entries": ["files", "directories"], "exact_only
 def _findings(tmp_path: Path, *rows: tuple[str, str]) -> str:
     plan = fx.make_plan(*((file, action, "amendment_log") for file, action in rows))
     path = fx.write_yaml(tmp_path, "PLAN-fixture.yaml", plan)
-    return "\n".join(f for f in plan_obligations.evaluate_plan(path) if TABLE in f)
+    return "\n".join(f for f in plan_obligations.evaluate_plan(path) if TABLE in f or LOG in f)
 
 
 @pytest.mark.parametrize(
@@ -40,7 +41,10 @@ def _findings(tmp_path: Path, *rows: tuple[str, str]) -> str:
 )
 def test_new_contract_scope_row_obligates_release_classification_row(tmp_path: Path, new: str) -> None:
     assert new in _findings(tmp_path, (new, "Create"))
-    assert _findings(tmp_path, (new, "Create"), (TABLE, "Modify")) == ""
+    needs_row = not new.startswith("config/")  # a config/ file has a folder row, so it needs its destinations entry alone
+    assert (TABLE in _findings(tmp_path, (new, "Create"), (LOG, "Modify"))) is needs_row
+    assert LOG in _findings(tmp_path, (new, "Create"), (TABLE, "Modify"))
+    assert _findings(tmp_path, (new, "Create"), (TABLE, "Modify"), (LOG, "Modify")) == ""
 
 
 @pytest.mark.parametrize(
