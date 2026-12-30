@@ -21,7 +21,8 @@ scope:
     action: Modify
     purpose: >-
       The locals block gains lambda_packages_data_prefix = "lambda-packages" with a comment saying that only the lifecycle
-      rule reads it. No s3_key value and no IAM resource is rewired to it (agreed with rec-6662 and rec-4253: s3_key values
+      rule reads it, as a group of its own with a blank line on each side so that terraform fmt re-aligns no existing line (check
+      with git diff -U0 that the diff under terraform/ is additions only). No s3_key value and no IAM resource is rewired to it (agreed with rec-6662 and rec-4253: s3_key values
       stay literal).
   - file: terraform/personal/main.tf
     action: Modify
@@ -35,7 +36,8 @@ scope:
     purpose: >-
       Reads the real terraform/personal tree and pins the rule exactly (the three nodes in VP 1): one rule on the package
       prefix, exactly the four blocks above with exactly those bodies, id and status and no other argument, the local declared
-      once as lambda-packages, and every s3_key in the tree under that prefix. Fifteen red cases on changed text.
+      once as lambda-packages, every s3_key in the tree under that prefix, and no dynamic block or for_each anywhere in the
+      lifecycle resource. Seventeen red cases on changed text.
 bundled_recommendations: [rec-4729]
 followon_recs: []
 infrastructure_dependencies:
@@ -43,10 +45,10 @@ infrastructure_dependencies:
   - "The apply is the operator's own step and cannot be undone: from the first lifecycle run after it (within about a day), S3 permanently deletes every package version under lambda-packages/ that was overwritten more than 30 days earlier, and keeps doing so. constraints[0] says how the approval is given."
 acceptance_criteria:
   - The data_lake lifecycle configuration has exactly one rule on the lambda-packages/ prefix, and it expires noncurrent versions after 30 days, removes expired delete markers and aborts incomplete multipart uploads after one day.
-  - "Covers: the rule that names local.lambda_packages_data_prefix or a literal beginning lambda-packages in aws_s3_bucket_lifecycle_configuration.data_lake, as HCL text in terraform/personal/*.tf. It passes only as exactly the four blocks of scope with id and status. Refused: no rule, two rules, an expiration by days or date, any other window, newer_noncurrent_versions, a transition or any other block or argument, a disabled rule, a literal, slashless or narrower prefix, a local with another value, and an s3_key outside the prefix. Not covered: a rule built by a dynamic block or for_each, a second lifecycle resource on the bucket (test_ducklake_maintenance_tf_invariants.py refuses that one), and a rule written outside terraform/personal."
+  - "Covers: the rule that names local.lambda_packages_data_prefix or a literal beginning lambda-packages in aws_s3_bucket_lifecycle_configuration.data_lake, as HCL text in terraform/personal/*.tf. It passes only as exactly the four blocks of scope with id and status. Refused: no rule, two rules, an expiration by days or date, any other window, newer_noncurrent_versions, a transition or any other block or argument, a disabled rule, a literal, slashless or narrower prefix, a local with another value, an s3_key outside the prefix, and the word dynamic or for_each anywhere in that resource outside a comment. Not covered: a second lifecycle resource on the bucket (test_ducklake_maintenance_tf_invariants.py refuses that one), and a rule written outside terraform/personal."
   - No rule reaches deploy-records/, and bucket versioning stays Enabled (the existing test_no_rule_reclaims_deploy_record_history keeps passing unchanged).
   - No existing lifecycle rule, recovery window, cleanup guard or backup setting changes; the diff under terraform/ is additions only.
-  - After the apply, the apply run and the next DuckLake deploy that ships code are green.
+  - After the apply, the apply run is green, and so is the next DuckLake deploy whose deploy-maintenance job ran (a gate-skipped run does not count).
   - At least two days after the apply, no version under lambda-packages/ that was overwritten more than 32 days earlier remains, and deploy-records/ still holds its old versions.
 verification_plan:
   - step: 1
@@ -95,12 +97,17 @@ verification_plan:
     phase: post-deploy
     action: The first DuckLake deploy that ships code after the apply is green, so uploads to lambda-packages/ and installs still work.
     command: >-
-      : "${APPLY_DONE:?set APPLY_DONE to the apply run's updated_at, as 2027-01-05T12:00:00Z}" && gh api "repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?branch=main&per_page=100" --jq "[.workflow_runs[] | select(.created_at > \"$APPLY_DONE\" and .status == \"completed\" and .conclusion != \"skipped\")][-1] | \"\(.html_url) \(.conclusion)\"" | tee /dev/stderr | grep -qE ' success$'
-    expected: exit 0; the printed line is the first run after the apply that was not skipped, and it reads success
+      : "${APPLY_DONE:?set APPLY_DONE to the apply run's updated_at, as 2027-01-05T12:00:00Z}" && for R in $(gh api "repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?branch=main&per_page=100" --jq "[.workflow_runs[] | select(.created_at > \"$APPLY_DONE\" and .status == \"completed\")] | reverse | .[].id"); do J=$(gh api "repos/otl-labs/ontheloop/actions/runs/$R/jobs?per_page=100" --jq '[.jobs[] | select(.name == "deploy-maintenance" or .name == "maintenance-smoke") | "\(.name)=\(.conclusion)"] | sort | join(" ")'); case "$J" in *deploy-maintenance=skipped*|"") continue;; esac; echo "https://github.com/otl-labs/ontheloop/actions/runs/$R $J"; break; done | tee /dev/stderr | grep -qE ' deploy-maintenance=success maintenance-smoke=success$'
+    expected: >-
+      exit 0; the printed line is the oldest run after the apply whose deploy-maintenance job ran (the job that builds and
+      uploads every DuckLake package), and both that job and maintenance-smoke (which reads the fresh deploy record and invokes
+      the installed code) read success. A run whose gate decided not to deploy concludes success with deploy-maintenance
+      skipped; it uploaded nothing, is passed over and is never evidence for this step.
     fix_if: >-
-      no line: no deploy has shipped code since the apply; repeat after the next merge that changes DuckLake Lambda source, and
-      never force a redeploy without the operator's word. failure: read the failed job; if it names an S3 upload or a package
-      read, report to the plan owner at once, since the rule is the only change here that touches packages
+      no line: no deploy has shipped code since the apply (a Terraform-only merge such as this build's own is gate-skipped);
+      repeat after the next merge that changes DuckLake Lambda source, and never force a redeploy without the operator's word.
+      a line that does not read success for both jobs: read the failed job; if it names an S3 upload or a package read, report
+      to the plan owner at once, since the rule is the only change here that touches packages
     hermetic: false
     graduation: not-applicable
     after_merge: true
@@ -165,10 +172,10 @@ context:
   - "Readers of old packages all read current objects by key: fetch_reviewed and the superseded-by pointer (scripts/ci/ducklake_artifacts.py, lambda-packages/<commit>/), the restore rehearsal (scripts/ducklake_smoke/restore_rehearsal.py:120, the deploy record's commit) and pull-request uploads (lambda-packages/pr/<sha>/, rec-6662). Side-by-side DuckLake layers (rec-4253) publish under their own fixed keys, also current."
   - "The window is this rule's own, pinned by the new test. test_noncurrent_days_bound_to_snapshot_retain_days also holds every noncurrent-only rule to SNAPSHOT_RETAIN_DAYS, so a later change to that constant fails one of the two tests until someone decides the package window on purpose. Decided with notice: fail-loud is wanted here."
   - "Guard route: an update of aws_s3_bucket_lifecycle_configuration is not in the apply guard's fail-closed set (environment-taxonomy.yaml guard_classification), so today it would apply at merge with no approval; constraints[0] covers both states."
-  - "Order with PLAN-ducklake-layers-side-by-side (rec-4253, PR 3909, also held): it edits ducklake_lambdas.tf but not its locals block's dispatch_plan lines, and not main.tf. Either order merges; the later build takes main in first (GitHub update-branch). CI Reform confirmed on 2026-12-29 that it has no open change to either .tf file."
+  - "Order with PLAN-ducklake-layers-side-by-side (rec-4253, PR 3909, also held): it edits ducklake_lambdas.tf but not its locals block's dispatch_plan lines, and not main.tf. Either order merges; the later build takes main in first (GitHub update-branch). CI Reform's statement of 2026-12-29 that it has no open change to either .tf file was relayed by the coordinator and cannot be traced from the tree; the build takes main in and re-reads both .tf files before its first edit."
   - "Step 6 is the operator's: agent sessions hold no S3 route here and are denied s3:ListBucketVersions outside the DuckLake data prefixes (terraform/bootstrap/agent_session_user.tf, DenyStateAndConvergenceVersionList). UNPROVEN until then: the size of the backlog, and that the first pass finishes within two days."
   - "S3 counts a version's age from the moment it was overwritten and acts on its daily run; step 6 measures that moment (the next version's LastModified) and allows two days of slack with its 32-day cut-off."
-  - "Tested build: /mnt/project-files/package-version-expiry-rec-4729/prototype.patch on main b7d17cf0 (17 new nodes pass and the real-tree node is red without the Terraform change; tests/checks/iam_tf passes whole; terraform fmt clean)."
+  - "Plan-time prototype, outside the repository and not traceable from the tree: /mnt/project-files/package-version-expiry-rec-4729/prototype.patch on main b7d17cf0 (19 new nodes pass and the real-tree node is red without the Terraform change). It is a starting point only; steps 1 to 3 on the build head are the evidence."
   - "rec-4729 was filed 2026-10-29 for both halves; narrowed 2026-12-29 to this half, with rec-7720 (Low) for the per-commit copies."
   - "Delete licence (Decision 192's 2026-09-21 update grants none here): it rests on the operator's approval by name and on the evidence above that nothing reads a package by version id. The rule joins that update's roster of *_data_prefix locals, each covered by a rule."
   - "Decision-scout r1 (head f5095cff) NO_FLAGS; Decisions triaged: 273 of 273; Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1; Serves: NS.9 3/5. CITE: 192, 277, 283, 290."
@@ -178,6 +185,17 @@ gate_rounds:
     round: 1
     verdict: NO_FLAGS
     scout_input_fingerprint: v1:f329b27fe56188bc6d6859822a94bce4e4ed86381deb58ef359316f213ecf5e4
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 3
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/162915946524
+    findings:
+      - {id: "12c:verification_plan[step=5]", severity: blocking, origin: mechanical, anchor: "verification_plan[step=5]", subject: "step 5 took a gate-skipped deploy run as a deploy; it now needs deploy-maintenance and maintenance-smoke success", disposition: fixed}
+      - {id: "5d:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "the new test refuses dynamic and for_each in the lifecycle resource", disposition: fixed}
+      - {id: "5d:context", severity: nit, origin: judgement, anchor: "context", subject: "the prototype and the CI Reform statement are marked untraced, and the build re-reads both .tf files on main", disposition: fixed}
+      - {id: "5d:acceptance_criteria[3]", severity: nit, origin: mechanical, anchor: "acceptance_criteria[3]", subject: "the new local is a blank-line-separated group so terraform fmt re-aligns nothing", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
