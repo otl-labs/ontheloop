@@ -89,6 +89,11 @@ def by_otl_id(text: str, *, grammar: re.Pattern[str] | None = None) -> str:
     return out + text[at:]
 
 
+def unread_places(text: str) -> Iterator[tuple[int, str]]:
+    """(start, text) of what still looks like a citation of a decision and has no otl form."""
+    return ((found.start(), found[0]) for found in _LEFT.finditer(text))
+
+
 def unread_citations(text: str) -> list[str]:
     """What still looks like a citation of a decision and has no otl form."""
-    return _LEFT.findall(text)
+    return [spelled for _, spelled in unread_places(text)]

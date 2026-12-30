@@ -25,7 +25,7 @@ from typing import NamedTuple
 
 from scripts.checks import _common, registry
 from scripts.checks.contracts import release_table
-from scripts.decisions.citations import by_otl_id, citations, unread_citations
+from scripts.decisions.citations import citations, unread_places
 from scripts.decisions.ids import load_id_grammar
 from scripts.paths import CONTRACTS_REL
 
@@ -48,7 +48,7 @@ class Site(NamedTuple):
 
 def _texts(path: str, text: str) -> Iterator[tuple[int, str]]:
     """(first line, text) of each piece of a file that runs or is read. Raises SyntaxError or ValueError."""
-    if not path.endswith(".py"):
+    if not path.lower().endswith(".py"):
         whole = any(suffix in _NO_COMMENTS for suffix in Path(path.lower()).suffixes)
         yield 1, text if whole else _COMMENT.sub("", text)
         return
@@ -69,11 +69,19 @@ def citation_sites(path: str, text: str, grammar: re.Pattern[str]) -> list[Site]
     """Every citation of a decision in the judged text of one file that is no otl id."""
     out = []
     for first, piece in _texts(path, text):
-        said = piece.splitlines()
+        said = piece.split("\n")
+        rewritten, done = "", 0
         for found in citations(piece, grammar=grammar):
             at = piece.count("\n", 0, found.start)
-            out.append(Site(first + at, said[at].strip(), piece[found.start : found.end], found.otl))
-        out += [Site(first, "", left, None) for left in unread_citations(by_otl_id(piece, grammar=grammar))]
+            spelled = piece[found.start : found.end]
+            out.append(Site(first + at, said[at].strip(), spelled, found.otl))
+            # keeps each later line where it was, so an unread spelling is reported on its own line
+            rewritten += piece[done : found.start] + found.otl + "\n" * (spelled.count("\n") - found.otl.count("\n"))
+            done = found.end
+        rewritten += piece[done:]
+        for start, spelled in unread_places(rewritten):
+            at = rewritten.count("\n", 0, start)
+            out.append(Site(first + at, said[at].strip(), spelled, None))
     return sorted(out, key=lambda site: site.line)
 
 

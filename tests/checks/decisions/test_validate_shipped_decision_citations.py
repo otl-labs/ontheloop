@@ -70,10 +70,12 @@ def _no_push_context(monkeypatch: pytest.MonkeyPatch) -> None:
         ("scripts/NOTES.MD", "# Rules (Decision 55)\n", "'Decision 55' -> 'otl-055'"),
         ("scripts/notes.md.j2", "# Rules (Decision 55)\n", "'Decision 55' -> 'otl-055'"),
         (SHIPS, 'B = b"Decision 55"\n', "'Decision 55' -> 'otl-055'"),
+        ("scripts/conf.yaml", "why: refused (Decision 55)\n", "'Decision 55' -> 'otl-055'"),
+        ("scripts/TOOL2.PY", 'print("Decision 55")\n', "'Decision 55' -> 'otl-055'"),
     ],
 )
 def test_new_dec_citation_in_a_shipping_file_fails(tmp_path: Path, path: str, line: str, remedy: str) -> None:
-    before = OLD if path.endswith(".py") else "echo 1\n"
+    before = OLD if path.lower().endswith(".py") else "echo 1\n"
     failed = _judge(tmp_path, {path: before}, {path: before + line})
     assert len(failed) == 1
     assert f"{path}:2 {remedy}" in failed[0]
@@ -96,6 +98,20 @@ def test_new_dec_citation_in_a_shipping_file_fails(tmp_path: Path, path: str, li
 )
 def test_what_a_diff_may_do(tmp_path: Path, head: dict[str, str | None]) -> None:
     assert _judge(tmp_path, {SHIPS: OLD}, head) == []
+
+
+@pytest.mark.parametrize(
+    ("path", "added", "line"),
+    [
+        ("scripts/notes.md", "see Decision\n84\n\nand decision 43\n", 5),
+        (SHIPS, 'TEXT = """\nfirst\nsee decision 43\n"""\n', 4),
+    ],
+    ids=["document", "multi-line string"],
+)
+def test_an_unread_spelling_is_named_on_its_own_line(tmp_path: Path, path: str, added: str, line: int) -> None:
+    before = "x = 1\n"
+    failed = _judge(tmp_path, {path: before}, {path: before + added})
+    assert len(failed) == 1 and f"{path}:{line} 'decision 43' has no otl form" in failed[0]
 
 
 def test_a_byte_order_mark_does_not_stop_the_reading(tmp_path: Path) -> None:
