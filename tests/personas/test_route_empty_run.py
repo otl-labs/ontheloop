@@ -1,6 +1,6 @@
 """A persona-verdict run with nothing to judge and nothing new to post ends after its prepare job (rec-7675).
 
-The GitHub fake is a copy of the one in test_verdict_inputs.py (tests never import each other)."""
+The GitHub fake is adapted from the one in test_verdict_inputs.py (tests never import each other)."""
 
 from __future__ import annotations
 
@@ -316,6 +316,17 @@ def _had_a_short_read(api: GitHub, patch: pytest.MonkeyPatch, tmp_path: Path) ->
     api.short = True
 
 
+def _had_a_failed_read_elsewhere_in_the_step(api: GitHub, patch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _event(event="push")
+    work_out = route.work_out
+
+    def failing(*args: Any) -> None:
+        work_out(*args)
+        resolve_pr.FAILED_READS.append("a read that answered neither 200 nor 404")
+
+    patch.setattr(route, "work_out", failing)
+
+
 def _raises(api: GitHub, patch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     _after_a_posted_gate(api, tmp_path)
 
@@ -341,6 +352,7 @@ def _raises(api: GitHub, patch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         _matches_no_open_pull_request,
         _had_a_failed_read,
         _had_a_short_read,
+        _had_a_failed_read_elsewhere_in_the_step,
         _raises,
     ],
     ids=lambda f: f.__name__.lstrip("_").replace("_", "-"),

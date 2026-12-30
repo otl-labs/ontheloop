@@ -4,8 +4,8 @@ run-fallback is the one extra keyed job: it runs the persona once on the warm_fe
 job's proxy saw the primary provider fail, when a fixture-only drill head asks for it, or when the trusted Terraform
 plan started the run (its reviewer's first role is this one, and the run job never accepts that event). Its condition,
 the run and prepare outputs that feed it, the per-job PERSONA_ROLE literals, its permissions and Environment and its
-closed job-level key set are pinned here. KEYED_IF and KEYPREP_OK arrive as parameters and nothing is imported from
-_persona_verdict_keyed.py (no circular import).
+closed job-level key set are pinned here, as are prepare's outputs and the route step that writes them. KEYED_IF and
+KEYPREP_OK arrive as parameters and nothing is imported from _persona_verdict_keyed.py (no circular import).
 """
 
 from __future__ import annotations
