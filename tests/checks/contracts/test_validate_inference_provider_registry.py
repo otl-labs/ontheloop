@@ -361,6 +361,12 @@ class TestCapabilityClass:
         assert any("rule (a)" in f for f in failed)
         assert any("tier selection refused" in f for f in failed)
 
+    def test_contract_alone_with_no_personas_list_fails(self, tmp_path: Path) -> None:
+        contracts = _copy_real_contracts(tmp_path)
+        (tmp_path / persona_index.rels()[1]).unlink()
+        (contracts / "executor-personas.yaml").write_text("personas: 3\n", encoding="utf-8")
+        assert any("executor-personas.yaml has no personas list" in f for f in _run(contracts))
+
     @staticmethod
     def _project_file(tmp_path: Path, contracts: Path) -> Path:
         target = tmp_path / _load(tmp_path / _FILES)["files"]["project_file"]

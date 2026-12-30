@@ -56,3 +56,27 @@ def test_a_persona_row_stands_in_the_part_its_contract_decides(
         assert failed == [] and "belongs in" not in out
     else:
         assert failed and expected.format(*persona_index.rels()) in out
+
+
+def test_without_a_release_table_no_row_is_judged(
+    fixture_project: Path,  # noqa: F811
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    index = {
+        "fixture_kind": {},
+        "capability_vocabulary": {"capabilities": []},
+        "personas": [{"persona": "a", "contract": OURS}],
+    }
+    part = {
+        "fixture_personas": [],
+        "apply_verdict_personas": [],
+        "owning_items": {"personas": {}, "capabilities": {}},
+        "personas": [],
+    }
+    with_own_roles(fixture_project)
+    write_registry(fixture_project, [])
+    for rel, doc in zip(persona_index.rels(), (index, part)):
+        (fixture_project / rel).parent.mkdir(parents=True, exist_ok=True)
+        (fixture_project / rel).write_text(yaml.safe_dump(doc), encoding="utf-8")
+    check_source_registry([])
+    assert "belongs in" not in capsys.readouterr().out
