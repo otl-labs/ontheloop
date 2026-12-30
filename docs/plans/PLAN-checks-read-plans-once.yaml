@@ -24,11 +24,17 @@ scope:
       no caller ever receives, so a caller may change what it gets. The memory is bounded at 8,192 texts, oldest out first;
       a public function clears it, and a module-level switch turns it off, so that every call goes to the loader as on main
       (for tests that count parses; nothing in scripts/ turns it off). Only a str is remembered; any other input, and a text that fails to parse, goes to the
-      loader each time, so a YAML error is raised on every call as now. The loader, the returned values and every message are unchanged.
+      loader each time, so a YAML error is raised on every call as now. A remembered value too deeply nested to deep-copy
+      (RecursionError) is loaded again for that caller instead of raising, which returns what main returns. The loader, the returned values and every message are unchanged.
   - file: scripts/checks/roadmap/validate_plan_documents.py
     action: Modify
+    new_imports: [scripts.checks.roadmap._plan_sidecar_reads]
     purpose: >-
-      The check reads, once per run and in this file, which approved-text sidecars differ from the base, with three git commands,
+      Wiring only, in straight-line code that the existing tests of this file already run (tests/checks/roadmap/test_validate_plan_documents.py
+      is at 499 of 500 SLOC and takes no new test): validate_plan_documents sets the run's read on entry and clears it in a
+      finally, and _changed_sidecar_digest asks the new module of the next row. If this file's coverage from that test file still
+      falls below 100 percent, stop and report; nothing is raised or exempted. What the read is, as built in the next row:
+      the check reads, once per run, which approved-text sidecars differ from the base, with three git commands,
       each with its exit code read: git diff -z --name-status --no-renames against the base it already holds
       (_common.status_diff_base()) and git ls-files -z --others --exclude-standard, both limited to docs/plans/approved, and one
       git cat-file --batch-check over base:path of every sidecar in the working tree. Paths are read NUL-separated (-z) and
@@ -40,11 +46,29 @@ scope:
       added. If any of the three commands exits non-zero the read is unusable and every sidecar takes today's path, which still
       asks for the approval record (Decision 246 cl.3). The read is not taken from _plan_category_verdicts.changed_sidecar_slugs,
       whose source, _common.get_status_aware_diff, drops a failed command's rows without saying so; neither of those is edited.
-      _changed_sidecar_digest keeps its call of two positional arguments (slug, base): four existing test call sites pass exactly
-      two (three lambdas that stub it and one direct call). The run's read reaches it as a value held for the run and never as a
+      _changed_sidecar_digest keeps its call of two positional arguments (slug, base): six existing test call sites pass exactly
+      two (three lambdas that stub it and three direct calls). The run's read reaches it as a value held for the run and never as a
       third argument; validate_plan_documents sets that value on entry and clears it in a finally, so a run that raises leaves
       nothing behind, and a call with no such value (a direct call, as the existing tests make) keeps today's path. Findings,
       advisories and messages unchanged.
+  - file: scripts/checks/roadmap/_plan_sidecar_reads.py
+    action: Create
+    purpose: >-
+      The run's read and its absence test, exactly as the row above describes them: the three git commands, the raw
+      NUL-separated path comparison, the base-copy test, and the answer whether one sidecar may skip sidecar_state. A sidecar that
+      is a symlink in the working tree always keeps today's full lookup. Imports nothing from validate_plan_documents.py. A new
+      module because validate_test_coverage measures each source file from its one mapped test file, and the mapped test of
+      validate_plan_documents.py has no room.
+  - file: tests/checks/roadmap/test__plan_sidecar_reads.py
+    action: Create
+    purpose: >-
+      The mapped test file of the new module, reaching every line of it (100 percent from this file alone): each command failing,
+      a listed path, an unlisted path with and without a base copy, a symlinked sidecar, and no read held.
+  - file: tests/test_contract_rules.py
+    action: Modify
+    purpose: >-
+      The mapped test file of scripts/contract_rules.py, whose coverage is read from this file alone. One new test (about 13
+      lines) reaches the new lines of parse_yaml: clearing, the switch, the bound and the deep-nesting reload. Existing tests unchanged.
   - file: tests/test_contract_rules_parse_once.py
     action: Create
     purpose: >-
@@ -77,10 +101,10 @@ item_outcomes:
   not_pipeline_reason: Existing checks reach the same findings with fewer reads; nothing new takes items from a source and acts on each.
 infrastructure_dependencies: []
 acceptance_criteria:
-  - Within one process, parse_yaml calls the YAML loader at most once for each distinct text under one loader while the text stays in the memory of 8,192 texts and the memory is on (a text dropped at the bound, or parsed after the loader is swapped, is parsed again), and what it returns equals what the loader returns for that text.
+  - Within one process, parse_yaml calls the YAML loader at most once for each distinct text under one loader while the text stays in the memory of 8,192 texts and the memory is on (a text dropped at the bound, one whose deep copy raised RecursionError and is loaded again for that caller, or one parsed after the loader is swapped, is parsed again), and what it returns equals what the loader returns for that text.
   - No caller can change what another caller of parse_yaml receives, whichever of them asked first.
   - The new read issues three git commands per run to learn which sidecars changed, and the check issues none for a plan whose sidecar did not; it reports exactly what main's code reports.
-  - "Covers: a sidecar that is committed and unchanged, modified in the working tree, staged, untracked, type-changed or deleted, one whose path git quotes, one whose base object is missing, and a run whose read fails. Not covered: a renamed sidecar as one event; the diff is read with renames off, so it is a delete and an add. Not covered: a sidecar whose working-tree bytes differ from its base only through a git clean filter (CRLF under core.autocrlf), which git diff does not list and main's byte comparison calls changed; no such filter applies to these files in CI or a Linux checkout."
+  - "Covers: a sidecar that is committed and unchanged, modified in the working tree, staged, untracked, type-changed or deleted, one whose path git quotes, one whose base object is missing, and a run whose read fails. Not covered: a renamed sidecar as one event; the diff is read with renames off, so it is a delete and an add. Not covered: a sidecar whose working-tree bytes differ from its base only through a git clean filter (CRLF under core.autocrlf), which git diff does not list and main's byte comparison calls changed; no such filter applies to these files in CI or a Linux checkout. Not covered: an unchanged, committed sidecar whose bytes are not valid UTF-8, where main reports a cannot-be-read gap and the short cut reads nothing; a PR cannot add or change one without failing as on main."
   - When any of those three commands fails, or a sidecar's base copy cannot be found, validate_plan_documents asks for the approval record exactly as main does (Decision 246 cl.3).
   - Every existing test that counts YAML loader constructions passes unchanged and counts what it counts on main, run in one process after other tests have parsed the same texts, whether or not one text is parsed twice inside the test.
   - The 270 s limit, every check's file scope, every finding and every message are unchanged.
@@ -179,7 +203,7 @@ verification_plan:
     command: >-
       bin/venv-python -m pytest -n 0 tests/test_contract_rules.py tests/checks/roadmap/test_validate_plan_documents.py
       tests/checks/roadmap/test_validate_plan_documents_category_verdicts.py tests/checks/roadmap/test_validate_tier_floor.py
-      tests/test_contracts.py tests/platform_roadmap_state/test_state_dict_and_feeds.py tests/platform_roadmap_state/test_load.py
+      tests/checks/roadmap/test__plan_sidecar_reads.py tests/test_contracts.py tests/platform_roadmap_state/test_state_dict_and_feeds.py tests/platform_roadmap_state/test_load.py
       tests/roadmap/plan_document/test_loader_cli.py tests/session/preflight/test_yaml_parse_budget.py
       tests/session/preflight/test_context_docs.py tests/session/preflight/test_recs_cache_adhoc_lane.py -q
       && out=$(git diff --numstat origin/main...HEAD -- tests) && ! printf '%s\n' "$out" | awk 'NF && $2 != 0 {bad=1} END {exit !bad}'
@@ -209,10 +233,16 @@ test_obligations:
     verification_step: 2
     test_selector: tests/checks/roadmap/test_validate_plan_documents_sidecar_reads.py::TestOneDiffRead
     red_green_expectation: red before (no such class; every sidecar costs a git show), green after
+  - source: scripts/checks/roadmap/_plan_sidecar_reads.py
+    behavior: the read fails towards today's path on any failed command, quoted path, missing base copy or symlink
+    verification_step: 5
+    test_selector: tests/checks/roadmap/test__plan_sidecar_reads.py
+    red_green_expectation: red before (no such file or module), green after
 constraints:
+  - No size or coverage limit is raised and no test or file is exempted from one; tests/checks/roadmap/test_validate_plan_documents.py is not edited.
   - Never raise the 270 s limit, narrow a check's file scope, drop a finding, or move a check to another tier (Decisions 208, 235). Decision 208's reversal condition (a), a green non-test half above 216 s, has fired; re-deriving the limit is rec-5435's, and this plan only removes cost beneath it.
   - Tests count work done and never assert a duration; runner speed varies about 2 times.
-  - No existing test line is changed; test-file edits only add tests, and the spy fixture only gains its clearing call and its switch-off. The four existing call sites of _changed_sidecar_digest (three two-argument lambdas and one direct call) stay as they are.
+  - No existing test line is changed; test-file edits only add tests, and the spy fixture only gains its clearing call and its switch-off. The six existing call sites of _changed_sidecar_digest (three two-argument lambdas and three direct calls) stay as they are.
   - parse_yaml keeps its signature and its loader; no caller of it is edited.
   - A failed read of the changed sidecars never shortens the sidecar path; the approval lookup of Decision 246 cl.3 fails towards asking, as on main. The short cut is an absence test over raw NUL-separated paths, never a list of status letters, and it also needs the sidecar's base copy to be found, so a base that git show could not read keeps today's path. It assumes git diff and main's byte read agree, which holds where no clean filter rewrites these files, that is in CI and Linux checkouts (core.autocrlf is each clone's own setting, not the repository's). scripts/checks/_common.py and _plan_category_verdicts.py are not edited.
   - The diff base stays _common.status_diff_base(); no second base resolver (Decision 159).
@@ -230,9 +260,12 @@ context:
   - "Open recs that stay open: rec-5435 (re-derive the 270 s budget; the next plan of this thread), rec-4127 (content-scaled checks; this plan removes most of validate_plan_documents' and validate_tier_floor's growth with the plan count), rec-6138."
   - "Overlaps 2026-12-30: of 33 open PRs none edits a scope file. PR 3955 edits scripts/validate.py, which this plan does not touch. Unbuilt docs/plans/PLAN-work-graph-edge-model.yaml also edits scripts/checks/roadmap/validate_plan_documents.py (plan_obligations did not evaluate unbuilt_same_file); whichever builds second rebases."
   - "Tried in a throwaway repository (git 2.43): without -z a modified sidecar named with a non-ASCII letter is listed C-quoted and with -z raw; with an unchanged sidecar's loose base object removed, git diff exits 0, git cat-file --batch-check prints missing for it and git show fails."
+  - "Decision-scout round 3 NO_FLAGS on the amendment. CITE 208, 235, 246. Decisions triaged: 273 of 273. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.54, T4.23). Serves: NS.6 2/5, unchanged by the amendment."
   - "Decision-scout round 2 FLAGS_FOUND, folded. Decision 246 (WARN): a successful read can list a changed sidecar under a status other than A or M (a sidecar replaced by a symlink shows as T, and main's sidecar_state calls it changed), so the short cut is now taken only for a path in neither command's output, with a test for T. CITE 208, 235, 246. Decisions triaged: 273 of 273. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.54, T4.23). Serves: NS.6 2/5, as in round 1."
   - "Operator sign-off: Benjamin 2026-12-30 00:14Z, project thread: chose 'Cut checks, then adjust for speed', then 'write the plan'."
-  - "Existing tests reach both changed functions: tests/test_contract_rules.py kept; tests/checks/roadmap/test_validate_plan_documents.py kept. Graduated shard plan-phase-cost-acceptance kept, its test and command unchanged."
+  - "Amendment 2026-12-30 (build thread report; full tier validate_test_coverage): each source file's coverage is read from its one mapped test file, so tests/test_contract_rules.py joins scope with one new test, and the sidecar read moves to a new module with its own mapped test, because tests/checks/roadmap/test_validate_plan_documents.py is at 499 of 500 SLOC. Two build additions are now in scope text: a symlinked sidecar keeps the full lookup, and a value too deep to deep-copy is loaded again. Nothing is loosened."
+  - "Kept shards whose test file gains a test (no node id changes): ops-contract-rule-table, ops-row-rules-ratchet, write-time-enforcement-advisory-decision."
+  - "Existing tests reach both changed functions: tests/checks/roadmap/test_validate_plan_documents.py kept, unedited. Graduated shard plan-phase-cost-acceptance kept, its test and command unchanged."
   - "red_overlap on 431597e7: blocked on rec-7630 (rule slo_breached). This line is the logged deferral of /plan Step 8 (red-main-recovery.yaml): rec-7630 is a known failure this plan neither causes nor repairs, tracked by rec-7548."
   - "Decision-scout round 1 FLAGS_FOUND, folded. Decision 246 (WARN): on main a failed git show reads as added, so the approval lookup still runs; _common.get_status_aware_diff skips its rows silently when git diff fails, so a short cut on its set alone would pass a changed sidecar unasked. The short cut now needs a diff read known to have succeeded, with a test for the failed read. CITE 208, 235, 246. Decisions triaged: 273 of 273. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.54, T4.23). Serves: NS.6 2/5, upkeep of the verification plane's cost; its tests count work and never time it."
 gate_rounds:
@@ -242,6 +275,8 @@ gate_rounds:
   - {gate: plan-critique, round: 2, verdict: REVISE, blocking: 2, nits: 6, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162947867817", findings: [{id: "5c:scope[1].purpose", severity: blocking, origin: judgement, anchor: "scope[1].purpose", subject: "a path git quotes read as absent; both lists are now read with -z and compared raw, with a test for a non-ASCII slug", disposition: fixed}, {id: "5d:constraints[4]", severity: blocking, origin: judgement, anchor: "constraints[4]", subject: "an unlisted sidecar whose base copy cannot be read skipped the lookup; one cat-file --batch-check now gates the short cut, with a test", disposition: fixed}, {id: "5d:verification_plan[4].expected", severity: nit, origin: judgement, anchor: "verification_plan[4].grade", subject: "_changed_sidecar_digest keeps its two-argument call; the read is a value held for the run", disposition: fixed}, {id: "5d:scope[1].purpose.digest", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "a deleted or missing sidecar answers None before sidecar_state, as today", disposition: fixed}, {id: "5c:verification_plan[3].command", severity: nit, origin: judgement, anchor: "verification_plan[3].command", subject: "step 3 counts loader constructions at the loader classes", disposition: fixed}, {id: "5d:verification_plan[1].command", severity: nit, origin: judgement, anchor: "verification_plan[1].expected", subject: "step 5 reads numstat deletions and checks the two files left alone; the manifest clause is dropped from constraints[2]", disposition: fixed}, {id: "5b:plan_obligations", severity: nit, origin: judgement, anchor: "context[11]", subject: "context names the unbuilt PLAN-work-graph-edge-model on the same file", disposition: fixed}, {id: "11:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "criterion 1 says at most once per text per loader while it stays in the memory", disposition: fixed}]}
   - {gate: plan-critique, round: 3, verdict: REVISE, blocking: 1, nits: 6, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162954593647", findings: [{id: "5d:verification_plan[4].expected", severity: blocking, origin: judgement, anchor: "verification_plan[4].expected", subject: "re-measured: the budget test passes only while the roadmap stamp is stale; the spy fixture now turns the memory off for its test, so no test line changes and step 3 stands", disposition: fixed}, {id: "5d:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "the run-held read is set on entry and cleared in a finally, with a test", disposition: fixed}, {id: "5d:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "criterion 3 counts the new read's three commands, not the check's total", disposition: fixed}, {id: "5d:context[4]", severity: nit, origin: mechanical, anchor: "context[4]", subject: "four call sites with two positional arguments: three lambdas and one direct call", disposition: fixed}, {id: "12o:execution_steps", severity: nit, origin: judgement, anchor: "execution_steps", subject: "an execution step names the two graduation shards", disposition: fixed}, {id: "5d:constraints[4]", severity: nit, origin: judgement, anchor: "constraints[4]", subject: "clean-filter sidecars are named as not covered and the assumption is stated", disposition: fixed}, {id: "12c:verification_plan[5].fix_if", severity: nit, origin: judgement, anchor: "verification_plan[5].fix_if", subject: "step 6 fix_if carries the budget stop rule", disposition: fixed}]}
   - {gate: plan-critique, round: 4, verdict: PROCEED, blocking: 0, nits: 6, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162960889925", findings: [{id: "5c:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "read cat-file per line: a missing line means that sidecar is not a blob and must not void the whole read; add a TestOneDiffRead case for a new sidecar beside unchanged ones", disposition: build-note}, {id: "5d:constraints[4]", severity: nit, origin: judgement, anchor: "constraints[4]", subject: "the clean-filter assumption now names CI and Linux checkouts, since core.autocrlf is per clone", disposition: applied-wording}, {id: "5d:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "consider building the run-held read on the first _changed_sidecar_digest call that has a working-tree sidecar, still cleared in the finally", disposition: build-note}, {id: "5d:verification_plan[5].command", severity: nit, origin: judgement, anchor: "verification_plan[5].command", subject: "run step 5 after step 4, or git fetch -q origin main first, so its diff legs read a fresh origin/main", disposition: build-note}, {id: "5d:context[4]", severity: nit, origin: judgement, anchor: "context[4]", subject: "the fixture's switch-off is what keeps the budget test robust; the line order in context need not be re-derived", disposition: build-note}, {id: "12o:verification_plan[4].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[4].graduation_waiver_reason", subject: "step 5's waiver reason says its diff claims mean nothing after the merge", disposition: applied-wording}]}
+  - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: "v1:ed4c3825fea83ee128d3e72de11e11b19d5de5846534e0f2a11a681ac029542d"}
+  - {gate: plan-critique, round: 5, verdict: PROCEED, blocking: 0, nits: 7, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/163004686686", findings: [{id: "5d:constraints[3]", severity: nit, origin: mechanical, anchor: "constraints[3]", subject: "six call sites pass two positional arguments: three lambdas and three direct calls", disposition: applied-wording}, {id: "5d:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "fold the new module's answer into the existing state test so validate_plan_documents.py gains no line its mapped test file does not run", disposition: build-note}, {id: "5d:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "a -z record that does not pair as status and path makes the whole read unusable, and a None base means no read; both keep today's path", disposition: build-note}, {id: "5d:scope[2].purpose-root", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "the new module reads _common.ROOT at each call, never at import, with a test case for it", disposition: build-note}, {id: "5d:acceptance_criteria[6]", severity: nit, origin: judgement, anchor: "acceptance_criteria[6]", subject: "an unchanged sidecar with bytes that are not valid UTF-8 is named as not covered", disposition: applied-wording}, {id: "5d:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "criterion 1 names the deep-copy RecursionError reload", disposition: applied-wording}, {id: "5d:verification_plan[4].command", severity: nit, origin: judgement, anchor: "verification_plan[4].command", subject: "run step 5 after the build commit and step 4's fetch, and also run the four sibling test_validate_plan_documents_* suites it does not list", disposition: build-note}]}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
