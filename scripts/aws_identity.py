@@ -9,6 +9,9 @@ Rule: no session code calls sts:AssumeRole, GetSessionToken, GetFederationToken 
 exempt (tests/test_sts_call_sites.py carries the classed allow-list and the no-minting census).
 
 The CLI never prints the account ID: caller-arn masks it, so output keeps "user/<Name>" for greps.
+
+profile-name prints the resolved profile name for bash callers (AWS_PROFILE, then clouds.aws.profile; an empty line
+means the default chain); with --non-admin an admin name is refused.
 """
 
 from __future__ import annotations
@@ -19,7 +22,7 @@ import re
 import sys
 from typing import TYPE_CHECKING
 
-from scripts.aws_profile import resolve_aws_profile
+from scripts.aws_profile import AdminProfileRefused, admin_profile_names, resolve_aws_profile
 from scripts.ci.redaction_check import mask_account_ids
 
 if TYPE_CHECKING:
@@ -88,12 +91,30 @@ def is_credentials_unavailable(exc: BaseException) -> bool:
     return bool(_CREDENTIAL_UNAVAILABLE_MESSAGE_RE.search(str(exc)))
 
 
+def profile_name(non_admin: bool = False) -> str:
+    """Return the resolved profile name, or "" for the default chain; non_admin refuses an admin name."""
+    name = resolve_aws_profile() or ""
+    # A shell capture drops trailing newlines, so compare the name as the caller will receive it.
+    if non_admin and name.strip() in admin_profile_names():
+        raise AdminProfileRefused("the resolved profile is an admin profile")
+    return name
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="scripts.aws_identity")
     sub = parser.add_subparsers(dest="command", required=True)
     arn_parser = sub.add_parser("caller-arn", help="print the caller ARN with the account ID masked")
     arn_parser.add_argument("--profile", default=None)
+    name_parser = sub.add_parser("profile-name", help="print the resolved profile name (empty: default chain)")
+    name_parser.add_argument("--non-admin", action="store_true")
     args = parser.parse_args(argv)
+    if args.command == "profile-name":
+        try:
+            print(profile_name(args.non_admin))
+        except Exception as exc:
+            print(f"profile-name failed: {type(exc).__name__}", file=sys.stderr)
+            return 1
+        return 0
     try:
         print(mask_account_ids(caller_arn(args.profile)))
     except Exception as exc:
