@@ -292,11 +292,12 @@ _FULL_SEGMENT_DOMAIN_ORDER: dict[str, tuple[str, ...]] = {
 # (docs/contracts/check-manifest.yaml) of the check block immediately following it -- None for the
 # final anchor, which precedes no further checks.
 _FULL_TIER_SKELETON: tuple[tuple[str, str | None], ...] = (
+    # First because it reads live data with an AWS sign-in that lasts one hour.
+    ("ensure_fresh_dq", "full_after_ensure_fresh_dq"),
     ("lint", "full_after_lint"),
     ("unit_tests", "full_after_unit_tests"),
     ("terraform_checks", "full_after_terraform_checks"),
     ("dependency_health", "full_after_dependency_health"),
-    ("ensure_fresh_dq", "full_after_ensure_fresh_dq"),
     ("precommit_all_files", None),
 )
 
@@ -470,9 +471,9 @@ def pre_sequence() -> list[Step]:
 def full_sequence() -> list[Step]:
     """The full (default, no-flag) tier, in the exact order main() runs them.
 
-    Spans the whole main() default-scope body: run_python_checks, the terraform block,
-    run_dependency_checks + validate_requirements, ensure_fresh_dq_results,
-    validate_verification_harness, and the all-files precommit run.
+    Spans the whole main() default-scope body: ensure_fresh_dq_results,
+    validate_verification_harness, run_python_checks, the terraform block,
+    run_dependency_checks + validate_requirements, and the all-files precommit run.
     """
     by_domain = _entries_by_domain()
     steps: list[Step] = []
