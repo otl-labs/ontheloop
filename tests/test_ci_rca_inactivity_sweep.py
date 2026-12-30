@@ -10,7 +10,16 @@ import json
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
-from scripts.ci_rca.inactivity_sweep import close_inactive_recs, find_inactive_recs, main, reconcile_refused, run_sweep
+import pytest
+
+from scripts.ci_rca.inactivity_sweep import (
+    _parse_now,
+    close_inactive_recs,
+    find_inactive_recs,
+    main,
+    reconcile_refused,
+    run_sweep,
+)
 from tests.fixtures.ops_rec_rows import reader_rec_row
 
 
@@ -173,6 +182,13 @@ def test_now_option_needs_dry_run():
     with patch("scripts.ci_rca.inactivity_sweep.list_open_ci_rca_recs", return_value=rows):
         assert run_sweep(dry_run=True)["inactive_count"] == 1
         assert run_sweep(dry_run=True, now=datetime.fromisoformat(as_of))["inactive_count"] == 0
+
+
+@pytest.mark.parametrize(("raw", "text"), [("soon", "not an ISO-8601 time"), ("2999-01-01T00:00:00Z", "in the future")])
+def test_now_option_refuses_an_unreadable_or_future_time(raw, text):
+    assert _parse_now("2026-01-02T00:00:00Z") == datetime(2026, 1, 2, tzinfo=timezone.utc)
+    with pytest.raises(ValueError, match=text):
+        _parse_now(raw)
 
 
 def test_reconcile_counts_unaccounted(capsys):

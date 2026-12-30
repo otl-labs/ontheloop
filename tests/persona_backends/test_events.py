@@ -2,6 +2,7 @@ import hashlib
 import inspect
 import json
 import os
+from typing import Any
 
 from src.persona_backends import events as ev
 from tests.persona_backends import fakes
@@ -113,3 +114,12 @@ def test_end_record_carries_wrap_up_only_when_given():
     assert "wrap_up" not in ev.end_record("success", None, 1, 0, 2)
     marker = {"notice_turn": 3, "turns_used_at_notice": 3, "tool_calls_refused": 0, "result_after_notice": True}
     assert ev.end_record("success", None, 1, 0, 2, wrap_up=marker)["wrap_up"] == marker
+
+
+def test_turn_record_carries_input_reads_only_when_non_empty():
+    names = [n for n, p in inspect.signature(ev.turn_record).parameters.items() if p.default is inspect.Parameter.empty]
+    fields: dict[str, Any] = dict.fromkeys(names)
+    rows = [{"blob": "notes", "start": 1, "end": 3}]
+    assert "input_reads" not in ev.turn_record(**fields)
+    assert "input_reads" not in ev.turn_record(**fields, input_reads=[])
+    assert ev.turn_record(**fields, input_reads=rows)["input_reads"] == rows

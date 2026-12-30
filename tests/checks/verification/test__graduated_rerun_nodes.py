@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from scripts.checks.verification import _graduated_rerun_nodes as nodes
 
 SAMPLE = """\
@@ -149,6 +151,113 @@ class TestEdges:
         (tmp_path / "second").mkdir()
         root2 = _tree(tmp_path / "second", body)
         assert nodes.unresolved_nodes(["tests/test_x.py::TestA::test_gone"], root2) == ["tests/test_x.py::TestA::test_gone"]
+
+
+HEADS = ("bin/venv-python", "python")
+
+
+def _row(command: list[str], slot: str = "command_exit_zero") -> dict:
+    return {"primitive_slot": slot, "check_spec": {"command": command}}
+
+
+def _wrapped(script: str) -> dict:
+    return _row(["bash", "-c", script])
+
+
+class TestPytestArgLists:
+    def test_selector_and_plain_argv(self, tmp_path: Path) -> None:
+        selector = {"primitive_slot": "test_selector", "check_spec": {"node_id": "tests/test_x.py::test_plain"}}
+        assert nodes.pytest_arg_lists(selector, tmp_path, HEADS) == [["tests/test_x.py::test_plain"]]
+        for head in ("bin/venv-python", "python"):
+            row = _row([head, "-m", "pytest", "tests/test_x.py", "-k", "a"])
+            assert nodes.pytest_arg_lists(row, tmp_path, HEADS) == [["tests/test_x.py", "-k", "a"]]
+
+    def test_wrapped_segments_give_one_list_each(self, tmp_path: Path) -> None:
+        root = _tree(tmp_path)
+        (root / "tests" / "sub").mkdir()
+        (root / "tests" / "sub" / "test_y.py").write_text("def test_y(): pass\n", encoding="utf-8")
+        script = (
+            "\nbin/venv-python -m pytest -q tests/test_x.py::test_plain &&\n"
+            "  python -m pytest --no-cov 'tests/test_x.py::test_plain[a b]' && python -m pytest tests/sub\n\n"
+            "python -m pytest tests/sub/test_y.py\n"
+        )
+        assert nodes.pytest_arg_lists(_wrapped(script), root, HEADS) == [
+            ["-q", "tests/test_x.py::test_plain"],
+            ["--no-cov", "tests/test_x.py::test_plain[a b]"],
+            ["tests/sub"],
+            ["tests/sub/test_y.py"],
+        ]
+
+    @pytest.mark.parametrize(
+        "script",
+        [
+            "python -m pytest tests/test_x.py | cat",
+            "python -m pytest tests/test_x.py > out.txt",
+            "python -m pytest tests/test_x.py < in.txt",
+            "python -m pytest $TARGET",
+            "python -m pytest `echo tests`",
+            "python -m pytest tests/test_x.py; true",
+            "(python -m pytest tests/test_x.py)",
+            "{ python -m pytest tests/test_x.py; }",
+            "python -m pytest tests/test_*.py",
+            "python -m pytest tests/test_?.py",
+            "python -m pytest ~/tests/test_x.py",
+            "python -m pytest tests/test_x.py # note",
+            "python -m pytest \\\ntests/test_x.py",
+            "python -m pytest tests/test_x.py &",
+            "python -m pytest tests/test_x.py::test_a & true",
+            "python -m pytest tests/test_x.py || true",
+            "python -m pytest tests/test_x.py\r\n",
+            "cd sub && python -m pytest tests/test_x.py",
+            "X=1 python -m pytest tests/test_x.py",
+            "python -m pytest tests/test_x.py && echo ok",
+            "python3 -m pytest tests/test_x.py",
+            "/usr/bin/python -m pytest tests/test_x.py",
+            "timeout 5 python -m pytest tests/test_x.py",
+            "python -m pytest 'tests/test_x.py",
+            "python -m pytest tests/test_x.py &&",
+            "python -m pytest tests/test_x.py &&\n",
+            "&& python -m pytest tests/test_x.py",
+            "python -m pytest tests/test_x.py\n&& python -m pytest tests/test_x.py",
+            "python -m pytest tests/test_x.py && && python -m pytest tests/test_x.py",
+            "",
+            "python -m pytest -k plain tests/test_x.py",
+            "python -m pytest -m integration tests/test_x.py",
+            "python -m pytest --deselect=tests/test_x.py::test_plain tests/test_x.py",
+            "python -m pytest --ignore tests/sub tests",
+            "python -m pytest -x tests/test_x.py",
+            "python -m pytest -qq tests/test_x.py",
+            "python -m pytest tests",
+            "python -m pytest tests/sub",
+            "python -m pytest 'tests/test_[x].py'",
+            "python -m pytest tests/test_x.py::helper",
+            "python -m pytest tests/test_x.py::Other::test_method",
+            "python -m pytest tests/test_x.py::TestOuter::helper",
+            "python -m pytest scripts/test_x.py",
+            "python -m pytest ./tests/test_x.py",
+            "python -m pytest tests/../scripts/test_x.py",
+            "python -m pytest tests/sub/../test_x.py",
+            "python -m pytest tests/helpers.py",
+            "python -m pytest tests/x_test.py",
+            "python -m pytest tests/no_such_dir",
+            "python -m pytest tests/README",
+            "python -m pytest ''",
+        ],
+    )
+    def test_refused_scripts(self, tmp_path: Path, script: str) -> None:
+        root = _tree(tmp_path)
+        (root / "tests" / "sub").mkdir()
+        (root / "tests" / "README").write_text("x", encoding="utf-8")
+        assert nodes.pytest_arg_lists(_wrapped(script), root, HEADS) is None
+
+    def test_refused_records(self, tmp_path: Path) -> None:
+        plain = "python -m pytest tests/test_x.py"
+        for command in (["python", "-m", "pytest", "tests/test_x.py"], ["bash", "-c", plain]):
+            assert nodes.pytest_arg_lists(_row(command, "command_output_matches"), tmp_path, HEADS) is None
+        for command in (["bash", "-c"], ["bash", "-c", plain, "extra"], ["sh", "-c", plain], ["bash", "-ec", plain]):
+            assert nodes.pytest_arg_lists(_row(command), tmp_path, HEADS) is None
+        assert nodes.pytest_arg_lists(_row([]), tmp_path, HEADS) is None
+        assert nodes.pytest_arg_lists({"primitive_slot": "command_exit_zero", "check_spec": None}, tmp_path, HEADS) is None
 
 
 BANNER = "=========================== short test summary info ============================"

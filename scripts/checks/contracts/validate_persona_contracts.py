@@ -9,7 +9,7 @@ read_input, never a head-filled field), a verdict_consistency rule
 prose verdict_rule), a row's required registry_key (a
 registered, unique source registry canonical_id equal to the contract's skill_tether.skill; the registry is read
 whenever the index has a row), and the leash's own paths being executor boundary paths. Imports jsonschema only through
-src.persona_backends.contract, lazily, for a contract carrying budget.wrap_up (fast tier otherwise).
+src.persona_backends.contract, lazily, for a contract carrying budget.wrap_up or whole_reads (fast tier otherwise).
 """
 
 from __future__ import annotations
@@ -456,6 +456,11 @@ def _contract_failures(row: Any, index: PersonaIndex, root: Path) -> list[str]:
         for fid in index.failure_envelope.required_ids
         if fid not in ids
     ]
+    if isinstance(raw["budget"], dict) and "whole_reads" in raw["budget"]:
+        from src.persona_backends.contract import whole_reads_problem  # noqa: PLC0415 - lazy, as wrap_up_problem above
+
+        problem = whole_reads_problem(raw)
+        out += [f"{_LABEL}: {persona}: {problem}"] if problem is not None else []
     out += _rendered_failures(persona, row, raw, contract, index, root)
     out += _tether_failures(persona, contract, root)
     out += _verdict_rule_failures(persona, contract)
