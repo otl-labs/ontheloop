@@ -36,7 +36,9 @@ scope:
       the SHA-256 of the parsed text equal pinned values, held in a table keyed by version, so changed work fails until it has its
       own version; five positive samples of each; every key present; garbage collection is on again after a run that found it on,
       off after one that found it off, and restored after a failing sample; a failing sample returns null and prints one line;
-      cpu_model is null for a missing file and for one with no "model name"; measure() works with time.monotonic replaced.
+      cpu_model is null for a missing file and for one with no "model name"; the samples are timed on
+      time.perf_counter (replaced by a counting clock, it is read for every sample) and never on time.monotonic, so a changed
+      clock fails until the version changes.
       No test asserts how long anything takes.
   - file: scripts/validate.py
     action: Modify
@@ -45,7 +47,8 @@ scope:
       _record_budget_outcome adds one key, runner_speed, holding measure()'s value, where it already merges the split's keys into
       the budget block. That runs after the elapsed time is taken and the verdict is reached, so the reading is in no governed
       time and cannot change the outcome. The file is at 500 of 500 SLOC, so two existing lines change (the import and the
-      merge) and none is added.
+      merge) and none is added - only # comment or blank lines may be, never a docstring or code line. The # comment above the
+      import, which says both modules import only the standard library at module scope, now names three.
   - file: tests/validate/test_budget_manifest.py
     action: Modify
     purpose: >-
@@ -100,27 +103,29 @@ verification_plan:
     action: Full validation before the commit.
     command: bin/venv-python -m scripts.validate
     expected: exit 0
-    fix_if: any check fails
+    fix_if: any check fails; validate_sloc_limits on scripts/validate.py means a line was added there (take it out, never raise the limit)
     hermetic: false
-    graduation: not-applicable
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal), and main runs this tier on its own.
   - step: 5
-    phase: post-deploy
+    phase: pre-deploy
     action: >-
-      Before the merge, on the build pull request's own pr-validate run (RUN is the ci.yml run id of its head), read the uploaded
+      After the pr-validate run of the build pull request's pushed head completes, and before the merge, read that run's uploaded
       artifact back and see a real reading from a GitHub runner.
     command: |-
-      R=repos/otl-labs/ontheloop/actions; ART=$(gh api "$R/runs/$RUN/artifacts" --jq '.artifacts[] | select(.name == "selection-manifest") | .id' | head -1) && D=$(mktemp -d) && gh api "$R/artifacts/$ART/zip" > "$D/a.zip" && unzip -q "$D/a.zip" -d "$D" && bin/venv-python -c '
+      R=repos/otl-labs/ontheloop/actions; RUN=$(gh api -X GET "$R/workflows/ci.yml/runs?event=pull_request&head_sha=$(git rev-parse HEAD)&status=completed&per_page=30" --jq '.workflow_runs[0].id') && test -n "$RUN" && [ "$RUN" != null ] && ART=$(gh api "$R/runs/$RUN/artifacts" --jq '.artifacts[] | select(.name == "selection-manifest") | .id' | head -1) && D=$(mktemp -d) && gh api "$R/artifacts/$ART/zip" > "$D/a.zip" && unzip -q "$D/a.zip" -d "$D" && bin/venv-python -c '
       import json, sys
       from pathlib import Path
       budget = json.loads(next(Path(sys.argv[1]).rglob("selection-manifest.json")).read_text(encoding="utf-8"))["budget"]
       speed = budget["runner_speed"]
       assert speed["version"] == 1 and speed["cpu_model"] and speed["cpu_count"] and speed["python"], speed
       assert all(len(speed[key]) == 5 and min(speed[key]) > 0 for key in ("loop_ms", "parse_ms")), speed
-      print("RUNNER_SPEED_RECORDED", budget["outcome"], budget["elapsed_s"], speed)
-      ' "$D"
-    expected: prints RUNNER_SPEED_RECORDED with the outcome, the elapsed time and the reading
+      print("RUNNER_SPEED_RECORDED run", sys.argv[2], budget["outcome"], budget["elapsed_s"], speed)
+      ' "$D" "$RUN"
+    expected: prints RUNNER_SPEED_RECORDED with the run id, the outcome, the elapsed time and the reading
     fix_if: the key is missing or null (read the job log for the gauge's line), or a field is empty on the runner
     hermetic: false
+    graduation: not-applicable
 test_obligations:
   - source: scripts/checks/deps/runner_speed.py
     behavior: the gauge times pinned work and a failure in it becomes null, never an exception
@@ -155,6 +160,7 @@ context:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:c04b64fdbe6dc84436f14ecead018e52c9fd9affe8550d983b9b92e398210e38"}
   - {gate: plan-critique, round: 1, verdict: PROCEED, blocking: 0, nits: 4, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/163253163439", findings: [{id: "12n:scope[2].file", severity: nit, origin: mechanical, anchor: "scope[2].file", subject: "only # comment or blank lines may be added to scripts/validate.py, never a docstring or code line; run validate_sloc_limits (500 of 500) before the commit", disposition: build-note}, {id: "12o:verification_plan[step=3].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[step=3].graduation_waiver_reason", subject: "the waiver reason no longer says the affected-set selection already runs all four paths", disposition: applied-wording}, {id: "5d:verification_plan[step=5].command", severity: nit, origin: judgement, anchor: "verification_plan[step=5].command", subject: "set RUN to the ci.yml run id of the build pull request's head before running step 5; unset, the step fails loudly", disposition: build-note}, {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "TestMeasure also asserts that the samples are timed on time.perf_counter, so a changed clock fails until the version changes", disposition: build-note}]}
+  - {gate: plan-critique, round: 2, verdict: REVISE, blocking: 2, nits: 3, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/163260892833", findings: [{id: "12o:verification_plan[step=4].graduation", severity: blocking, origin: mechanical, anchor: "verification_plan[step=4].graduation", subject: "the full-validation step is waived with the recursion refusal as its reason", disposition: fixed}, {id: "5d:verification_plan[step=5].phase", severity: blocking, origin: judgement, anchor: "verification_plan[step=5].phase", subject: "step 5 is a pre-deploy step with a graduation disposition, since it runs before the merge and nothing is deployed", disposition: fixed}, {id: "5d:verification_plan[step=5].command", severity: nit, origin: judgement, anchor: "verification_plan[step=5].command", subject: "the command finds RUN from the pushed head and stops when there is none", disposition: fixed}, {id: "12n:scope[2].file", severity: nit, origin: mechanical, anchor: "scope[2].file", subject: "the scope row says only comment or blank lines may be added to scripts/validate.py, and step 4 names validate_sloc_limits", disposition: fixed}, {id: "5d:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", subject: "the stale import comment is in scope, and TestMeasure asserts the samples are timed on time.perf_counter", disposition: fixed}]}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
