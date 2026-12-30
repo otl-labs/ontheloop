@@ -232,3 +232,26 @@ def test_a_malformed_json_object_is_rejected_on_every_write_verb(con: Any, json_
     assert con.execute(f"SELECT context_v2_json FROM {CURRENT} WHERE id = ?", [ok.rec_id]).fetchone()[0] == good
     rt.write_scd2(con, ops_rec_record(id="rec-60", status="closed"), table=TABLE, require_exists=True)  # absent -> NULL
     assert con.execute(f"SELECT context_v2_json FROM {CURRENT} WHERE id = 'rec-60'").fetchone()[0] is None
+
+
+def test_a_close_is_checked_against_the_row_the_transaction_read(con: Any, monkeypatch: Any) -> None:
+    """The closing check reads real column types (a timestamp, a list, NULL JSON), and a refusal leaves the row open."""
+    import hashlib  # noqa: PLC0415
+
+    import src.lambdas.ducklake_writer.handler as handler  # noqa: PLC0415
+    from src.lambdas.ducklake_writer.closure_record_gate import ClosureRecordError  # noqa: PLC0415
+
+    monkeypatch.setattr(rt, "make_metric_sink", lambda: None)
+    _seed(con, "01ULIDCLOSE1", OLD, id="rec-80", tags=["good-tag"])
+    before = _state(con)
+    record = ops_rec_record(id="rec-80", status="closed", tags=["good-tag"])
+    event = {"table": TABLE, "record": record}
+    digest = hashlib.sha256(record["acceptance"].encode("utf-8")).hexdigest()
+    verdict = {"rec_id": "rec-80", "sha": "a" * 40, "acceptance_sha256": digest, "verdict": "holds"}
+    for action in (handler.action_update_ops, handler.action_write_ops):
+        for supplied in ({}, {"closure_record": {**verdict, "acceptance_sha256": "0" * 64}, "closing_sha": "a" * 40}):
+            with pytest.raises(ClosureRecordError):
+                action({**event, **supplied}, con)
+    assert _state(con) == before
+    handler.action_update_ops({**event, "closure_record": verdict, "closing_sha": "a" * 40}, con)
+    assert con.execute(f"SELECT status FROM {CURRENT} WHERE id = 'rec-80'").fetchone()[0] == "closed"

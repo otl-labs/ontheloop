@@ -100,6 +100,7 @@ def turn_record(
     ended_at_ms: int,
     probe_record: dict[str, Any] | None = None,
     reads: list[dict[str, Any]] | None = None,
+    input_reads: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     record = {
         "turn": turn,
@@ -121,6 +122,8 @@ def turn_record(
     }
     if reads:
         record["reads"] = list(reads)
+    if input_reads:
+        record["input_reads"] = list(input_reads)
     return record
 
 

@@ -14,6 +14,7 @@ import sys
 from typing import Callable, Optional
 
 from scripts.ops_portal import closure_gate
+from scripts.ops_portal.closing_record_gate import holds_record_for
 
 ESCAPE_CLOSURE_REFUSAL_MARKER = "[REC-AUTOCLOSE] Decision 186 closure refusal"
 # The run id is the segment after /actions/runs/; a job, an attempt, a query or a fragment may follow it.
@@ -50,7 +51,7 @@ def report_closure_refusal(
             stamp(rec_id, fix_sha)
         except Exception as stamp_exc:  # noqa: BLE001 -- best effort, never changes the exit code
             print(f"rec-autoclose: WARN could not stamp fixed_by_sha on {rec_id}: {stamp_exc}")
-    if closure_gate.holds_record_for(verdict, rec_id, row.get("acceptance")):
+    if holds_record_for(verdict, rec_id, row.get("acceptance")):
         print(
             f"rec-autoclose: next step for {rec_id}: "
             + _hand_close_command(
@@ -107,7 +108,7 @@ def report_transport_error(
     print(f"rec-autoclose: ERROR closing {rec_id}: {exc} (acceptance verdict: {shown})", file=sys.stderr)
     row = existing or {}
     range_bound = closing_sha != os.environ.get("GITHUB_SHA", closing_sha)
-    holds = closure_gate.holds_record_for(verdict, rec_id, row.get("acceptance"))
+    holds = holds_record_for(verdict, rec_id, row.get("acceptance"))
     if holds and not range_bound:
         ctx_raw = row.get("context_v2_json")
         stampable = closure_gate.closure_stamps_applicable(ctx_raw)

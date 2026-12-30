@@ -104,14 +104,14 @@ verbs:
       catalog_unavailable: "a dead catalog connection (also after the reopen-once where the handler reopens): retryable, 503 {error_class, request_id, action, reopened}"
   update_ops:
     payload_schema_ref: >-
-      event envelope {action: "update_ops", table, record}; `record` is the FULL merged row
+      event envelope {action: "update_ops", table, record, closure_record?, closing_sha?}; `record` is the FULL merged row
       (existing <- updates) INCLUDING the existing merge key. Projects from the target ops_*
       table's Class A contract.
     response_codes:
       200: "record updated; body {ok, table, ulid, key, occ_retries, commit_ms}"
       400: "WriterActionError: unknown/missing table"
       409: "ReferentialError: update of an absent merge key (require_exists); never a silent create"
-      422: "SchemaGateError: record carries a field outside the table schema gate. OR row_rule: the merged row breaks a contract-declared row rule (nothing written). OR StatusTransitionError: illegal rec status transition (Decision 103) -- a resolved rec (closed/declined/superseded) silently reactivated to open"
+      422: "SchemaGateError: record carries a field outside the table schema gate. OR row_rule: the merged row breaks a contract-declared row rule (nothing written). OR StatusTransitionError: illegal rec status transition (Decision 103) -- a resolved rec (closed/declined/superseded) silently reactivated to open. OR closure_record: a stored rec moves into a resolved status with no closing record, or with one that does not hold for the stored row; body carries awaiting_proof"
       500: "DuckLakeRuntimeError / VersionMismatchError; unmapped: any other exception answers 500 {ok, error_type, error_class, request_id, action, elapsed_ms}, never its message"
       503: "OCCRetryExhaustedError (retryable); catalog_unavailable: a dead catalog connection (retryable)"
     typed_errors:
@@ -120,6 +120,7 @@ verbs:
       schema_gate: "field outside the table schema gate (422)"
       row_rule: "a contract row rule rejected the record; nothing written; body names table, rule, column and exclude_before, never a value (422)"
       status_transition: "a resolved rec (closed/declined/superseded) reactivated to open (422); every LIVE transition (failed->open, *->superseded, open/failed->declined, open->closed, same-status) passes -- Decision 103"
+      closure_record: "a move of a stored rec into closed, declined or superseded whose closure_record is absent or does not hold for the row the transaction read; terminal, nothing written (422)"
       occ_exhausted: "OCC retry budget exhausted; safe to retry (503)"
       version_mismatch: "DuckDB/extension version mismatch (500)"
       runtime: "unclassified runtime loud-fail (500)"
@@ -127,19 +128,20 @@ verbs:
       catalog_unavailable: "a dead catalog connection (also after the reopen-once where the handler reopens): retryable, 503 {error_class, request_id, action, reopened}"
   write_ops:
     payload_schema_ref: >-
-      event envelope {action: "write_ops", table, record}; raw SCD2 upsert (no id allocation, no
+      event envelope {action: "write_ops", table, record, closure_record?, closing_sha?}; raw SCD2 upsert (no id allocation, no
       require_exists). `record` MUST include the merge key and projects from the target ops_*
       table's Class A contract.
     response_codes:
       200: "record written; body {ok, table, ulid, key, occ_retries, commit_ms}"
       400: "WriterActionError: unknown/missing table"
-      422: "SchemaGateError, or row_rule: the record breaks a contract-declared row rule (nothing written)"
+      422: "SchemaGateError, or row_rule: the record breaks a contract-declared row rule (nothing written), or closure_record as in update_ops when the row is already stored"
       500: "DuckLakeRuntimeError / VersionMismatchError; unmapped: any other exception answers 500 {ok, error_type, error_class, request_id, action, elapsed_ms}, never its message"
       503: "OCCRetryExhaustedError (retryable); catalog_unavailable: a dead catalog connection (retryable)"
     typed_errors:
       action: "unknown table (400)"
       schema_gate: "field outside the table schema gate (422)"
       row_rule: "a contract row rule rejected the record; nothing written; body names table, rule, column and exclude_before, never a value (422)"
+      closure_record: "a move of a stored rec into closed, declined or superseded whose closure_record is absent or does not hold for the row the transaction read; terminal, nothing written (422)"
       occ_exhausted: "OCC retry budget exhausted; safe to retry (503)"
       version_mismatch: "DuckDB/extension version mismatch (500)"
       runtime: "unclassified runtime loud-fail (500)"
@@ -187,8 +189,10 @@ audit_invariants:
   - "update_ops against a write_mode: append_only ops table raises AppendOnlyUpdateError (a DuckLakeRuntimeError subclass) -> 500 (require_exists=True; Decision 70 write-once). write_ops (require_exists=False) and file_ops do NOT raise -- write_ops performs a bare history append with no current-projection MERGE. The production scd2 ops tables are not append_only, so this is a latent path today (e.g. ops_smoke_events)."
   - "Control-class tables: write_ops / file_ops / update_ops each refuse a control-class table (write_boundary=writer_internal, e.g. ops_entity_counters) -- resolve_table_spec raises a directed SchemaGateError before any of them could fall through into the SCD2 branch against current_table=None. create_ops_tables is the ONE legitimate provisioning path for a control-class table (a single CREATE + SET PARTITIONED BY, no history/current pair, no counter_seed)."
   - "Row rules (Decision 210): write_ops, update_ops and file_ops evaluate the Class A contract's projected row rules (src/common/ducklake_write_rules.py over src/row_rules/rules.py, read from field_semantics.yaml) under the older-rows rule before any MERGE; a rejection is a terminal 422 row_rule that writes nothing and is never retried."
+  - "Closing record: write_ops and update_ops check closure_record inside the write transaction, against the row its one existing-row SELECT returned (src/lambdas/ducklake_writer/closure_record_gate.py over src/row_rules/closure_record.py), before any MERGE. The rule, its test- exemption and what stays the caller's own claim are recommendation-relevance.yaml cli_close_basis. A replayed close is checked again and lands."
   - "Session tripwire: .claude/hooks/rec_writer_tripwire.py refuses an agent session's Bash or Monitor command that calls this writer directly (an HTTP client aimed at the ops/writer route or a writer URL, inline code calling the portal's writer transport, or aws lambda invoke on the writer) and points it at scripts.ops_data_portal. Authority: none. It is an early warning for honest mistakes and is never cited as a control: it is agent-editable code inside the agent's loop (Decision 143 cl.1), every session signs as one identity (Decision 256), and it fails open. Indirection it does not parse (variables, aliases, script files, other languages, tools other than Bash and Monitor) passes, so its silence is no evidence that no direct call happened. What binds is this writer's schema and row rules (Decision 210)."
 amendment_log:
+  - {date: "2026-12-30", semantic_break: false, change_class: field_add, summary: "PLAN-writer-checks-close-record (rec-6733): write_ops and update_ops take closure_record and closing_sha; 422 closure_record."}
   - {date: "2026-12-26", semantic_break: false, change_class: prose_improvement, summary: "rec-7130: the table allow-list no longer names the plan that built the telemetry verbs; no verb changes."}
   - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6779: own ids and names leave the values, open owners for the comment above audit_invariants; no verb changes."}
   - date: "2026-11-17"

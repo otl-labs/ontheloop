@@ -44,8 +44,8 @@ def _assert_agents_md_contract(text: str) -> None:
     assert "PR-branch" in text, "the PR-branch case must be positively named"
     assert "no rec is filed" in text, "the PR-branch disposition must be stated, not just implied"
     assert "trigger_scope" in text, "the PR-branch disposition must route to trigger_scope, not restate it"
-    when_cell = "Pre-handoff (local) + post-merge on `main`"
-    assert when_cell in text, "the Full row When cell is load-bearing (Decision 163 point 3)"
+    full_row = next((line for line in text.splitlines() if line.startswith("| Full |")), "")
+    assert "post-merge on `main`" in full_row, "the Full row must keep the post-merge run on main"
 
 
 def _assert_implement_skill_contract(text: str) -> None:
@@ -102,6 +102,15 @@ def _decision_72_block() -> str:
 
 def test_agents_md_contract_positive() -> None:
     _assert_agents_md_contract(AGENTS_PATH.read_text(encoding="utf-8"))
+
+
+def test_agents_md_contract_negative_full_row_without_post_merge_run() -> None:
+    text = AGENTS_PATH.read_text(encoding="utf-8")
+    full_row = next(line for line in text.splitlines() if line.startswith("| Full |"))
+    mutated = text.replace(full_row, full_row.replace("post-merge on `main`", "never"))
+    assert mutated != text
+    with pytest.raises(AssertionError, match="Full row"):
+        _assert_agents_md_contract(mutated)
 
 
 def test_agents_md_contract_negative_missing_pr_branch_pointer() -> None:

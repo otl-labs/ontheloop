@@ -158,7 +158,7 @@ class TestRerun:
         row = {
             "check_id": "wrapped",
             "primitive_slot": "command_exit_zero",
-            "check_spec": {"command": ["bash", "-c", "python -m pytest tests/test_x.py::test_gone"]},
+            "check_spec": {"command": ["bash", "-c", "python -m pytest tests/test_x.py::test_gone | cat"]},
         }
         assert rerun._static_verdict(row, tmp_path) is None
         out_row = {**row, "primitive_slot": "command_output_matches"}
@@ -209,6 +209,39 @@ class TestRerun:
         assert declaration.count == 2
         assert rerun.live_ids(tmp_path) == {"a", "b"}
         assert rerun.red_records(tmp_path) == set()
+
+
+class TestSuiteCovered:
+    def _suite(self, root: Path, body: str = "def test_real(): pass\n") -> None:
+        (root / "tests").mkdir()
+        (root / "tests" / "test_x.py").write_text(body, encoding="utf-8")
+
+    def test_bash_wrapped_plain_pytest_record_is_not_executed(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._suite(tmp_path)
+
+        def refuse(*args: object) -> tuple[bool, str]:
+            raise AssertionError("a suite-covered record was executed")
+
+        monkeypatch.setattr(rerun, "_run_record", refuse)
+        script = "bin/venv-python -m pytest -q tests/test_x.py::test_real && python -m pytest tests/test_x.py --no-cov"
+        _record(tmp_path, "rec-wrapped", ["bash", "-c", script])
+        outcomes = rerun.evaluate(tmp_path)
+        assert [(o.check_id, o.red) for o in outcomes] == [("rec-wrapped", False)]
+
+    def test_stale_id_in_any_segment_is_red(self, tmp_path: Path) -> None:
+        self._suite(tmp_path)
+        script = "python -m pytest tests/test_x.py::test_real\npython -m pytest tests/test_x.py::test_gone"
+        _record(tmp_path, "rec-stale", ["bash", "-c", script])
+        _listed(tmp_path, [])
+        failed = _run(tmp_path)
+        assert len(failed) == 1
+        assert "pinned test id does not resolve: tests/test_x.py::test_gone" in failed[0]
+
+    def test_integration_pin_in_any_segment_is_run(self, tmp_path: Path) -> None:
+        self._suite(tmp_path, "import pytest\n\ndef test_real(): pass\n\n@pytest.mark.integration\ndef test_live(): pass\n")
+        script = "python -m pytest tests/test_x.py::test_real && python -m pytest tests/test_x.py::test_live"
+        row = {"check_id": "pin", "primitive_slot": "command_exit_zero", "check_spec": {"command": ["bash", "-c", script]}}
+        assert rerun._static_verdict(row, tmp_path) is None
 
 
 def _spy_mkdtemp(monkeypatch: pytest.MonkeyPatch) -> list[str]:
