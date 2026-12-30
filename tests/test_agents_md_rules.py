@@ -33,3 +33,14 @@ def test_full_tier_launch_is_a_tracked_background_task() -> None:
     assert "`timeout: 7200000`" in paragraph
     assert "never `&`/`nohup`/`setsid`" in paragraph
     assert "with a 2 h limit" not in AGENTS
+
+
+def test_three_working_rules_for_new_work_are_stated() -> None:
+    flat = " ".join(AGENTS.split())
+    for line in (
+        "- **Workflows and text:** a new workflow never acts on the text of a pull request, issue or comment.",
+        "- **Approvals:** code that reads a person's approval reads it through the `human_approval` port.",
+        "- **Instructions:** instructions to agents live in AGENTS.md, CLAUDE.md, `.claude/`, `docs/contracts/` and `ontheloop/guidance/`, "
+        "never among a folder's code or test files.",
+    ):
+        assert flat.count(line) == 1, line
