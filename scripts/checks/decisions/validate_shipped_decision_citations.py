@@ -128,6 +128,7 @@ def _refuse(failed: list[str], why: str) -> None:
 @registry.register("validate_shipped_decision_citations", owner="platform")
 def validate_shipped_decision_citations(failed: list[str], root: Path | None = None) -> None:
     """Fail when the diff's citations of a decision by dec or Decision N rise in files a release ships."""
+    print("\n=== Shipped text adds no decision citation (rec-6735) ===")
     tree = Path(root) if root is not None else _common.ROOT
     try:
         base = _common.status_diff_base(root)
@@ -177,4 +178,7 @@ def validate_shipped_decision_citations(failed: list[str], root: Path | None = N
             f"shipped decision citations: this diff takes them from {len(before)} to {len(head)} "
             f"in files a release ships{note}: {'; '.join(_risen(before, head))}; {FIX}"
         )
+    print(
+        f"  {len(changed)} changed shipping file(s) judged; comments, docstrings and citations built at run time are not"
+    )
     registry.examined(len(changed), unit="shipping_files")

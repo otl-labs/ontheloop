@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -145,6 +146,35 @@ def test_no_base_is_a_skip_and_never_a_pass(tmp_path: Path, monkeypatch: pytest.
     check.validate_shipped_decision_citations(failed, root=tmp_path)
     declared = registry.pop_declaration()
     assert failed == [] and declared is not None and declared.kind == "skipped"
+
+
+def test_a_new_file_with_no_base_text_fails(tmp_path: Path) -> None:
+    failed = _judge(tmp_path, {"tests/test_x.py": "X = 1\n"}, {"scripts/new.py": OLD})
+    assert len(failed) == 1 and "from 0 to 1" in failed[0]
+
+
+def test_the_batch_reader_leaves_out_what_the_base_does_not_hold(tmp_path: Path) -> None:
+    _judge(tmp_path, {SHIPS: OLD}, {})
+    assert check._base_texts(tmp_path, "HEAD", ["scripts/none.py", SHIPS]) == {SHIPS: OLD}
+
+
+def test_git_failing_to_show_the_base_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = check._common.run
+
+    def _run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        if cmd[1] == "cat-file" and "--batch" in cmd:
+            return subprocess.CompletedProcess(cmd, 1, b"", b"broken pack")
+        return real(cmd, **kwargs)
+
+    monkeypatch.setattr(check._common, "run", _run)
+    failed = _judge(tmp_path, {SHIPS: OLD}, {SHIPS: OLD + 'ID = "dec-055"\n'})
+    assert failed == ["shipped decision citations: git cat-file failed: broken pack"]
+
+
+def test_a_base_text_git_does_not_hold_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(check, "_base_texts", lambda tree, base, paths: {})
+    failed = _judge(tmp_path, {SHIPS: OLD}, {SHIPS: OLD + 'ID = "dec-055"\n'})
+    assert any(f"{SHIPS} cannot be read" in item for item in failed)
 
 
 def test_it_runs_on_every_diff_in_both_tiers() -> None:
