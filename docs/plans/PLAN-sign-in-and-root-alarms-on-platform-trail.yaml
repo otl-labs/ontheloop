@@ -41,15 +41,24 @@ scope:
   - file: tests/checks/iam_tf/test_platform_role_iam_change_alarms.py
     action: Modify
     purpose: >-
-      The module docstring's alarm count follows. No predicate changes here: alarm_problems already holds every alarm in
-      ALARMS to the topic, ok_actions and the shared shape. If the edit would cross the file's SLOC budget, the build
-      leaves the docstring's count as a range-free sentence instead of adding lines.
+      Module docstring only: "exactly seven alarms" (already stale on main) becomes "exactly the alarms ALARMS names",
+      with no line added. No predicate changes here: alarm_problems already holds every alarm in ALARMS to the topic,
+      ok_actions and the shared shape.
   - file: tests/fixtures/platform_security_filter_events.yaml
     action: Modify
     purpose: >-
-      Gains, for each of the four filters, the match and near-miss events that
-      tests/fixtures/organization_security_filter_events.json carries for its same-suffix filter, bodies unchanged and
-      must_match renamed to the platform-security-* name, so fixture_problems names every filter. No account id.
+      must_match is the exact set over every filter in the file, so two edits. (a) Six existing events gain
+      platform-security-policy-change: platformdev-put-role-policy-denied-arn-form, agent-session-create-access-key,
+      agent-session-create-access-key-denied, create-access-key-other-user, telemetry-content-reader-put-role-policy
+      and telemetry-content-deploy-trust-denied. (b) Eleven events are added with the bodies
+      tests/fixtures/organization_security_filter_events.json gives them, and at least one match and one near miss per
+      new filter: switchrole-to-organizationadmin, assumerole-to-organizationadmin, switchrole-to-other-role,
+      consolelogin-failure, consolelogin-success-without-mfa, consolelogin-success-with-mfa,
+      operator-write-outside-signin, organizations-detachpolicy, iam-getrolepolicy, root-console-action and
+      root-by-aws-service. Each carries every platform-security-* name that matches it, so an iam.amazonaws.com event
+      also carries platform-security-iam-event-heartbeat. The organization fixture's
+      assumerole-to-organizationadmin-denied is not copied: fixture_problems refuses an AccessDenied event whose
+      requestParameters is not null. No account id.
   - file: tests/checks/iam_tf/test_platform_security_alarms.py
     action: Create
     purpose: >-
@@ -64,12 +73,8 @@ scope:
     action: Modify
     purpose: >-
       EXPECTED_ALARMS gains the four names, so the hourly liveness probe requires each to exist, have actions enabled
-      and target the alerts topic. The docstring's alarm count follows. No other behaviour changes.
-  - file: tests/test_security_detector_probe.py
-    action: Modify
-    purpose: >-
-      Only if a count or name list there is literal: test_expected_alarms_match_the_hcl already compares
-      EXPECTED_ALARMS with the HCL names and needs no edit.
+      and target the alerts topic. The docstring's "seven detector alarms" becomes "the expected detector alarms". No
+      other behaviour changes.
 bundled_recommendations: [rec-7722]
 followon_recs: []
 infrastructure_dependencies:
@@ -92,6 +97,10 @@ infrastructure_dependencies:
     The operator gets one ALARM and one OK email from the first and one ALARM email from the second. No IAM write
     occurs.
   - >-
+    Standing email volume until rec-7723 retires the second trail: each of the four conditions emails from both name
+    families, and the new alarms also email on OK. platform-security-policy-change matches IAM policy and role writes
+    by any principal, CI applies included, so an apply that writes IAM emails twice.
+  - >-
     Spend: four standard-resolution alarms and four custom metrics are added and nothing is removed until rec-7723
     retires the five old pairs.
 acceptance_criteria:
@@ -102,8 +111,9 @@ acceptance_criteria:
   - >-
     "Covers: the four filter patterns, as literal strings in platform_security_filter_patterns, and the clause classes
     of the organization tamper pattern as listed in the acceptance node. Not covered: whether a live CloudTrail event
-    of a shape the two fixtures do not hold matches (VP 6 and VP 9 are the live checks), and SIT's bootstrap root,
-    which is not yet applied."
+    of a shape the two fixtures do not hold matches (VP 6 and VP 9 are the live checks); a refused AssumeRole of
+    OrganizationAdmin whose requestParameters is null, which the copied pattern reads the role from and so misses on
+    both trails (rec-7764); and SIT's bootstrap root, which is not yet applied."
   - "The liveness probe's expected set equals the HCL alarm names, heartbeat included (VP 2)."
   - >-
     The operator's pre-merge plan at the PR head shows exactly eight creates (four metric filters, four alarms), no
@@ -287,16 +297,17 @@ verification_plan:
       "$L"; echo "REPLAN_EXIT $?"; for p in platform-security- agent-platform-org-security-; do aws cloudwatch
       describe-alarms --alarm-name-prefix "$p" --query 'MetricAlarms[].[AlarmName, length(AlarmActions),
       length(OKActions)]' --output text 2>> "$L" | sed 's/^/ALARM /'; done; aws cloudtrail describe-trails --query
-      'length(trailList)' --output text 2>> "$L" | sed 's/^/TRAILS /'; echo "M $M" )
+      'trailList[].[Name]' --output text 2>> "$L" | sed 's/^/TRAIL /'; echo "M $M" )
     expected: >-
       SCREEN_OK; Plan: 8 to add, 0 to change, 0 to destroy.; an APPLY_START time; APPLY_DONE; REPLAN_EXIT 0; an ALARM
       line "1 1" for each of the four new names; every platform-security-* ALARM line that VP 6's sitting would have
-      shown is still there; five agent-platform-org-security-* ALARM lines, each "1 0"; TRAILS 2; M.
+      shown is still there; five agent-platform-org-security-* ALARM lines, each "1 0"; TRAIL lines that
+      include platform-security-trail and agent-platform-org-security-trail; M.
     fix_if: >-
       SCREEN_REFUSED or a setup line: nothing initialised; as VP 6. APPLY_SKIPPED: nothing applied; stop and report the
       summary line. APPLY_FAILED or REPLAN_EXIT 2: report the error class in words; a partial apply is finished by a
-      plan amendment's CloudShell block, never by -target. A missing or different ALARM line, or TRAILS other than 2:
-      report it; a forward-fix PR or plan amendment follows, never a console edit.
+      plan amendment's CloudShell block, never by -target. A missing or different ALARM line, or either TRAIL
+      name absent: report it; a forward-fix PR or plan amendment follows, never a console edit.
     hermetic: false
     graduation: not-applicable
     after_merge: true
@@ -371,7 +382,7 @@ constraints:
   - "The four patterns stay byte-identical to the organization root's; a wanted change to a pattern is a separate plan."
 context:
   - "rec-7722 is the additive half of the cost audit's first item; rec-7723 (retire the second trail) depends on it and starts only after VP 9."
-  - "Topic: the four alarms notify the existing alerts topic (agent-platform-alerts), as every platform-security-* alarm does (Decision 202 cl.5). The choice is the operator's and was put to him on 2026-12-30 beside a new admin-only topic and the organization root's topic; this draft carries the recommended answer until he gives his."
+  - "Topic: the four alarms notify the existing alerts topic (agent-platform-alerts), as every platform-security-* alarm does (Decision 202 cl.5). The operator chose it on 2026-12-30 over a new admin-only topic and the organization root's topic, and that choice was the go-ahead to write the plan."
   - "Fork (decided with notice): no fifth pair. The organization tamper pattern watches its own trail bucket, log group, topic and any alarm write; on this trail platform-security-detector-tamper and platform-security-alerts-topic-change hold each of those classes for this root's resources (acceptance node part c). The organization pattern's any-name PutMetricAlarm clause is not copied: CI writes agent-platform-* alarms routinely, and the new names are platform-security-*, which the existing clause covers."
   - "The names: CI's CloudWatchAlarmsWrite statement (github_ci_apply_policy.tf) allows DeleteAlarms on agent-platform-* and ducklake-*; platform-security-* is outside it and inside the bootstrap CI role's Deny (Decision 202 cl.3)."
   - "Live reads 2026-12-30 (agent_platform): describe-alarms lists the five agent-platform-org-security-* alarms (OK, one ALARM action, no OK action) and the platform-security-* alarms beside them; logs:TestMetricFilter is denied to the session user, hence VP 6's in-block check; security_detector_probe --assert-healthy prints UNMEASURABLE for the session user, hence VP 8's workflow run."
@@ -380,7 +391,9 @@ context:
   - "CLOUDSHELL_REQUIRED is by design: aws_cloudwatch_metric_alarm and aws_cloudwatch_log_metric_filter on platform-security-* are outside the bootstrap CI apply role's reach."
   - "Approvals at build start: none for the build session. It runs no secret read, admin credential or terraform command beyond fmt; VP 5-7 are the operator's own CloudShell blocks, and VP 8-9 use the routine agent_platform profile and gh."
   - "V3 resolution: VP 6's operator-run pre-merge plan at the PR head substitutes for pre-merge post-deploy evidence; behavioural acceptance is VP 7-9, the operator's post-merge apply walk, recorded in a counts-only comment on the merged PR naming the applied sha and cited by the proof rows."
-  - "Graduated shards whose test files this plan extends, all kept and unedited: platform-role-iam-change-detector-declared, producer-rec-templates-clear-glossary, security-detector-assert-healthy, security-detector-probe-fails-closed. tests/checks/iam_tf/test_platform_role_iam_change_alarms.py is NEAR_CAP (489 of 500 SLOC, plan_obligations 2026-12-30): its edit is a docstring count only, measured against main at build time, and anything more goes in the new test file."
+  - "Graduated shards whose test files this plan extends, all kept and unedited: platform-role-iam-change-detector-declared, producer-rec-templates-clear-glossary, security-detector-assert-healthy, security-detector-probe-fails-closed. tests/checks/iam_tf/test_platform_role_iam_change_alarms.py is NEAR_CAP (489 of 500 SLOC, plan_obligations 2026-12-30): its edit is one docstring phrase, measured against main at build time, and anything more goes in the new test file. tests/test_security_detector_probe.py needs no edit: test_expected_alarms_match_the_hcl compares two sets."
+  - "Red overlap: scripts.ci_rca.red_overlap reports blocked on rec-7630 (rule slo_breached, no shared file). Deferral: that red is known and is neither caused nor repaired by this plan; rec-7548 tracks it."
+  - "Fixture sets: computed on 2026-12-30 by a scratch build of this plan with a local reading of CloudWatch's pattern syntax that agreed with every event the fixture held before (pytest tests/checks/iam_tf and tests/test_security_detector_probe.py passed on it). CloudWatch itself has evaluated none of it: VP 6 does so for the four new patterns."
   - "Decision-scout round 1 FLAGS_FOUND, folded: Decision 202 (WARN: the region is read from ontheloop/project.yaml clouds.aws.region in VP 6, 7 and 9, since config/aws-region is gone from main); Decision 252 (NOTE, spirit: the premise line above). Cites 126 and 101 replaced by their successors 283 and 290; 252 added. CITE: 202, 257, 256, 283, 290, 252, 235. Decisions triaged: 273 of 273. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.9 3/5 -- the four detectors move under names only the operator's CloudShell apply can change, keeping what watches admin and root use outside any agent or CI identity's reach; the work is mainly a cost-driven consolidation. Round 2 FLAGS_FOUND on the folded head, same CITE list and counts: Decision 202 (WARN: the one-account premise against the 2026-11-20 Update; answered by the premise line, and VP 9 is the live test that the platform-security log group receives the sign-in and role events) and Decision 252 (NOTE, spirit: unchanged). Both go to the operator at sign-off."
 item_outcomes:
   pipeline: false
@@ -404,7 +417,7 @@ execution_steps:
   - "Graduate VP 1 as a command_exit_zero shard that carries its full command."
   - "Commit; VP 4; push; PR; CI green and the code_reviewer check's PROCEED on the final head; the operator's GitHub review (CODEOWNERS: terraform/bootstrap)."
   - "Post VP 5 and VP 6 to the operator with the full head sha and the detector-email notice in one message; record the returned lines on the PR; once VP 6 matches, merge with scripts.session.merge_pr just after a minute-47 probe run, then post VP 7 at the merge sha in the same sitting and record its lines in a PR comment naming M."
-  - "VP 8 after the next scheduled probe run; VP 9 when the operator reports his two acts and the emails (no sleep or poll; ask once if no report arrives). Then the proof PR (docs/plans/proof/, one row per after-merge step) with Resolves: rec-7722."
+  - "VP 8 after the next scheduled probe run; VP 9 when the operator reports the two acts and the emails (no sleep or poll; ask once if no report arrives). Then the proof PR (docs/plans/proof/, one row per after-merge step) with Resolves: rec-7722."
   - "Execute Verification Plan: run each step; loop until pass; on an unrecoverable V3 failure stop and RCA (Decision 55)."
   - "Report: what was implemented, the validation_result --verify-head verdict, VP 6-9's lines and the merge SHA."
 rollback: >-
