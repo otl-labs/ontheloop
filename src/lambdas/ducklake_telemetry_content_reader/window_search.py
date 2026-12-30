@@ -39,16 +39,21 @@ class GateDefectError(rt.DuckLakeRuntimeError):
     error_type = "gate_defect"
 
 
-def run_day(con: Any, day: datetime, values: dict[str, Any]) -> Iterator[dict[str, Any]]:
-    """The window statement for the one UTC day starting at *day*, as a stream of rows, bound with the names it uses."""
-    sql = ev.render_sql(CONTENT_READS[VERB])
-    bound = {**values, "part_from": day, "part_to": day + timedelta(days=1), "gate": superset_pattern(masked.PROFILE)}
+def run_bound(con: Any, entry: ev.EventRead, bound: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """The entry's statement as a stream of rows, bound with exactly the names it uses."""
+    sql = ev.render_sql(entry)
     used = set(ev._BOUND_NAME.findall(sql))
     cursor = con.execute(sql, {name: value for name, value in bound.items() if name in used})
     columns = [desc[0] for desc in cursor.description]
     while batch := cursor.fetchmany(FETCH_ROWS):
         for row in batch:
             yield dict(zip(columns, row))
+
+
+def run_day(con: Any, day: datetime, values: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """The window statement for the one UTC day starting at *day*, as a stream of rows."""
+    bound = {**values, "part_from": day, "part_to": day + timedelta(days=1), "gate": superset_pattern(masked.PROFILE)}
+    return run_bound(con, CONTENT_READS[VERB], bound)
 
 
 def read_window(

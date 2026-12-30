@@ -15,8 +15,9 @@ contract:
     attached READ_ONLY; it takes no catalog selector. It serves exactly the CONTENT_READS registry
     (src/common/ducklake_content_read_verbs.py): transcript_row_masked (one transcript row by grain key),
     session_transcript_masked (one session tree reassembled in order), transcript_slice_masked (a few model-call steps of
-    one session under a byte budget), transcript_search_masked (a literal search of one session's masked text) and
-    transcript_window_search_masked (that search across the sessions of up to seven UTC days). Masked
+    one session under a byte budget), transcript_search_masked (a literal search of one session's masked text),
+    transcript_window_search_masked (that search across the sessions of up to seven UTC days) and
+    transcript_last_rows_masked (the last rows agents wrote in up to 50 named sessions of one UTC day). Masked
     bytes only; it serves no byte-exact read (Decision 239 cl.3).
   governance:
     # The deploy role is telemetry-content-deploy; principal_classes names the caller.
@@ -51,7 +52,7 @@ verbs:
       verbs with params_schema (session_transcript_masked also advertises the optional boolean include_tool_output;
       transcript_slice_masked advertises its optional integer params and the purposes array, whose items are an enum;
       transcript_search_masked also advertises the boolean case_insensitive; transcript_window_search_masked advertises that
-      boolean and the producers array).
+      boolean and the producers array; transcript_last_rows_masked advertises session_ids as an array of strings).
     response_codes:
       200: "body {ok, function, catalog: {meta_schema, data_path_is_smoke}, verbs}"
   named_read:
@@ -92,13 +93,24 @@ verbs:
       offset (masked byte offset), masked_sha256 and snippet, never the raw content_sha256; more counts its further matching
       rows. complete is true only when every day was searched, nothing was truncated, no row is a separate object and no key
       is conflicted. In the access line session_id is null, day_from and day_to are the window, and rows and masked_bytes
-      count served hits. A deadline_ms,
+      count served hits.
+      transcript_last_rows_masked params: session_ids (1 to 50 unique session ids of sessions filed under one UTC day, their
+      own rows only, not their trees' child sessions) and optional last_rows (default 4, 1 to 10). Per session it serves the
+      last rows the agent itself wrote (origin agent, purpose response or tool_input), in the slice verb's order. Its row
+      envelope carries sessions [{session_id, rows, conflicts}] in the asked order, not_found, unserved, served_bytes,
+      detector and data_class; a row is the slice row without step, masked whole and then cut at 2,000,000 // last_rows
+      bytes with the slice verb's elision line and elided_bytes, and it carries no raw content_sha256. A session is served
+      whole until the next would pass the session tree read's text budget or too little of the function's time is left;
+      that one and every later one are in unserved, and the first is always served. not_found holds the ids with no stored
+      transcript row; rows [] means a stored session whose agent wrote no such row. A 413 is answered by asking for fewer
+      ids or rows. In the access line session_id is null, session_ids lists every asked id, rows counts served rows and
+      masked_bytes their whole masked bytes. A deadline_ms,
       window, window_days or limit key answers 400 bad_request; a verb outside the served set answers 400 unknown_verb.
     response_codes:
-      200: "body {ok, verb, registry_version, read_version, rows, row_count}; a row envelope carries the raw content_sha256, masked_sha256, mask_counts, detector and data_class untrusted_transcript; the window search carries masked_sha256 only"
+      200: "body {ok, verb, registry_version, read_version, rows, row_count}; a row envelope carries the raw content_sha256, masked_sha256, mask_counts, detector and data_class untrusted_transcript; the window search and transcript_last_rows_masked carry masked_sha256 only"
       403: "missing_caller_identity: the delivering path's signed caller fields are absent"
       400: "unknown_verb; bad_request; named_read_input (a bound value or include_tool_output refused)"
-      404: "outside_read_window: the session started more than 90 days ago, or for the window search day_from's midnight UTC is more than 90 days ago"
+      404: "outside_read_window: the session started more than 90 days ago, or for the window search day_from's midnight UTC is more than 90 days ago, or for transcript_last_rows_masked the session ids' day is"
       413: "response_too_large: the envelope exceeds 6,000,000 bytes"
       500: "grain_conflict, content_not_text, blob_integrity, blob_misconfigured, gate_defect, runtime, version_mismatch, unmapped"
       503: "blob_unavailable, catalog_unavailable (retryable)"
@@ -107,9 +119,9 @@ verbs:
       unknown_verb: "the verb is not served (400); the body lists the served verbs and never echoes the caller's value"
       bad_request: "a caller deadline_ms, window, window_days or limit key (400)"
       named_read_input: "a bound value refused before any SQL (400)"
-      outside_read_window: "the session id's time prefix, or for the window search day_from, is more than 90 days old (404), decided before any connection"
+      outside_read_window: "the session id's time prefix, or for the window search day_from, or for transcript_last_rows_masked the day of the session ids, is more than 90 days old (404), decided before any connection"
       gate_defect: "the window search's detector cleared a row that masking changes, so the call fails and serves nothing (500)"
-      response_too_large: "serialised response above the 6,000,000-byte guard (413); use a smaller max_rows or max_bytes"
+      response_too_large: "serialised response above the 6,000,000-byte guard (413); use a smaller max_rows or max_bytes, or for transcript_last_rows_masked fewer ids or a smaller last_rows"
       grain_conflict: "rows under one grain key differ in a compared column (500)"
       content_not_text: "a stored payload is not valid UTF-8 (500)"
       blob_integrity: "a blob failed its HEAD or checksum verification (500)"
@@ -126,14 +138,16 @@ audit_invariants:
   - "Deploy channel (Decision 272): one operator-approved channel deploys the reader with the handler, layers and environment pinned in src/lambdas/ducklake_telemetry_content_reader/deploy_config.json, asking the operator only when the protective set changes or on a deliberate dispatch. Before the first approved deploy the route answers 503 content_reader_not_deployed."
   - "Masked bytes only (Decision 239 cl.2): every served byte is masked inside the function with the read_masked profile over the whole payload before paging; masking done by a caller is never a control."
   - "No caller SQL and no other event verb cross this boundary (Decision 84 I-3); no caller deadline_ms or window, except the window search's day_from and day_to."
-  - "Each named_read writes exactly one telemetry_content_read line with the closed field set {event, role, verb, status, session_id, day_from, day_to, rows, masked_bytes, mask_counts, request_id} (day_from and day_to null except for the window search; the fixed fallback line carries a subset): the assumed-role name masked, never an ARN, account id, session name, text or search pattern."
-  - "Reads cover sessions started in the last 90 days, decided before any connection from the session id, or for the window search from day_from."
+  - "Each named_read writes exactly one telemetry_content_read line with the closed field set {event, role, verb, status, session_id, day_from, day_to, session_ids, rows, masked_bytes, mask_counts, request_id} (day_from and day_to null except for the window search, session_ids null except for transcript_last_rows_masked, where session_id is null; the fixed fallback line carries a subset): the assumed-role name masked, never an ARN, account id, session name, text or search pattern."
+  - "Reads cover sessions started in the last 90 days, decided before any connection from the session id, or for the window search from day_from, or for transcript_last_rows_masked from the session ids."
   # 800MB: rec-7497 raises it, rec-7439 writes the smaller files, rec-7611 returns it to 500MB.
   - "Memory: DuckDB runs at threads=1 with memory_limit 800MB, a 300MB spill and its file cache and Parquet prefetch off (CONTENT_MEMORY_LIMIT, CONTENT_READER_SETTINGS). 800MB reads a made-up day of 45 KB hard-to-compress rows in large files and returns to 500MB once days stored before the smaller files have aged out; at 800MB a read of a day of large hard-to-compress rows can be stopped by the function before DuckDB raises. The window search streams each day and holds no day's text whole; the structured telemetry reader keeps 300MB. session_transcript_masked orders and pages rows without their text, then reads the page's text only."
   - "A DuckDB OutOfMemoryException answers 500 unmapped and closes the warm connection, so the next read opens a new one, at one ATTACH per out-of-memory read; the failed read is not retried, and every other unmapped error keeps the connection (Decision 88 cl.1(i))."
   - "The function is reached only through its named API route and has no Function URL (Decisions 270 and 291); the lock is Decision 270's and the gated deploy Decision 272's."
   - "The catalog attach is READ_ONLY on the shared telemetry reader login (Decision 230 cl.3 as amended by Decision 239)."
 amendment_log:
+  - {date: "2026-12-29", semantic_break: false, change_class: prose_improvement, summary: "PLAN-transcript-last-rows-read (rec-7444): the description names the last-rows read."}
+  - {date: "2026-12-29", semantic_break: false, change_class: field_add, summary: "PLAN-transcript-last-rows-read (rec-7444): the function also serves transcript_last_rows_masked; the access line gains session_ids; the other verbs are unchanged."}
   - {date: "2026-12-29", semantic_break: false, change_class: governance_note_add, summary: "PLAN-transcript-search-memory (rec-7497, rec-7598): memory limit 800MB for now; the window search folds each day as it streams."}
   - {date: "2026-12-26", semantic_break: false, change_class: prose_improvement, summary: "PLAN-cross-day-transcript-search (rec-6276): the description names the window search."}
   - {date: "2026-12-26", semantic_break: false, change_class: field_add, summary: "PLAN-cross-day-transcript-search (rec-6276): the function also serves transcript_window_search_masked; the access line gains day_from and day_to; the other verbs are unchanged."}
