@@ -24,7 +24,7 @@ from scripts.paths import resolve, role
 from scripts.paths.roots import ENV_VAR
 from scripts.release import shipped_contract as sc
 from tests.fixtures.contract_project import contract_project
-from tests.fixtures.declared_testpaths import declare_source_roots
+from tests.fixtures.declared_testpaths import declare_source_roots, declare_testpaths
 from tests.fixtures.project_root import make_fixture_project
 
 REPO = Path(__file__).resolve().parents[2]
@@ -432,6 +432,7 @@ def test_a_prefixed_code_path_is_found() -> None:
 def test_code_is_looked_for_in_every_declared_source_root(tmp_path: Path) -> None:
     project, _ = contract_project(tmp_path, {"a.yaml": SHIPS}, {})
     declare_source_roots(project.project_root, "lib", "packages/kit/src/kit")
+    declare_testpaths(project.project_root, "tests")
     table = release_table.loads("directories: {lib/: repository_only, packages/: repository_only}\nfiles: {}\n")
     text = "a: lib/x.py, lib.x, packages/kit/src/kit/y.py, kit.y and scripts/z.py\n"
     said = "a names code that does not ship ({})"
@@ -444,6 +445,7 @@ def test_a_contract_that_names_ours_is_refused_until_it_moves_to_a_comment(tmp_p
     named, noted = HEAD + "note: owned by rec-12\n", HEAD + "# owned by rec-12\nnote: open\n"
     project, table = contract_project(tmp_path, rows, {"a.yaml": named, "b.yaml": noted, "split.yaml": named})
     declare_source_roots(project.project_root)
+    declare_testpaths(project.project_root, "tests")
     with pytest.raises(sc.NotShippable, match=re.escape("a.yaml: note names a recommendation (rec-12)")):
         sc.shipped_contract("a.yaml", project)
     assert "rec-12" not in sc.shipped_contract("b.yaml", project)
@@ -576,6 +578,7 @@ def test_the_glossary_ships_and_may_only_mention_this_repository() -> None:
 def test_the_build_ships_only_a_contract_classified_as_shipping(row: str, ships: bool, tmp_path: Path) -> None:
     project = resolve(make_fixture_project(tmp_path))
     declare_source_roots(project.project_root)
+    declare_testpaths(project.project_root, "tests")
     contracts = project.project_root / CONTRACTS
     contracts.mkdir(parents=True, exist_ok=True)
     (contracts / "a.yaml").write_text(HEAD + "amendment_log: [x]\nb: 1\n", encoding="utf-8")
