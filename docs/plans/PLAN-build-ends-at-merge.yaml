@@ -34,10 +34,11 @@ scope:
       before now, the ids its Resolves trailer names whose row reads open without the awaiting-proof tag, each with
       its merge sha; prev None returns nothing. (3) named_ids(git, prev, parse_trailer): the ids (1) and (2) need
       rows for, so the caller reads them in one recs_by_ids call. (4) CLI `--assert-closed REC`: exit 0 only when the
-      reader returns REC with a status other than open; exit 1 otherwise, an unreadable reader included. (5) CLI
+      reader returns REC with a resolved status (closure_gate.bound_statuses: closed, declined, superseded); exit 1
+      otherwise, so open and failed do not pass (Decision 186 cl.3), an unreadable reader included. (5) CLI
       `reconcile --day YYYY-MM-DD`: over the recs named by Resolves trailers on origin/main's first-parent commits of
       that UTC day, prints one line RECONCILE day=<d> named=<n> closed=<a> alarmed=<b> awaiting_proof=<c>
-      unaccounted=<u> and one UNACCOUNTED <rec> <merge> line each; closed is any status but open, alarmed is open
+      unaccounted=<u> and one UNACCOUNTED <rec> <merge> line each; closed is a resolved status, alarmed is open or failed
       with an open full_tier_batch_alarm rec whose context holds rec=<id>, awaiting_proof is open with that tag;
       exit 0 only when unaccounted is 0. A reader error raises in all five (Decision 155 cl.3: no skip on outage).
     new_imports: [scripts.ci.trailer_range, scripts.rec_trailer, scripts.rec_episode, src.common.ducklake_reader_client]
@@ -63,10 +64,12 @@ scope:
       naming the next step (ci-rca-lifecycle.yaml closure_dependency.manual_route for decided_open; the census re-run
       of full-tier-range.yaml trailer_census.missed for overdue), acceptance = registered_probe('full_tier_batch_alarm',
       '--assert-closed') + " <id>". An open alarm whose rec is still open is unchanged (build_update returns None).
-      An open alarm of this class whose named rec no longer reads open is closed through run_episode (over_threshold
+      An open alarm of this class whose named rec reads a resolved status (closed, declined, superseded; never
+      failed) is closed through run_episode (over_threshold
       False), resolution "Cleared: <id> reads <status> (<run url>)". The alarm never closes, retries or re-statuses
       the named rec. main() reads the census artifact from the close step's directory (tempfile.gettempdir() /
-      "trailer_acceptance" / "trailer_census.json"; absent or unreadable means no decided_open, printed) and
+      "trailer_acceptance" / "trailer_census.json"; absent means no decided leg this run, printed; present and
+      unparseable raises) and
       GITHUB_SHA, calls act() and act_unclosed() so that each runs even when the other raises, and re-raises the first
       error after both; act()'s three no-op returns do not skip act_unclosed. ci.yml is not edited: both run inside
       the existing "File batch alarms" step, which already has the writer URL and the reader this module's find_recs
@@ -76,7 +79,7 @@ scope:
     action: Modify
     purpose: >-
       The full_tier_batch_alarm row: description and signal_interpretation name the third class (one rec per
-      trailer-named rec left open; closed by a later run once that rec no longer reads open; acted on by the project
+      trailer-named rec left open; closed by a later run once that rec reads a resolved status; acted on by the project
       its ws- tag names); acceptance_probes gains "bin/venv-python -m scripts.ci.unclosed_trailer --assert-closed";
       monitor_closes gains "--assert-closed".
   - file: .claude/skills/implement/SKILL.md
@@ -104,20 +107,22 @@ scope:
       one rec per trailer-named rec that the close step was to decide and that still reads open, or that reads open
       more than four hours after a merge at or before the run's settled prev (200-commit look-back); DEFERRED and
       awaiting-proof recs file nothing; the alarm surfaces only and never closes, retries or re-statuses the named
-      rec (Decision 186 cl.9); cleared by a later run once the rec no longer reads open; enforced by
+      rec (Decision 186 cl.9); cleared by a later run once the rec reads a resolved status; enforced by
       tests/ci/test_trailer_unclosed_alarm.py. missed names the overdue alarm as its detector. amendment_log row.
   - file: tests/ci/test_trailer_unclosed_alarm.py
     action: Create
     purpose: >-
-      Fifteen nodes, fakes only (no network, no warehouse): test_refused_rec_files_one_alarm (rec-7669 acceptance; a
+      Eighteen nodes, fakes only (no network, no warehouse): test_refused_rec_files_one_alarm (rec-7669 acceptance; a
       decided rec still open after the close step files one rec with class, rec, merge, reason and run tokens and
       the --assert-closed acceptance); test_deferred_rec_files_nothing; test_awaiting_proof_rec_files_nothing;
       test_unreadable_rec_files_one_alarm; test_rec_the_reader_does_not_return_files_one_alarm_without_tags;
       test_overdue_open_rec_files_one_alarm; test_merge_inside_the_bound_files_nothing;
       test_merge_after_prev_files_nothing; test_open_rec_already_alarmed_writes_nothing;
-      test_closed_rec_clears_its_alarm; test_alarm_carries_the_named_recs_project_tags;
-      test_unclosed_class_runs_when_the_range_record_is_unreadable; test_reader_error_raises;
-      test_assert_closed_probe (closed exits 0, open exits 1, reader error exits 1); test_reconcile_counts_each_outcome
+      test_closed_rec_clears_its_alarm (closed, declined and superseded each clear it); test_failed_rec_keeps_its_alarm; test_alarm_carries_the_named_recs_project_tags;
+      test_unclosed_class_runs_when_the_range_record_is_unreadable; test_unreadable_census_artifact_raises (a file that is
+      present and does not parse raises; an absent file means a run with no census and files nothing from the decided leg);
+      test_reader_error_raises;
+      test_assert_closed_probe (closed exits 0; open and failed exit 1; reader error exits 1); test_reconcile_counts_each_outcome
       (closed, alarmed, awaiting proof and one unaccounted rec give exit 1 and the UNACCOUNTED line; none gives exit
       0); and test_build_closeout_does_not_wait_for_closure (rec-7669 acceptance; Commit Flow item 5 of the implement
       skill does not hold "WAIT" and holds "does not wait", and item 6 does not hold "step 5's wait").
@@ -152,8 +157,9 @@ item_outcomes:
     - {outcome: "rec held by the awaiting-proof tag or a PROOF-GATED refusal of a bundled rec: open until its plan's first all-PASS proof merge; no alarm", ends: named_loss, accepted_by: "dec:201"}
     - {outcome: "rec missed by its covering run: still open four hours after a merge at or before a later run's settled prev, so that run files a trailer_unclosed rec with reason overdue", ends: named_loss, accepted_by: rec-5998}
     - {outcome: "alarm write fails or the step dies (the step is continue-on-error): every later push's run re-derives the rec while its merge is inside the 200-commit look-back; past that the rec is open with no alarm", ends: named_loss, accepted_by: rec-6169}
+    - {outcome: "the range record is unreadable in one run: that run skips the overdue leg with a printed line and a later run's overdue leg re-derives the rec inside the look-back", ends: named_loss, accepted_by: rec-6169}
     - {outcome: "main goes idle before a later push: nothing runs the step, so an overdue rec gets no alarm until the next push", ends: named_loss, accepted_by: rec-7523}
-    - {outcome: "alarm rec filed, then closed by a later run once the named rec no longer reads open", ends: delivered}
+    - {outcome: "alarm rec filed, then closed by a later run once the named rec reads a resolved status", ends: delivered}
     - {outcome: "alarm close refused by update_rec's gate: printed by past_refused_closes, the alarm stays open and the next run tries again", ends: named_loss, accepted_by: rec-6169}
   drain:
     arrival_per_day: "71 trailer-carrying merges on the worst measured day"
@@ -170,18 +176,18 @@ acceptance_criteria:
   - The rec-7669 acceptance nodes pass, and fail on main.
   - "Covers: a trailer-named rec the close step was to decide that still reads open after it (any refusal, a missing verdict, a writer error, a rec the reader does not return), a rec held UNREADABLE, and a rec still open four hours after a merge at or before the run's settled prev, inside 200 first-parent commits. Not covered: a merge that carries no trailer (merge_step readback and recover own that), a merge older than the look-back, a run whose alarm step does not run or whose write fails (rec-6169), and a main with no later push (rec-7523)."
   - A DEFERRED rec and a rec carrying the awaiting-proof tag file no alarm.
-  - The alarm rec carries the named rec's ws- tags and is closed by a later run once the named rec no longer reads open; the alarm path never writes to the named rec.
+  - The alarm rec carries the named rec's ws- tags and is closed by a later run once the named rec reads closed, declined or superseded (never failed); the alarm path never writes to the named rec.
   - The implement skill's Commit Flow item 5 no longer tells the build to wait for the trailer-closure job, keeps the PROOF-GATED never-the-fallback clause, and the skill file is no larger than before.
   - No file under .github/ changes and no job is added.
 verification_plan:
   - step: 1
     phase: pre-deploy
     action: New nodes (red before, the test file and the module do not exist).
-    command: bin/venv-python -m pytest tests/ci/test_trailer_unclosed_alarm.py tests/ci/test_trailer_range.py::test_close_groups_quiet_prints_no_marker tests/ci/test_batch_alarm.py::test_main_runs_both_halves_when_one_raises -q
-    expected: exit 0, seventeen nodes passed, none failed
+    command: bin/venv-python -m pytest tests/ci/test_trailer_unclosed_alarm.py::test_refused_rec_files_one_alarm tests/ci/test_trailer_unclosed_alarm.py::test_deferred_rec_files_nothing tests/ci/test_trailer_unclosed_alarm.py::test_awaiting_proof_rec_files_nothing tests/ci/test_trailer_unclosed_alarm.py::test_unreadable_rec_files_one_alarm tests/ci/test_trailer_unclosed_alarm.py::test_rec_the_reader_does_not_return_files_one_alarm_without_tags tests/ci/test_trailer_unclosed_alarm.py::test_overdue_open_rec_files_one_alarm tests/ci/test_trailer_unclosed_alarm.py::test_merge_inside_the_bound_files_nothing tests/ci/test_trailer_unclosed_alarm.py::test_merge_after_prev_files_nothing tests/ci/test_trailer_unclosed_alarm.py::test_open_rec_already_alarmed_writes_nothing tests/ci/test_trailer_unclosed_alarm.py::test_closed_rec_clears_its_alarm tests/ci/test_trailer_unclosed_alarm.py::test_failed_rec_keeps_its_alarm tests/ci/test_trailer_unclosed_alarm.py::test_alarm_carries_the_named_recs_project_tags tests/ci/test_trailer_unclosed_alarm.py::test_unclosed_class_runs_when_the_range_record_is_unreadable tests/ci/test_trailer_unclosed_alarm.py::test_unreadable_census_artifact_raises tests/ci/test_trailer_unclosed_alarm.py::test_reader_error_raises tests/ci/test_trailer_unclosed_alarm.py::test_assert_closed_probe tests/ci/test_trailer_unclosed_alarm.py::test_reconcile_counts_each_outcome tests/ci/test_trailer_unclosed_alarm.py::test_build_closeout_does_not_wait_for_closure tests/ci/test_trailer_range.py::test_close_groups_quiet_prints_no_marker tests/ci/test_batch_alarm.py::test_main_runs_both_halves_when_one_raises -q
+    expected: exit 0, twenty nodes passed, none failed
     fix_if: a scope row's rule is not met (fix the code, never the assertion)
     hermetic: true
-    expected_literals: ["17 passed"]
+    expected_literals: ["20 passed"]
     graduation: graduate
     graduation_check_id: build-ends-at-merge-unclosed-alarm
   - step: 2
@@ -288,7 +294,7 @@ constraints:
   - No rescue agents or workaround loops (Decision 55)
 context:
   - "Operator direction 2026-12-29 (project thread, his words): build agents confirm their build and rec id are on main, then end; recs that fail or do not close are RCA'd and forward-fixed. He confirmed this plan's scope the same night, including Decision 299's point: after this change a refused closure is quieter in two cases (the alarm write fails; no later push), both named in item_outcomes."
-  - "Decision-scout verdict + CITE list (verbatim decision ids): round 1 FLAGS_FOUND; CITE 84, 155, 186, 201, 254, 279, 316, 318; CONTRADICT 298 [WARN] folded as item_outcomes and step 7; SPIRIT 186 [NOTE] folded in the unclosed_alarm wording and the constraint; SPIRIT 299 [NOTE] confirmed by the operator (above). Decisions triaged: 271 of 271. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.6 3/5."
+  - "Decision-scout verdict + CITE list (verbatim decision ids): round 2 NO_FLAGS on 314aa245; CITE 84, 155, 186, 201, 254, 279, 298, 299, 316, 318. Round 1 FLAGS_FOUND on the draft (CONTRADICT 298 [WARN] folded as item_outcomes and step 7; SPIRIT 186 [NOTE] folded in the unclosed_alarm wording and a constraint; SPIRIT 299 [NOTE] confirmed by the operator, above). Decisions triaged: 271 of 271. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.6 3/5."
   - "Bound basis: 14400 s is main-validate's 90-minute limit twice (one run pending behind one running) plus the three trailer jobs' 10-minute limits; the longest merge-to-covering-run-end measured on 2026-12-29 was 107 minutes. LOOKBACK 200 is about 33 hours of merges at the worst measured rate (144 a day, 2026-12-27)."
   - "The range record's prev is a settled read (scripts/ci/batch_range.py, full-tier-range.yaml terms.settled_prev), so a merge at or before it has a completed full-tier step over it."
   - "The alarm step already reads recs in that job (batch_alarm.act calls find_recs), so the reader works there with no ci.yml change. The census artifact is on the job's disk from the close step's download."
@@ -301,6 +307,7 @@ context:
   - "Related, not bundled: rec-5998 (unreadable state and unresolved range fail the job), rec-6169 (the alarm step can fail quietly), rec-7523 (idle main), rec-7673 (a proof merge's recs wait for the next code merge's full run)."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:838ff2261038cae6776eec5eaab5e2c639b0f935dc563450e0bf2dc5bfdc0e14"}
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:718f9b1c8e9e31e18b9e3c2e1b214e7ed5becee50c7a7ec5401279055cba2808"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
