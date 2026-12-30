@@ -19,7 +19,7 @@ phase: >-
   (config/ops_verbs/field_semantics.yaml) ships in the DuckLake Lambdas, so the merge is followed by one automatic
   deploy through the governed channel: V3.
 closes_criteria: []
-cites: [dec:84, dec:155, dec:186, dec:201, dec:254, dec:279, dec:298, dec:299, dec:316, dec:318]
+cites: [dec:79, dec:84, dec:125, dec:155, dec:186, dec:201, dec:249, dec:254, dec:272, dec:279, dec:298, dec:299, dec:316, dec:318]
 amends: []
 introduces: []
 scope:
@@ -90,7 +90,7 @@ scope:
       Generated, never hand-edited: after the registry edit run `bin/venv-python -m scripts.schema_to_field_semantics`,
       which adds one line under ops_tables.ops_recommendations.monitor_closed_probes.full_tier_batch_alarm,
       "bin/venv-python -m scripts.ci.unclosed_trailer --assert-closed" (PR 4034: the writer Lambda checks a
-      monitor_cleared close against this list). No other line changes. The file ships in seven DuckLake functions, so
+      monitor_cleared close against this list). No other line changes. The file ships in the DuckLake functions (seven manifests bundle it, the masked content reader among them), so
       the governed channel deploys them after the merge's full run passes (deploy-ducklake-lambdas.yml).
   - file: .claude/skills/implement/SKILL.md
     action: Modify
@@ -196,7 +196,7 @@ item_outcomes:
     - {outcome: "the range record is unreadable in one run: that run skips the overdue leg with a printed line and a later run's overdue leg re-derives the rec inside the look-back", ends: named_loss, accepted_by: rec-6169}
     - {outcome: "main goes idle before a later push: nothing runs the step, so an overdue rec gets no alarm until the next push", ends: named_loss, accepted_by: rec-7523}
     - {outcome: "alarm rec filed, then closed by a later run once the named rec reads a resolved status", ends: delivered}
-    - {outcome: "alarm close refused by update_rec's gate, or by the writer between the build merge and the channel deploy that ships the new probe line: printed by past_refused_closes, the alarm stays open and the next run tries again", ends: named_loss, accepted_by: rec-6169}
+    - {outcome: "alarm close refused by update_rec's gate, or by the writer between the build merge and the channel deploy that ships the new probe line (Decision 210 cl.4 asks for the writer deploy before a producer emits a new accepted value; deferred here because one PR carries both and the refusal is loud, writes nothing and is retried; a red main lengthens the window, Decision 249 cl.3): printed by past_refused_closes, the alarm stays open and the next run tries again", ends: named_loss, accepted_by: rec-6169}
   drain:
     arrival_per_day: "71 trailer-carrying merges on the worst measured day"
     capacity_per_pass: "every open rec named in the range and the 200-commit look-back, read 50 ids a call"
@@ -302,7 +302,7 @@ verification_plan:
   - step: 9
     phase: post-deploy
     action: >-
-      Decision 79 for the seven functions of the automatic channel that bundle the generated file, the writer among
+      Decision 79 for the functions of the automatic channel that bundle the generated file, the writer among
       them: the newest deploy-ducklake-lambdas.yml run whose smoke jobs are green deployed a commit that contains the
       build, and the file at that commit holds the new probe line. Reads run as the session's GitHub identity (actions
       read). The build starts no deploy and never dispatches the channel.
@@ -327,6 +327,32 @@ verification_plan:
     after_merge: true
     after_merge_reason: The DuckLake channel deploys only main commits after CI.
     after_merge_due_days: 3
+  - step: 10
+    phase: post-deploy
+    action: >-
+      Decision 79 for the masked content reader, which bundles the generated file and writes no recommendation. Its
+      channel deploys only on the operator's approval (Decision 272), so its next approved deploy ships the line; this
+      build starts none. Reads run as the session's GitHub identity (actions read).
+    command: |-
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-build-ends-at-merge.yaml) && test -n "$build" || exit 1
+      ok=
+      for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-telemetry-content.yml/runs?status=success&per_page=100' --jq '.workflow_runs[].id'); do
+        job=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.name=="record" and .conclusion=="success") | .id')
+        [ -n "$job" ] || continue
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        echo "run $id deployed $deployed"
+        git merge-base --is-ancestor "$build" "$deployed" && echo contains && ok=1
+        break
+      done
+      test -n "$ok"
+    expected: '"run <id> deployed <sha>" then contains, exit 0.'
+    fix_if: no approved deploy since the merge -- the row stays UNPROVEN under rec-5333 (which owns the operator-gated case, Decision 272 Coverage residual); tell the coordinator, never dispatch. A failed deploy takes the content channel's own recovery
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time operator-gated deploy; a standing check cannot approve a deploy.
+    after_merge: true
+    after_merge_reason: Needs the operator's next approved deploy-telemetry-content run (Decision 272).
+    after_merge_due_days: 30
 test_obligations:
   - source: scripts/ci/unclosed_trailer.py
     behavior: Selection of decided-open recs (the selector) and overdue recs (test_overdue_open_rec_files_one_alarm), the --assert-closed probe (test_assert_closed_probe) and the reconcile count (test_reconcile_counts_each_outcome); all four nodes are in tests/ci/test_trailer_unclosed_alarm.py and run in step 1.
@@ -388,15 +414,15 @@ constraints:
   - No rescue agents or workaround loops (Decision 55)
 context:
   - "Operator direction 2026-12-29 (project thread, his words): build agents confirm their build and rec id are on main, then end; recs that fail or do not close are RCA'd and forward-fixed. He confirmed this plan's scope the same night, including Decision 299's point: after this change a refused closure is quieter in two cases (the alarm write fails; no later push), both named in item_outcomes."
-  - "Decision-scout verdict + CITE list (verbatim decision ids): round 3 NO_FLAGS on 60654c8c (two files joined scope after critique round 1) and round 2 NO_FLAGS on 314aa245; CITE 84, 155, 186, 201, 254, 279, 298, 299, 316, 318. Round 1 FLAGS_FOUND on the draft (CONTRADICT 298 [WARN] folded as item_outcomes and step 7; SPIRIT 186 [NOTE] folded in the unclosed_alarm wording and a constraint; SPIRIT 299 [NOTE] confirmed by the operator, above). Decisions triaged: 271 of 271. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.6 3/5."
+  - "Decision-scout verdict + CITE list (verbatim decision ids): round 4 FLAGS_FOUND on the amendment head 1eb777aa (CONTRADICT 79 [WARN] folded as step 10 for the content reader; CONTRADICT 210 [NOTE] deferred with a note on the refused-close ledger row; CITE gains 79, 125, 249, 272; Decisions triaged: 273 of 273; Roadmap items intersected: 10; CONFLICT: 0; RELATED: 10), round 3 NO_FLAGS on 60654c8c (two files joined scope after critique round 1) and round 2 NO_FLAGS on 314aa245; CITE 84, 155, 186, 201, 254, 279, 298, 299, 316, 318. Round 1 FLAGS_FOUND on the draft (CONTRADICT 298 [WARN] folded as item_outcomes and step 7; SPIRIT 186 [NOTE] folded in the unclosed_alarm wording and a constraint; SPIRIT 299 [NOTE] confirmed by the operator, above). Decisions triaged: 271 of 271. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.6 3/5."
   - "Bound basis: 14400 s is a chosen grace period, assumed and not derived (Decision 298 cl.3). The job limits are 90, 30, 30, 10 and 10 minutes (ci.yml main-validate, trailer-census, trailer-acceptance-evaluate, trailer-junit-verdict, trailer-closure), so a worst chain of two full runs is 250 minutes; the longest merge-to-covering-run-end measured on 2026-12-29 was 107 minutes. An overdue alarm filed while its rec's covering run is still closing clears itself on the next run. LOOKBACK 200 is about 33 hours of merges at the worst measured rate (144 a day, 2026-12-27)."
   - "The range record's prev is a settled read (scripts/ci/batch_range.py, full-tier-range.yaml terms.settled_prev), so a merge at or before it has a completed full-tier step over it."
   - "The alarm step already reads recs in that job (batch_alarm.act calls find_recs), so the reader works there with no ci.yml change. The census artifact is on the job's disk from the close step's download."
   - "tests/test_implement_skill_proof_flow.py::test_closeout_fallback_never_follows_a_proof_gated_refusal pins a PROOF-GATED clause in item 5 holding open, never and fallback; the new item 5 keeps it."
   - "Unbuilt plans that edit the same files (whichever builds second rebases): PLAN-proof-comment-recorded-authors (post-merge-proof.yaml), PLAN-ratchet-lists-instance-home (source_registry.yaml, prose_budgets.yaml), PLAN-folder-agents-md (prose_budgets.yaml), PLAN-applies-wait-for-approval (implement SKILL.md, prose_budgets.yaml), PLAN-transcript-tool-text-column and PLAN-transcript-tool-text-writer (field_semantics.yaml: regenerate after rebasing, never merge the generated file by hand), PLAN-writer-refuses-unclosable-acceptance (.claude/commands/implement.md), PLAN-ducklake-layers-side-by-side, PLAN-shipped-citations-only-fall and PLAN-vendor-cli-boundary (full-tier-range.yaml)."
   - "tests/ops_portal/test_closure_basis.py came from rec-6403's line of work (Release Prep); the edit only widens a filing driver. Tell that project's coordinator before the build edits it."
-  - "Amended 2026-12-30 on the build's plan-defect report: PR 4034 (61503ffc, merged after this plan) made the writer Lambda check a monitor_cleared close against monitor_closed_probes in the generated config/ops_verbs/field_semantics.yaml, so the registry edit owes that file's regeneration, the file ships in seven DuckLake functions, and the tier is V3. Between the build merge and the channel deploy the old writer refuses an alarm's close; the next run retries (item_outcomes). The masked content reader also bundles the file, writes no rec, and takes the line at its next operator-approved deploy (Decision 272); nothing here waits on it."
-  - "Proof-gated: steps 7 and 9 are after_merge, so the build PR carries no trailer and rec-7669 closes on the first all-PASS proof merge (post-merge-proof.yaml)."
+  - "Amended 2026-12-30 on the build's plan-defect report: PR 4034 (61503ffc, merged after this plan) made the writer Lambda check a monitor_cleared close against monitor_closed_probes in the generated config/ops_verbs/field_semantics.yaml, so the registry edit owes that file's regeneration, the file ships in seven DuckLake functions, and the tier is V3. Between the build merge and the channel deploy the old writer refuses an alarm's close; the next run retries (item_outcomes). The masked content reader also bundles the file, writes no rec, and takes the line at its next operator-approved deploy (Decision 272; step 10 reads it back, UNPROVEN under rec-5333 until then)."
+  - "Proof-gated: steps 7, 9 and 10 are after_merge, so the build PR carries no trailer and rec-7669 closes on the first all-PASS proof merge (post-merge-proof.yaml)."
   - "red_overlap 2026-12-30: blocked by rec-7630 (slo_breached; no scope file is shared). Deferral: rec-7630 is a known failure that rec-7548 settles; the operator confirmed on 2026-12-29 that plans and builds carry on past it."
   - "Graduated records naming the two edited test files are kept as they are (their nodes are unchanged): attested-builder-scan, closure-record-kinds, closure-record-refusals, every-close-carries-a-record-gate, monitor-cleared-needs-a-closer, monitor-closes-list-shape, monitor-filings-pass-their-close, trailer-census-settled-prev, trailer-range-units."
   - "Related, not bundled: rec-5998 (unreadable state and unresolved range fail the job), rec-6169 (the alarm step can fail quietly), rec-7523 (idle main), rec-7673 (a proof merge's recs wait for the next code merge's full run)."
@@ -420,6 +446,7 @@ gate_rounds:
       - {id: "5d:execution_steps[8]", severity: nit, origin: judgement, anchor: "execution_steps[8]", disposition: fixed, subject: "the UNPROVEN row carries rec-7669"}
   - {gate: decision-scout, round: 3, verdict: NO_FLAGS, scout_input_fingerprint: "v1:791b2e056bc181ac91ae2605db24405caf1f7a4fa1972c86cee1445fe2a10569"}  # pragma: allowlist secret
   - {gate: plan-critique, round: 2, verdict: PROCEED, blocking: 0, nits: 9, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162937216156", findings: [{id: "5d:scope[scripts/ci/unclosed_trailer.py].purpose.named_ids", severity: nit, origin: judgement, anchor: "scope[scripts/ci/unclosed_trailer.py].purpose", subject: "named_ids takes census_doc as well (named_ids(census_doc, git, prev, parse_trailer)), so it returns the decided leg's ids too", disposition: build-note}, {id: "5d:scope[scripts/ci/batch_alarm.py].purpose.close_leg", severity: nit, origin: judgement, anchor: "scope[scripts/ci/batch_alarm.py].purpose", subject: "act_unclosed also reads the open trailer_unclosed alarm recs (find_recs) and the recs they name, and runs one episode per id in the union, over_threshold only for ids in decided_open or overdue", disposition: build-note}, {id: "5d:item_outcomes.failed_rec", severity: nit, origin: judgement, anchor: "item_outcomes", subject: "decided_open and overdue treat a named rec that reads failed like one that reads open, so it gets an alarm and reconcile counts it alarmed; add a node for it beside test_failed_rec_keeps_its_alarm", disposition: build-note}, {id: "5d:scope[scripts/ci/unclosed_trailer.py].purpose.overdue_prev", severity: nit, origin: judgement, anchor: "scope[scripts/ci/unclosed_trailer.py].purpose", subject: "when the range record is unreadable, take prev from the census document before skipping the overdue leg", disposition: build-note}, {id: "5d:scope[scripts/ci/unclosed_trailer.py].purpose.new_imports", severity: nit, origin: mechanical, anchor: "scope[scripts/ci/unclosed_trailer.py].new_imports", subject: "the CLI builds its git runner from scripts.ci.deploy_gate; declare that import where the pre-glob closure check asks", disposition: build-note}, {id: "12c-1:test_obligations[8]", severity: nit, origin: judgement, anchor: "test_obligations[8]", subject: "the full-tier-range.yaml obligation says the key is documentation and step 1 carries the behaviour", disposition: applied-wording}, {id: "11:verification_plan[7]", severity: nit, origin: judgement, anchor: "verification_plan[7]", subject: "a step 7 re-run names the unaccounted day with an explicit --day, never a recomputed yesterday", disposition: build-note}, {id: "12c:verification_plan[7]", severity: nit, origin: judgement, anchor: "verification_plan[7]", subject: "optional at build time: one read-only --assert-closed run on a known closed rec; the after-merge reason stands without it", disposition: build-note}, {id: "5d:intent", severity: nit, origin: judgement, anchor: "intent", subject: "the measured figures stay as dated measurements; step 7's RECONCILE counts are their re-measurement", disposition: build-note}]}
+  - {gate: decision-scout, round: 4, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:6d20f926abdc1c50c292680b6d0ce387e6ea5abaf82d9e304d56713dd3c9a515"}  # pragma: allowlist secret
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -435,6 +462,6 @@ execution_steps:
   - ".claude/skills/implement/SKILL.md items 5 and 6 and the .claude/commands/implement.md paragraph; measure the skill with wc -c and, when it is below 32726, lower its config/prose_budgets.yaml entry to that size; then the two contract edits with their amendment_log rows. Post: steps 2 and 4 pass."
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
   - "Break step (Covers criterion): try a rec named twice in one range, a rec named by two merges, a trailer naming a rec id the reader does not return, a census document with covers null, and a commit time in the future; each must end in one alarm, no alarm or a raised error as the scope rows say, never a silent skip."
-  - "After merge: open the proof PR per the implement skill's Commit Flow item 6 with steps 7 and 9 UNPROVEN, each row carrying rec-7669 (the plan's own open rec, as post-merge-proof.yaml file_shape asks), until the first closed day with a trailer merge; then run step 7 and record it; run step 9 once the channel's run after the build merge is green."
+  - "After merge: open the proof PR per the implement skill's Commit Flow item 6 with steps 7, 9 and 10 UNPROVEN, rows 7 and 9 carrying rec-7669 and row 10 carrying rec-5333 (the plan's own open rec, as post-merge-proof.yaml file_shape asks), until the first closed day with a trailer merge; then run step 7 and record it; run step 9 once the channel's run after the build merge is green, and step 10 after the operator's next approved content deploy."
   - 'Report: what was implemented, verification results'
 rollback: Revert the build merge; open trailer_unclosed alarm recs are then closed by hand with a basis record, and the skill returns to waiting.
