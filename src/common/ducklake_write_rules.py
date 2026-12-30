@@ -220,16 +220,19 @@ def _dated_columns(rules: RowRules | None) -> list[str]:
     return sorted(columns)
 
 
-def existing_row_select(spec: ScdTableSpec, rules: RowRules | None, include_status: bool) -> tuple[str, tuple[str, ...]]:
+def existing_row_select(
+    spec: ScdTableSpec, rules: RowRules | None, include_status: bool, extra: tuple[str, ...] = ()
+) -> tuple[str, tuple[str, ...]]:
     """The one existing-row SELECT and the column names it returns, in order.
 
     created_timestamp, status when the table has a status DAG, and -- only when the rules carry a dated leg -- every
-    column a dated rule reads, plus every reference column: the only prior values the changed-column tests need.
+    column a dated rule reads, plus every reference column: the only prior values the changed-column tests need. *extra*
+    adds the columns a caller's own check reads.
     """
     columns = ["created_timestamp"]
     if include_status:
         columns.append("status")
-    wanted = {*_dated_columns(rules), *(reference_columns(spec.fields) if rules is not None else ())}
+    wanted = {*extra, *_dated_columns(rules), *(reference_columns(spec.fields) if rules is not None else ())}
     columns.extend(c for c in sorted(wanted) if c not in columns)
     sql = f"SELECT {', '.join(columns)} FROM {CATALOG_ALIAS}.{spec.current_table} WHERE {spec.merge_key} = ?"
     return sql, tuple(columns)
