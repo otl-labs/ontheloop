@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from scripts.decisions.citations import by_otl_id, unread_citations
+from scripts.decisions.citations import by_otl_id, citations, unread_citations
 from scripts.decisions.ids import DecisionId
 
 
@@ -130,3 +130,12 @@ def test_the_otl_id_comes_from_the_id_parser(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(DecisionId, "__str__", lambda self: f"{self.issuer}_{self.number}")
     grammar = re.compile(r"(?P<issuer>otl)_(?P<number>\d+)(?P<clause>)")
     assert by_otl_id("per Decision 84", grammar=grammar) == "per otl_84"
+
+
+def test_citations_give_place_and_otl_form() -> None:
+    text = "per Decision 84 cl.2,\nand Decisions 85 and 86"
+    assert [(text[c.start : c.end], c.otl) for c in citations(text)] == [
+        ("Decision 84 cl.2", "otl-084#c2"),
+        ("Decisions 85 and 86", "otl-085 and otl-086"),
+    ]
+    assert list(citations("otl-084, decision 84")) == []
