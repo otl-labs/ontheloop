@@ -98,8 +98,10 @@ def _hash_flags(root: Path) -> tuple[list[str], list[str]]:
 
 
 def _uv_entry(root: Path) -> str:
-    entries = _ENTRY_RE.finditer((root / DEV).read_text(encoding="utf-8"))
-    return next(entry[0] for entry in entries if entry[1] == "uv")
+    for entry in _ENTRY_RE.finditer((root / DEV).read_text(encoding="utf-8")):
+        if entry[1] == "uv":
+            return entry[0]
+    raise SystemExit(f"install_python: {DEV} does not record uv")
 
 
 def main(argv: list[str]) -> int:

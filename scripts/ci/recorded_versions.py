@@ -1,9 +1,12 @@
-"""Which pip installs in CI take a package at a version this repository does not record.
+"""Which installs in CI take a package at a version this repository does not record, or a file whose hash it does not check.
 
 Every `pip install` in a workflow or a local composite action must take each package at a version this repository
 records: from a requirements file whose every line is `==`, or from a constraints file that names the package. A name in
 neither installs whatever is newest that minute, and so does `--upgrade`. The local package has no version of its own;
 the packages its pyproject.toml asks for, extras included, follow the rule.
+
+`python3 -I scripts/ci/install_python.py [--venv DIR] SET` is the other form: SET is one of the script's own sets, written
+out and last. Once both compiled files carry hashes, a pip install must check them too (unchecked_installs).
 
 Read: the run: bodies of every workflow job and every .github/actions manifest, and the scripts/ci/*.sh files. An argument
 that cannot be read as one of the forms above (a variable, a URL, a path) is refused, not skipped, and so are a line of a
@@ -280,7 +283,8 @@ def unrecorded_installs(root: Path) -> tuple[list[Gap], int]:
         for match in INSTALLER_RE.finditer(shell):
             installs += 1
             if set_name(match["set"]) not in SETS:
-                found.append(Gap(f"{where}: {match['set']} is not a set install_python.py knows", _SETS))
+                gap = f"{match['set']} is not a set install_python.py knows" if match["set"] else "a call that names no set"
+                found.append(Gap(f"{where}: {gap}", _SETS))
             elif match["extra"]:
                 found.append(Gap(f"{where}: {match['extra']} comes after the set", _ORDER))
     return found, installs
