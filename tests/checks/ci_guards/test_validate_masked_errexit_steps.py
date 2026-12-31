@@ -192,7 +192,10 @@ class TestRealNearMissesStaySilent:
         assert live.strip() == "python3 -m scripts.ci.apply_wake --job gated-apply-reconcile"
 
     def test_terraform_apply_sandbox_artifact_sha_is_silent(self) -> None:
-        body = _step_run(_TF_APPLY_SANDBOX_WORKFLOW, "apply-sandbox", step_id="artifact_sha")
+        live = _step_run(_TF_APPLY_SANDBOX_WORKFLOW, "apply-sandbox", step_id="artifact_sha")
+        delegate = "scripts/ci/resolve_artifact_sha.sh"
+        assert live.strip() == f'bash {delegate} >> "$GITHUB_OUTPUT"'
+        body = (Path(__file__).resolve().parents[3] / delegate).read_text(encoding="utf-8")
         assert '|| echo ""' in body
         joined = _join_backslash_continuations(body)
         assert _unguarded_assignments(joined) == []

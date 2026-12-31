@@ -13,8 +13,8 @@ OPERATIONAL admin actions are invoked over 443 via `aws lambda invoke` (NOT publ
 NOT agent surfaces): catalog_reinit (rec-2099 fix -- drop the squatting meta-schema + re-init at the
 production DATA_PATH), restore_drill (pg_dump->pg_restore + read-your-write DR gate),
 reconcile_columns, catalog_stats, and clone_catalog (OQ.12 canary rehearsal), plus the operator-only
-ensure_catalog_indexes (Decision 81 cl.6: no agent invokes it). These target the
-PRODUCTION catalog (ducklake_ops) via explicit event params. (The TEMPORARY
+ensure_catalog_indexes (Decision 81 cl.6: no agent invokes it). These take explicit event params;
+catalog_reinit and restore_drill accept only a scratch catalogue (_shared.SCRATCH_META_SCHEMAS). (The TEMPORARY
 seed_ops_recommendations bootstrap action was removed at the 2026-06-09 recs sign-off -- the closed
 boundary now admits recs writes only via the portal `file_rec`/`update_rec` -> writer path,
 Decision 81 cl.7.)
@@ -55,16 +55,19 @@ from src.lambdas.ducklake_maintenance._shared import (  # noqa: F401 -- DATA_PAT
     CATALOG_METRICS,
     DATA_PATH,
     EXTENSION_DIRECTORY,
+    RESTORE_DRILL_META_SCHEMA,
+    _branch_dsn,
     _emit_maintenance_metric,
     _require_identifier,
+    _require_scratch_catalog,
     catalog_dimensions,
 )
 
 # ---------------------------------------------------------------------------
 # Operational actions (T2.19 recs cutover) -- invoked over 443 via `aws lambda invoke`, NOT public
-# Function URLs and NOT agent surfaces. They target the PRODUCTION catalog (ducklake_ops) via explicit
-# event params and manage their own connections. catalog_reinit + restore_drill are retained as
-# operational DR ops. The TEMPORARY seed_ops_recommendations bootstrap was removed at the
+# Function URLs and NOT agent surfaces. They take explicit event params and manage their own
+# connections. catalog_reinit + restore_drill are retained as operational DR ops and touch only a
+# scratch catalogue. The TEMPORARY seed_ops_recommendations bootstrap was removed at the
 # 2026-06-09 recs sign-off (closed boundary -- recs writes now transit only the portal -> writer
 # path, Decision 81 cl.7).
 # ---------------------------------------------------------------------------
@@ -83,7 +86,7 @@ def _drop_meta_schema(meta_schema: str, *, recreate: bool = False) -> bool:
     """
     import psycopg2  # noqa: PLC0415
 
-    _require_identifier(meta_schema)
+    _require_scratch_catalog(meta_schema)
     conn = psycopg2.connect(rt.libpq_conninfo(rt.fetch_dsn()))
     try:
         conn.autocommit = True
@@ -101,8 +104,8 @@ def action_catalog_reinit(event: dict[str, Any], _con: Any) -> dict[str, Any]:
 
     T2.17 smoke initialized `ducklake_ops` at the smoke DATA_PATH; DuckLake pins DATA_PATH per
     meta-schema, so a production ATTACH at `ducklake/` fails until the meta-schema is dropped and
-    re-initialized. DESTRUCTIVE + IRREVERSIBLE: the existing (disposable smoke) catalog state is
-    discarded. The first ATTACH to the now-empty meta-schema initializes it, pinning the new DATA_PATH.
+    re-initialized. DESTRUCTIVE + IRREVERSIBLE: the existing (disposable smoke) catalog state is discarded.
+    Accepts only a scratch catalogue. The first ATTACH to the now-empty meta-schema initializes it, pinning the new DATA_PATH.
     """
     data_path = event.get("data_path")
     if not isinstance(data_path, str) or not data_path.startswith("s3://"):
@@ -118,7 +121,7 @@ def action_catalog_reinit(event: dict[str, Any], _con: Any) -> dict[str, Any]:
             f"catalog_reinit is DESTRUCTIVE and IRREVERSIBLE for meta_schema {raw_schema!r}: "
             f"pass confirm={raw_schema!r} to proceed"
         )
-    meta_schema = _require_identifier(raw_schema)
+    meta_schema = _require_scratch_catalog(raw_schema)
 
     # Drop the squatting catalog AND leave an empty meta-schema for the ATTACH to initialize into.
     dropped = _drop_meta_schema(meta_schema, recreate=True)
@@ -150,7 +153,7 @@ def action_restore_drill(event: dict[str, Any], _con: Any) -> dict[str, Any]:
     """
     import tempfile  # noqa: PLC0415
 
-    scratch_meta = _require_identifier(event.get("scratch_meta", "ducklake_restore_drill"))
+    scratch_meta = _require_scratch_catalog(event.get("scratch_meta", RESTORE_DRILL_META_SCHEMA))
     # Scratch data lives UNDER the production prefix (ducklake/_restore_drill/) so the maintenance S3
     # grant already covers it -- no extra IAM prefix. Bucket is derived from the smoke path's bucket.
     _bucket = rt.SMOKE_DATA_PATH.split("/")[2]
@@ -216,12 +219,10 @@ def subprocess_run(cmd: list[str]) -> Any:
 def action_clone_catalog(event: dict[str, Any], _con: Any) -> dict[str, Any]:
     """OQ.12 canary rehearsal read-clone via Neon native copy-on-write branch (Decision 100).
 
-    The orchestrator (ducklake_neon_smoke_test.canary_rehearsal) owns the branch lifecycle:
-    it creates the branch before invoking this action and deletes it in its finally block.
-    This action receives branch_host from the event, builds the branch DSN (prod role/password/
-    dbname inherited via fetch_dsn, branch endpoint host substituted), ATTACHes the candidate
-    DuckDB engine to meta_schema=ducklake_ops, and reads real catalog metadata read-only via
-    information_schema. Raises CatalogDrError on ATTACH failure or empty result (Decision 55).
+    The orchestrator (ducklake_neon_smoke_test.canary_rehearsal) creates the branch before invoking this action and
+    deletes it in its finally block. This action builds the branch DSN from the event's branch_host (_shared._branch_dsn),
+    ATTACHes the candidate DuckDB engine to meta_schema=ducklake_ops, and reads real catalog metadata read-only via
+    information_schema. Raises CatalogDrError on a refused host, an ATTACH failure or an empty result (Decision 55).
 
     Never invokes pg_dump, pg_restore, CREATE DATABASE, or DROP DATABASE. Never mutates the
     live ducklake_ops catalog. Never writes the production S3 DATA_PATH.
@@ -241,8 +242,7 @@ def action_clone_catalog(event: dict[str, Any], _con: Any) -> dict[str, Any]:
             "and DuckLake rejects a mismatch; pass the production path, not the scratch path (Decision 55)"
         )
 
-    prod_dsn = rt.fetch_dsn()
-    branch_dsn = {**prod_dsn, "host": branch_host}
+    branch_dsn = _branch_dsn(rt.fetch_dsn(), branch_host)
     meta_schema = "ducklake_ops"
 
     con = rt.open_connection(

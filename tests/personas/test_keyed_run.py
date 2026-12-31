@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts.personas import execute, keyed_run
+from scripts.personas import execute, keyed_run, persona_index
 
 ROOT = Path(__file__).resolve().parents[2]
 ROUTE = "canary_persona"
@@ -28,11 +28,11 @@ EVENTS = {"model_call": [{"n": 1}]}
 
 def _tmp_root(tmp_path: Path, edit: Callable[[dict], None]) -> Path:
     root = tmp_path / "root"
-    for rel in (execute.INDEX, "config/persona_image.yaml", f"{execute.CONTRACTS}/{ROUTE}.yaml"):
+    for rel in ("config/persona_image.yaml", f"{execute.CONTRACTS}/{ROUTE}.yaml"):
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / rel, root / rel)
     index = root / execute.INDEX
-    doc = yaml.safe_load(index.read_text(encoding="utf-8"))
+    doc = persona_index.load(ROOT)
     edit(next(row for row in doc["personas"] if row["persona"] == ROUTE))
     index.write_text(yaml.safe_dump(doc), encoding="utf-8")
     return root
@@ -116,7 +116,7 @@ def test_implemented_verdict_route_is_accepted_and_pending_refused(tmp_path: Pat
     (pending / "prepared" / "routes.json").write_text(json.dumps({"routes": ["plan_critic"]}))
     synthetic = tmp_path / "synthetic"
     (synthetic / execute.INDEX).parent.mkdir(parents=True)
-    index = yaml.safe_load((ROOT / execute.INDEX).read_text(encoding="utf-8"))
+    index = persona_index.load(ROOT)
     for row in index["personas"]:
         if row["persona"] == "plan_critic":
             row["implementation"] = {"status": "pending", "owning_item": "T4.29:c3"}

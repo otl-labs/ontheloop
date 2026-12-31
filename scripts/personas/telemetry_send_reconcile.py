@@ -20,16 +20,12 @@ from typing import Any
 
 from scripts.personas import telemetry_send as ts
 from scripts.personas.resolve_pr import request
+from scripts.personas.run_listing import PAGE_CAP, PAGE_SIZE, RESULT_CAP, ListingIncomplete, runs_between
 from scripts.personas.telemetry_send_cursor import _parse, _stamp
 
 SEND_WORKFLOW = "persona-telemetry-send.yml"
 END = re.compile(r"end run=(\d+) attempt=\d+ outcome=([a-z_]+)")
 HOST_REF = re.compile(r"gha:(\d+)/")
-PAGE = 100
-PAGE_CAP = 10
-# GitHub serves at most this many results of a created-filtered listing; the page after them is empty with total_count 0.
-RESULT_CAP = PAGE * PAGE_CAP
-SLICE = timedelta(hours=6)
 RED = frozenset({"unreadable", "invalid", "producer_failed", "unsent", "expired_unseen", "aged_out"})
 CLASSES = {
     "no_upload": "delivered_nothing",
@@ -70,13 +66,13 @@ def _collect(path: str, key: str, token: str) -> list[dict[str, Any]]:
     sep = "&" if "?" in path else "?"
     total = 0
     for page in range(1, PAGE_CAP + 1):
-        data = _get(f"{path}{sep}per_page={PAGE}&page={page}", token)
+        data = _get(f"{path}{sep}per_page={PAGE_SIZE}&page={page}", token)
         batch = data.get(key)
         if not isinstance(batch, list):
             raise ReadFailed
         total = data.get("total_count", 0)
         rows += [r for r in batch if isinstance(r, dict)]
-        if len(batch) < PAGE:
+        if len(batch) < PAGE_SIZE:
             break
     if not isinstance(total, int) or len(rows) < total or len(rows) >= RESULT_CAP:
         raise ReadFailed
@@ -84,16 +80,20 @@ def _collect(path: str, key: str, token: str) -> list[dict[str, Any]]:
 
 
 def window_rows(repo: str, token: str, t0: datetime, t1: datetime) -> list[dict[str, Any]]:
-    """Every persona-verdict run created in [t0, t1], listed one SLICE at a time (created_at has one-second grain)."""
-    rows: list[dict[str, Any]] = []
-    start = t0
-    while start < t1:
-        end = min(start + SLICE, t1)
-        last = end if end == t1 else end - timedelta(seconds=1)
-        path = f"/repos/{repo}/actions/workflows/{ts.WORKFLOW}/runs?created={_stamp(start)}..{_stamp(last)}"
-        rows += _collect(path, "workflow_runs", token)
-        start = end
-    return rows
+    """Every persona-verdict run created in [t0, t1]."""
+
+    def page(path: str) -> tuple[list[Any], Any]:
+        data = _get(path, token)
+        batch, total = data.get("workflow_runs"), data.get("total_count", 0)
+        if not isinstance(batch, list) or not isinstance(total, int):
+            raise ReadFailed
+        return batch, total
+
+    path = f"/repos/{repo}/actions/workflows/{ts.WORKFLOW}/runs"
+    try:
+        return runs_between(page, path, t0, t1 + timedelta(seconds=1))
+    except ListingIncomplete:
+        raise ReadFailed from None
 
 
 def listed_runs(repo: str, token: str, t0: datetime, t1: datetime) -> set[str]:

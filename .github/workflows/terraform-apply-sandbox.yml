@@ -1,6 +1,7 @@
 name: terraform-apply-sandbox
 
-# Sandbox PLATFORM-environment auto-apply (Decision 77, docs/contracts/environment-taxonomy.yaml).
+# Sandbox PLATFORM-environment apply (Decision 77, docs/contracts/environment-taxonomy.yaml). Every job that holds the
+# apply role waits for the tf-gated-apply approval first; the checks below inform it (Decision 329).
 #
 # On push to main touching terraform/personal/**, this workflow plans the personal root module,
 # runs scripts/terraform_apply_guard.py (deterministic, fail-closed) over the plan JSON, then a
@@ -33,11 +34,11 @@ name: terraform-apply-sandbox
 #   - The gated-apply job reuses the T2.20 always-run red-on-failure convergence record write so a
 #     failed gated apply writes red and files a ci-rca rec (Decision 55/72 anti-masking preserved).
 #   - The gated-apply job is NOT a PR required check (Decision 83 / T2.22 constraint).
-#   - The routine guard-PASS auto-apply path is unchanged.
+#   - A guard-PASS saved plan is applied by apply-sandbox itself, after that job's own approval.
 #
 # Decision 183: TWO heal verbs reach gated-apply, both fed by Decision 77 artifact identity --
 #   - push: the digest-verified saved plan.bin fetched from S3 (fetch_plan, T2.21/DEP-07).
-#   - workflow_dispatch acknowledge-and-retry, guard-ROUTED: the SAME run's fresh plan.bin the
+#   - workflow_dispatch acknowledge-and-retry, whatever the guard says: the SAME run's fresh plan.bin the
 #     guard inspected, handed over as SANDBOX_FRESH_PLAN_ARTIFACT under tfplan/dispatch/ in the
 #     private bucket (sha256 EMIT in apply-sandbox, VERIFY in gated-apply -- reconcile.yml's
 #     RECONCILE_FRESH_PLAN_ARTIFACT pattern, verbatim). The two plan sources are mutually exclusive per run (fetch_plan is
@@ -46,8 +47,8 @@ name: terraform-apply-sandbox
 #     docs/contracts/deploy-paths.yaml's reconcile row for the routing rule between this path and
 #     reconcile.yml's red-commit replay.
 #
-# Trust: assumes agent-platform-github-ci-apply, which trusts refs/heads/main ONLY (oidc.tf). A PR
-# or agent/* branch cannot assume it, so auto-apply is reachable only via a merge to main. The
+# Trust: assumes agent-platform-github-ci-apply, which trusts the tf-gated-apply Environment ONLY
+# (terraform/bootstrap). A PR or agent/* branch cannot assume it. The
 # advisory and artifact PR jobs assume the agent-platform-github-ci-pr role (refs/pull/*).
 
 on:
@@ -64,10 +65,8 @@ on:
         description: >-
           Unlatch a RED convergence record: name the red commit SHA (or the open rec id, rec-NNNN).
           This is the ONLY sanctioned path to clear red; a successful apply from this run writes
-          green. Plans fresh at main HEAD -- if the guard ROUTES the fresh plan (IAM/trust/destroy
-          diff), it reaches the tf-gated-apply Environment in THIS run via SANDBOX_FRESH_PLAN_ARTIFACT
-          (Decision 183), the same Environment approval a routine push-path guard-BLOCK routes
-          through. Leave blank for a routine manual apply (refused if the record is red).
+          green. Plans fresh at main HEAD after one tf-gated-apply approval, shows the plan's names, and
+          applies it in THIS run via SANDBOX_FRESH_PLAN_ARTIFACT (Decision 183) after a second one. Leave blank for a routine manual apply (refused if the record is red).
         required: false
         type: string
 
@@ -103,12 +102,13 @@ jobs:
     if: ${{ (github.event_name != 'workflow_dispatch' || github.actor != 'otl-workflow-dispatcher[bot]') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    environment: tf-gated-apply
     outputs:
       # routed=true when the guard exits 2 (IAM/trust/destroy diff) -- signals the gated-apply
       # job to fetch the SAME plan (saved, on push; the fresh SANDBOX_FRESH_PLAN_ARTIFACT, on a
       # routed workflow_dispatch) and wait for human approval. The convergence record is NOT
       # touched while routed (anti-masking, T2.22 / Decision 55).
-      routed: ${{ steps.guard.outputs.routed == 'true' || (github.event_name == 'push' && steps.review.outcome == 'success' && steps.review.outputs.outcome == 'revise') }}
+      routed: ${{ steps.guard.outputs.routed == 'true' || (github.event_name == 'push' && steps.review.outcome == 'success' && steps.review.outputs.outcome == 'revise') || steps.store_fresh_plan.outcome == 'success' }}
       # artifact_sha: the SAME content-addressed sha the plan.bin (saved or fresh) was built
       # against -- gated-apply's artifact_sha step echoes this verbatim instead of re-resolving it
       # (Decision 183; a re-resolution would fail on a dispatch commit with no originating PR).
@@ -139,6 +139,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check the reviewer approval for tf-gated-apply
+        # Fail closed (rec-4979): runs before any credential, so a refusal cannot reach AWS.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWER_LOGINS: ${{ vars.TF_GITHUB_GATED_APPLY_REVIEWER_LOGINS }}
+        run: python3 -I scripts/ci/environment_reviewer_preflight.py approvals --environment tf-gated-apply
 
       - uses: ./.github/actions/aws-region
 
@@ -255,18 +262,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          if [ "${{ github.event_name }}" = "push" ]; then
-            VALUE=$(gh api "repos/${REPO}/commits/${SHA}/pulls" --jq '.[0].head.sha' 2>/dev/null || echo "")
-            if [ -z "$VALUE" ] || [ "$VALUE" = "null" ]; then
-              echo "::error::No originating PR resolved for ${SHA}; cannot resolve the content-addressed artifact sha (Decision 77 no-TOCTOU)." >&2
-              exit 1
-            fi
-          else
-            VALUE="${SHA}"
-          fi
-          echo "value=${VALUE}" >> "$GITHUB_OUTPUT"
+        run: bash scripts/ci/resolve_artifact_sha.sh >> "$GITHUB_OUTPUT"
 
       - name: Build DuckLake lambda packages (rebuild before plan/apply, rec-2512)
         id: build_ducklake
@@ -391,9 +387,16 @@ jobs:
         # instead of a generic failure_category=unknown. FAILS CLOSED exactly as before this
         # wrapper existed -- no same-run fresh-replan fallthrough is added (Decision 77 no-TOCTOU
         # is preserved by design at this push-path site).
-        if: success() && steps.guard.outputs.routed != 'true' && steps.review.outputs.outcome == 'proceed'
+        if: success() && github.event_name == 'push' && steps.guard.outputs.routed != 'true' && steps.review.outputs.outcome == 'proceed'
         working-directory: ${{ env.WORKDIR }}
         run: bash "$GITHUB_WORKSPACE/scripts/ci/neon_api_key.sh" run -- python3 "$GITHUB_WORKSPACE/scripts/ci/stale_plan_signature.py" --wrap -- terraform apply -input=false -lock-timeout=120s plan.bin
+
+      - name: Show the plan to the approver
+        # Names only, and refused when a value slips through. Every plan this job leaves unapplied, saved or fresh:
+        # the approval of gated-apply follows this summary.
+        id: show_plan
+        if: success() && steps.apply.outcome == 'skipped'
+        run: bash scripts/ci/show_plan_names.sh "$WORKDIR" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Emit fresh plan.bin sha256 (SANDBOX_FRESH_PLAN_ARTIFACT sha256 job-output EMIT)
         # Decision 183, mirrors reconcile.yml's RECONCILE_FRESH_PLAN_ARTIFACT EMIT verbatim: the
@@ -401,7 +404,7 @@ jobs:
         # checkable, not merely "an artifact exists" -- this job output is verified again on
         # download in gated-apply (VERIFY, symmetric with this EMIT).
         id: upload_fresh_plan_sha256
-        if: success() && github.event_name == 'workflow_dispatch' && steps.guard.outputs.routed == 'true'
+        if: success() && github.event_name == 'workflow_dispatch'
         run: echo "sha256=$(sha256sum ${{ env.WORKDIR }}/plan.bin | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Store fresh plan.bin for the approved job (SANDBOX_FRESH_PLAN_ARTIFACT)
@@ -412,7 +415,7 @@ jobs:
         # create-only and the attempt number names a re-run's own object. The lifecycle rule
         # dispatch-plan-expiry (terraform/personal/main.tf) gives the approval two days.
         id: store_fresh_plan
-        if: success() && github.event_name == 'workflow_dispatch' && steps.guard.outputs.routed == 'true'
+        if: success() && github.event_name == 'workflow_dispatch'
         env:
           KEY: tfplan/dispatch/sandbox/${{ github.run_id }}-${{ github.run_attempt }}.bin
         run: aws s3api put-object --bucket "$CONVERGENCE_BUCKET" --key "$KEY" --body "$WORKDIR/plan.bin" --if-none-match '*' >/dev/null && echo "key=$KEY" >> "$GITHUB_OUTPUT"
@@ -441,7 +444,7 @@ jobs:
           apply-outcome: ${{ steps.apply.outcome }}
           refused: ${{ steps.precond.outputs.refused }}
           dispatch-refused: ${{ steps.persona_gate.outputs.refused }}
-          routed: ${{ steps.guard.outputs.routed == 'true' || (github.event_name == 'push' && steps.review.outcome == 'success' && steps.review.outputs.outcome == 'revise') }}
+          routed: ${{ steps.guard.outputs.routed == 'true' || (github.event_name == 'push' && steps.review.outcome == 'success' && steps.review.outputs.outcome == 'revise') || steps.store_fresh_plan.outcome == 'success' }}
           review-outcome: ${{ steps.review.outputs.outcome }}
           review-step-outcome: ${{ steps.review.outcome }}
           pre-apply-failure: >-
@@ -621,10 +624,9 @@ jobs:
   #   - NOT a PR required check (Decision 83 / T2.22): the gated-apply job is an out-of-band
   #     apply path, not a merge gate. Adding it to required_status_checks would wedge the
   #     autonomous fix-merge or be admin-bypassed.
-  #   - Trust unchanged: assumes agent-platform-github-ci-apply (refs/heads/main ONLY). The
-  #     Environment, not an OIDC environment claim in the sub, is the gate (oidc.tf comment).
+  #   - Trust: assumes agent-platform-github-ci-apply, which trusts this Environment only (terraform/bootstrap).
   #   - Serialised by the shared concurrency group (cancel-in-progress: false): a pending
-  #     gated-apply approval holds the group, so later auto-applies queue behind it. This is
+  #     gated-apply approval holds the group, so later applies queue behind it. This is
   #     correct (serialisation prevents plan.bin from going stale; applies must serialise on
   #     shared tfstate). If an approval is abandoned, reject it in the GitHub Actions UI to
   #     release the queue.

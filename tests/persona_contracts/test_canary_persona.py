@@ -16,12 +16,11 @@ from scripts.checks.contracts.validate_project_configuration import validate_pro
 from scripts.llm import tier_selection
 from scripts.ops_portal import source_registry
 from scripts.persona_contracts.schema import load_contract
-from scripts.personas import route
+from scripts.personas import persona_index, route
 from scripts.session import merge_checks
 from src.persona_backends.contract import load
 
 ROOT = Path(__file__).resolve().parents[2]
-INDEX = ROOT / "docs/contracts/executor-personas.yaml"
 CONTRACT = ROOT / "docs/contracts/personas/canary_persona.yaml"
 CONFIG = ROOT / "docs/contracts/project-configuration.yaml"
 PERSONA = "canary_persona"
@@ -32,7 +31,7 @@ def _row(index: dict[str, Any]) -> dict[str, Any]:
 
 
 def test_canary_persona_is_registered_and_never_routed_on_real_prs(tmp_path: Path) -> None:
-    index = yaml.safe_load(INDEX.read_text(encoding="utf-8"))
+    index = persona_index.load(ROOT)
     row = _row(index)
     assert row["kind"] == "fixture"
     assert row["implementation"] == {"status": "implemented", "location": "scripts/personas/execute.py"}
@@ -118,7 +117,7 @@ def test_canary_persona_binding_follows_met_c3(tmp_path: Path) -> None:
     assert raw["budget"]["provisional"] is False
     assert "45687386075" in raw["budget"]["basis"] and "45693907198" in raw["budget"]["basis"]
     assert "T4.32:c3" not in CONTRACT.read_text(encoding="utf-8")
-    assert "T4.32:c3" not in str(_row(yaml.safe_load(INDEX.read_text(encoding="utf-8")))["implementation"])
+    assert "T4.32:c3" not in str(_row(persona_index.load(ROOT))["implementation"])
 
     root = tmp_path / "tree"
     for rel in (
