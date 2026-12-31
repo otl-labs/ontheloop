@@ -19,7 +19,7 @@ from typing import Any
 from scripts.contract_rules import DeclaredRule, declared_rules
 from scripts.data_quality_execute import run_checks
 from scripts.data_quality_models import Check, dq_request
-from scripts.paths import contract_schema
+from scripts.paths import ProjectRootNotFound, contract_schema
 from src.common.ducklake_control_tables import is_control_table
 from src.common.ducklake_scd2_schema import ops_table_names, table_write_boundary
 from src.row_rules.rules import WRITER_REFERENCE_KINDS, WRITER_SHAPE_KINDS
@@ -157,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     tables = (args.table,) if args.table else census_tables()
     try:
         code, lines, rows = census(tables, dry_run=args.dry_run)
-    except ValueError as exc:
+    except (ValueError, ProjectRootNotFound) as exc:
         print(f"census could not compile: {exc}", file=sys.stderr)
         return EXIT_UNCLEAN
     print("\n".join(lines))
