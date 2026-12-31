@@ -127,29 +127,33 @@ _AT_ROOT = re.compile(r"(?<![\w./-])(?:\.|\$\w+|\$\{[^{}]*\}|\$\([^()]*\))/$")
 _CONTRACT_FILE = re.compile(rf"(?<![\w.$-])({re.escape(CONTRACTS_REL)}/)?((?:[\w-]+/)*[\w-]+\.(?:yaml|txt))(?![\w-])(?!\.\w)")
 _HISTORY_KEYS = frozenset(spec.rsplit(".", 1)[-1] for spec in HISTORY)
 _SHIPS = "release_schema_defaults"
+_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 class NotShippable(ValueError):
     """The contract has no shipped form as it stands."""
 
 
-def _plain(node: Any, above: tuple[int, ...] = ()) -> bool:
-    """Whether the walks below can follow the value: no set, no pair list, nothing that holds itself or nests past 50."""
-    if isinstance(node, set | tuple) or id(node) in above or len(above) > 50:
+def _plain(node: Any, depth: int = 0) -> bool:
+    """Whether the walks below can follow the value: no set, no pair list, nothing nested past 50."""
+    if isinstance(node, set | tuple) or depth > 50:
         return False
     items = node.values() if isinstance(node, dict) else node if isinstance(node, list) else ()
-    return all(_plain(value, (*above, id(node))) for value in items)
+    return all(_plain(value, depth + 1) for value in items)
 
 
 def _parse(name: str, text: str) -> dict[str, Any]:
     try:
-        data = contract_rules.parse_yaml(text)
+        aliased = any(isinstance(event, yaml.AliasEvent) for event in yaml.parse(text, Loader=_LOADER))
+        data = None if aliased else contract_rules.parse_yaml(text)
     except (yaml.YAMLError, ValueError) as exc:  # YAML reads 2026-13-45 as a date, and that is a plain ValueError
         raise NotShippable(f"{name}: {exc}") from exc
     except Exception as exc:  # a tag such as !!bool or !!int raises whatever its constructor trips on
         raise NotShippable(f"{name}: cannot be read as YAML ({exc!r})") from exc
+    if aliased:  # each walk below, and the shipped form itself, would hold every copy: a short chain never ends
+        raise NotShippable(f"{name}: repeats a value by a YAML alias; write the value out where it is used")
     if not _plain(data):
-        raise NotShippable(f"{name}: holds a set, a pair list or a value nested past 50 or inside itself")
+        raise NotShippable(f"{name}: holds a set, a pair list or a value nested past 50")
     if not isinstance(data, dict) or not isinstance(data.get("contract"), dict):
         raise NotShippable(f"{name}: no contract header, so not a contract")
     return data
