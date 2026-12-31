@@ -15,7 +15,7 @@ from typing import Any
 import yaml
 
 from scripts.checks import _common, registry
-from scripts.paths import contract_schema, contracts_dir, role
+from scripts.paths import contract_rel, contract_schema, role
 
 _CONTRACT_NAME = "item-outcomes.yaml"
 _WORKFLOWS = ".github" + "/workflows"
@@ -28,7 +28,9 @@ def _normalise(path: str) -> str:
 
 
 def _contract_path(plans_dir: Path | None) -> Path | Traversable:
-    return contract_schema(_CONTRACT_NAME) if plans_dir is None else plans_dir.parent / contracts_dir().name / _CONTRACT_NAME
+    if plans_dir is None:
+        return contract_schema(_CONTRACT_NAME)
+    return plans_dir.parent / Path(contract_rel(_CONTRACT_NAME)).parent.name / _CONTRACT_NAME
 
 
 def _load_patterns(plans_dir: Path | None) -> tuple[re.Pattern[str], re.Pattern[str]] | str:
