@@ -1,5 +1,6 @@
 """claude -p retry wrapper enforcement (Decision 73, Decision 92)
-and its capture pairing (PLAN-telemetry-claude-p-capture-adapter); exempt call sites come from config/agents.yaml."""
+and its capture pairing (PLAN-telemetry-claude-p-capture-adapter); exempt call sites come from the agent surface list
+(path role agents)."""
 
 from __future__ import annotations
 
@@ -123,7 +124,7 @@ def _listed_problems(root: Path, listed: list[dict], sites_in: dict[str, int]) -
 
 def _exempt_problems(exempt_sites: set[str], wrapper_actions: set[str]) -> list[str]:
     return [
-        f"stale exemption: {site} is not a claude_p_retry.sh call site (config/agents.yaml)"
+        f"stale exemption: {site} is not a claude_p_retry.sh call site ({role_rel('agents')})"
         for site in sorted(exempt_sites - wrapper_actions)
     ]
 
@@ -171,7 +172,7 @@ def validate_claude_p_retry_wrapper(failed: list[str]) -> None:
     """Enforce that every `claude -p` invocation in CI workflows and composite actions routes through
     scripts/ci/claude_p_retry.sh,
     and that every claude_p_retry.sh call-site job is paired with the telemetry-ci-capture action
-    (or an exempt row of config/agents.yaml).
+    (or an exempt row of the agent surface list, path role agents).
 
     Parity with _TRANSIENT_CLAUDE_SIGNATURES (this file) and scripts/ci/claude_p_retry.sh.
     Decision 73: validate.py is the single source of truth for CI checks. Decision 92.

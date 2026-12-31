@@ -1,6 +1,6 @@
-"""config/agents.yaml reconciled against the repository (rec-6100): every model-calling agent surface sits on exactly one
-row, and a withheld content policy lives only on an exempt or pending row. validate_capture_review_by (full tier only) reds a
-pending row whose review_by has passed (Decision 210 cl.3 precedent)."""
+"""The agent surface list (path role agents) reconciled against the repository (rec-6100): every model-calling agent
+surface sits on exactly one row, and a withheld content policy lives only on an exempt or pending row.
+validate_capture_review_by (full tier only) reds a pending row whose review_by has passed (Decision 210 cl.3 precedent)."""
 
 from __future__ import annotations
 
@@ -388,7 +388,7 @@ def _pending_count(root: Path) -> int:
 
 @registry.register("validate_capture_coverage", owner="platform")
 def validate_capture_coverage(failed: list[str]) -> None:
-    """config/agents.yaml covers every model-calling workflow step and transport importer; withheld only on exempt rows.
+    """The agent surface list covers every model-calling workflow step and transport importer; withheld only on exempt rows.
 
     Declares examined(workflow files plus Python files read, unit="capture_files") (Decision 170).
     """
@@ -401,12 +401,12 @@ def validate_capture_coverage(failed: list[str]) -> None:
         print(f"  FAIL: {problem}")
         failed.append(f"capture coverage: {problem}")
     if not problems:
-        print("  PASS: every agent surface is on exactly one config/agents.yaml row")
+        print(f"  PASS: every agent surface is on exactly one {_agents_path().as_posix()} row")
 
 
 @registry.register("validate_capture_review_by", owner="platform")
 def validate_capture_review_by(failed: list[str]) -> None:
-    """A pending row of config/agents.yaml past its review_by fails (full tier only).
+    """A pending row of the agent surface list past its review_by fails (full tier only).
 
     Declares examined(pending rows read, unit="pending_rows") (Decision 170).
     """
