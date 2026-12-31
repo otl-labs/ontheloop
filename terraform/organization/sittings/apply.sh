@@ -9,6 +9,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/terraform_setup.sh"
 require_management_account role || exit 1
 setup_names || exit 1
+read_sit_id || exit 1
 install_terraform && init_root > "$WORK/init.txt" || { cat "$WORK/init.txt"; exit 1; }
 grep -qx "ROOT_TREE $2" "$WORK/init.txt" || { echo TREE_MISMATCH; exit 1; }
 grep -qx "TFVARS_VERSION $3" "$WORK/init.txt" || { echo TFVARS_VERSION_CHANGED; exit 1; }
@@ -25,6 +26,8 @@ plan_root "$WORK/after.bin" -lock=false | sed 's/^/AFTER /'
   echo "OUS $(aws organizations list-organizational-units-for-parent --parent-id "$TOP" --query 'OrganizationalUnits[].Name' --output text)"
   SIT=$(aws organizations list-organizational-units-for-parent --parent-id "$TOP" --query "OrganizationalUnits[?Name=='sit'].Id" --output text)
   echo "SIT_OU_POLICIES $(aws organizations list-policies-for-target --target-id "$SIT" --filter SERVICE_CONTROL_POLICY --query 'Policies[].Name' --output text)"
+  PARENT=$([ -z "$SIT_ID" ] || aws organizations list-parents --child-id "$SIT_ID" --query 'Parents[0].Id' --output text)
+  echo "SIT_PARENT $([ -z "$SIT_ID" ] && echo none || { [ "$PARENT" = "$SIT" ] && echo sit || echo other; })"
   echo "ORG_ACCOUNTS $(aws organizations list-accounts --query 'length(Accounts)' --output text)"
   echo "TRAIL_LOGGING $(aws cloudtrail get-trail-status --name agent-platform-org-security-trail --query IsLogging --output text)"
   echo "ALARMS $(aws cloudwatch describe-alarms --alarm-name-prefix agent-platform-org-security- --query 'length(MetricAlarms)' --output text)"

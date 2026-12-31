@@ -1,5 +1,5 @@
-# Sourced by preplan.sh and apply.sh after require_management_account. Installs the pinned terraform, reads the tfvars
-# and inits the root on this account's own state bucket. Sets ROOT, REGION, BUCKET, VARS, WORK, ORG_ID.
+# Sourced after require_management_account. Installs the pinned terraform, reads the tfvars and inits the root on this
+# account's own state bucket. Sets ROOT, REGION, BUCKET, VARS, WORK, ORG_ID and SIT_ID (empty until SIT is a member).
 TFVARS_NAME=/secret/agent-platform-terraform-organization-tfvars
 
 setup_names() {
@@ -33,11 +33,23 @@ install_terraform() {
   echo "TF_VERSION $version"
 }
 
-init_root() {
+read_tfvars() {
   VARS="$WORK/vars.tfvars"
   aws ssm get-parameter --name "$TFVARS_NAME" --with-decryption --output json 2>> "$SITTING_LOG" |
     python3 -I -c "import json,sys; p=json.load(sys.stdin)['Parameter']; open(sys.argv[1], 'w').write(p['Value'] + '\n'); print('TFVARS_VERSION', p['Version'])" "$VARS" 2>> "$SITTING_LOG"
   [ -s "$VARS" ] || { echo TFVARS_ABSENT; return 1; }
+}
+
+# read_sit_id: an unreadable list, or two members named SIT, stops the script, so no plan runs on a guess.
+read_sit_id() {
+  SIT_ID=$(aws organizations list-accounts --query "Accounts[?Name=='SIT'].Id" --output text 2>> "$SITTING_LOG") ||
+    { echo ACCOUNTS_UNREADABLE; return 1; }
+  [[ "$SIT_ID" =~ ^([0-9]{12})?$ ]] || { echo SIT_NOT_UNIQUE; return 1; }
+  echo "SIT_MEMBERS $([ -n "$SIT_ID" ] && echo 1 || echo 0)"
+}
+
+init_root() {
+  read_tfvars || return 1
   ORG_ID=$(aws organizations describe-organization --query Organization.Id --output text 2>> "$SITTING_LOG")
   [ -n "$ORG_ID" ] || { echo ORGANIZATION_ABSENT; return 1; }
   terraform -chdir="$ROOT" init -input=false -lockfile=readonly -backend-config="bucket=$BUCKET" \
@@ -50,7 +62,7 @@ plan_root() {
   local out="$1"
   shift
   terraform -chdir="$ROOT" plan -input=false -no-color -detailed-exitcode "$@" -var-file="$VARS" \
-    -var "organization_id=$ORG_ID" -out="$out" > /dev/null 2>> "$SITTING_LOG"
+    -var "organization_id=$ORG_ID" -var "sit_account_id=$SIT_ID" -out="$out" > /dev/null 2>> "$SITTING_LOG"
   PLAN_EXIT=$?
   terraform -chdir="$ROOT" show -json "$out" > "$out.json" 2>> "$SITTING_LOG"
   python3 -I "$REPO/scripts/organization_sittings/plan_summary.py" "$out.json" 2>> "$SITTING_LOG" || { echo PLAN_UNREADABLE; return 1; }

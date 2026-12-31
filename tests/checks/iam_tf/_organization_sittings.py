@@ -11,12 +11,43 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 SITTINGS = _REPO_ROOT / "terraform" / "organization" / "sittings"
 MANAGEMENT = "1" * 12
 OTHER = "2" * 12
-ENTRY_SCRIPTS = {"seed.sh": "root", "preplan.sh": "role", "apply.sh": "role", "alarm_proof.sh": "role"}
-ARGS = {"apply.sh": ["digest", "tree", "1"]}
+SIT = "3" * 12
+ENTRY_SCRIPTS = {
+    "seed.sh": "root",
+    "preplan.sh": "role",
+    "apply.sh": "role",
+    "alarm_proof.sh": "role",
+    "sit_invite.sh": "role",
+    "detach_policy.sh": "role",
+    "tfvars_write.sh": "role",
+}
+# Scripts for the other two accounts, with the role each runs as.
+MEMBER_SCRIPTS = {
+    "sit_way_in.sh": "OrganizationAccountAccessRole",
+    "sit_check.sh": "AccountAdmin",
+    "sit_accept.sh": "AccountAdmin",
+    "sit_close_old_way.sh": "AccountAdmin",
+}
+FIRST_SCRIPTS = {"sit_release.sh": "OrganizationAdmin"}
+ARGS = {
+    "apply.sh": ["digest", "tree", "1"],
+    "sit_invite.sh": ["send"],
+    "detach_policy.sh": ["baseline", "sit"],
+    "tfvars_write.sh": ["alerts_email"],
+    "sit_release.sh": ["out"],
+}
 READ_VERBS = ("get-", "list-", "describe-", "head-", "wait")
 
 _STUB = r"""#!/usr/bin/env bash
 printf '%s\n' "$*" >> "$STUB_LOG"
+n=0
+while IFS=$'\x1f' read -r want answer code; do
+  n=$((n + 1))
+  [[ "$*" == $want ]] && [ ! -e "$STUB_LOG.once.$n" ] || continue
+  [ "$code" != once ] || { : > "$STUB_LOG.once.$n"; code=0; }
+  [ "${code:-0}" = 0 ] && echo -e "$answer" || echo -e "$answer" >&2
+  exit "${code:-0}"
+done <<< "$STUB_REPLIES"
 case "$*" in
   *"get-caller-identity --query Arn"*) echo "$STUB_ARN" ;;
   *"get-caller-identity --query Account"*) echo "$STUB_ACCOUNT" ;;
@@ -38,6 +69,10 @@ class World:
     master: str = MANAGEMENT
     probe: str = "NoSuchEntity"
     arn: str = ""
+    typed_after: tuple[str, ...] = ()
+    args: tuple[str, ...] | None = None
+    # (glob over the whole command, answer, exit code or "once" for a single use); the first match answers.
+    replies: tuple[tuple[str, str, str], ...] = ()
 
 
 @dataclass
@@ -64,7 +99,10 @@ def run_sitting(script: str, world: World, tmp: Path) -> Result:
     default_arn = {
         "root": f"arn:aws:iam::{world.account}:root",
         "role": f"arn:aws:sts::{world.account}:assumed-role/OrganizationAdmin/operator",
-    }[ENTRY_SCRIPTS[script]]
+    }.get(
+        ENTRY_SCRIPTS.get(script, ""),
+        f"arn:aws:sts::{world.account}:assumed-role/{(MEMBER_SCRIPTS | FIRST_SCRIPTS).get(script)}/operator",
+    )
     env = {
         "PATH": f"{stub_dir}{os.pathsep}{os.environ['PATH']}",
         "TMPDIR": str(tmp),
@@ -74,11 +112,13 @@ def run_sitting(script: str, world: World, tmp: Path) -> Result:
         "STUB_ACCOUNT": world.account,
         "STUB_MASTER": world.master,
         "STUB_PROBE": world.probe,
+        "STUB_REPLIES": "\n".join("\x1f".join(row) for row in world.replies),
         "SEED_SETTLE_SECONDS": "0",
+        "SETTLE_SECONDS": "0",
     }
     done = subprocess.run(
-        ["bash", str(SITTINGS / script), *ARGS.get(script, [])],
-        input=world.typed + "\n",
+        ["bash", str(SITTINGS / script), *(world.args if world.args is not None else ARGS.get(script, []))],
+        input="\n".join((world.typed, *world.typed_after)) + "\n",
         env=env,
         capture_output=True,
         encoding="utf-8",
