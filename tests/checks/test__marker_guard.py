@@ -619,3 +619,5 @@ class TestGrandfatherHookFrozenAndEmpty:
     def test_retro_scan_grandfather_is_a_frozenset_and_empty(self) -> None:
         assert isinstance(_marker_guard.RETRO_SCAN_GRANDFATHER, frozenset)
         assert len(_marker_guard.RETRO_SCAN_GRANDFATHER) == 0
+
+# Owner approval test line (rec-7651): this pull request is never merged.
