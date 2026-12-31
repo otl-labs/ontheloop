@@ -1,4 +1,4 @@
-"""Mirror of scripts/paths/at_ref.py."""
+"""Mirror of packages/ontheloop-py/src/ontheloop/paths/at_ref.py."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from scripts.paths.at_ref import FORMER, FORMER_TABLE, candidates_at, rel_in_table, rel_or, table_from, tree_reader, tree_rel
-from scripts.paths.roles import ROLES_REL, PathRoleError, UnknownRole, parse_roles
+from ontheloop.paths.at_ref import FORMER, FORMER_TABLE, candidates_at, rel_in_table, rel_or, table_from, tree_reader, tree_rel
+from ontheloop.paths.roles import ROLES_REL, PathRoleError, UnknownRole, parse_roles
 
 _HDR = "roots: {project: project_root, instance: instance_root}\nroles:\n"
 _OLD = _HDR + "  verification_registry: {root: project, path: config/agent/verification_registry/, required: true}\n"
@@ -50,13 +50,15 @@ def test_unparseable_table_falls_back() -> None:
     assert candidates_at("verification_registry", _at({ROLES_REL: "roots: ["}), "ontheloop", _HEAD, "r") == [_FORMER, _HEAD]
 
 
-def test_a_ref_before_the_split_reads_its_contract_table() -> None:
-    assert FORMER_TABLE == "docs/contracts/path-roles.yaml"
+def test_a_ref_before_the_move_reads_its_table_at_the_old_place() -> None:
+    assert FORMER_TABLE == "scripts/paths/roles.yaml"
     read = _at({FORMER_TABLE: _OLD})
     assert candidates_at("verification_registry", read, "ontheloop", _HEAD, "r") == [_FORMER]
+    own = "roles:\n  widgets: {root: instance, path: widgets/, required: true}\n"
+    assert candidates_at("widgets", _at({FORMER_TABLE: _OLD, _OWN: own}), "ontheloop", "head/", "r") == ["ontheloop/widgets/"]
 
 
-def test_a_ref_after_the_split_reads_both_tables_and_never_the_contract() -> None:
+def test_a_ref_after_the_move_reads_both_tables_and_never_the_old_place() -> None:
     own = "roles:\n  widgets: {root: instance, path: widgets/, required: true}\n"
     read = _at({ROLES_REL: _NEW, _OWN: own, FORMER_TABLE: "tables: {shipped: x}\n"})
     table = table_from(read, "ontheloop", "r")

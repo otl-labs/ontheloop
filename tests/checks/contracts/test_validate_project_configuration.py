@@ -578,4 +578,16 @@ def test_the_release_id_grammar_is_read_once_per_run(root: Path, monkeypatch: py
 
 def test_an_extra_key_in_the_files_table_fails(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     _mutate(root, lambda d: d.update(extra=1), _FILES)
-    _expect_failure(root, capsys, "must hold exactly the key files")
+    _expect_failure(root, capsys, "must hold exactly the keys files and contracts")
+
+
+def test_the_old_files_table_may_be_absent_and_never_differ(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    old = root / "scripts/paths/files.yaml"
+    old.parent.mkdir(parents=True, exist_ok=True)
+    table = yaml.safe_load((root / _FILES).read_text(encoding="utf-8"))
+    old.write_text(yaml.safe_dump({"files": table["files"]}), encoding="utf-8")
+    failed: list[str] = []
+    validate_project_configuration(failed, root=root)
+    assert failed == []
+    old.write_text(yaml.safe_dump({"files": {**table["files"], "project_file": "x.yaml"}}), encoding="utf-8")
+    _expect_failure(root, capsys, "must equal")

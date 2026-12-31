@@ -1,4 +1,4 @@
-"""Mirror tests for scripts/paths/contracts.py (rec-5941)."""
+"""Mirror tests for packages/ontheloop-py/src/ontheloop/paths/contracts.py (rec-5941)."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-import scripts.paths as facade
-from scripts.paths import (
+import ontheloop.paths as facade
+from ontheloop.paths import (
     BadContractName,
     ProjectRootNotFound,
     contract,
@@ -19,11 +19,11 @@ from scripts.paths import (
     release_root,
     resolve,
 )
-from scripts.paths import contracts as module
+from ontheloop.paths import contracts as module
 from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 from tests.fixtures.project_root import make_fixture_project
 
-_PATHS = Path(__file__).resolve().parents[1] / "scripts/paths"
+_PATHS = Path(__file__).resolve().parents[1] / "packages/ontheloop-py/src/ontheloop/paths"
 
 
 def test_contract_resolves_under_fixture_project_root(fixture_project: Path, tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
@@ -37,7 +37,9 @@ def test_contract_schema_reads_release_root(tmp_path: Path) -> None:
     release = tmp_path / "release"
     tables = tmp_path / "tables"
     tables.mkdir()
-    (tables / "files.yaml").write_text("files: {project_file: proj/s.yaml, local_root: .state/}\n", encoding="utf-8")
+    (tables / "files.yaml").write_text(
+        "files: {project_file: proj/s.yaml, local_root: .state/}\ncontracts: docs/contracts\n", encoding="utf-8"
+    )
     project = tmp_path / "p"
     (project / "proj").mkdir(parents=True)
     (project / "proj/s.yaml").write_text("a: 1\n", encoding="utf-8")
@@ -72,7 +74,7 @@ def test_contract_schema_needs_no_project(tmp_path: Path, monkeypatch) -> None: 
     def refuse(*args: object, **kwargs: object) -> None:
         raise ProjectRootNotFound("no project")
 
-    monkeypatch.setattr("scripts.paths.roots.resolve", refuse)
+    monkeypatch.setattr("ontheloop.paths.roots.resolve", refuse)
     monkeypatch.chdir(tmp_path)
     assert contract_schema("ports.yaml") == release_root() / "docs/contracts/ports.yaml"
     with pytest.raises(ProjectRootNotFound):
@@ -87,7 +89,7 @@ def test_imports_only_stdlib_yaml_and_paths() -> None:
             modules.update(a.name for a in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module:
             modules.add(node.module)
-    assert all(m.split(".")[0] in sys.stdlib_module_names or m.startswith("scripts.paths") for m in modules), modules
+    assert all(m.split(".")[0] in sys.stdlib_module_names or m.startswith("ontheloop.paths") for m in modules), modules
 
 
 def test_facade_exports_contract() -> None:
@@ -103,7 +105,7 @@ def test_contract_schema_is_traversable(tmp_path: Path) -> None:
         assert callable(getattr(got, attr))
 
 
-def test_resolver_quotes_one_contracts_location() -> None:
+def test_resolver_quotes_no_contracts_location() -> None:
     found: list[tuple[str, str]] = []
     for path in sorted(_PATHS.glob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -119,4 +121,4 @@ def test_resolver_quotes_one_contracts_location() -> None:
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs:
                 if node.value == "docs/contracts" or node.value.startswith("docs/contracts/"):
                     found.append((path.name, node.value))
-    assert found == [("roots.py", "docs/contracts")]
+    assert found == []

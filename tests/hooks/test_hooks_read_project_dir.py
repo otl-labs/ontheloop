@@ -254,10 +254,11 @@ def _scripts_imports(path: Path) -> set[str]:
     found: set[str] = set()
     for name in names:
         parts = name.split(".")
-        if parts[0] != "scripts":
+        if parts[0] not in ("scripts", "ontheloop"):
             continue
+        top = "packages/ontheloop-py/src/" if parts[0] == "ontheloop" else ""
         for end in range(1, len(parts) + 1):
-            base = "/".join(parts[:end])
+            base = top + "/".join(parts[:end])
             found |= {rel for rel in (f"{base}.py", f"{base}/__init__.py") if (ROOT / rel).is_file()}
     return found
 
@@ -270,5 +271,5 @@ def test_protected_gate_import_closure_is_listed() -> None:
         reached.add(rel)
         todo |= _scripts_imports(ROOT / rel) - reached
     contract = yaml.safe_load((ROOT / "docs/contracts/protected-actions.yaml").read_text(encoding="utf-8"))
-    assert "scripts/paths/contracts.py" in reached
-    assert reached - set(contract["gate"]["modules"]) == set()
+    assert "packages/ontheloop-py/src/ontheloop/paths/contracts.py" in reached
+    assert reached - {*contract["gate"]["modules"], *contract["gate"]["package_modules"]} == set()

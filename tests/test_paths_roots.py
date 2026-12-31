@@ -1,4 +1,4 @@
-"""Mirror tests for scripts.paths.roots (rec-5824): precedence, markers, loud failure, override point."""
+"""Mirror tests for ontheloop.paths.roots (rec-5824): precedence, markers, loud failure, override point."""
 
 from __future__ import annotations
 
@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-import scripts.paths as paths_pkg
-from scripts.paths import (
+import ontheloop.paths as paths_pkg
+from ontheloop.paths import (
     ENV_VAR,
     ProjectRootNotFound,
     current,
@@ -22,6 +22,7 @@ from scripts.paths import (
 from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 from tests.fixtures.project_root import make_fixture_project, project_file_rel
 
+_OTHER_FILES = "files: {project_file: proj/settings.yaml, local_root: .state/}\ncontracts: docs/contracts\n"
 REPO = Path(__file__).resolve().parents[1]
 
 
@@ -109,7 +110,7 @@ def test_malformed_files_key_fails_at_call_time(tmp_path: Path) -> None:
 def test_runtime_root_follows_files_local_root(tmp_path: Path) -> None:
     tables = tmp_path / "tables"
     tables.mkdir()
-    (tables / "files.yaml").write_text("files: {project_file: proj/settings.yaml, local_root: .state/}\n", encoding="utf-8")
+    (tables / "files.yaml").write_text(_OTHER_FILES, encoding="utf-8")
     project = tmp_path / "p"
     (project / "proj").mkdir(parents=True)
     (project / "proj" / "settings.yaml").write_text("a: 1\n", encoding="utf-8")
@@ -130,7 +131,7 @@ def test_project_accessor_reads_tracked_ontheloop_root() -> None:
 def test_instance_root_follows_files_project_file(tmp_path: Path) -> None:
     tables = tmp_path / "tables"
     tables.mkdir()
-    (tables / "files.yaml").write_text("files: {project_file: proj/settings.yaml, local_root: .state/}\n", encoding="utf-8")
+    (tables / "files.yaml").write_text(_OTHER_FILES, encoding="utf-8")
     project = tmp_path / "p"
     (project / "proj").mkdir(parents=True)
     (project / "proj" / "settings.yaml").write_text("a: 1\n", encoding="utf-8")
@@ -187,6 +188,7 @@ def test_imports_nothing_first_party() -> None:
         "PathRoleError",
         "ProjectPaths",
         "ProjectRootNotFound",
+        "ReleaseFilesNotInstalled",
         "Role",
         "UnknownRole",
         "contract",
@@ -206,7 +208,7 @@ def test_imports_nothing_first_party() -> None:
 def test_contract_rel_unchanged() -> None:
     assert roots.CONTRACT_REL == "docs/contracts/project-configuration.yaml"
     assert roots.CONTRACTS_REL == "docs/contracts"
-    assert roots.FILES_REL == "scripts/paths/files.yaml" and (REPO / roots.FILES_REL).is_file()
+    assert roots.FILES_REL == "packages/ontheloop-py/src/ontheloop/paths/files.yaml" and (REPO / roots.FILES_REL).is_file()
 
 
 def test_release_root_needs_no_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -219,3 +221,23 @@ def test_release_root_needs_no_project(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(roots, "resolve", refuse)
     monkeypatch.setattr(roots, "files", refuse)
     assert paths_pkg.release_root() == expected
+
+
+def test_an_installed_package_has_no_release_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(roots, "__file__", str(tmp_path / "site-packages/ontheloop/paths/roots.py"))
+    assert roots._checkout() is None
+    monkeypatch.setattr(roots, "_CHECKOUT", None)
+    paths = resolve(REPO, env={})
+    assert paths.release_root is None
+    asks = (paths_pkg.release_root, lambda: paths_pkg.release_root(paths), lambda: paths_pkg.contract_schema("a", paths))
+    for ask in asks:
+        with pytest.raises(paths_pkg.ReleaseFilesNotInstalled, match="checkout of the repository"):
+            ask()
+
+
+def test_the_contracts_folder_comes_from_the_table_and_no_other_name_does() -> None:
+    assert paths_pkg.CONTRACTS_REL == roots.files().contracts == "docs/contracts"
+    for module in (paths_pkg, roots, paths_pkg.contracts, paths_pkg.roles):
+        assert module.CONTRACTS_REL == "docs/contracts"
+        with pytest.raises(AttributeError, match="no attribute 'CONTRACT_DIR'"):
+            module.CONTRACT_DIR

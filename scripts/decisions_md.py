@@ -65,15 +65,15 @@ import yaml
 
 def decision_rels() -> tuple[str, str]:
     """(live, archive) decision file paths relative to the project root; the one home of the pair."""
-    # Imported here: decisions_index runs from trees that carry this module without scripts/paths.
-    from scripts.paths import role_rel
+    # Imported here: decisions_index runs from trees that carry this module without the package.
+    from ontheloop.paths import role_rel
 
     return role_rel("decisions"), role_rel("decisions_archive")
 
 
 def decision_paths() -> list[Path]:
     """[live, archive] decision files of the active project, resolved at call time; the readers' default paths."""
-    from scripts.paths import current, role
+    from ontheloop.paths import current, role
 
     active = current()
     return [role("decisions", active), role("decisions_archive", active)]

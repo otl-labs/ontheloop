@@ -32,9 +32,9 @@ from typing import Any
 
 import yaml
 
+from ontheloop.paths import role as path_role
 from scripts.checks import _common, registry
 from scripts.checks.ci_guards.validate_trusted_plan_environment import _disjuncts, _env_name, _jobs, _owned, _steps, _triggers
-from scripts.paths import role as path_role
 from scripts.verify_ci_workflow import _load
 
 WORKFLOW = "terraform-bootstrap-apply.yml"

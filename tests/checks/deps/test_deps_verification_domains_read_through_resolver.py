@@ -33,7 +33,7 @@ REPO = Path(__file__).resolve().parents[3]
 DOMAINS = ("scripts/checks/deps/", "scripts/checks/verification/", "scripts/checks/ci_guards/")
 SHIPPING_DOMAINS = ("scripts/checks/deps/", "scripts/checks/verification/")
 NAMED_HEAD = {"scripts/checks/verification/validate_graduated_rerun.py": {"bin/venv-python"}}
-ROLE_TABLES = ("scripts/paths/roles.yaml", "ontheloop/paths/roles.yaml")
+ROLE_TABLES = ("packages/ontheloop-py/src/ontheloop/paths/roles.yaml", "ontheloop/paths/roles.yaml")
 
 
 def _modules(domain: str) -> list[str]:

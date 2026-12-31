@@ -341,7 +341,7 @@ def test_push_and_user_dispatch_run_under_python_without_yaml(tmp_path, env, mon
     assert "refused=false" in out.read_text()
     _lookup(monkeypatch, ROLES)
     cfg = _agent_row(env, 9)
-    for mod in [m for m in sys.modules if m == "scripts.session.merge_checks" or m.startswith("scripts.paths")]:
+    for mod in [m for m in sys.modules if m == "scripts.session.merge_checks" or m.startswith(("ontheloop", "scripts.paths"))]:
         monkeypatch.delitem(sys.modules, mod)
     monkeypatch.setitem(sys.modules, "yaml", None)
     _dispatch(env, monkeypatch, "agent", 9)

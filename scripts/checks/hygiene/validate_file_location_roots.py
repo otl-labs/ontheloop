@@ -3,8 +3,8 @@
 A root is an expression derived from ``__file__`` that climbs above the module's own directory: two or more hops,
 where ``__file__`` is 0, each ``.parent``, ``os.path.dirname`` or ``'..'`` segment adds 1 and ``parents[n]`` adds n+1,
 directly or through a name bound from such an expression in the same module. Each outermost root expression counts
-once. An installed build would read project data from its own install directory through one. scripts.paths resolves
-roots instead; its release-root accessor (scripts/paths/roots.py) is the one exemption. Per changed .py file under the
+once. An installed build would read project data from its own install directory through one. ontheloop.paths resolves
+roots instead; its release-root accessor (the package's paths/roots.py) is the one exemption. Per changed .py file under the
 core trees, HEAD's count must not exceed the base's (decision_reads_through_fixture precedent, rec-5638), so parallel
 migrations shrink their own files without a shared baseline. A one-hop sibling read
 (``Path(__file__).parent / 'data.yaml'``) is package data and is measured by --census, never gated.
@@ -40,7 +40,7 @@ Zero lock (rec-5941, scripts/checks/hygiene/_zero_lock.py): a directory (the par
 whose modules hold zero module-location roots (or zero gated repository paths) at the base must hold zero of that kind at
 head, and so must a new subdirectory under it, so a move that nets out across the diff cannot regress a migrated package.
 Each counter is locked on its own. A module that does not parse drops from its directory's totals, and the lock adds no
-finding of its own: at head the per-file loop already fails it, and scripts/paths/roots.py, which that loop leaves out, is
+finding of its own: at head the per-file loop already fails it, and paths/roots.py, which that loop leaves out, is
 imported by this check; at the base it is not compared, so a repair of a broken module stays mergeable. Blind spots: a
 directory with no ancestor holding a .py at the base is not locked; a diff whose only file in a directory is EXEMPT does not
 select that directory, since the pairs drop EXEMPT paths; a module moved into a new subpackage under any directory that was
@@ -58,6 +58,9 @@ role(name=...) keyword form and a role name passed as a variable; Lambda-package
 diff (its readers reverted to literals count zero on both sides; test_roles_resolve_to_replaced_literals catches it on
 the full tier).
 
+Fifth counter (rec-7811, scripts/checks/hygiene/_moved_imports.py): per changed module or test, uses of the old name of a
+module that moved into ontheloop never rise against the base.
+
 A file that is there and cannot be read stops the check with one finding that names the file (rec-6024); the zero lock names
 it and goes on.
 """
@@ -71,19 +74,20 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from ontheloop.paths.roots import TABLES_REL
 from scripts.checks import _common, registry
-from scripts.checks.hygiene import _config_role_reads, _repo_paths, _role_homes, _zero_lock
+from scripts.checks.hygiene import _config_role_reads, _moved_imports, _repo_paths, _role_homes, _zero_lock
 
 TREES = _repo_paths.TREES
 GLOBS = tuple(f"{tree}/*.py" for tree in TREES)
-EXEMPT = frozenset({"scripts/paths/roots.py"})
+EXEMPT = frozenset({f"{TABLES_REL}/roots.py"})
 TEST_GLOB = "tests/*.py"
 PATCH_EXEMPT = frozenset({"tests/checks/_common/test_project_resolver.py"})
 _RESOLVER_ROOT = re.compile(r"^scripts\.checks\.(?:\w+\.)*_common\.ROOT$")
 _RESOLVER_EXACT = frozenset({"scripts.validate.ROOT", "scripts.roadmap.plan_obligations.ROOT"})
 _PATCH_CALLS = frozenset({"patch", "setattr"})
 _PATCH_FIX = (
-    "use the fixture_project fixture (tests.fixtures.project_root) or scripts.paths.use_project; for code that runs in "
+    "use the fixture_project fixture (tests.fixtures.project_root) or ontheloop.paths.use_project; for code that runs in "
     "threads (use_project is a ContextVar) pass root explicitly or monkeypatch.setenv OTL_PROJECT_ROOT"
 )
 _PASSTHROUGH = frozenset({"resolve", "absolute", "abspath", "realpath", "normpath", "expanduser"})
@@ -97,9 +101,9 @@ def _fix(rel: str) -> str:
     if rel.startswith(("src/", "packages/")):
         return (
             "read data shipped beside the module with importlib.resources.files(__package__), and project data "
-            f"through scripts.paths; {_DECOMPOSE}"
+            f"through ontheloop.paths; {_DECOMPOSE}"
         )
-    return f"resolve the path through scripts.paths (current().project_root or a role accessor); {_DECOMPOSE}"
+    return f"resolve the path through ontheloop.paths (current().project_root or a role accessor); {_DECOMPOSE}"
 
 
 def _call_name(node: ast.Call) -> str:
@@ -423,6 +427,12 @@ def _scan(failed: list[str], root: Path | None) -> None:
         registry.examined(scanned, unit="source_files")
         return
     _check_patch_sites(tree, base, changes, failed)
+
+    def base_text(rel: str) -> str | None:
+        shown = _git(tree, "show", f"{base}:{rel}")
+        return _decode(shown.stdout) if shown.returncode == 0 else None
+
+    _moved_imports.check_moved_imports(tree, [*pairs, *changes], base_text, failed)
     registry.examined(len(pairs) + len(changes) + scanned, unit="source_files")
 
 

@@ -417,7 +417,11 @@ def test_registered_rendered_and_code_owned() -> None:
     assert set(contract["gate"]["tools"]) == match.EDIT_TOOLS | {"Bash", "Monitor"}
     owners = (REAL_ROOT / ".github/CODEOWNERS").read_text(encoding="utf-8").splitlines()
     owned = {line.split()[0] for line in owners if line.startswith("/")}
-    for module in [*contract["gate"]["modules"], "docs/contracts/protected-actions.yaml"]:
+    for module in [
+        *contract["gate"]["modules"],
+        *contract["gate"]["package_modules"],
+        "docs/contracts/protected-actions.yaml",
+    ]:
         assert "/" + module in owned, module
 
 
@@ -446,10 +450,8 @@ def test_contract_shape_and_coarse_keywords() -> None:
 
 
 def test_source_never_emits_a_permission_decision() -> None:
-    paths = [
-        REAL_ROOT / m
-        for m in yaml.safe_load((REAL_ROOT / "docs/contracts/protected-actions.yaml").read_text())["gate"]["modules"]
-    ]
+    gate = yaml.safe_load((REAL_ROOT / "docs/contracts/protected-actions.yaml").read_text())["gate"]
+    paths = [REAL_ROOT / m for m in [*gate["modules"], *gate["package_modules"]]]
     for path in paths:
         if path.name == "venv-python" or not path.exists():
             continue

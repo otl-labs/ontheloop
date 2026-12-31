@@ -12,10 +12,11 @@ COPY scripts/llm/litellm_cold_start.py /app/scripts/llm/litellm_cold_start.py
 COPY scripts/llm/litellm_transport.py /app/scripts/llm/litellm_transport.py
 COPY scripts/llm/litellm_wire.py /app/scripts/llm/litellm_wire.py
 COPY scripts/llm/tier_selection.py /app/scripts/llm/tier_selection.py
-COPY scripts/paths/ /app/scripts/paths/
 COPY scripts/settings/__init__.py /app/scripts/settings/__init__.py
 COPY scripts/settings/loader.py /app/scripts/settings/loader.py
 COPY scripts/settings/schema.py /app/scripts/settings/schema.py
+COPY packages/ontheloop-py/src/ontheloop/__init__.py /app/packages/ontheloop-py/src/ontheloop/__init__.py
+COPY packages/ontheloop-py/src/ontheloop/paths/ /app/packages/ontheloop-py/src/ontheloop/paths/
 COPY src/__init__.py /app/src/__init__.py
 COPY src/persona_backends/ /app/src/persona_backends/
 COPY src/turn_capture/__init__.py /app/src/turn_capture/__init__.py

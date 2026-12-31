@@ -5,10 +5,10 @@ Extracted check modules reference these via the module object (``_common.run``,
 target (``scripts.checks._common.run`` / ``.ROOT`` / ...) intercepts every moved
 body. No scripts/checks module may recompute ROOT locally.
 
-ROOT is a PEP 562 module attribute over scripts.paths.current().project_root (rec-5564), resolved at each read and
+ROOT is a PEP 562 module attribute over ontheloop.paths.current().project_root (rec-5564), resolved at each read and
 never at import, so importing this module reads nothing and cannot raise. This module's own reads go through
 _root(), which reads the module attribute, so a patch of ``scripts.checks._common.ROOT`` still steers them.
-scripts.paths.current() is the one source of the project root and ROOT is its alias: code that calls current() (or a role
+ontheloop.paths.current() is the one source of the project root and ROOT is its alias: code that calls current() (or a role
 or contract accessor) does not read ROOT, so its tests select a project with use_project.
 use_project is a ContextVar a new thread does not inherit (rec-5824 PC2-CTX-01): threaded callers pass root
 explicitly or set OTL_PROJECT_ROOT.
@@ -43,7 +43,7 @@ ROOT: Path
 
 def _lazy_attr(name: str) -> Path:
     if name == "ROOT":
-        from scripts.paths import current
+        from ontheloop.paths import current
 
         return current().project_root
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

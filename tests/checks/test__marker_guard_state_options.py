@@ -313,8 +313,8 @@ def test_kind_rule_through_authorization_failure(tmp_path: Path, monkeypatch: py
     assert fails("dec-250", "docs/x.py", {250: stub, 301: _entry(301, "direction")}) is True
 
 
-_SHIPPED, _OWN = "scripts/paths/roles.yaml", "ontheloop/paths/roles.yaml"
-_FORMER = "docs/contracts/path-roles.yaml"
+_SHIPPED, _OWN = "packages/ontheloop-py/src/ontheloop/paths/roles.yaml", "ontheloop/paths/roles.yaml"
+_FORMER = "scripts/paths/roles.yaml"
 _HEAD_REL = "ontheloop/checks/sloc_budgets.yaml"
 
 
@@ -379,7 +379,7 @@ def test_base_corpus_reads_base_decision_roles(capsys: pytest.CaptureFixture[str
         "  decisions_archive: {root: project, path: old/A.md, required: true}\n"
     )
     archived = _DEC.replace("Decision 7", "Decision 8")
-    files = {"docs/contracts/path-roles.yaml": table, "old/D.md": _DEC, "old/A.md": archived}
+    files = {_FORMER: table, "old/D.md": _DEC, "old/A.md": archived}
     bodies, violations = _marker_guard_state_options.base_corpus(_spec(fresh_mention=True), files.get)
     assert violations == []
     assert bodies is not None and sorted(bodies) == [7, 8]

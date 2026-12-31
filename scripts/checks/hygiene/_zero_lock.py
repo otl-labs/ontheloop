@@ -20,7 +20,7 @@ from scripts.checks import _common
 RootsOf = Callable[[str], Sequence[int]]
 GatedOf = Callable[[str, str, str], list[tuple[int, str]] | None]
 _PARSE_ERRORS = (SyntaxError, ValueError, RecursionError)
-_FIX = "name the content through a path role, scripts.paths.contract, or for package data importlib.resources"
+_FIX = "name the content through a path role, ontheloop.paths.contract, or for package data importlib.resources"
 
 
 @dataclass
