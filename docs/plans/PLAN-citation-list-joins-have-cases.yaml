@@ -1,0 +1,159 @@
+schema_version: 7
+slug: citation-list-joins-have-cases
+intent: >-
+  A release cites On The Loop's decisions by otl id, and a list such as "Decisions 85 and 86" is read through one pattern that no test guards:
+  a word or sign added there changes how shipped text is rewritten and fails nothing. The joins become a named list, and a test fails when one
+  of them has no case, as the test beside it already does for the joins that are refused (rec-7843).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-citation-list-joins-have-cases.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7843 (ws-release-prep), a finding of the code review on PR 4099. No tier_item is targeted and
+  no exit criterion closes.
+closes_criteria: []
+cites: [dec:181, dec:235, dec:294]
+amends: []
+introduces: []
+scope:
+  - file: scripts/decisions/citations.py
+    action: Modify
+    purpose: >-
+      The five alternatives inside _NEXT become a tuple, _LIST, one pattern each, from which _NEXT is built. The compiled pattern stays the same,
+      character for character. The comment on what tests/decisions/test_citations.py has to hold a case for moves above _LIST and covers it too.
+  - file: tests/decisions/test_citations.py
+    action: Modify
+    purpose: >-
+      _LIST_JOINS, a mapping from each join of a list to what stands between the two ids after it, with two tests over it.
+      test_a_list_join_gives_each_number_its_id rewrites a two-number list with each join. test_every_list_joiner_has_a_case, the rec's
+      acceptance, fails when a pattern of _LIST matches no case, when the patterns read a single character that is no case, or when a pattern
+      spells a word that no case has. The present tests and cases stay as they are.
+bundled_recommendations: [rec-7843]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: The spelling of one pattern and two tests change; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    "Covers: a pattern added to _LIST that matches no case, a word of two letters or more added inside one of its patterns, and a single character of the basic
+    multilingual plane added to its signs. Not covered: a sign of two characters or more added inside a present pattern, an optional letter
+    of a word (n?or), a change of the white space around a join, and a join written into _NEXT beside _LIST, since nothing checks after the
+    merge that _NEXT is built from it."
+  - Each join the module reads in a list has a case that states the rewritten text.
+  - The compiled _NEXT is the one main has before the merge, which step 2 compares once.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The rec's acceptance.
+    command: bin/venv-python -m pytest -q tests/decisions/test_citations.py::test_every_list_joiner_has_a_case
+    expected: exit 0; red before (the test does not exist).
+    fix_if: a join has no case; add the case with the text it gives
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: citation-list-joins-have-cases
+  - step: 2
+    phase: pre-deploy
+    action: That test fails for each kind of added join, and the compiled pattern is the one the merge base has.
+    command: |-
+      set -e; git fetch -q origin main
+      F=$(mktemp -d)/citations_main.py; git show "$(git merge-base HEAD origin/main):scripts/decisions/citations.py" > "$F"
+      bin/venv-python - "$F" <<'EOF'
+      import importlib.util
+      import sys
+
+      from scripts.decisions import citations
+      from tests.decisions import test_citations as tests
+
+      spec = importlib.util.spec_from_file_location("citations_main", sys.argv[1])
+      before = importlib.util.module_from_spec(spec)
+      sys.modules["citations_main"] = before
+      spec.loader.exec_module(before)
+      assert not hasattr(before, "_LIST"), "run it before the merge"
+      assert (citations._NEXT.pattern, citations._NEXT.flags) == (before._NEXT.pattern, before._NEXT.flags)
+      tests.test_every_list_joiner_has_a_case()
+      kept = citations._LIST
+      added = {
+          "a word": (*kept, r"\s+plus\s+"),
+          "a word inside a pattern": tuple(p.replace("and", "(?:and|or)") for p in kept),
+          "a sign": tuple(p.replace("[/", "[;/") for p in kept),
+          "a dash": tuple("[-\u2013]" if p == "-" else p for p in kept),
+      }
+      for name, patterns in added.items():
+          assert patterns != kept, name
+          citations._LIST = patterns
+          try:
+              tests.test_every_list_joiner_has_a_case()
+          except AssertionError:
+              continue
+          raise SystemExit(f"not noticed: {name}")
+      print("same pattern; four added joins noticed")
+      EOF
+    expected: exit 0 and the last line prints.
+    fix_if: the pattern differs; restore it, or if main changed it meanwhile, take main in and split the new pattern the same way. If an added join is not noticed, correct the test
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Compares this branch with its own merge base once; step 1's record is the lasting guard.
+  - step: 3
+    phase: pre-deploy
+    action: The module's suite passes with every line covered, and so do the decisions and release suites.
+    command: |-
+      set -e
+      bin/venv-python -m pytest -q tests/decisions/test_citations.py --cov=scripts.decisions.citations --cov-report=term-missing --cov-fail-under=100
+      bin/venv-python -m pytest -q -n 4 tests/decisions tests/release
+    expected: every command exits 0
+    fix_if: a test fails; correct what this change broke, never drop a case
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Every full tier runs both suites; the full coverage of the module is checked at build time only.
+test_obligations:
+  - source: scripts/decisions/citations.py
+    behavior: every join the module reads in a list has a case
+    verification_step: 1
+    test_selector: tests/decisions/test_citations.py::test_every_list_joiner_has_a_case
+    red_green_expectation: absent before; red when a join is added without a case, green after
+constraints:
+  - Nothing is loosened (Decision 235). No present case or assertion changes.
+  - What the module reads and refuses does not change; a new join is a change of its own.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "The rec offers two ways out, a guard or a line in the module that says why there is none. A guard, because the sibling guard on the refused joins (rec-7299, PR 4099) set the shape: patterns in a tuple, cases in the test file, and the test compares the two."
+  - "A join read in a list and one that is refused fail in different ways. A refused one that is missing is named and stops the release; a list join that is wrong ships a changed text silently, so its cases state the text."
+  - "Same files, unbuilt or open: none (plans and pull requests read on 877d6ccf, 2026-12-31)."
+  - "Breadth declared: selection_budget on 877d6ccf selects 256 test files, 224 to 854 s, breadth_waived, because the release classification check imports the module that reads citations.py."
+  - "Graduated shards on this test file stay as they are: every-citation-joiner-is-refused-in-full, unread-decision-citations-are-named, citation-joiner-cases-cover-the-module."
+  - "Prototype: /mnt/project-files/project-config/rec-7843/PROTOTYPE.diff (outside the repository), made on 877d6ccf. Steps 1 to 3 pass on it."
+  - "red_overlap on 8262df8a, 2026-12-31: clear, no open red."
+  - "Nothing deploys and no file here needs an owner's review."
+  - "Decision-scout round 1 (c3a7a239): NO_FLAGS. CITE dec:181, dec:235, dec:294. Decisions triaged: 279 of 279. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.6 2/5 -- The guard replaces an unchecked assumption (each list join is read as intended) with a test that fails when a join has no case. The link is indirect: it is a regression guard on release text, not a measured improvement of the loop."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:0ef7a3f8502d3a6a10196788e416d45b38b27ce9d196d459c3d969d176cac483"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/163785597852"
+    blocking: 0
+    nits: 6
+    category_consistency: []
+    findings:
+      - {id: "12o:verification_plan[3]", severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "the waiver reason now says that the module's full coverage is a build-time check", disposition: applied-wording}
+      - {id: "5d:verification_plan[3]", severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "the action promised the suites of both readers; it now names the two suites the command runs", disposition: applied-wording}
+      - {id: "5d:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "_LIST_JOINS also holds the one-character joins: comma, slash, ampersand, plus and hyphen", disposition: build-note}
+      - {id: "5d:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "The new test reads citations_module._LIST through the module, as the sibling guard does, so that step 2's changes are seen", disposition: build-note}
+      - {id: "12c-1:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "the behaviour now says what the named test checks; the rewritten text is checked by the other new test, in step 3", disposition: applied-wording}
+      - {id: "5d:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "the criterion now says a pattern that matches no case, and that nothing ties _NEXT to _LIST after the merge", disposition: applied-wording}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The mapping and the two tests first, then _LIST in the module, then the graduation shard of step 1.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7843; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.
