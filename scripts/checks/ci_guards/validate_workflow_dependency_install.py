@@ -45,6 +45,7 @@ invocation), a DIFFERENT literal on the vacuous branch -- load-bearing output, n
 RECORDED VERSIONS (rec-7594): every pip install takes each package at a version this repository records. The rule and
 its reader are scripts/ci/recorded_versions.py; this check runs it over the workflows, the local composite actions and
 scripts/ci/*.sh, and prints "recorded package versions: enforced over N pip install(s)".
+A requirements line that is not a package, a comment or a --hash line fails too, and each failure ends with its own remedy.
 
 Deferred to rec-3989: the grammar covers MODULE invocation (`-m scripts.X`) only -- a file-path or
 heredoc invocation shape is invisible to it. Benign today; forward under-enforcement only.

@@ -69,6 +69,7 @@ _REPAIR = "repair the file so that it can be read."
 class Gap(str):
     """One line that names what an install takes at no recorded version; remedy is the change that fixes that cause."""
 
+    # Named slots are legal on a str subclass (str.__itemsize__ is 0); CPython refuses them for int, bytes and tuple.
     __slots__ = ("remedy",)
 
     def __new__(cls, text: str, remedy: str) -> Gap:
