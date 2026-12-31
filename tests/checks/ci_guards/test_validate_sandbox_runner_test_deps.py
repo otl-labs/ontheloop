@@ -10,6 +10,8 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from scripts.checks import registry
 from scripts.checks.ci_guards.validate_sandbox_runner_test_deps import (
     _module_imports_backlog_health_probe,
@@ -65,6 +67,14 @@ class TestSandboxRunnerTestDeps:
         violations, examined = _run(tmp_path)
         assert violations == []
         assert examined == 1
+
+    @pytest.mark.parametrize(("chosen", "flagged"), [("acceptance", 0), ('"acceptance"', 0), ("runtime", 1), ("unknown", 1)])
+    def test_an_installer_set_counts_when_it_holds_the_test_packages(self, tmp_path: Path, chosen: str, flagged: int) -> None:
+        install = f"python3 -I scripts/ci/install_python.py --venv .venv {chosen}"
+        steps = _step("Install", install) + _step("Allow", _SYSCTL) + _step("Run probe", _PROBE_INVOKE)
+        _write_workflow(tmp_path, "w.yml", _workflow(steps))
+        violations, examined = _run(tmp_path)
+        assert (len(violations), examined) == (flagged, 1)
 
     def test_m2_arm_probe_invocation_without_sysctl_is_flagged(self, tmp_path: Path) -> None:
         """The ubuntu-22.04 / self-hosted-runner / relaxed-AppArmor-default escape and the
