@@ -1,111 +1,115 @@
 schema_version: 7
-handoff_policy:
-  full_validation_required_before_commit: true
-  timeout_disposition: blocked
 slug: disputed-finding-command-box
 intent: >-
-  A consult that rules on a disputed plan-review finding can run the disputed command itself, in a throwaway copy of the
-  committed head with no network and no credentials, so the ruling rests on output it saw instead of memory. The plan critic
-  gets no shell, and a consult that reads the web gets none either.
+  Code can run one command in a throwaway copy of a commit and get back its exit code and output, with a guarantee about what
+  the command could touch, in a cloud session and on a GitHub runner. Two recs import it: rec-7914, a job that records what a
+  disputed plan-review command does, and rec-7851, the probe that runs commands written in recs.
 plan_type: IMPLEMENTATION
 verification_tier: V2
 plan_path: docs/plans/PLAN-disputed-finding-command-box.yaml
 phase: >-
-  ad_hoc_rec (soft-warn exception category): rec-7848 (Medium, ws-agents-in-github). No exit criterion closes; T4.39 c1's wording
-  follows the Decision 287 amendment.
-cites: [dec:229, dec:235, dec:279, dec:287]
-amends: [dec:287]
+  ad_hoc_rec (soft-warn exception category): rec-7848 (Medium, ws-agents-in-github). No tier_item criterion is claimed.
+closes_criteria: []
+cites: []
+amends: []
 introduces: []
 scope:
-  - file: .claude/agents/consult-dispute.md
-    action: Create
-    purpose: >-
-      The agent type for a disputed finding only: tools Read, Grep, Glob, Skill, Bash, no web tools; every command goes through
-      the box; the answer quotes head SHA, command, exit code and output.
   - file: scripts/session/command_box.py
     action: Create
     purpose: >-
-      The box, one importable module: a disposable clone of the committed head is the only writable place. The
-      command runs as an unprivileged uid with no extra groups, no capabilities and no-new-privs; every other mount is read-only;
-      /home, /root, /run, /mnt and /dev/shm are empty; no network; an empty environment; the repository's own package loads from
-      the copy, never from the session's checkout; time, process and output limits. It refuses to run when it cannot be built.
-  - file: .claude/hooks/consult_box_guard.py
-    action: Create
-    purpose: Refuses any Bash call by that agent type except one box command with one quoted argument.
-  - file: .claude/hooks/consult_box_guard.sh
-    action: Create
-    purpose: Fail-closed shim, as validate_launch_guard.sh; a crash or timeout refuses that agent's call.
-  - file: .claude/settings.json
-    action: Modify
-    purpose: Registers the guard.
-  - file: .claude/hooks/hooks.json
-    action: Modify
-    purpose: Registers the guard on the plugin route project threads load.
-  - file: .claude/skills/consult/SKILL.md
-    action: Modify
-    purpose: Trigger 2 dispatches the new type; runtime behaviour the box can show is no longer a hand-back.
-  - file: docs/DECISIONS.md
-    action: Modify
-    purpose: Dated amendment on Decision 287 clause 1 (gated wording).
-  - file: docs/ROADMAP-PLATFORM.yaml
-    action: Modify
-    purpose: T4.39 c1 names the exception.
-  - file: docs/contracts/file-router.yaml
-    action: Modify
-    purpose: prose_allowlist admits the new agent file.
-  - file: tests/test_consult_skill_contract.py
-    action: Modify
-    purpose: Pins the new agent's tools, its box rule and the skill's dispatch.
+      The box, one importable module. run(command, repo, commit, timeout_s) returns the outcome (ran, timed_out or
+      box_unavailable), the resolved commit, the exit code, the output and, when nothing ran, the reason. It builds the box as
+      root, or through sudo when sudo asks for no password, and refuses otherwise.
+    new_imports: [scripts.checks._source_roots, scripts.checks._testpaths]
   - file: tests/test_session_command_box.py
     action: Create
     purpose: >-
-      Asserts each guarantee from inside the box: the uid, groups, capability sets and no-new-privs flag; no writable path outside
-      the copy; the five folders empty; no network or inherited environment; packages load from the copy; refusal when it cannot be
-      built.
-  - file: tests/test_consult_box_guard.py
-    action: Create
-    purpose: The guard's accepted form and every refused form, for both agent-type spellings.
-  - file: tests/checks/executor/test_boundary_patterns_cover_instruction_surfaces.py
+      Runs commands in real boxes and reads each guarantee from inside. Outside Linux it skips; on Linux a box that cannot be
+      built fails the test, so the pull request's own checks prove the box on a GitHub runner.
+  - file: config/agent/executor/capabilities.yaml
     action: Modify
-    purpose: Admits a tools key on the one new agent file with exactly its five tools (Decision 235 loosening, one exception).
+    purpose: >-
+      boundary_patterns gains the module and its test file as its last two entries, so no agent change to them counts as routine.
+      Only an append needs no wording approval, so no other line changes.
 bundled_recommendations: [rec-7848]
 followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One function that runs one command; nothing takes items from a source and acts on each.
 infrastructure_dependencies: []
 acceptance_criteria:
-  - "Covers: a Bash call whose agent_type is consult-dispute or ontheloop:consult-dispute, accepted only as the box command with one single-quoted argument. Not covered: a harness that loads no hooks, where the agent file's wording is the only rule."
-  - A command in the box reaches no network and no credential, and writes nowhere outside the disposable copy.
-  - When the box cannot be built, nothing runs and the consult hands the finding back.
-  - The consult agent that reads the web still holds no shell.
   - >-
-    The planner runs a plan's one-time command first; the adviser runs it only when a finding is disputed. The recorded evidence (head
-    SHA, command, exit code, output) is a claim: the reviewer may reject it, naming what it doubts, and is never told it settles the finding.
+    The command runs in a fresh checkout of the given commit, where HEAD and origin/main are that commit, and that checkout, a
+    home folder and a temporary folder beside it are the only places it can write. Every other mount is read-only.
+  - >-
+    The command runs as uid and gid 65534 with no extra group, every capability set empty and the no-new-privileges flag set.
+  - >-
+    The command sees no network but its own loopback; /home, /root, /run, /mnt, /media, /srv, /var/tmp and /dev/shm are empty;
+    of the caller's environment nothing arrives, and it holds only PATH, HOME, TMPDIR, LANG and PYTHONPATH.
+  - >-
+    The repository's own packages load from the copy, not from the checkout the caller's Python environment was made in. The
+    folders come from the commit's own pyproject.toml.
+  - >-
+    The caller gets the command's own exit code and up to 64 KiB of its output, marked when more was cut. A command that runs
+    past timeout_s is stopped with everything it started and reported as timed_out, never as an exit code. Processes are limited
+    to 512 and the copy to 1 GiB.
+  - >-
+    Nothing runs, and the reason is named, when the commit is unknown, when the caller is neither root nor has sudo without a
+    password, or when any step that sets up a protection fails.
+  - "Covers: a full, shallow or borrowed-object checkout, a caller in a virtual environment or in a Python outside the hidden folders. Not covered: a command that needs network, a login or files outside the repository; a Python installed under a hidden folder without a virtual environment; submodules and Git LFS files; a memory limit; anything the command can read outside the hidden folders, which reaches the caller as output."
 verification_plan:
   - step: 1
     phase: pre-deploy
-    action: Agent, box and guard tests; rec-7848's acceptance is the first node.
+    action: The rec's own test, a real box whose command can write only in its copy.
     command: >-
-      bin/venv-python -m pytest
-      tests/test_consult_skill_contract.py::test_disputed_finding_consult_runs_commands_only_in_the_box
-      tests/test_session_command_box.py tests/test_consult_box_guard.py -q --no-cov
-    expected: exit 0; red before, the files and node do not exist
-    fix_if: a node fails; fix the code, never the node
-    hermetic: false
+      bin/venv-python -m pytest -q --no-cov
+      tests/test_session_command_box.py::test_the_command_can_write_only_in_its_copy
+    expected: exit 0. Red before - the test file does not exist, so pytest exits 4.
+    fix_if: a folder outside the copy is writable, a mount other than /tmp and /proc is not read-only, or the box is not built
+    hermetic: true
     graduation: waive
-    graduation_waiver_reason: The nodes run in every full tier as tests; a registry row would duplicate them.
+    graduation_waiver_reason: The test runs in every fast tier whose diff touches the module and in every full run, so a registry entry would repeat it.
+  - step: 2
+    phase: pre-deploy
+    action: Every other guarantee, each read from inside a real box or forced to fail.
+    command: >-
+      bin/venv-python -m pytest -q --no-cov
+      tests/test_session_command_box.py::test_the_command_has_no_privileges
+      tests/test_session_command_box.py::test_the_command_sees_no_network_home_or_environment
+      tests/test_session_command_box.py::test_the_repository_package_loads_from_the_copy
+      tests/test_session_command_box.py::test_a_checkout_with_borrowed_objects_works
+      tests/test_session_command_box.py::test_exit_code_output_and_timeout_are_reported
+      tests/test_session_command_box.py::test_nothing_runs_when_a_protection_fails
+      tests/test_session_command_box.py::test_nothing_runs_without_root_or_sudo
+      tests/test_session_command_box.py::test_nothing_runs_for_an_unknown_commit
+      tests/test_session_command_box.py::test_the_box_and_its_tests_are_boundary_files
+    expected: exit 0. Red before - the test file does not exist, so pytest exits 4.
+    fix_if: a node fails; fix the module, never the node
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: As step 1.
 test_obligations:
   - source: scripts/session/command_box.py
-    behavior: isolation and refusal when the box cannot be built
+    behavior: the command can write only in its copy, and nothing runs when a protection cannot be set up
     verification_step: 1
-    test_selector: tests/test_session_command_box.py::test_command_has_no_network_credentials_or_outside_write
-    red_green_expectation: red before (no module), green after
+    test_selector: tests/test_session_command_box.py::test_the_command_can_write_only_in_its_copy
+    red_green_expectation: red before (no module, no test), green after
+  - source: config/agent/executor/capabilities.yaml
+    behavior: the box and its tests are boundary files
+    verification_step: 2
+    test_selector: tests/test_session_command_box.py::test_the_box_and_its_tests_are_boundary_files
+    red_green_expectation: red before (no entry), green after
 constraints:
+  - No caller is added or changed. scripts/backlog_health/ and every workflow file stay as they are (rec-7851, rec-7914).
+  - The consult and the plan critic get no shell; Decision 287 clause 1 stands unchanged.
+  - The box refuses rather than runs with a protection missing, and no option turns one off.
   - No rescue agents or workaround loops (Decision 55)
-  - The plan critic gets no shell. rec-7849 owns plan_critic.yaml and the sentence there that recorded output is a claim the reviewer may reject.
 context:
-  - "Draft for project alignment; verification steps and obligations are completed after sign-off."
-  - "Evidence and the blind consult: rec-7848."
-  - "Decision-scout round 1 FLAGS_FOUND, CITE dec:229, dec:235, dec:279, dec:287. Decisions triaged: 277 of 277. Roadmap items intersected: 6; CONFLICT: 0; RELATED: 6. Serves: NS.6 4/5."
-  - "Scout flags to fold in on sign-off: a short new Decision amending 287 instead of a dated note (dec:276 cl.7); the box module and its tests join boundary_patterns (dec:185); the hook is recorded as a residual (dec:307)."
+  - "Operator sign-off, 2026-12-31 12:15Z: the consult keeps no shell, this plan shrinks to the box, and rec-7914's job follows it. Row 1 of gate_rounds judged the earlier, wider draft of this plan."
+  - "Rehearsed on f8deb2bf with a trial module: as root in a cloud session the test file passes in 11 s, one box takes 0.6 s; as a user with only password-free sudo, made in a private mount namespace here, the box builds and refuses once sudo is taken away. UNPROVEN on a real GitHub runner until the build's own pr-validate, which runs steps 1 and 2 as the runner's user; merge needs it green. No job of ci.yml turns sudo off."
+  - "Why the package folders come from pyproject.toml: a virtual environment installs the packages of the checkout it was made in, so without them a command in the copy tests the session's code (scripts/checks/_source_roots.py tree_env, same reason)."
+  - "red_overlap on f8deb2bf, 2026-12-31: verdict blocked by rec-7630 alone, on its age. That red is fixed and awaits its proof, shares no file with this plan, and does not block it."
+  - "selection_budget: within_budget."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:cad4a12990faeba61929345390f29dbb858e2299359c8e237079967aff0807a7"}
 pre_implementation_checklist:
@@ -115,5 +119,10 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - Written after sign-off
-rollback: Revert the merge commit; disputed findings go back to the read-only consult.
+  - tests/test_session_command_box.py -- write the tests and see them fail without the module.
+  - scripts/session/command_box.py -- write the module and see them pass.
+  - config/agent/executor/capabilities.yaml -- append the two entries after the list's last item on main at build time.
+  - Commit on the session branch and push, then Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says; the squash body carries the Resolves trailer for rec-7848.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the merge commit; nothing imports the module until rec-7851 or rec-7914 is built.
