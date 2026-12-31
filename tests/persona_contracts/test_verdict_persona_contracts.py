@@ -49,8 +49,16 @@ def _load(rel: str) -> dict:
     return yaml.safe_load((ROOT / rel).read_text(encoding="utf-8"))
 
 
+def _marker(step_id: str) -> str:
+    if step_id.startswith("dimension "):
+        return f"[{step_id},"
+    if step_id == "v3 evidence":
+        return "[v3 evidence]"
+    return f"[step {step_id}]"
+
+
 def _skill_step_ids(persona: str) -> dict[str, str]:
-    """Skill step id -> the bracketed marker its template must carry."""
+    """Step id -> the bracketed marker its template must carry; the code-review skill applies the template and has no steps."""
     lines = (ROOT / PERSONAS[persona][2]).read_text(encoding="utf-8").splitlines()
     ids: dict[str, str] = {}
     if persona in ("decision_scout", "plan_critic"):
@@ -59,21 +67,8 @@ def _skill_step_ids(persona: str) -> dict[str, str]:
             if m:
                 ids[m.group(2)] = f"[step {m.group(2)}]"
         return ids
-    section = ""
-    for line in lines:
-        if line.startswith("## "):
-            section = line
-        m = re.match(r"^## Step ([0-9]+[a-z]?):", line)
-        if m:
-            ids[m.group(1)] = f"[step {m.group(1)}]"
-        m = re.match(r"^([1-9])\. ", line)
-        if m and section == "## Review Process":
-            ids[m.group(1)] = f"[step {m.group(1)}]"
-        m = re.match(r"^### ([0-9]+)\. ", line)
-        if m:
-            ids[f"dimension {m.group(1)}"] = f"[dimension {m.group(1)},"
-        if line.startswith("## V3 Post-Deploy Evidence"):
-            ids["v3 evidence"] = "[v3 evidence]"
+    for step_id in STEP_MAP[persona]:
+        ids[step_id] = _marker(step_id)
     return ids
 
 
@@ -212,9 +207,7 @@ def test_code_reviewer_reads_trees_under_its_budget():
     assert "review_incomplete" in {f["id"] for f in contract["failure_outputs"]}
     rule = "the change neither causes nor depends on"
     template = " ".join(contract["prompt_template"].split())
-    skill = " ".join((ROOT / PERSONAS["code_reviewer"][2]).read_text(encoding="utf-8").split())
     assert rule in template
-    assert rule in skill
 
 
 def test_code_reviewer_names_the_recorded_author_rule() -> None:
