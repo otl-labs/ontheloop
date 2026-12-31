@@ -19,6 +19,7 @@ import yaml
 
 from scripts.llm import litellm_cold_start, litellm_transport, tier_selection
 from scripts.paths import resolve
+from tests.fixtures import provider_choices
 
 ROOT = Path(__file__).resolve().parents[2]
 PERSONA = "code_reviewer"
@@ -169,7 +170,7 @@ def selection(persona: str = PERSONA, role: str = "primary", root: Path | None =
 
 
 def contracts_copy(tmp_path: Path, mutate: Callable[[dict[str, Any], dict[str, Any]], None] | None = None) -> Path:
-    """Copy the two contracts and the settings file to tmp_path; mutate edits the two contract copies."""
+    """Copy the two contracts and the settings file to tmp_path; mutate edits the joined provider document and the registry."""
     target = tmp_path / "docs" / "contracts"
     target.mkdir(parents=True)
     for rel in (tier_selection._INFERENCE_PROVIDER, tier_selection._PROJECT_CONFIGURATION):
@@ -180,9 +181,7 @@ def contracts_copy(tmp_path: Path, mutate: Callable[[dict[str, Any], dict[str, A
     if mutate is not None:
         inference_provider, config = tier_selection.load(tmp_path)
         mutate(inference_provider, config)
-        (tmp_path / tier_selection._INFERENCE_PROVIDER).write_text(
-            yaml.safe_dump(inference_provider, sort_keys=False), encoding="utf-8"
-        )
+        provider_choices.write(tmp_path, inference_provider)
         (tmp_path / tier_selection._PROJECT_CONFIGURATION).write_text(
             yaml.safe_dump(config, sort_keys=False), encoding="utf-8"
         )
