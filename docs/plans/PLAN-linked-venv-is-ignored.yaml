@@ -1,0 +1,127 @@
+schema_version: 7
+slug: linked-venv-is-ignored
+intent: >-
+  Git ignores a .venv that is a link, as it already ignores a .venv folder (rec-3544), so a git worktree that links the main
+  checkout's Python environment no longer fails the scope boundary check or a test that is green on main.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-linked-venv-is-ignored.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-3544 (High, ws-release-prep). No tier_item criterion is claimed.
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+  - file: .gitignore
+    action: Modify
+    purpose: >-
+      One line, .venv, goes in directly above the existing .venv/ line under "# Virtual environments". The .venv/ line stays,
+      because rec-3544's acceptance asks for both. No other line changes.
+  - file: tests/test_gitignore_artifact_hygiene.py
+    action: Modify
+    purpose: >-
+      Gains test_venv_link_and_folder_are_ignored, parametrized link and folder. It makes an empty git repository in tmp_path,
+      copies this repository's .gitignore into it, adds a .venv (a link to a folder outside the repository, or a real folder
+      holding a file) and a .venvrc, and asserts that git ls-files --others --exclude-standard lists exactly .gitignore and
+      .venvrc. The repository is made with an empty template and read with core.excludesFile set to /dev/null, so only the
+      copied file can ignore anything. The module docstring gains one sentence for it. No existing test changes.
+bundled_recommendations: [rec-3544, rec-3501, rec-3525]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One ignore pattern and its test; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - In a checkout whose .venv is a link, git status and git ls-files --others --exclude-standard do not list .venv.
+  - A .venv that is a real folder is still ignored, and a file named .venvrc is still not ignored.
+  - "Covers: a path named exactly .venv, at any depth, whether it is a link, a folder or a file. Not covered: a link named venv, env or ENV, whose patterns still match folders only, and any longer name such as .venvrc."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: A linked .venv and a real .venv folder are both ignored, and .venvrc is not.
+    command: >-
+      bin/venv-python -m pytest -q --no-cov
+      tests/test_gitignore_artifact_hygiene.py::test_venv_link_and_folder_are_ignored
+    expected: exit 0. Red before - with the test written and .gitignore unchanged, the link case fails and the folder case passes.
+    fix_if: the link case lists .venv, or .venvrc is missing from the list because the pattern is too wide
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The test runs in every fast tier whose diff touches .gitignore and in every full run, so a registry entry would repeat it.
+  - step: 2
+    phase: pre-deploy
+    action: The reported failure is gone in a worktree of the build's commit whose .venv is a link. Run it on the committed build.
+    command: |-
+      set -e
+      main="$(git rev-parse --show-toplevel)"
+      test -x "$main/.venv/bin/python"
+      scratch="$(mktemp -d)"
+      trap 'rm -f "$scratch/tree/.venv"; git -C "$main" worktree remove --force "$scratch/tree"; rmdir "$scratch"' EXIT
+      git worktree add -q --detach "$scratch/tree" HEAD
+      ln -s "$main/.venv" "$scratch/tree/.venv"
+      cd "$scratch/tree"
+      test -z "$(git status --porcelain)"
+      bin/venv-python -m pytest -q --no-cov tests/checks/hygiene/test_hygiene_and_small_domains_read_through_resolver.py::test_small_check_domains_hold_zero_sites
+    expected: exit 0 and 1 passed. Red before - on main git status lists .venv, so the step stops there with exit 1.
+    fix_if: git status lists .venv, or the test reports the .venv literal in scripts/checks/sloc/_shared.py as a site
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: It needs a real .venv, which the fast tier's runner does not have; step 1 carries the lasting guard.
+  - step: 3
+    phase: pre-deploy
+    action: The acceptance of rec-3544 and of rec-3525 holds, and .gitignore gained one line and lost none.
+    command: >-
+      grep -qx '\.venv' .gitignore && grep -qx '\.venv/' .gitignore && [ "$(grep -Fxc '.venv' .gitignore)" = "1" ] &&
+      [ "$(git diff --numstat "$(git merge-base HEAD origin/main)" HEAD -- .gitignore | cut -f1,2)" = "$(printf '1\t0')" ]
+    expected: exit 0, on the committed build
+    fix_if: a line is missing, doubled or removed
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Moment claim about this pull request's own diff; step 1 carries the behaviour.
+test_obligations:
+  - source: .gitignore
+    behavior: a linked .venv is ignored like a .venv folder, and a longer name is not
+    verification_step: 1
+    test_selector: tests/test_gitignore_artifact_hygiene.py::test_venv_link_and_folder_are_ignored
+    red_green_expectation: red before the .gitignore line, once the test exists (the link case lists .venv); green after
+constraints:
+  - No check, test or assertion is loosened or removed. validate_scope_boundary and the path literal scan do not change.
+  - No pattern but .venv changes. The venv/, env/ and ENV/ lines stay as they are, since no tool here makes a link by those names.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Cause: a git pattern that ends in a slash matches folders only, and a link is not a folder. The untracked list then holds .venv, which validate_scope_boundary reads as a touched path and scripts/checks/hygiene/_repo_paths.py as a repository path."
+  - "Reproduced on main 5e1c95b8 in a worktree with a linked .venv: git status lists .venv and test_small_check_domains_hold_zero_sites fails on ('scripts/checks/sloc/_shared.py', 23, '.venv'). With the one line added both are clean, and the new test goes from red (link case) to green."
+  - "rec-3501 and rec-3525 are the same defect and this change meets both. rec-3501's own command (git check-ignore .venv) also holds, but the closer cannot judge that shape, so its acceptance now names step 1's test, which proves more."
+  - "rec-3512 is the same defect too, but its acceptance asks for the .venv/ line to go, which rec-3544's forbids. It is not bundled and stays open."
+  - "scripts/verification_graduation's scratch worktrees also link .venv (scripts/checks/verification/_graduation_git.py); it removes the link itself, so nothing there changes."
+  - "red_overlap on 5e1c95b8, 2026-12-31: verdict clear, no reds."
+  - "selection_budget: within_budget, 16 test files, test half 17-62 s of 180 s."
+  - "Decision-scout round 1 on dac9a465: NO_FLAGS. CITE: none. Decisions triaged: 279 of 279. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: none 1/5."
+  - "Operator sign-off to plan: the autonomous-running ruling of 2026-12-23 (project chat), within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:5cecc2982bac92382244dbc740bb7f584c4477857e4736e207b7252ac523ff8e"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 3
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/163683784869"
+    findings:
+      - {id: "5d:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[2]", disposition: applied-wording, subject: "an execution step says to commit the build before steps 2 and 3 run, since both read HEAD"}
+      - {id: "11:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", disposition: build-note, subject: "Add a nested .venv link (a/.venv) and a plain file named .venv to the new test, so it covers all that the criterion states"}
+      - {id: "5d:context[2]", severity: nit, origin: judgement, anchor: "context[2]", disposition: build-note, subject: "Read rec-3544, rec-3501 and rec-3525 back before the merge and run each acceptance on the final commit"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/test_gitignore_artifact_hygiene.py -- write the test and see the link case fail on the unchanged .gitignore.
+  - .gitignore -- add the .venv line above .venv/; see the test pass.
+  - Commit the build on the session branch first, since steps 2 and 3 read HEAD; do not push yet.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says; the squash body carries the Resolves trailer for the bundled recs
+  - 'Report: what was implemented, verification results'
+rollback: Revert the merge; a linked .venv is untracked again.
