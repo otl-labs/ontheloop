@@ -65,7 +65,10 @@ KEYED_ENVIRONMENTS = frozenset({"smoke", "run", "run-fallback", "post"})
 KEYED_ID_TOKEN = frozenset({"smoke", "refusal", "run", "run-fallback", "post"})
 SNAPSHOT = "${{ runner.temp }}/snapshot"
 WORKDIR = "${{ runner.temp }}/work"
-PIP_SETS = {"prepare": "pyyaml pydantic jsonschema", "wake": "pyyaml"}
+HASHED_INSTALL = (
+    "pip install --require-hashes --no-deps --only-binary :all: "
+    '-r "$GITHUB_WORKSPACE/main/docker/persona/requirements-persona.txt"'
+)
 JOB_PERMISSIONS: dict[str, dict[str, str]] = {
     "prepare": {"contents": "read", "pull-requests": "read", "actions": "read", "checks": "read"},
     "run": {"contents": "read", "id-token": "write"},
@@ -283,10 +286,9 @@ def _job_problems(name: str, job: dict[str, Any]) -> list[str]:
         out.append(f"{VERDICT}: job {name} holds pull-requests: write")
     for step in steps:
         run = str(step.get("run", ""))
-        if "pip install" in run and name not in KEYED_JOBS and name != "post":
-            want = f'pip install {PIP_SETS[name]} -c "$GITHUB_WORKSPACE/main/requirements.txt"'
-            if run.strip() != want:
-                out.append(f"{VERDICT}: job {name} pip line is not exactly {want!r}")
+        if "pip" in run and name not in KEYED_JOBS and name != "post":
+            if run.strip() != HASHED_INSTALL:
+                out.append(f"{VERDICT}: job {name} pip line is not exactly {HASHED_INSTALL!r}")
     py = _python_steps(job)
     for step in py:
         out.extend(_python_step_problems(name, step))
