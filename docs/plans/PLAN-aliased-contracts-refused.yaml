@@ -1,4 +1,6 @@
 schema_version: 7
+# No handoff_policy, on purpose: the field is optional (plan_document.py: HandoffPolicy | None = None), plan_critic.yaml says a plan without it is no
+# finding, and Decision 325 cl.1-2 ended the local full run it promises; main's run covers the merge.
 slug: aliased-contracts-refused
 intent: >-
   A contract whose YAML repeats a value by alias can keep a release build running for minutes or for ever, because each walk of the
@@ -20,6 +22,9 @@ scope:
     purpose: >-
       _parse reads the text's YAML events before it builds the value, and raises NotShippable "{name}: repeats a value by a YAML alias; write
       the value out where it is used" when one is an alias. The events come from the C loader where the build has it, as in contract_rules.
+      The events are read inside the present try, so text that is not YAML still gives NotShippable "{name}: {the YAML error}" and unshippable
+      still lists it. The alias refusal is raised after the try, as the _plain refusal is, since NotShippable is a ValueError and the present
+      handler would put the name in front twice.
       _plain drops its watch for a value that holds itself, which needs an alias, and keeps the limit of 50 levels, the set and the pair list;
       its message loses "or inside itself".
   - file: tests/release/test_shipped_contract_refusals.py
@@ -27,8 +32,9 @@ scope:
     purpose: >-
       test_a_chain_of_aliases_does_not_hang, the rec's acceptance, gives 30 levels that each name the one before nine times. In
       test_mapping_history_and_bad_dates_are_refused the two texts that hold themselves get the new reason; the text that repeats a list by
-      alias moves from the accepted ones to the refused ones; an aliased word and a merge key join them. An anchor nobody repeats and a quoted
-      "*x" are accepted.
+      alias moves from the accepted ones to the refused ones; a repeated mapping, an aliased word, a merge key and text that is not YAML
+      ("a: [1,") join them. Each reason is matched from the start of the message, so a name put in front twice fails. An anchor nobody repeats
+      and a quoted "*x" are accepted.
 bundled_recommendations: [rec-7819]
 followon_recs: []
 item_outcomes:
@@ -42,7 +48,7 @@ acceptance_criteria:
     long contract that repeats nothing, whose cost grows with its length; and other code that reads contracts."
   - A chain of aliases is refused before any value is built, with a reason that starts with the contract's file name.
   - Every contract that ships today still ships, with the same shipped form as at the merge base.
-  - A set, a pair list and a value nested past 50 are refused as before.
+  - A set, a pair list, a value nested past 50 and text that is not YAML are refused as before, each with the file's name once.
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -117,7 +123,7 @@ verification_plan:
     hermetic: false
     expected_literals: []
     graduation: waive
-    graduation_waiver_reason: Suites and checks that every full tier already runs.
+    graduation_waiver_reason: Every full tier runs tests/release, validate_release_classification and the mypy ratchet. The full coverage of this one module is a check at build time only; the full tier holds the repository's floor.
 test_obligations:
   - source: scripts/release/shipped_contract.py
     behavior: a contract that repeats a value by alias is refused before it is built or walked
@@ -132,18 +138,35 @@ constraints:
   - No rescue agents or workaround loops (Decision 55)
 context:
   - "Why refuse, and not walk each value once or cap the count: the shipped form itself writes every copy out, so a walk that remembers what it saw does not help. Measured on 877d6ccf: chains that name the level before nine times take 1 s at 5 levels, 11 s at 6 and 108 s at 7; and one 40 KB word repeated 3,000 times, a 52 KB file of 3,000 values, takes 53 s, which a cap on the number of values would let through. The rec names refusal as one of its two ways out."
+  - "The times, the counts, the selection figures and the prototype's results in this list were measured while planning. The build proves the chain's time in step 1 and the coverage in step 4, and measures none of the rest again."
   - "Precedent, so no design question is open: amendment_compact.py, validate_tier_a_amendment_guard.py and personas/route.py read the events and refuse aliases, and the bare anchor too. Here an anchor nobody repeats does no harm and is accepted."
   - "No contract uses an alias or an anchor today: 0 of the 101 files under docs/contracts. Reading the events of all 101 takes 0.1 s with the C loader."
   - "The build records no weakening disposition: validate_weakening_candidates lists none on the prototype."
   - "Same module, open: PR 4122 (the build of PLAN-scope-and-compaction-contracts-ship) adds OWN_PARTS, and the unbuilt plan of PR 4098 (rec-7810) edits its tables. Neither touches _plain, _parse or the refusals test file, so any order works; the later one takes main in and runs its steps again. PR 4127 (rec-7288) edits another test file and no module."
   - "Breadth declared: selection_budget on 877d6ccf selects 251 test files, 219 to 832 s, breadth_waived, because the release classification check imports the module."
-  - "Prototype: /mnt/project-files/project-config/rec-7819/PROTOTYPE.diff (outside the repository), made on 877d6ccf; it applies to 57adcfd0. Steps 1 to 4 pass on it."
+  - "Prototype: /mnt/project-files/project-config/rec-7819/PROTOTYPE.diff (outside the repository), made on 877d6ccf; it applies to 57adcfd0. Steps 1 to 4 pass on it, and reading the events outside the try, or raising the refusal inside it, fails step 2."
   - "red_overlap on 57adcfd0: clear, no open reds."
   - "Decision-scout round 1: FLAGS_FOUND, one NOTE and no contradiction; CITE 181, 235, 301. Decisions triaged: 279 of 279. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: none 1/5. The NOTE: the reason's advice, write the value out, asks for a second copy where Decision 301 cl.4 wants one home. It stands, because the shipped form already writes every copy out, so an alias never gave a release one home; a contract that wants one names the other key in its own words, which no generic message can word for it. No contract is changed by the advice today."
   - "Nothing deploys and no file here needs an owner's review."
   - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:4c32aaf895b623637e74cb7e22fbc4ef8509093a4693d59152c9f7982088bdcb"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/163799881304"
+    blocking: 2
+    nits: 3
+    category_consistency: []
+    escalated: true
+    escalation_choice: one more round
+    escalation_decider: consult
+    findings:
+      - {id: "12c:handoff_policy", severity: blocking, origin: mechanical, anchor: "handoff_policy", subject: "asks for a field that is optional; a consult ruled that it does not hold, evidence at the top of the plan", disposition: disputed}
+      - {id: "5c:scope[0]", severity: blocking, origin: judgement, anchor: "scope[0].purpose", subject: "where the events are read and where the refusal is raised, and a row for text that is not YAML", disposition: fixed}
+      - {id: "11:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "a repeated mapping joins the table", disposition: fixed}
+      - {id: "12o:verification_plan[3].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[3].graduation_waiver_reason", subject: "the reason says what the full tier runs and that the module's full coverage is checked at build time only", disposition: fixed}
+      - {id: "5d:verification_plan[3].expected", severity: nit, origin: judgement, anchor: "verification_plan[3].expected", subject: "context says which figures are planning measurements and which steps prove the rest", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
