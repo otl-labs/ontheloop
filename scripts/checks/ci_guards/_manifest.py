@@ -147,6 +147,7 @@ ENTRIES: tuple[Entry, ...] = (
             ".github/workflows/persona-verdict*.yml",
             "docs/contracts/github-actions-evidence.yaml",
             "scripts/checks/ci_guards/validate_persona_verdict_chain.py",
+            "scripts/llm/tier_selection.py",
             *CHECKS_TOP_GLOBS,
         ),
         full_segment="full_after_lint",
