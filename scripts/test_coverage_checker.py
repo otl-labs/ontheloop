@@ -22,6 +22,11 @@ from scripts.checks._source_roots import prefixes, require_source_roots
 
 ROOT = Path(__file__).resolve().parent.parent
 
+COVERAGE_WHY = (
+    "Every changed file has 100% test coverage. Why: AI makes tests cheap to write, so there's no reason not to. "
+    "Whether a test checks what it claims is a separate problem. Reconsider if running the tests becomes the bottleneck."
+)
+
 
 def extract_definitions(file_path: Path) -> list[str]:
     """Extract public function, async function, and class names at module level.
@@ -504,6 +509,8 @@ def check_per_file_coverage(source_files: list[Path]) -> list[str]:
             else:
                 errors.append(f"{rel}: {pct:.1f}% line coverage (expected >= {threshold:.1f}%)")
 
+    if errors:
+        print(COVERAGE_WHY)
     return errors
 
 

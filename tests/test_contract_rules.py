@@ -12,7 +12,9 @@ import yaml
 
 import scripts.contract_rules as rules_mod
 import scripts.field_semantics_event_projection as proj_mod
+from scripts import contract_rule_census
 from scripts.checks.contracts._exemption_owners import exemption, load_owners
+from scripts.checks.roadmap import validate_plan_item_outcomes as plan_item_outcomes
 from scripts.contract_rules import (
     DeclaredRule,
     check_rule_keys,
@@ -25,7 +27,9 @@ from scripts.contract_rules import (
     split_ref,
 )
 from scripts.ops_portal import source_registry
-from scripts.paths import contracts_dir, current, use_project
+from scripts.ops_portal.write_validators import gate_write
+from scripts.paths import ENV_VAR, ProjectRootNotFound, contracts_dir, current, role, use_project
+from tests.fixtures.ducklake_fakes import ops_rec_fields
 from tests.fixtures.project_root import make_fixture_project
 from tests.fixtures.source_registry import write_registry
 
@@ -369,3 +373,20 @@ def test_the_parse_memory_clears_switches_off_bounds_and_reloads_a_value_too_dee
     monkeypatch.setattr(rules_mod, "PARSE_MEMORY_ON", False)
     assert rules_mod.parse_yaml("a: 1") == {"a": 1}
     rules_mod.clear_parse_memory()
+
+
+def test_readers_fail_cleanly_without_a_project_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """rec-7894: outside any project the census exits 2, the portal refuses by name and an explicit folder is still read."""
+    plans, patterns = role("plans"), plan_item_outcomes._load_patterns(None)
+    monkeypatch.delenv(ENV_VAR, raising=False)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ProjectRootNotFound):
+        current()
+
+    assert contract_rule_census.main(["--table", "ops_recommendations", "--dry-run"]) == contract_rule_census.EXIT_UNCLEAN
+    assert capsys.readouterr().err.startswith("census could not compile: no project root")
+    with pytest.raises(ProjectRootNotFound):
+        gate_write("ops_recommendations", ops_rec_fields(), insert=True)
+    assert plan_item_outcomes._load_patterns(plans) == patterns

@@ -29,7 +29,8 @@ BASE_IF = (
 KEYED_IF = f"{BASE_IF} && needs.prepare.outputs.fixture == 'true'"
 RUN_IF = f"{BASE_IF} && needs.prepare.outputs.keyed == 'true'"
 KEYPREP_OK = "needs.keyprep.result == 'success'"
-KEYPREP_IF = "!cancelled() && needs.prepare.result == 'success'"
+NOT_EMPTY_RUN = "needs.prepare.outputs.nothing_to_post != 'true'"
+KEYPREP_IF = f"!cancelled() && needs.prepare.result == 'success' && {NOT_EMPTY_RUN}"
 KEYED_CONDITION = f"{KEYED_IF} && {KEYPREP_OK}"
 CONDITIONS = {
     "keyprep": KEYPREP_IF,

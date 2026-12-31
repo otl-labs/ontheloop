@@ -77,7 +77,9 @@ def _update_sloc_budgets() -> None:
 
 _DECOMPOSE_FIRST_TEXT = (
     "Decision 128: decompose into a facade package first (an __init__.py facade re-exporting the public surface, "
-    f"cohesive submodules each under budget), because the {SLOC_LIMIT}-SLOC limit keeps files readable by lower-tier models. "
+    f"cohesive submodules each under budget). Why: code files have at most {SLOC_LIMIT} lines of code, so agents can read any "
+    "of them whole and no system is needed to pick out the relevant parts. Reconsider once agents can do that by "
+    "themselves, and maintaining the limit becomes a disproportionate overhead. "
     "A raise is a deliberate hand edit of ontheloop/checks/sloc_budgets.yaml carrying an inline `# raise-approved: dec-NNN "
     "<reason>` marker whose cited Decision authorises the entry (Decision 165; see docs/contracts/marker-grammar.yaml)."
 )

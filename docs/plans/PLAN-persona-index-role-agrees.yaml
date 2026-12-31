@@ -1,0 +1,151 @@
+schema_version: 7
+slug: persona-index-role-agrees
+intent: >-
+  The role name under which a project keeps its own part of the persona index is written in four places, and a typo or rename in one of
+  them, the shipped contract's own statement of it, is seen by nothing. One test holds the four to one value, so that the contract an
+  adopter reads can't point at a role that isn't there (rec-7864).
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V2
+plan_path: docs/plans/PLAN-persona-index-role-agrees.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7864 (ws-release-prep), a finding of the code review on rec-7809's build (PR 4105). No
+  tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:181, dec:235, dec:301]
+amends: []
+introduces: []
+scope:
+  - file: tests/personas/test_persona_index.py
+    action: Modify
+    purpose: >-
+      One new test, test_the_instance_role_is_named_the_same_in_every_home. It reads INSTANCE_ROLE of scripts/personas/persona_index.py,
+      instance_part.role of executor-personas.yaml, and instance_role of the declared_subtrees row of contract-population.yaml whose index is
+      executor-personas.yaml; asserts that the shipped role table has a row of each name read; and asserts that the three are one. It names
+      both contracts by their full path, since that is how the changed-files selection finds a test for a contract.
+bundled_recommendations: [rec-7864]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One test is added; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    "Covers: the name of the persona index's instance role in the shipped role table, in persona_index.INSTANCE_ROLE, in contract-population.yaml's
+    row for executor-personas.yaml, and in executor-personas.yaml instance_part.role. Not covered: the name inside prose of those files, and
+    the two uses that fail by themselves when the role is gone, role_rel in validate_persona_contracts and the role: trigger in the CI checks'
+    manifest; and the two test files that spell the name, tests/fixtures/declared_subtrees.py and test_declared_subtree.py beside
+    validate_contract_drift's tests, which a rename has to change too."
+  - A change of the name in any one of the four fails the new test.
+  - A pull request that changes only one of the two contracts selects the test's file.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The rec's acceptance.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/personas/test_persona_index.py::test_the_instance_role_is_named_the_same_in_every_home
+    expected: exit 0; red before because the test does not exist, since the four agree today.
+    fix_if: a home differs; correct that home, never the test
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: persona-index-role-named-alike
+  - step: 2
+    phase: pre-deploy
+    action: Each home counts. Four single edits in a scratch copy of the commit each make the test fail. Run it on the committed build.
+    command: |-
+      set -euo pipefail
+      R=$(pwd); W=$(mktemp -d); trap 'git -C "$R" worktree remove --force "$W"' EXIT
+      git -C "$R" worktree add --detach "$W" HEAD --quiet; cd "$W"
+      PY=$R/bin/venv-python; T=tests/personas/test_persona_index.py::test_the_instance_role_is_named_the_same_in_every_home
+      "$PY" -m pytest -q "$T" >"$W.log" 2>&1 || { tail -5 "$W.log"; exit 1; }
+      missed=0
+      while IFS='|' read -r file edit; do
+        sed -i "$edit" "$file"
+        if git diff --quiet -- "$file"; then echo "$file: the edit changed nothing"; missed=1; continue; fi
+        if "$PY" -m pytest -q "$T" >"$W.log" 2>&1; then echo "$file: NOT caught"; missed=1
+        elif grep -qE "^(FAILED|ERROR)" "$W.log"; then echo "$file: caught"
+        else echo "$file: the run broke"; missed=1; fi
+        git checkout -q -- "$file"
+      done <<BREAKS
+      docs/contracts/executor-personas.yaml|s/^  role: persona_index_instance$/  role: persona_index_own/
+      docs/contracts/contract-population.yaml|s/^    instance_role: persona_index_instance$/    instance_role: source_registry_instance/
+      scripts/personas/persona_index.py|s/^INSTANCE_ROLE = .*$/INSTANCE_ROLE = "source_registry_instance"/
+      scripts/paths/roles.yaml|s/^  persona_index_instance:/  persona_index_own:/
+      BREAKS
+      rm -f "$W.log"; [ "$missed" = 0 ] && echo all_breaks_caught
+      exit "$missed"
+    expected: exit 0, four lines that end in caught, and all_breaks_caught last.
+    fix_if: a line says NOT caught, or that an edit changed nothing; mend the test, or point the sed text at the line that now says the same, never drop a line
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: It edits copies of lines that later work may reword; step 1's record is the lasting guard.
+  - step: 3
+    phase: pre-deploy
+    action: A change of either contract alone selects the test, and the suite of the module passes.
+    command: |-
+      set -e
+      bin/venv-python - <<'EOF'
+      from scripts.checks import _common
+      from scripts.checks.deps.affected_tests import derive_affected_tests
+
+      for name in ("contract-population.yaml", "executor-personas.yaml"):
+          selected = derive_affected_tests([("M", f"docs/contracts/{name}")], repo_root=_common.ROOT)["selected"]
+          assert "tests/personas/test_persona_index.py" in selected, (name, selected)
+      print("both contracts select the test")
+      EOF
+      bin/venv-python -m pytest -q tests/personas/test_persona_index.py
+    expected: exit 0, with the line both contracts select the test
+    fix_if: a contract does not select it; name that contract in the test by its full path
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The selection has its own tests, and every full tier runs the suite.
+test_obligations:
+  - source: tests/personas/test_persona_index.py
+    behavior: the four places that name the persona index's instance role name the same one
+    verification_step: 1
+    test_selector: tests/personas/test_persona_index.py::test_the_instance_role_is_named_the_same_in_every_home
+    red_green_expectation: absent before; green after, and red when any one of the four changes (step 2)
+constraints:
+  - Only the test file changes, beside the graduation shard step 1 owes. No contract, role, module, check rule or budget does, and no present assertion.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Why a test and not one home: each place needs the name for itself. The role table defines it; persona_index loads with no active project and before it has read the contract; the population row is what the sub-tree check reads; the contract states it for the reader of the shipped file (Decision 301 cl.1), and cl.4 allows a repeated id that a check holds equal. A model rule in scripts/persona_contracts/schema.py would guard the contract alone."
+  - "Of the four, three are already read: a role that is not in the table stops persona_index.rels and the sub-tree check, and test_the_personas_subtree_reads_both_parts pins the population row to a literal. instance_part.role is read by nothing but InstancePart, which takes any string."
+  - "scripts/paths/roles.yaml changed alone does not select this file, and need not: without the row, persona_index.rels raises in every suite that loads the index."
+  - "Same files, unbuilt or open: none (plans and pull requests read on 877d6ccf, 2026-12-31). rec-7865 (Low, unplanned) also names tests/personas/test_persona_index.py, for another test. scripts/paths moves to ontheloop.paths with rec-7811 (PR 4091): if that is on main at build time, import shipped_roles from there, and in step 2 give the role table's new path."
+  - "Prototype: /mnt/project-files/project-config/rec-7864/PROTOTYPE.diff (outside the repository), made on 877d6ccf. Steps 1 to 3 pass on it, the four edits of step 2 included."
+  - "red_overlap on 877d6ccf, 2026-12-31: clear, no open red."
+  - "Nothing deploys. No file here needs an owner's review, and the persona image does not hold it."
+  - "Decision-scout round 1 (b8f7b0d9): NO_FLAGS. CITE dec:181, dec:301; dec:235 is the plan's own cite. Decisions triaged: 279 of 279. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.4 2/5 -- The contract an agent reads can no longer name a role that is absent without a test failing. It is a small consistency guard, not a change to how agents load or retrieve context."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:7e210c4cd01164e5897d9bce295d042ba0b8d79637a2519c0c1a84ac50e64eeb"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/163776624030"
+    blocking: 0
+    nits: 5
+    category_consistency: []
+    findings:
+      - {id: "5d:constraints[0]", severity: nit, origin: judgement, anchor: "constraints[0]", subject: "the constraint said only the test file changes, but step 1 owes a registry shard", disposition: applied-wording}
+      - {id: "5d:intent", severity: nit, origin: judgement, anchor: "intent", subject: "two test files also spell the name; they are named under Not covered now", disposition: applied-wording}
+      - {id: "5d:context[2]", severity: nit, origin: judgement, anchor: "context[2]", subject: "persona_index.rels raises when it is called, not on import of every suite", disposition: applied-wording}
+      - {id: "5d:context[4]", severity: nit, origin: judgement, anchor: "context[4]", subject: "Run steps 1 to 3 and red_overlap again on main as it then stands; the prototype's results can't be read from the repository", disposition: build-note}
+      - {id: "5d:context[7]", severity: nit, origin: judgement, anchor: "context[7]", subject: "the scout's CITE line left out dec:235, which the plan cites itself", disposition: applied-wording}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The new test, then the graduation shard of step 1.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7864; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.

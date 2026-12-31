@@ -2,6 +2,81 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 331: The fast tier fails a pull request that adds a mypy error to a source file it changes or to a direct user of one, and reads the whole tree when the checker itself changes (amends Decision 161 clause 3) (Decided)
+
+```yaml
+number: 331
+status: Decided
+decided_date: "2026-12-31"
+kind:
+  value: direction
+  justification: >-
+    Every clause is a check for all authors alike, which decision-kind.yaml calls mechanism, but clause 1 amends an entry
+    that has no kind and so reads as direction (approval-routing.yaml decision_entries).
+amends: [161]
+plan: type-errors-stop-the-pull-request
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 161 cl.3's "FULL TIER ONLY", and an earlier entry's clause changes only by Decision (Decision 276
+    cl.7). A note in docs/contracts/check-manifest.yaml (considered) can say which tier a check runs in, never lift the
+    clause.
+```
+
+**Status:** Decided
+**Date:** 2026-12-31
+**Warehouse ID:** dec-331 (per Decision 84 backfill)
+
+**Problem:** Decision 161 cl.3 blocks a new type error only in the full tier, which since Decision 325 runs only after the
+merge. The fast tier prints the same error and passes. On 2026-12-30 PR 4081's own check printed one, passed, and turned main
+red. A new mypy version did the same on 2026-12-21 (rec-6426), because a change with no Python file type-checks nothing.
+
+**Intent:** A type error that a change adds is found on its pull request, not on main.
+
+**Decision:**
+1. **Changed files and their users (amends 161 cl.3).** The fast tier fails when a source file that the change adds or edits,
+   or a source file that imports one of those, holds more mypy errors than ontheloop/checks/mypy_baseline.yaml allows it. An
+   import through a package __init__ that passes the name on counts too. The baseline, its zero for an unlisted file and the
+   proof-of-execution rule are Decision 161's, unchanged. A file that held as many errors on the change's base never fails it:
+   merging does not wait on main's colour (Decision 254 cl.6).
+2. **A changed checker.** When the change moves the mypy or stub-package pins in requirements-dev.txt, or pyproject.toml's
+   [tool.mypy] table, the fast tier reads the whole tree.
+3. **What does not count there.** Errors in test files, as in 161 cl.2, and a third-party package that the fast tier does not
+   install.
+4. **What stays.** The full tier still runs the whole-tree ratchet and is the only check that sees every user of a changed
+   file. No CI job is added.
+
+**Rationale:** Decision 161 rejected a changed-files gate because old errors in a touched file would block it. Clause 1 compares
+with the baseline and then with the base, so an old error never does. Its cost reason has gone too: the narrow run adds up to 3.5 seconds, and
+the fast tier now installs the pinned mypy.
+
+**Options considered:** The changed files alone: rejected, they caught 8 of 25 seeded faults, and with direct users 25. The
+whole tree on every pull request: rejected, about 45 seconds each. 161's reversal condition (a), a parallel CI job: rejected,
+it costs a job slot and finds little more.
+
+**Coverage (Decision 181 cl.2):** Covers: added, edited and untracked .py files under the source roots pyproject.toml
+declares, and files that name one in an import statement. Not covered, left to the full tier: a user further away, users of a
+deleted module, an import built at run time, an upgrade of a typed library, a mypy.ini file, and a baseline entry lowered
+below its file's real count. A change under clause 2 is compared with the baseline alone, so it waits while main holds a
+type error above it: a new checker would show its own new errors on the base too.
+
+```yaml reversal-conditions
+decision: 331
+review_by: 2027-03-31
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: stops-the-wrong-change
+    kind: manual
+    description: "Two pull requests in 30 days fail this check for an error they did not add: re-decide clause 1."
+  - id: main-still-red-on-types
+    kind: manual
+    description: "Two main runs in 30 days go red on mypy errors that clauses 1 and 2 let through: re-decide how far clause 1 follows users."
+```
+
+**Related:** Decisions 161, 181, 208, 254, 276, 281, 325; rec-4269, rec-6426, rec-6453.
+
+---
+
 ## Decision 330: A batch that passes its full tests and SIT's checks goes to PROD with no operator approval; a change to PROD's Terraform still waits, and a failed PROD check is fixed forward (amends Decisions 24, 249, 252, 254 and 296) (Decided)
 
 ```yaml
@@ -12747,6 +12822,8 @@ A strict CONSUMER ranks above every producer-side control: a consumer that switc
 
 > **Update (2026-12-18, PLAN-retire-baseline-raised-marker, rec-6257):** clause 4's marker is now spelled `# raise-approved: dec-NNN <reason>`, the token every other raised-ceiling guard uses (docs/contracts/marker-grammar.yaml tokens). `baseline-raised` is retired and no longer parsed, so a raise still carrying it fails as unmarked. The `moved from <old-path>` form is unchanged under the new spelling. This body is otherwise unedited.
 
+> **Amended by Decision 331 (2026-12-31):** Clause 3's "FULL TIER ONLY" ends: the fast tier also fails a new mypy error in a source file the change adds or edits or in a direct user of one, and reads the whole tree when the mypy pin or its settings change. The full tier's whole-tree ratchet stays. Reversal condition (a)'s parallel job is not needed for this (Decision 331 cl.1, cl.2, cl.4).
+
 ## Decision 160: Retire the DECISIONS.md live-byte ceiling for bounded decision-scout retrieval; amends Decision 145, Decision 134 clause 2, and Decision 146; widens Decision 152 gate (ii) (Decided)
 
 **Status:** Decided
@@ -14475,6 +14552,13 @@ decomposition pattern this Decision's "decompose by default" doctrine reuses), D
 (validate.py decomposition precedent), Decision 124 (facade-decomposition pattern extended to the
 ops-data layer, same shape reused here for convergence_health.py), Decision 84 (this Decision is
 authored in DECISIONS.md then backfilled to `ops_decisions`, never written directly).
+
+> **Update (2026-12-31, PLAN-rule-whys, operator direction):** The Problem section gives one reason for the limit:
+> lower-tier models degrade on large files. The limit still helps those models, for example when an adopter runs
+> everything locally, but that is no longer the main reason. The main reason is that code files have at most 500 lines,
+> so agents can read any of them whole and we need no system to pick out the relevant parts. Reconsider once agents can
+> do that by themselves, and maintaining the limit becomes a disproportionate overhead. This replaces "none
+> identified" under Reversal conditions.
 
 ---
 
