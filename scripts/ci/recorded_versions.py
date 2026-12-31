@@ -71,6 +71,7 @@ class Gap(str):
 
     # Named slots are legal on a str subclass (str.__itemsize__ is 0); CPython refuses them for int, bytes and tuple.
     __slots__ = ("remedy",)
+    remedy: str
 
     def __new__(cls, text: str, remedy: str) -> Gap:
         gap = super().__new__(cls, text)
