@@ -62,6 +62,14 @@ data "aws_iam_policy_document" "github_ci_branch" {
   }
 
   statement {
+    # The Claude Code token, by literal ARN (Decision 237 cl.2). scripts/ci/claude_token.sh is its one reader.
+    sid       = "ClaudeTokenParameterRead"
+    effect    = "Allow"
+    actions   = ["ssm:GetParameter"]
+    resources = ["arn:aws:ssm:${var.aws_region}:${var.account_id}:parameter/secret/agent-platform-claude-code-oauth-token"]
+  }
+
+  statement {
     # CD.35 / T2.20 single-writer enforcement: among CI roles the convergence record is written
     # ONLY by the sanctioned writer set {github_ci_apply (Wave 1), github_ci_planner main-sub
     # (T2.49 / DEP-12, reserved session only)}. This branch role (ci-rca and main's CI) MUST be

@@ -2,6 +2,177 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 337: The Claude Code token lives in one SSM /secret/ parameter that only the two CI roles main alone can become may read -- an accepted exception to the Actions-secret CI home, and an accepted residual against Decision 143 clause 1 (Decided)
+
+```yaml
+number: 337
+status: Decided
+decided_date: "2026-12-31"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 5 accepts that agent-mergeable workflows on main can reach a credential, an exception to Decision 143
+    cl.1 that only the operator may grant; undone, the token would again be a GitHub Actions secret.
+amends: []
+plan: claude-token-ci-role-read
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: a standing exception to Decision 224 cl.2 and a residual against Decision 143 cl.1; the inventory and
+    project-configuration.yaml (considered) record a home and an owner, never an exception or a residual, and no
+    clause of Decision 224, 237 or 263 changes, so amendment_forms does not fit.
+```
+
+**Status:** Decided
+**Date:** 2026-12-31
+**Warehouse ID:** dec-337 (per Decision 84 backfill)
+
+**Problem:** This repository's Claude Code token serves the claude -p lane that CI RCA and the Terraform plan reviewer
+keep until T4.26 (Decision 205 cl.4). It must be usable only by workflows on main (rec-5507), and Decision 224 cl.2
+homes a CI secret in a GitHub Actions secret.
+
+**Intent:** Only a workflow on main can use the Claude Code token, the token has one home, and every read of it is
+logged outside GitHub.
+
+**Decision:**
+1. **Home.** The token lives in the SSM SecureString /secret/agent-platform-claude-code-oauth-token, put by the
+   operator (Decision 237 cl.3). Once rec-5507 closes, no Actions or Environment secret holds it. This is an accepted
+   exception to Decision 224 cl.2, as Decision 263 cl.3 and Decision 273 cl.2 are. On The Loop's ci home for adopters
+   stays actions_secret.
+2. **Readers.** ssm:GetParameter on the parameter by literal ARN (Decision 237 cl.2) is granted to
+   agent-platform-github-ci-branch and, while an apply job runs the claude -p plan reviewer, to
+   agent-platform-github-ci-apply. Only a job on this repository's main can become either role: the branch role's
+   trust names the main ref, and the apply role's names the approval Environment alone, which admits main only
+   (Decision 277 cl.1 as its 2026-12-28 Update reads). No other role is granted the read. PlatformAdmin keeps its
+   /secret/ admin read (Decision 237 cl.2). SIT holds no copy of the token (Decision 252 cl.3).
+3. **Decision 263's Rationale.** It turned the branch role down as a reader of the model keys because that role then
+   ran agent branches; its trust has admitted main only since rec-4480. Decision 263 does not change.
+4. **Edge.** A workflow reads the parameter through one script, scripts/ci/claude_token.sh, which masks the value and
+   hands it to one child process (the Decision 263 cl.4 shape). No persona, adapter or library code reads it.
+   Decision 206 cl.2's rule that On The Loop code never reads a credential's value binds the user-owned run_persona
+   backend, which this lane is not (Decision 206 cl.8). ontheloop/settings/current_homes.yaml records the parameter
+   under ports.run_persona.claude_cli.credential as accepted, owning_item this entry; the registry row, and with it
+   an adopter's homes, does not change.
+5. **Accepted residual against Decision 143 cl.1.** The branch role is shared: every workflow on main that assumes
+   it can read the token, and workflow files are agent-mergeable. The operator accepted this on 2026-12-29 instead of
+   one role per workflow in the Decision 263 cl.2 shape. The token buys model use on the operator's subscription and
+   holds no access to the repository or to AWS.
+6. **Transition.** Until rec-5507 closes the token has two homes, the parameter and the repository's Actions secret.
+   The operator deletes the Actions secret when no workflow names it (rec-7650).
+7. **Coverage (Decision 181 cl.2).** Clause 2 in terraform/personal: tests/checks/iam_tf/test_claude_token_parameter.py
+   (the branch role is that root's one reader) and validate_secret_parameter_grants. Clause 4:
+   tests/test_ci_claude_token.py. Clause 4's record: validate_project_configuration. Residuals: the apply role's
+   grant, owner rec-7649; that no workflow names the Actions secret, and the token's row in
+   account-credential-inventory.yaml, owner rec-7650; clause 5, unsensed, and a merged grant of the read to
+   another role, which only a repository test that agents can edit refuses, owner rec-7668; PlatformAdmin's read. Decryption under the branch role is
+   proved by PLAN-claude-token-ci-role-read's reviewer smoke run on main and is unproven until then.
+
+**Options considered:** A secret in a GitHub Environment that admits main only: rejected, because a job naming an
+Environment presents that subject to AWS, so each job that signs in to AWS needs a trust edit, the token is saved
+by hand once per Environment, and GitHub records no read (Decision 263's Rationale). One role per workflow: clause 5.
+A boundary Deny as in Decision 273 cl.4: rejected, the token gates no merge (Decision 273 cl.6).
+
+```yaml reversal-conditions
+decision: 337
+review_by: 2027-06-23
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: claude-p-lane-retired
+    kind: manual
+    description: "T4.26 moves CI RCA and the plan reviewer off claude -p: delete the parameter and its grants."
+  - id: token-read-unexpected
+    kind: manual
+    description: "A workflow outside the claude -p lane reads the parameter: the operator replaces the token; re-decide clause 5."
+  - id: branch-role-trust-widens
+    kind: manual
+    description: "Either role's trust admits anything but this repository's main: re-decide clause 2."
+  - id: secret-scp
+    kind: manual
+    description: "Decision 252 cl.8's /secret/* SCP lands: name both roles in it."
+```
+
+**Related:** Decisions 143, 181, 205, 206, 224, 237, 252, 263, 273, 277; T4.26; rec-4480, rec-5507, rec-7648, rec-7649, rec-7650, rec-7668.
+
+---
+
+## Decision 333: Each tier role's provider and model is a project setting -- the contract keeps the roles, the rules and the limits (amends Decisions 122, 173 and 317) (Decided)
+
+```yaml
+number: 333
+status: Decided
+decided_date: "2026-12-31"
+kind:
+  value: direction
+  justification: >-
+    Unclear, so direction (decision-kind.yaml tie_break): it moves where a role's model is chosen, by the rule Decision
+    224 already sets, but it amends Decisions 122 and 173, which have no kind and so read as direction.
+amends: [122, 173, 317]
+plan: provider-choices-in-project-settings
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes the home Decision 173 cl.2 and cl.4 name, and an earlier entry's clause changes only by Decision
+    (Decision 276 cl.7). Dated notes on the three entries (amendment_forms, considered) cannot change a clause; the
+    rows of docs/contracts/project-configuration.yaml (considered) register the settings, not the change of home.
+```
+
+**Status:** Decided
+**Date:** 2026-12-31
+**Warehouse ID:** dec-333 (per Decision 84 backfill)
+
+**Problem:** docs/contracts/inference-provider.yaml holds the rules for choosing a model, which an adopter needs, beside
+this repository's own choices: each tier role's provider, model and billing shape, and the personas it runs. Decision 173
+cl.2 puts the choices there. It is older than Decision 224, which gives a project's choices one home, the project settings
+file. Shipped as it is, the contract would hand an adopter our models as if they were rules.
+
+**Intent:** An adopter gets the rules for choosing a model and makes the choice in their own settings file, as this
+repository does.
+
+**Decision:**
+1. **Home (amends 122, 173 cl.2 and 317 cl.1).** The project settings file (Decision 224 cl.2) states which provider and
+   model fill a tier role, under `ports.run_persona.litellm.model`, and which personas the LiteLLM lane serves, each with
+   the role its first route uses, under `ports.run_persona.litellm.personas`. docs/contracts/inference-provider.yaml no
+   longer states them, and a copy there is refused. Changing one still needs no amendment.
+2. **What stays.** The contract keeps the roles, the vocabulary, `retired_providers`, limits (a) to (d) of 173 cl.2 and the
+   rule of 173 cl.4. They bind an edit of the setting as they bound an edit of the contract.
+3. **Billing shape (amends 173 cl.4).** A role's `billing_shape` is a field of the setting, in the contract's vocabulary.
+   Its cold-start assertion is no longer written down: it follows from the shape and from whether the role is committed.
+4. **One source.** Both settings are read from the project settings file alone: no flag, variable or clone file changes
+   them (Decision 224 cl.3, narrowed by the rows' `layers`). A pull request's own copy never counts in the verdict on it
+   (Decision 205 cl.2).
+5. **Notice.** A settings file is not notice class (Decision 279), so a change of model no longer appears in the notice
+   digest. Its pull request shows it, and every call records the model that served it.
+
+**Options considered:** Dated notes alone: rejected, clauses change. Removing the values only when a release is built:
+rejected, this repository would then run on a file no adopter has (Decision 301). A file of its own under ontheloop/:
+rejected, a choice the user makes is a setting (Decision 224).
+
+**Coverage (Decision 181 cl.2):** Covers: cl.1 and cl.3 -- scripts/llm/tier_selection.py and
+validate_inference_provider_registry; the shipped form -- tests/checks/contracts/test_inference_provider_shipped.py; cl.2 --
+the resolver refuses a breach of limits (a), (b) and (d) and applies 173 cl.4's rule; cl.4 -- the settings loader, by the two rows'
+`layers`. Not covered: limit (c), which stays the duty of whoever makes the swap, unenforced as before; cl.5 states an
+effect. One graduated record looks elsewhere from now on (Decision 235 cl.1): inference-provider-backend-vocabulary finds
+four owner ids (CD.28, T4.2, T4.12 and T4.26) in the comments beside the contract's values, by exact line, no longer in the
+values, because a value that ships names none of this repository's own items.
+
+```yaml reversal-conditions
+decision: 333
+review_by: 2027-08-17
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: swap-went-unnoticed
+    kind: manual
+    description: "A change of provider or model reached main and the operator learned of it only later: give the setting a notice or an approval."
+  - id: clone-needs-its-own-model
+    kind: manual
+    description: "A user needs a different model in one clone only: re-decide clause 4."
+```
+
+**Related:** Decisions 122, 173 and 317 (amended), 116, 164, 181, 205, 206, 224, 234, 276, 279, 301; T4.17, T4.32, T4.40;
+rec-6549, rec-6741, rec-7810.
+
+---
+
 ## Decision 332: The list of agent surfaces is ontheloop/agents/agents.yaml, and Decision 305's rule for changing its rows applies there unchanged (amends Decision 305 clause 4) (Decided)
 
 ```yaml
@@ -1271,6 +1442,8 @@ by the operator, it keeps a separate setup.
 
 **Related:** Decisions 173 (amended), 181, 205 (amended), 238 (amended), 264, 265, 271, 277, 290, 305, 311; T4.26; rec-5443,
 rec-6524, rec-6527, rec-6528, rec-6529, rec-6563.
+
+> **Amended by Decision 333 (2026-12-31):** Clause 1's home for each role's provider and model is the project setting `ports.run_persona.litellm.model`, and `ports.run_persona.litellm.personas` names each persona's first role. This reviewer's first route is unchanged (Decision 333 cl.1).
 
 ---
 
@@ -12289,6 +12462,8 @@ T4.2 and T4.17.
 
 > **Amended by Decision 317 (2026-12-24):** Clause 1: the Terraform plan reviewer on the pull request takes the fallback role as its first route, by the operator's choice for a low-volume review; every other persona keeps the primary role, and neither role's provider changes. Its draw counts towards fixed-allowance-saturation (Decision 317 cl.1).
 
+> **Amended by Decision 333 (2026-12-31):** Clause 2's home for provider and model values and clause 4's `billing_shape` field move to the project setting `ports.run_persona.litellm.model`. Limits (a) to (d) bind an edit of that setting, and a role's cold-start assertion is derived by clause 4's rule, no longer stated (Decision 333 cl.1-3).
+
 ---
 
 ## Decision 172: GitHub's immutable OIDC subject-claim format governs post-rename repositories; trust additively, contract only with live proof (Decided)
@@ -15002,6 +15177,8 @@ Decision-121 layer reconciliation stand.]
 > **Update (2026-09-28):** Decision 206 clause 3 records the clarified reading of this entry's LiteLLM rule, not an amendment: every AI API call On The Loop code makes goes through LiteLLM, and a Claude Code run under an end user's own subscription is not such a call, so the claude_cli backend is subscription-only and every API key, BYOK included, runs on the litellm backend. This is the commitment, realized at T4.2 for the executor and at T4.12 for the github-models scheduled-agent and findings-processor path (Decision 173 clause 5). Tiers, roles and reversal conditions are unchanged.
 
 > **Update (2026-12-07):** Decision 302 removes the github-models scheduled-agent and findings-processor path, so its realization at T4.12 is a rebuild, not a migration.
+
+> **Amended by Decision 333 (2026-12-31):** The 2026-08-19 amendment's home for model ids and provider values is now the project setting `ports.run_persona.litellm.model`, and its two bans bind an edit of that setting (Decision 333 cl.1-2).
 
 ---
 

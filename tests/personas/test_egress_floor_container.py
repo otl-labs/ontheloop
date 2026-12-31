@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts.llm import tier_selection
 from scripts.personas import egress_floor as base
 from scripts.personas import egress_floor_container as F
 
@@ -139,9 +140,7 @@ def test_snapshot_provider_rows_match_the_three_yaml_files() -> None:
         for r in config
         if str(r.get("id", "")).startswith("ports.run_persona.litellm.api_key") and r.get("variable")
     }
-    tiers = yaml.safe_load((ROOT / "docs/contracts/inference-provider.yaml").read_text(encoding="utf-8"))["model_id_formats"][
-        "litellm_tier_models"
-    ]
+    tiers = tier_selection.load(ROOT)[0]["model_id_formats"]["litellm_tier_models"]
     prefixes = {
         str(r["default_model"]).split("/", 1)[0] + "/"
         for r in tiers.values()
@@ -493,7 +492,7 @@ def test_jump_replaces_an_existing_rule_and_inserts_at_one(monkeypatch: pytest.M
 
 
 def _tier_roles() -> dict[str, str]:
-    doc = yaml.safe_load((ROOT / "docs/contracts/inference-provider.yaml").read_text(encoding="utf-8"))
+    doc = tier_selection.load(ROOT)[0]
     models = doc["model_id_formats"]["litellm_tier_models"]
     roles: dict[str, str] = {}
     for tier in doc["tier_model"]["tiers"]:

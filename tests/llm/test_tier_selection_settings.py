@@ -119,7 +119,7 @@ def test_a_read_at_a_commit_still_resolves_the_built_in_defaults() -> None:
 
 
 def _consult_command() -> str:
-    text = (ROOT / ".claude/skills/consult/SKILL.md").read_text(encoding="utf-8")
+    text = (ROOT / "ontheloop/guidance/skills/consult.md").read_text(encoding="utf-8")
     return next(c for c in re.findall(r"`(bin/venv-python -c [^`]+)`", text) if CLASSES in c)
 
 

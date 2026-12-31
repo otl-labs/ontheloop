@@ -14,7 +14,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from scripts import verification_graduation as vg
+from scripts.checks import _common
 
 # Files a synthetic tree needs so a subprocess re-invoking
 # `python -m scripts.verification_graduation --run-verifier ...` in that tree's cwd can resolve
@@ -65,7 +65,7 @@ _GRADUATION_DEPS = (
 
 def _seed_graduation_deps(repo: Path) -> None:
     for rel in _GRADUATION_DEPS:
-        src = vg.ROOT / rel
+        src = _common.ROOT / rel
         dst = repo / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
