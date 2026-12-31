@@ -24,10 +24,10 @@ def _env(project: str | None) -> dict[str, str]:
 
 
 def locate(
-    project: str | Path | None, *args: str, cwd: Path | None = None, timeout: float = 20
+    project: str | Path | None, *args: str, cwd: Path | None = None, timeout: float = 20, locator: Path = LOCATOR
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["bash", str(LOCATOR), *args],
+        ["bash", str(locator), *args],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -193,10 +193,11 @@ class TestNotice:
             assert (ok.returncode, ok.stdout, ok.stderr) == (0, "", "")
 
     def test_the_prompt_notice_is_a_json_object_only_for_two_clones(self, tmp_path: Path) -> None:
+        no_playbook = self._plugin_root(tmp_path, LOCATOR.read_text(encoding="utf-8")) / "hooks" / "locate_checkout.bash"
         work = tmp_path / "work"
         work.mkdir()
         for project in (work, "", "relative"):
-            quiet = locate(project, "--notice", "UserPromptSubmit", cwd=tmp_path)
+            quiet = locate(project, "--notice", "UserPromptSubmit", cwd=tmp_path, locator=no_playbook)
             assert (quiet.returncode, quiet.stdout, quiet.stderr) == (0, "", "")
         checkout(work / "a", git="dir")
         checkout(work / "b", git="dir")
