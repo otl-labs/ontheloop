@@ -27,6 +27,7 @@ from scripts.persona_contracts import ROOT, load_index
 from scripts.persona_contracts.findings import BLOCK_MARKER, LISTS, FindingRow, RunIdentity, project_result
 from scripts.persona_contracts.github_reads import each
 from scripts.personas import findings_record, resolve_pr
+from scripts.personas.run_listing import ListingIncomplete, runs_between
 from scripts.session import merge_checks
 
 DEFAULT_REPO = "otl-labs/ontheloop"
@@ -34,7 +35,6 @@ WORKFLOW = "persona-verdict.yml"
 TITLE = re.compile(r"^persona-verdict pull_request(?:_target)? ([0-9a-f]{40})$")
 PER_PAGE = 100
 MAX_PAGES = 50
-RESULT_CAP = 1000
 MAX_FETCH = 4
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # pragma: allowlist secret
 LAST_ROWS_SESSIONS = 50  # the most sessions one transcript_last_rows_masked call takes
@@ -268,19 +268,26 @@ def verdict_app_id(root: Path = ROOT) -> int:
     return value
 
 
+def _page(get: Get, path: str, key: str) -> tuple[list[Any], Any]:
+    """One listing page: its rows and the listing's total_count."""
+    status, raw = get(path)
+    if status != 200:
+        raise ReadError("rate_limited" if status in (403, 429) else f"http_{status}")
+    try:
+        doc = json.loads(raw)
+        chunk, total = doc.get(key), doc.get("total_count")
+    except (ValueError, AttributeError):
+        raise ReadError("bad_shape") from None
+    if not isinstance(chunk, list):
+        raise ReadError("bad_shape")
+    return chunk, total
+
+
 def _paged(get: Get, path: str, key: str) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     sep = "&" if "?" in path else "?"
     for page in range(1, MAX_PAGES + 1):
-        status, raw = get(f"{path}{sep}per_page={PER_PAGE}&page={page}")
-        if status != 200:
-            raise ReadError("rate_limited" if status in (403, 429) else f"http_{status}")
-        try:
-            chunk = json.loads(raw).get(key)
-        except (ValueError, AttributeError):
-            raise ReadError("bad_shape") from None
-        if not isinstance(chunk, list):
-            raise ReadError("bad_shape")
+        chunk, _total = _page(get, f"{path}{sep}per_page={PER_PAGE}&page={page}", key)
         rows += [r for r in chunk if isinstance(r, dict)]
         if len(chunk) < PER_PAGE:
             return rows
@@ -357,27 +364,12 @@ def _head_result(
 
 def day_runs(get: Get, repo: str, day: str) -> list[dict[str, Any]]:
     """Every persona-verdict.yml run created on one UTC day; a listing that cannot be read whole is listing_not_complete."""
-    path = f"/repos/{repo}/actions/workflows/{WORKFLOW}/runs?created={day}"
-    rows: list[dict[str, Any]] = []
-    for page in range(1, MAX_PAGES + 1):
-        status, raw = get(f"{path}&per_page={PER_PAGE}&page={page}")
-        if status != 200:
-            raise ReadError("rate_limited" if status in (403, 429) else f"http_{status}")
-        try:
-            doc = json.loads(raw)
-            chunk, total = doc.get("workflow_runs"), doc.get("total_count")
-        except (ValueError, AttributeError):
-            raise ReadError("bad_shape") from None
-        if not isinstance(chunk, list):
-            raise ReadError("bad_shape")
-        rows += [r for r in chunk if isinstance(r, dict)]
-        if len(rows) >= RESULT_CAP or (isinstance(total, int) and total > RESULT_CAP):
-            raise ReadError("listing_not_complete")
-        if len(chunk) < PER_PAGE:
-            if isinstance(total, int) and total > len(rows):
-                raise ReadError("listing_not_complete")
-            return rows
-    raise ReadError("listing_not_complete")
+    start = datetime.fromisoformat(day).replace(tzinfo=UTC)
+    path = f"/repos/{repo}/actions/workflows/{WORKFLOW}/runs"
+    try:
+        return runs_between(lambda p: _page(get, p, "workflow_runs"), path, start, start + timedelta(days=1))
+    except ListingIncomplete:
+        raise ReadError("listing_not_complete") from None
 
 
 def listed_heads(get: Get, repo: str, day_from: str, day_to: str) -> dict[str, str]:

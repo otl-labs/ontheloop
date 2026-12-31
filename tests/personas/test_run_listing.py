@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from scripts.personas.run_listing import SLICE_HOURS, created_slices
+from scripts.personas.run_listing import SLICE_HOURS, ListingIncomplete, created_slices, runs_between
 from scripts.personas.telemetry_send_cursor import _parse, _stamp
 from tests.personas import transcript_ingest_fakes as ingest_fakes
 from tests.personas.telemetry_send_fakes import (
@@ -19,6 +19,7 @@ from tests.personas.telemetry_send_fakes import (
     count,
     install_api,
     install_writer,
+    listing,
     sweep,
     telemetry_zip,
 )
@@ -90,3 +91,52 @@ def test_shorter_slices_are_disjoint_and_cover_the_window() -> None:
         "2026-11-28T11:10:07Z..2026-11-28T11:35:06Z",
         "2026-11-28T11:00:07Z..2026-11-28T11:10:06Z",
     ]
+
+
+DAY = datetime(2026, 11, 27, tzinfo=UTC)
+
+
+def _between(runs: list[dict[str, Any]], start: datetime, end: datetime) -> tuple[list[int], list[str]]:
+    asked: list[str] = []
+
+    def page(path: str) -> tuple[list[Any], Any]:
+        asked.append(path.split("created=")[1].split("&per_page")[0])
+        return listing(runs, path)
+
+    return [r["id"] for r in runs_between(page, "/runs", start, end)], asked
+
+
+def _every(total: int, start: datetime, seconds: int) -> list[dict[str, Any]]:
+    return [{"id": n, "created_at": _stamp(start + timedelta(seconds=n * seconds))} for n in range(total)]
+
+
+def test_a_range_under_the_cap_is_one_query() -> None:
+    ids, asked = _between(_every(20, DAY, 60), DAY, DAY + timedelta(days=1))
+    assert ids == list(reversed(range(20))) and asked == ["2026-11-27"]
+    ids, asked = _between(_every(20, DAY, 60), DAY + timedelta(minutes=5), DAY + timedelta(minutes=10))
+    assert ids == [9, 8, 7, 6, 5] and asked == ["2026-11-27T00:05:00Z..2026-11-27T00:09:59Z"]
+
+
+def test_a_range_at_the_cap_is_halved_until_each_part_fits() -> None:
+    ids, asked = _between(_every(1000, DAY + timedelta(hours=11), 7), DAY, DAY + timedelta(days=1))
+    assert ids == list(reversed(range(1000)))
+    assert list(dict.fromkeys(asked)) == [
+        "2026-11-27",
+        "2026-11-27T12:00:00Z..2026-11-27T23:59:59Z",
+        "2026-11-27T00:00:00Z..2026-11-27T11:59:59Z",
+    ]
+    # an odd number of seconds splits on a whole second: no second is asked for twice or left out
+    three_seconds = [run for second in range(3) for run in _every(500, DAY + timedelta(seconds=second), 0)]
+    ids, asked = _between(three_seconds, DAY, DAY + timedelta(seconds=3))
+    assert len(ids) == 1500 and [a[17:19] for a in dict.fromkeys(asked)] == ["00", "01", "02", "01", "00"]
+
+
+@pytest.mark.parametrize("total", [1000, 1064])
+def test_one_second_at_the_cap_is_incomplete(total: int) -> None:
+    with pytest.raises(ListingIncomplete):
+        _between(_every(total, DAY, 0), DAY, DAY + timedelta(days=1))
+
+
+def test_a_listing_short_of_its_total_is_incomplete() -> None:
+    with pytest.raises(ListingIncomplete):
+        runs_between(lambda _path: ([{"id": 1}], 2), "/runs", DAY, DAY + timedelta(days=1))
