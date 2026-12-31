@@ -65,7 +65,7 @@ KEYED_ENVIRONMENTS = frozenset({"smoke", "run", "run-fallback", "post"})
 KEYED_ID_TOKEN = frozenset({"smoke", "refusal", "run", "run-fallback", "post"})
 SNAPSHOT = "${{ runner.temp }}/snapshot"
 WORKDIR = "${{ runner.temp }}/work"
-PIP_SETS = {"prepare": "pyyaml pydantic", "wake": "pyyaml"}
+PIP_SETS = {"prepare": "pyyaml pydantic jsonschema", "wake": "pyyaml"}
 JOB_PERMISSIONS: dict[str, dict[str, str]] = {
     "prepare": {"contents": "read", "pull-requests": "read", "actions": "read", "checks": "read"},
     "run": {"contents": "read", "id-token": "write"},
