@@ -6843,6 +6843,9 @@ conditions:
 **Related:** Decisions 55, 67, 73, 79, 90, 117, 182, 185, 197, 203, 205, 229, 233, 235, 241; CD.17; T4.4, T4.23, T4.31, T5.6;
 rec-4478, rec-4479.
 
+> **Update (2026-12-31, PLAN-ways-of-working-in-playbook, rec-7845):** cl.1's "the coordinator alone starts a planning or
+> implementation agent" stands. Decision 229's Update of the same date adds a drafting helper, which is neither.
+
 ---
 
 ## Decision 246: Always-ask wording is approved on GitHub -- the operator approves an Environment gate for the sidecar's approved words, CI checks that record at the plan and the build, and a build carrying those words never asks again (amends Decision 83) (Decided)
@@ -8247,6 +8250,13 @@ child criteria; the self-review gap -- rec-4476.
 > review of 30 merged code PRs, judged blind) until T4.28 c7's remove plan ends it (operator 2026-12-24). The
 > batch gates nothing. The flip was the operator's discretion on the probe result, not a locked N.
 
+> **Update (2026-12-31, PLAN-ways-of-working-in-playbook, rec-7845):** drafting helpers (operator 2026-12-29), read with
+> the 2026-11-02 Update and Decision 247 cl.1. A planning session whose next item the coordinator has already
+> assigned may start one helper that drafts that item's plan in its own worktree. The helper pushes nothing, opens no
+> PR, runs no gate, asks the operator nothing and starts no agent. The planning session owns the draft and runs /plan
+> on it from the decision scout on. The coordinator still dispatches every planning and implementation agent; the
+> helper is neither. Hub and spoke is unchanged.
+
 ---
 
 ## Decision 228: A telemetry session's end is read from its turns -- idle at rest reads the last turn's outcome, idle mid-turn reads abandoned, and a producer close row is optional evidence (amends Decision 199 clause 1) (Decided)
@@ -8471,6 +8481,11 @@ conditions:
 > **Amended by Decision 314 (2026-12-23):** Clause 5's class key is the failing check alone and its threshold counts separate failures; code files the class-level rec when a class comes back, no single red owes a preventive_action, a red with no key is never counted, and the tally does not wait for rec-4428 (Decision 314 cl.1-5).
 
 > **Amended by Decision 325 (2026-12-30):** Clause 2's fast lane runs the failing tests and the fast tier, not the full tier, before its pull request; main's next batched run covers the repair. The Rationale's sentence that a build reaching handoff during a red still needs a green full tier no longer holds (Decision 325 cl.4).
+
+> **Update (2026-12-31, PLAN-ways-of-working-in-playbook, rec-7845):** owned reds (operator 2026-12-30), for cl.3 and cl.4
+> as Decision 254 cl.6 left them. When a workspace is already root-causing a red and planning its fix under an open
+> rec, a plan or dispatch the red blocks may go ahead with one deferral line that names the rec. An undeterminable
+> red or a failed read still blocks. The red stays its owner's to fix, and red_overlap still reports it.
 
 ---
 
