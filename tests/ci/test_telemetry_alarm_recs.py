@@ -167,7 +167,11 @@ def test_a_failed_read_or_write_is_red_and_prints_no_error_text(capsys: pytest.C
     assert mod.record(["none-"], [], NOW, world.aws, list, world.portal) == 1
     denied = f"An error occurred (AccessDenied) when calling the X operation: {PLANTED} is not authorized"
     for stderr, shown in ((denied, "AccessDenied"), (PLANTED, "exit_254")):
-        monkeypatch.setattr(subprocess, "run", lambda *a, e=stderr, **k: subprocess.CompletedProcess(a, 254, "", e))
+
+        def refused(*a: Any, e: str = stderr, **k: Any) -> Any:
+            raise subprocess.CalledProcessError(254, a, "", e)
+
+        monkeypatch.setattr(subprocess, "run", refused)
         capsys.readouterr()
         assert mod.record(PREFIX, [], NOW) == 1
         assert capsys.readouterr().out == f"TELEMETRY-ALARMS status=unreadable read=alarms class={shown}\n"

@@ -25,6 +25,7 @@ from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
+from scripts.ci.unexpected_drift import _aws
 from scripts.rec_episode import run_episode
 from scripts.telemetry_verify.quiet import logging_silenced
 
@@ -55,13 +56,12 @@ class ReadFailed(RuntimeError):
 
 
 def aws_cli(args: Sequence[str]) -> dict[str, Any]:
-    done = subprocess.run(
-        ["aws", *args, "--output", "json"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60
-    )
-    if done.returncode != 0:
-        code = _AWS_CODE.search(done.stderr)
-        raise ReadFailed(code.group(1) if code else f"exit_{done.returncode}")
-    return json.loads(done.stdout)
+    # unexpected_drift's runner, so this module adds no aws command line of its own (rec-5816); the job's timeout bounds it.
+    try:
+        return json.loads(_aws(*args, "--output", "json"))
+    except subprocess.CalledProcessError as exc:
+        code = _AWS_CODE.search(exc.stderr)
+        raise ReadFailed(code.group(1) if code else f"exit_{exc.returncode}") from None
 
 
 def _class(exc: Exception) -> str:
