@@ -56,13 +56,13 @@ def _on_full_path(step: dict[str, Any]) -> bool:
 
 
 # The set that installs both compiled files (tests/ci/test_install_python.py holds it to that).
-_FULL_INSTALL = "scripts/ci/install_python.py full"
+_FULL_INSTALL = re.compile(r"""scripts/ci/install_python\.py["']?(?:\s+--venv\s+\S+)?\s+["']?full(?=["'\s;&|)]|$)""")
 
 
 def _assert_runtime_lock(job: dict[str, Any], job_name: str) -> None:
     full_steps = [step for step in job.get("steps", []) if _on_full_path(step)]
     steps_text = _get_steps_text({"steps": full_steps})
-    if re.search(rf"{re.escape(_FULL_INSTALL)}(?=\s|$)", steps_text):
+    if _FULL_INSTALL.search(steps_text):
         return
     for compiled in ("requirements.txt", "requirements-dev.txt"):
         assert f"pip install -r {compiled}" in steps_text, f"{job_name} does not install compiled {compiled}"

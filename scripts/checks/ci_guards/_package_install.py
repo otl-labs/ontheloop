@@ -74,6 +74,8 @@ _LAUNCHER = "scripts.personas.run"
 _ACTION_RE = re.compile(r"^\./(?P<tree>[^\s]*/)?(?P<action>\.github/actions/[\w-]+)$")
 
 
+_CREATES_VENV_RE = re.compile(r"""--venv\s+["']?\.venv(?=["'\s;&|)]|$)""")
+
 _MISSING = (
     "runs {module}, which imports the ontheloop package, and the job does not install it for that interpreter. "
     f"Install a set with scripts/ci/install_python.py, or add `-e {PACKAGE}` to the job's install."
@@ -295,7 +297,7 @@ def _any_unread(text: str, root: Path, blank: Callable[[str], str]) -> bool:
 
 def _job_gaps(steps: list[Any], root: Path, blank: Callable[[str], str]) -> Iterator[tuple[str, str]]:
     bodies = [replace(body, text=_WORKSPACE_RE.sub("$GITHUB_WORKSPACE", blank(body.text))) for body in _bodies(steps, root)]
-    has_venv = any("-m venv .venv" in body.text or "--venv .venv" in body.text for body in bodies)
+    has_venv = any("-m venv .venv" in body.text or _CREATES_VENV_RE.search(body.text) for body in bodies)
     installs: list[tuple[bool, frozenset[str], str]] = []
     for body in bodies:
         clauses = _clauses(body.condition)
@@ -310,11 +312,11 @@ def _job_gaps(steps: list[Any], root: Path, blank: Callable[[str], str]) -> Iter
         here += [
             (
                 match.start(),
-                match["venv"] == ".venv",
+                bool(match["venv"]),
                 _at(_directory(body.text, match.start(), body.place), match["tree"] or ""),
             )
             for match in INSTALLED_RE.finditer(body.text)
-            if match["venv"] in (None, ".venv")
+            if (match["venv"] or ".venv").strip("\"'") == ".venv"
         ]
         for need in _needs(body.text, body.place, root, blank):
             venv = need.venv and has_venv

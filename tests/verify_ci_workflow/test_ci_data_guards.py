@@ -334,6 +334,8 @@ def test_runtime_lock_reads_pip_lines_too() -> None:
     step = data["jobs"]["main-validate"]["steps"][2]
     step["run"] = "pip install -r requirements.txt\npip install -r requirements-dev.txt"
     _run_flags(data)
+    step["run"] = 'python3 -I "$GITHUB_WORKSPACE/scripts/ci/install_python.py" --venv .venv "full"'
+    _run_flags(data)
     step["run"] = "pip install -r requirements.txt\npython3 -I scripts/ci/install_python.py other"
     with pytest.raises(AssertionError, match="does not install compiled requirements"):
         _run_flags(data)

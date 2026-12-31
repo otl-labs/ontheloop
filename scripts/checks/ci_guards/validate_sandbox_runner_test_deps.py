@@ -53,7 +53,7 @@ from scripts import dependency_graph
 from scripts.checks import registry
 from scripts.checks.ci_guards import _workflow_shell_bodies
 from scripts.ci.install_python import FLOORS, SETS
-from scripts.ci.recorded_versions import INSTALLER_RE
+from scripts.ci.recorded_versions import INSTALLER_RE, set_name
 
 _M1_MARKER = "apparmor_restrict_unprivileged_userns=0"
 _BACKLOG_HEALTH_PACKAGE = "scripts.backlog_health"
@@ -73,7 +73,7 @@ _FAILURE_TEMPLATE = (
 
 
 def _installs_fast(text: str) -> bool:
-    sets = (SETS.get(call["set"]) for call in INSTALLER_RE.finditer(text))
+    sets = (SETS.get(set_name(call["set"])) for call in INSTALLER_RE.finditer(text))
     return bool(_INSTALL_FAST_RE.search(text)) or any(chosen and FLOORS in chosen.files for chosen in sets)
 
 

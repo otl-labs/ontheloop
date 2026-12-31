@@ -100,6 +100,8 @@ def test_a_missing_install_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         [f"run: pip install {E}", f'{{working-directory: "${{{{ github.workspace }}}}", run: python -m {MOVES}}}'],
         [f"run: {SCRIPT} light && python -m {MOVES}"],
         [f"run: {SCRIPT} --venv .venv runtime", f"run: .venv/bin/python -m {MOVES}"],
+        [f"run: {SCRIPT} --venv '.venv' \"runtime\"", f"run: .venv/bin/python -m {MOVES}"],
+        [f'run: "({SCRIPT} \\\\\\n light)"', f"run: python -m {MOVES}"],
         ["uses: actions/checkout@v7"],
         ["plain text"],
     ],

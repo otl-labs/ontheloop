@@ -68,7 +68,7 @@ class TestSandboxRunnerTestDeps:
         assert violations == []
         assert examined == 1
 
-    @pytest.mark.parametrize(("chosen", "flagged"), [("acceptance", 0), ("runtime", 1), ("unknown", 1)])
+    @pytest.mark.parametrize(("chosen", "flagged"), [("acceptance", 0), ('"acceptance"', 0), ("runtime", 1), ("unknown", 1)])
     def test_an_installer_set_counts_when_it_holds_the_test_packages(self, tmp_path: Path, chosen: str, flagged: int) -> None:
         install = f"python3 -I scripts/ci/install_python.py --venv .venv {chosen}"
         steps = _step("Install", install) + _step("Allow", _SYSCTL) + _step("Run probe", _PROBE_INVOKE)

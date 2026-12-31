@@ -23,7 +23,7 @@ from pathlib import Path
 import yaml
 
 from scripts.checks.deps.package_install import PACKAGE
-from scripts.ci.install_python import SETS, Install, hashed
+from scripts.ci.install_python import SETS, hashed
 
 # `before` holds the options written between pip and install; they are judged with the rest.
 _INSTALL_RE = re.compile(
@@ -31,12 +31,20 @@ _INSTALL_RE = re.compile(
     r"\s+install\b(?P<args>(?:[^\n;&|<>)]|\"[^\"\n]*\")*)"
 )
 # A call of scripts/ci/install_python.py: the checkout it is in, the virtual environment it creates and the set it installs.
-_CALL = r"(?P<tree>[^\s\"']*/)?scripts/ci/install_python\.py[\"']?(?:\s+--venv\s+(?P<venv>[^\s;&|-][^\s;&|]*))?"
-INSTALLER_RE = re.compile(_CALL + r"(?:[ \t]+(?P<set>[^\s;&|]+)(?:[ \t]+(?P<extra>-[^\s;&|]+))?)?")
+_GAP = r"(?:[ \t]|\\\n)+"
+_DIR = r"(?!-)(?:\"[^\"\n]*\"|'[^'\n]*'|\$\{\{[^}\n]*\}\}|\$\([^)\n]*\)|[^\s;&|\"'])+"
+_CALL = rf"(?P<tree>[^\s\"']*/)?scripts/ci/install_python\.py[\"']?(?:{_GAP}--venv{_GAP}(?P<venv>{_DIR}))?"
+INSTALLER_RE = re.compile(_CALL + r"(?:[ \t]+(?P<set>[^\s;&|]+)(?:[ \t]+(?P<extra>[^\s;&|<>()#`\"']+))?)?")
 # A call that installs packages: its set is a known one other than uv, which installs the installer alone.
-INSTALLED_RE = re.compile(
-    rf"{_CALL}[ \t]+(?:{'|'.join(name for name, chosen in SETS.items() if chosen != Install())})(?=[\s;&|]|$)"
-)
+_HOLDS_PACKAGES = "|".join(name for name, chosen in SETS.items() if chosen.files or chosen.names)
+INSTALLED_RE = re.compile(rf"""{_CALL}{_GAP}["']?(?:{_HOLDS_PACKAGES})(?=[\s;&|<>()`"']|$)""")
+
+
+def set_name(token: str | None) -> str:
+    """The set a call's word names, without the quotes or brackets the shell drops around it."""
+    return (token or "").strip("\"'`()")
+
+
 # A redirect and its target are not arguments of the command; quoted text is kept as written.
 _REDIRECT_RE = re.compile(
     r"(?P<quoted>\"[^\"\n]*\"|'[^'\n]*')|(?:&|\b\d+)?(?:>>?|<)&?[ \t]*(?:\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|()<>'\"]+)"
@@ -271,10 +279,10 @@ def unrecorded_installs(root: Path) -> tuple[list[Gap], int]:
             found.extend(Gap(f"{where}: {gap}", gap.remedy) for gap in gaps(f"{match['before']} {match['args']}", root))
         for match in INSTALLER_RE.finditer(shell):
             installs += 1
-            if match["extra"]:
-                found.append(Gap(f"{where}: {match['extra']} comes after the set", _ORDER))
-            elif match["set"] not in SETS:
+            if set_name(match["set"]) not in SETS:
                 found.append(Gap(f"{where}: {match['set']} is not a set install_python.py knows", _SETS))
+            elif match["extra"]:
+                found.append(Gap(f"{where}: {match['extra']} comes after the set", _ORDER))
     return found, installs
 
 
