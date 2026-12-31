@@ -34,9 +34,9 @@ def _resolved(root: Path):
 
 
 def _write_budgets(tmp_path: Path, body: str) -> None:
-    config_dir = tmp_path / "config"
-    config_dir.mkdir(exist_ok=True)
-    (config_dir / "prose_budgets.yaml").write_text(body, encoding="utf-8")
+    checks_dir = tmp_path / "ontheloop/checks"
+    checks_dir.mkdir(parents=True, exist_ok=True)
+    (checks_dir / "prose_budgets.yaml").write_text(body, encoding="utf-8")
 
 
 class TestValidateProseLimits:
@@ -88,7 +88,7 @@ class TestValidateProseLimits:
         assert "S1 root_ambient_load_set: 10 bytes has no entry" in capsys.readouterr().out
 
     def test_no_budgets_file_fails_as_unregistered(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        """No config/prose_budgets.yaml at all -- the S1 aggregate is unregistered."""
+        """No ontheloop/checks/prose_budgets.yaml at all -- the S1 aggregate is unregistered."""
         self._write_s1(tmp_path, s1_bytes=10)
 
         failed: list[str] = []
@@ -270,7 +270,7 @@ class TestUnderBudgetFails:
         out = capsys.readouterr().out
         assert len(failed) == 1
         assert "S1 root_ambient_load_set: 10 bytes below budget 500" in out
-        assert "lower the entry to 10 in config/prose_budgets.yaml" in out
+        assert "lower the entry to 10 in ontheloop/checks/prose_budgets.yaml" in out
 
     def test_s2_under_budget_fails_with_reseed_value(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         _write(tmp_path / "CLAUDE.md", "x" * 10)

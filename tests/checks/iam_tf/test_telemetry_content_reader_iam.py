@@ -31,7 +31,7 @@ _PLACEHOLDER = _ROOT / "terraform" / "lambda-placeholders" / "telemetry_content_
 _PLACEHOLDER_SHA256 = "2a04334f468f2a85f1c683c3544127c070058ccf063fcb64b7a1fe7def167464"  # pragma: allowlist secret
 _PLACEHOLDER_MEMBER = "src/lambdas/ducklake_telemetry_content_reader/handler.py"
 _FUNCTION = "agent-platform-ducklake-telemetry-content"
-_BOUNDARY_PROD_BYTES = 5812
+_BOUNDARY_PROD_BYTES = 5962
 _BOUNDARY_LIMIT = 6144
 _PREFIXES = (
     "agent-platform-ducklake-writer*",
@@ -185,21 +185,14 @@ def boundary_problems(text: str) -> list[str]:
     fence = sids["DenyTelemetryProdPrefixIO"]["Condition"]["ArnNotLike"]["aws:PrincipalArn"]
     if f"arn:aws:iam::{_ACCOUNT}:role/telemetry-content-reader" not in fence:
         problems.append("fence: role/telemetry-content-reader is not excepted")
-    protected = [
-        r for s in _boundary(text)["Statement"] for r in _as_list(s.get("Resource", [])) if r.endswith("role/ducklake-api-*")
-    ]
-    if not protected or "arn:aws:iam::*:role/telemetry-content-*" not in _as_list(
-        next(
-            s["Resource"]
-            for s in _boundary(text)["Statement"]
-            if "arn:aws:iam::*:role/ducklake-api-*" in _as_list(s.get("Resource", []))
-        )
-    ):
-        problems.append("protected: role/telemetry-content-* is not in the protected-role Deny")
+    outside = sids["DenyBoundedWriteOnProtectedRoles"]
+    reader = f"arn:aws:iam::{_ACCOUNT}:role/telemetry-content-reader"
+    if "Resource" in outside or any(fnmatch.fnmatch(reader, r) for r in _as_list(outside["NotResource"])):
+        problems.append("protected: role/telemetry-content-reader is not in the protected-role Deny")
     return problems
 
 
-def test_boundary_renders_5812_bytes_prod_and_carries_the_lock() -> None:
+def test_boundary_renders_its_pinned_size_prod_and_carries_the_lock() -> None:
     assert boundary_problems(_read("github_ci_apply_boundary.tf")) == []
 
 
@@ -219,7 +212,7 @@ def test_boundary_predicate_is_red_on_each_mutation() -> None:
             '"arn:aws:iam::${var.account_id}:role/telemetry-content-reader"',
             '"arn:aws:iam::${var.account_id}:role/telemetry-x"',
         ),
-        (', "arn:aws:iam::*:role/telemetry-content-*"', ""),
+        ('NotResource = ["arn:aws:iam::*:role/agent-platform-*"', 'NotResource = ["arn:aws:iam::*:role/*"'),
         ('function:agent-platform-ducklake-writer*"', 'function:agent-platform-ducklake-writer"'),
         ('function:agent-platform-ducklake-reader*"', 'function:agent-platform-ducklake-reader:*"'),
         (

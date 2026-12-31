@@ -26,6 +26,9 @@ _ROW = {
 }
 
 
+_FILES_NOT_KEPT = ["SET enable_external_file_cache=false", "SET disable_parquet_prefetching=true"]
+
+
 class RecordingCon:
     def __init__(self) -> None:
         self.statements: list[str] = []
@@ -117,11 +120,33 @@ def test_the_connection_opens_with_the_content_readers_own_limit(
     opened: list[RecordingCon], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _script(monkeypatch)
+    monkeypatch.setattr(h.kept_files, "keeps", lambda *_: False)
     assert _read()[0] == 200
     assert opened[0].statements == [
-        "SET memory_limit='500MB'",
+        "SET memory_limit='800MB'",
         "SET temp_directory='/tmp/telemetry-spill'",
         "SET max_temp_directory_size='300MB'",
         "SET enable_external_file_cache=false",
         "SET disable_parquet_prefetching=true",
+        *_FILES_NOT_KEPT,
     ]
+
+
+def test_every_read_sets_the_connection_for_its_own_verb_and_day(
+    opened: list[RecordingCon], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _script(monkeypatch)
+    asked: list[tuple[str, str | None]] = []
+    answers = [True, False]
+
+    def keeps(verb: str, sid: str | None) -> bool:
+        asked.append((verb, sid))
+        return answers.pop(0)
+
+    monkeypatch.setattr(h.kept_files, "keeps", keeps)
+    assert _read()[0] == 200
+    kept = opened[0].statements[5:]
+    assert _read()[0] == 200 and len(opened) == 1
+    assert kept[-2:] == ["SET disable_parquet_prefetching=false", "SET enable_external_file_cache=true"]
+    assert opened[0].statements[-2:] == _FILES_NOT_KEPT
+    assert [verb for verb, _ in asked] == ["transcript_row_masked"] * 2 and all(sid for _, sid in asked)

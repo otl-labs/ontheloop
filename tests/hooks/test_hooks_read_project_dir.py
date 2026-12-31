@@ -29,6 +29,7 @@ SOURCES = {p.name: p.read_text(encoding="utf-8") for p in sorted(HOOKS.glob("*.p
 READERS = {
     "edit_scope_guard.py",
     "handoff_evidence_gate.py",
+    "hook_canary.py",
     "merge_gate.py",
     "never_on_main.py",
     "plugin_hooks.py",

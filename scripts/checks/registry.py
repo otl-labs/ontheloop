@@ -1,5 +1,8 @@
-"""Ordered per-tier check registry (Decision 104, dispatch rewired to per-domain manifests by
-Decision 169, amending Decision 104's facade re-export mechanism).
+"""This repository's list of checks: ordered per tier (Decision 104, dispatch rewired to per-domain manifests by
+Decision 169, amending Decision 104's facade re-export mechanism). The engine that registers, finds and accounts for a check
+is ontheloop.checks (rec-6817); this module hands its names on and adds what only this repository has: the manifests, the
+tier order, the owner metadata and the two fixed-point gates. No engine code is defined here
+(tests/release/test_check_engine.py).
 
 ``register()`` tags a validate_*/check_* function with its owner metadata -- UNCHANGED, and still
 the sole identity/ownership oracle (97 sites, orphan-detection AST walk target). Dispatch and
@@ -26,12 +29,12 @@ red-case SHAPE (at least one assertion expects the check under test to fail), ne
 the fixture would genuinely catch a broken check) -- execution-grade proof of efficacy is an
 unenforced residual owned by T3.7's scheduled alarm lane (CD.12); (7) an ``examined()``/
 ``skipped()`` declaration on every reachable exit path of the check body itself (Decision 170,
-docs/contracts/check-accounting.yaml) -- the accounting channel below, so the check's own run
+docs/contracts/check-accounting.yaml) -- the accounting channel, so the check's own run
 evidence distinguishes a vacuous pass, a skip and an enforced pass instead of collapsing all
 three into "not failed". scripts/validate.py itself is still never touched. scripts/CLAUDE.md
 points at this enumeration; it does not restate it.
 
-Accounting channel (Decision 170). A registered check's body -- or a non-check scaffold wrapped
+Accounting channel (Decision 170, ontheloop.checks). A registered check's body -- or a non-check scaffold wrapped
 in ``outcome_scope`` -- declares what it examined via ``examined(count, unit=)`` or that it
 skipped via ``skipped(reason)``. The declaration is held in a per-dispatch SLOT (module-level,
 reset on each ``outcome_scope`` entry -- dispatch is sequential, never concurrent, so this is not
@@ -49,7 +52,7 @@ module's own ``clear()``, mirroring the existing ``_ATTRIBUTIONS`` contract.
 at CALL TIME. The module import may be cached (importlib's own sys.modules cache); the RESOLVED
 CALLABLE is NEVER cached, so a test's ``patch("<defining module>.<attr>", ...)`` still intercepts
 through a real dispatch pass. ``all_checks()`` imports every manifest-declared module (populating
-``_REGISTRY`` via each module's own ``@register`` decorator) before returning the registry -- the
+the engine's table via each module's own ``@register`` decorator) before returning the registry -- the
 ONLY place this package imports check modules; doing so at THIS module's own import time would be
 a genuine circular import, since every check module does ``from scripts.checks import registry``.
 
@@ -60,12 +63,27 @@ of closures built locally in main() (they close over per-run locals a generic re
 
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import fnmatch
-import importlib
-from typing import Callable, Iterator
+import sys
+from collections.abc import Callable
+from typing import Any
 
+import ontheloop.checks as _engine
+from ontheloop.checks import (
+    STATUS_VOCABULARY,
+    CheckOutcome,
+    UnknownCheckError,
+    build_outcome,
+    derive_status,
+    examined,
+    failure_detail,
+    outcome_scope,
+    pop_declaration,
+    pop_failure_detail,
+    skipped,
+)
+from ontheloop.checks import Declaration as _Declaration  # noqa: F401 -- tests annotate with registry._Declaration
 from scripts.checks import _common
 from scripts.checks._schema import Entry
 from scripts.checks.ci_guards._manifest import ENTRIES as _CI_GUARDS_ENTRIES
@@ -84,22 +102,50 @@ from scripts.checks.sloc._manifest import ENTRIES as _SLOC_ENTRIES
 from scripts.checks.structural._manifest import ENTRIES as _STRUCTURAL_ENTRIES
 from scripts.checks.typing._manifest import ENTRIES as _TYPING_ENTRIES
 from scripts.checks.verification._manifest import ENTRIES as _VERIFICATION_ENTRIES
+from scripts.paths import PathRoleError, ProjectRootNotFound, role_rel
+
+__all__ = [
+    "STATUS_VOCABULARY",
+    "AuditorClosureError",
+    "BadRoleGlob",
+    "Check",
+    "CheckOutcome",
+    "Entry",
+    "Step",
+    "UnknownCheckError",
+    "WeakeningGateError",
+    "all_checks",
+    "build_outcome",
+    "derive_status",
+    "entry_globs",
+    "examined",
+    "expand",
+    "expander",
+    "failure_detail",
+    "full_sequence",
+    "get_check",
+    "outcome_scope",
+    "pop_declaration",
+    "pop_failure_detail",
+    "pre_sequence",
+    "register",
+    "resolve",
+    "role_name",
+    "skipped",
+]
 
 _VALID_OWNERS = ("platform",)
 
 
 @dataclasses.dataclass(frozen=True)
-class Check:
-    """A registered check's ownership metadata (separate from Step's per-tier sequence entry).
+class Check(_engine.Check):
+    """The engine's Check plus this repository's ownership metadata.
 
-    `owner` is consumer-facing metadata, not a dispatch input -- pre_sequence()/full_sequence()
-    dispatch purely by Step.name, so it never affects whether or when a check runs. Today's sole
-    reader is tests/checks/registry/test_check_metadata.py::TestOwnerMetadata; it is set once at
-    each check's `@register(...)` call site and is otherwise free for a future owner-scoped
-    reporting/routing consumer.
+    `owner` is consumer-facing metadata, not a dispatch input: pre_sequence()/full_sequence() dispatch by Step.name,
+    so it never affects whether or when a check runs. Its sole reader today is
+    tests/checks/registry/test_check_metadata.py::TestOwnerMetadata.
     """
 
-    name: str
     owner: str = "platform"
     product_coupled: bool = False
 
@@ -108,150 +154,13 @@ class Check:
             raise ValueError(f"Check {self.name!r}: owner must be one of {_VALID_OWNERS}, got {self.owner!r}")
 
 
-_REGISTRY: dict[str, Check] = {}
-
-
-def register(name: str, owner: str = "platform", product_coupled: bool = False):
+def register[F: Callable[..., Any]](name: str, owner: str = "platform", product_coupled: bool = False) -> Callable[[F], F]:
     """Decorator registering a validate_*/check_* function under `name`.
 
     `name` is the manifest Entry.name / Entry.attr key and the AST-orphan-detection identity --
     normally identical to the decorated function's own __name__.
     """
-
-    def _decorate(fn):
-        _REGISTRY[name] = Check(name=name, owner=owner, product_coupled=product_coupled)
-        return fn
-
-    return _decorate
-
-
-def get_check(name: str) -> Check:
-    return _REGISTRY[name]
-
-
-# --- Accounting channel (Decision 170, docs/contracts/check-accounting.yaml) -----------------
-#
-# STATUS_VOCABULARY is the authoritative status vocabulary -- docs/contracts/check-accounting.yaml
-# derive-and-asserts against this exact constant (validate_check_accounting), never restating it.
-STATUS_VOCABULARY: frozenset[str] = frozenset({"failed", "skipped", "vacuous", "enforced", "undeclared"})
-
-
-@dataclasses.dataclass(frozen=True)
-class _Declaration:
-    """One examined()/skipped() call's payload. `kind` is "examined" or "skipped"."""
-
-    kind: str
-    count: int | None = None
-    unit: str | None = None
-    reason: str | None = None
-
-
-@dataclasses.dataclass(frozen=True)
-class CheckOutcome:
-    """One row of the per-run accounting evidence -- one per dispatched check, PLUS any scaffold
-    that opens an outcome_scope (the grain: ONE ROW PER DISPATCHED CHECK, PLUS ANY SCAFFOLD THAT
-    OPENS AN outcome_scope). `check` is the step name (matches CheckOutcome consumers keying rows
-    on `r["check"]`); `kind` is "check" or "scaffold"."""
-
-    check: str
-    kind: str
-    status: str
-    examined_count: int | None = None
-    examined_unit: str | None = None
-    skipped_reason: str | None = None
-
-
-# Per-dispatch declaration slot. Reset to None on each outcome_scope() entry; read (and left in
-# place) by pop_declaration() immediately after the scope exits. Dispatch is sequential -- never
-# concurrent -- so a single module-level slot is sufficient; this is deliberately not reentrant.
-_CURRENT_DECLARATION: _Declaration | None = None
-
-# Per-dispatch failure-detail slot (this plan, coverage-failure-attribution). A second,
-# independent declaration channel alongside _CURRENT_DECLARATION -- a check that appends to
-# `failed` may ALSO declare failure_detail(items) to hand its own per-failure identity (e.g. the
-# failing file paths) to the recorder, instead of only the constant label it appends to `failed`.
-# Same lifecycle as _CURRENT_DECLARATION: reset by outcome_scope() on entry, read-and-cleared by
-# pop_failure_detail() immediately after the scope exits.
-_CURRENT_FAILURE_DETAIL: list[str] | None = None
-
-
-def examined(count: int, *, unit: str = "items") -> None:
-    """Declare that the calling check/scaffold examined `count` items of `unit`. count == 0
-    declares an EMPTY DOMAIN (status "vacuous"); count > 0 declares a real examination (status
-    "enforced", unless the check also appends to `failed`, which always wins as "failed")."""
-    global _CURRENT_DECLARATION
-    _CURRENT_DECLARATION = _Declaration(kind="examined", count=count, unit=unit)
-
-
-def skipped(reason: str) -> None:
-    """Declare that the calling check/scaffold skipped: an unavailable input or unmet
-    precondition, never an empty domain (docs/contracts/check-accounting.yaml's discrimination
-    rule -- reserve this for "could not examine", not "examined nothing")."""
-    global _CURRENT_DECLARATION
-    _CURRENT_DECLARATION = _Declaration(kind="skipped", reason=reason)
-
-
-def failure_detail(items: list[str]) -> None:
-    """Declare the calling check's own per-failure detail (e.g. the failing file identities it
-    is about to append a constant label for) -- a structured channel alongside examined()/
-    skipped() that lets a check hand identity to the recorder instead of only a constant label
-    inside `failed`. Harvested by validation_result.dispatch_recording() onto the new top-level
-    failed_check_details key (docs/contracts/check-accounting.yaml)."""
-    global _CURRENT_FAILURE_DETAIL
-    _CURRENT_FAILURE_DETAIL = list(items)
-
-
-@contextlib.contextmanager
-def outcome_scope(name: str, kind: str = "check") -> Iterator[None]:
-    """Reset the per-dispatch declaration slot for one check/scaffold's body. `name`/`kind` are
-    accepted for call-site readability at the wrapping site; the actual CheckOutcome is built by
-    the caller (via pop_declaration() + build_outcome()) immediately after this scope exits, since
-    the row accumulator lives in scripts.checks.validation_result, not here."""
-    global _CURRENT_DECLARATION, _CURRENT_FAILURE_DETAIL
-    _CURRENT_DECLARATION = None
-    _CURRENT_FAILURE_DETAIL = None
-    yield
-
-
-def pop_declaration() -> _Declaration | None:
-    """Read and clear the current declaration slot. Called by the harvesting caller (validation_
-    result.dispatch_recording / record_scaffold_outcome) immediately after an outcome_scope exits."""
-    global _CURRENT_DECLARATION
-    declaration = _CURRENT_DECLARATION
-    _CURRENT_DECLARATION = None
-    return declaration
-
-
-def pop_failure_detail() -> list[str] | None:
-    """Read and clear the current failure-detail slot. Called by the harvesting caller
-    (validation_result.dispatch_recording) immediately after an outcome_scope exits."""
-    global _CURRENT_FAILURE_DETAIL
-    detail = _CURRENT_FAILURE_DETAIL
-    _CURRENT_FAILURE_DETAIL = None
-    return detail
-
-
-def derive_status(declaration: _Declaration | None, appended_to_failed: bool) -> str:
-    """The SOLE status-derivation function -- see module docstring's accounting-channel
-    paragraph for the five-state rule this implements."""
-    if appended_to_failed:
-        return "failed"
-    if declaration is None:
-        return "undeclared"
-    if declaration.kind == "skipped":
-        return "skipped"
-    return "vacuous" if declaration.count == 0 else "enforced"
-
-
-def build_outcome(name: str, kind: str, declaration: _Declaration | None, appended_to_failed: bool) -> CheckOutcome:
-    status = derive_status(declaration, appended_to_failed)
-    if declaration is not None and declaration.kind == "examined":
-        return CheckOutcome(
-            check=name, kind=kind, status=status, examined_count=declaration.count, examined_unit=declaration.unit
-        )
-    if declaration is not None and declaration.kind == "skipped":
-        return CheckOutcome(check=name, kind=kind, status=status, skipped_reason=declaration.reason)
-    return CheckOutcome(check=name, kind=kind, status=status)
+    return _engine.record(Check(name=name, owner=owner, product_coupled=product_coupled))
 
 
 _ALL_ENTRIES: dict[str, Entry] = {
@@ -277,31 +186,29 @@ _ALL_ENTRIES: dict[str, Entry] = {
 }
 
 
-class UnknownCheckError(KeyError):
-    """Raised by resolve() when `name` has no manifest Entry in any of the 16 domains."""
-
-
 def resolve(name: str) -> Callable[..., None]:
-    """Import the Entry's defining module and return getattr(module, entry.attr) -- late-bound,
-    never caching the resolved callable. See module docstring for the interception contract this
-    preserves. Callable[..., None] (not [[list[str]], None]) because a handful of checks accept
-    additional keyword-only params beyond `failed` (e.g. validate_plan_documents' plans_dir/
-    added_plan_names, used by non-dispatch-path test callers)."""
-    entry = _ALL_ENTRIES.get(name)
-    if entry is None:
-        raise UnknownCheckError(f"no manifest Entry for check {name!r}")
-    module = importlib.import_module(entry.module)
-    return getattr(module, entry.attr)
+    """The callable of check `name` in this repository's manifests, looked up afresh on every call. Callable[..., None]
+    because a handful of checks accept additional keyword-only params beyond `failed` (e.g. validate_plan_documents'
+    plans_dir/added_plan_names, used by non-dispatch-path test callers)."""
+    return _engine.resolve(_ALL_ENTRIES, name)
+
+
+def _owned(check: _engine.Check) -> Check:
+    """A check that registers with the package itself has no owner field, so it gets this repository's defaults here.
+
+    Such a check can name no other owner; a second owner would need a place to say so."""
+    return check if isinstance(check, Check) else Check(check.name)
+
+
+def get_check(name: str) -> Check:
+    return _owned(_engine.get_check(name))
 
 
 def all_checks() -> dict[str, Check]:
-    """Import every manifest-declared module (populating _REGISTRY via each module's own
-    @register call) and return the complete roster as a MUTABLE dict[str, Check] (never a set --
-    see AGENTS.md constraint on ci-rca-taxonomy-covers-registry). The only place this package
-    imports check modules -- see module docstring for why registry.py's own import time must not."""
-    for entry in _ALL_ENTRIES.values():
-        importlib.import_module(entry.module)
-    return dict(_REGISTRY)
+    """Import every manifest-declared module and return the complete roster as a MUTABLE dict (never a set -- see
+    AGENTS.md constraint on ci-rca-taxonomy-covers-registry). The only place this package imports check modules -- see
+    module docstring for why registry.py's own import time must not."""
+    return {name: _owned(check) for name, check in _engine.load_checks(_ALL_ENTRIES.values()).items()}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -385,11 +292,12 @@ _FULL_SEGMENT_DOMAIN_ORDER: dict[str, tuple[str, ...]] = {
 # (docs/contracts/check-manifest.yaml) of the check block immediately following it -- None for the
 # final anchor, which precedes no further checks.
 _FULL_TIER_SKELETON: tuple[tuple[str, str | None], ...] = (
+    # First because it reads live data with an AWS sign-in that lasts one hour.
+    ("ensure_fresh_dq", "full_after_ensure_fresh_dq"),
     ("lint", "full_after_lint"),
     ("unit_tests", "full_after_unit_tests"),
     ("terraform_checks", "full_after_terraform_checks"),
     ("dependency_health", "full_after_dependency_health"),
-    ("ensure_fresh_dq", "full_after_ensure_fresh_dq"),
     ("precommit_all_files", None),
 )
 
@@ -457,6 +365,56 @@ def _pre_glob_match(path: str, glob: str) -> bool:
     return glob.startswith("**/") and fnmatch.fnmatch(path, glob[3:])
 
 
+ROLE_PREFIX = "role:"
+
+
+class BadRoleGlob(PathRoleError):
+    """A role: pattern has the wrong form for its role."""
+
+
+def role_name(glob: str) -> str | None:
+    """The role a pattern names, or None for a plain glob."""
+    return glob[len(ROLE_PREFIX) :].partition("/")[0] if glob.startswith(ROLE_PREFIX) else None
+
+
+def expand(glob: str, rel_of: Callable[[str], str]) -> str:
+    """The plain glob behind a pattern; PathRoleError when its role has no path or its form does not fit the role."""
+    name = role_name(glob)
+    if name is None:
+        if glob.lstrip().lower().startswith(ROLE_PREFIX):
+            raise BadRoleGlob(f"{glob!r}: the prefix is written {ROLE_PREFIX!r}, in lower case and with nothing before it")
+        return glob
+    rel = rel_of(name)
+    slash, tail = glob[len(ROLE_PREFIX) + len(name) :][:1], glob[len(ROLE_PREFIX) + len(name) + 1 :]
+    if rel.endswith("/"):
+        if not tail:
+            raise BadRoleGlob(f"{glob!r}: {name} is a directory role, so the pattern needs a tail ({ROLE_PREFIX}{name}/**)")
+        if {"", ".", ".."} & set(tail.removesuffix("/").split("/")):
+            raise BadRoleGlob(f"{glob!r}: an empty, . or .. segment matches no tracked file")
+        return rel + tail
+    if slash:
+        raise BadRoleGlob(f"{glob!r}: {name} is a file role, so the pattern takes no tail")
+    return rel
+
+
+def expander(rel_of: Callable[[str], str]) -> Callable[[str], str]:
+    """expand() over one reading of the roles: role_rel for the running project, scripts.paths.at_ref.tree_rel for one tree."""
+    return lambda glob: expand(glob, rel_of)
+
+
+def entry_globs(entry: Entry) -> tuple[str, ...] | None:
+    """An Entry's pre_globs as plain globs, a role: pattern resolved in the running project; the one way to read them for
+    matching. None, so the check always runs, when the Entry is ungated or a role has no path here: skipping the check
+    would hide what it guards, and validate_check_manifests refuses a pattern that can't resolve."""
+    if entry.pre_globs is None:
+        return None
+    try:
+        return tuple(map(expander(role_rel), entry.pre_globs))
+    except (PathRoleError, ProjectRootNotFound) as exc:
+        print(f"registry: {entry.name} runs on every change: {exc}", file=sys.stderr)
+        return None
+
+
 def _assert_pre_glob_closure_gate_intact(entries: dict[str, Entry]) -> None:
     """No-op when the auditor's Entry is absent or ungated (pre_globs=None already covers
     everything) -- this fixed point only governs a NARROWED glob tuple. A `git ls-files` failure
@@ -465,14 +423,14 @@ def _assert_pre_glob_closure_gate_intact(entries: dict[str, Entry]) -> None:
     declare a loud skip through -- the live gate itself (validate_pre_glob_closure, which shares
     this exact `git ls-files` dependency) is what surfaces a git-unavailable environment."""
     gate = entries.get(_PRE_GLOB_CLOSURE_GATE)
-    if gate is None or gate.pre_globs is None:
+    globs = entry_globs(gate) if gate is not None else None
+    if globs is None:
         return
     tracked = _common.run(
         ["git", "ls-files", "--", "*.py"], capture_output=True, text=True, encoding="utf-8", cwd=_common.ROOT
     )
     if tracked.returncode != 0:
         return
-    globs = gate.pre_globs
     # Filtered client-side to `.py`-suffixed paths, never trusting the pathspec alone -- an
     # unrelated caller's mocked `_common.run` (many exist across the suite, stubbing git for their
     # OWN unrelated purpose) can return arbitrary stdout regardless of the argv this call passed,
@@ -503,7 +461,7 @@ def pre_sequence() -> list[Step]:
     for domain in _PRE_DOMAIN_ORDER:
         for entry in by_domain.get(domain, []):
             if entry.pre:
-                steps.append(_c(entry.name, pre_globs=entry.pre_globs))
+                steps.append(_c(entry.name, pre_globs=entry_globs(entry)))
     steps.extend(_s(name) for name in _PRE_TIER_TRAILING_SCAFFOLDS)
     _assert_weakening_gate_intact(steps, pre_tier=True)
     _assert_pre_glob_closure_gate_intact(_ALL_ENTRIES)
@@ -513,9 +471,9 @@ def pre_sequence() -> list[Step]:
 def full_sequence() -> list[Step]:
     """The full (default, no-flag) tier, in the exact order main() runs them.
 
-    Spans the whole main() default-scope body: run_python_checks, the terraform block,
-    run_dependency_checks + validate_requirements, ensure_fresh_dq_results,
-    validate_verification_harness, and the all-files precommit run.
+    Spans the whole main() default-scope body: ensure_fresh_dq_results,
+    validate_verification_harness, run_python_checks, the terraform block,
+    run_dependency_checks + validate_requirements, and the all-files precommit run.
     """
     by_domain = _entries_by_domain()
     steps: list[Step] = []

@@ -7,7 +7,6 @@ import http.client
 import json
 import random
 import re
-import time
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
@@ -373,49 +372,23 @@ class ActionsTexts:
 
 
 class InSessionTexts:
-    """Masked final texts of in-session runs by run_ref (Decision 239), cached under <dir>/texts/, each fetch retried."""
+    """Masked final texts of in-session runs by run_ref (Decision 239), cached under <dir>/texts/."""
 
     def __init__(self, named: Any, content: Any, keys: set[str], days: tuple[str, str], cache: Path) -> None:
         self.named, self.content, self.keys, self.days, self.cache_dir = named, content, keys, days, cache
-        self.index: dict[str, tuple[str, list[dict[str, Any]]]] | None = None
+        self.index: dict[str, str | None] | None = None
 
-    def _build(self) -> dict[str, tuple[str, list[dict[str, Any]]]]:
+    def _build(self) -> dict[str, str | None]:
         from scripts.persona_contracts import findings_read
-        from scripts.telemetry_verify import rows as tree_rows
 
-        index: dict[str, tuple[str, list[dict[str, Any]]]] = {}
+        sessions: dict[str, str] = {}
         for day in findings_read._days(*self.days):
-            for root in self.named("telemetry_root_sessions", day_from=day, day_to=day):
-                tables = tree_rows.decode_rows(tree_rows.read_tree(self.named, str(root["session_id"])))
-                for agent in tables.get("telemetry_agents", []):
-                    if agent.get("agent_type") not in self.keys or not agent.get("observation_id"):
-                        continue
-                    child = str(agent["session_id"])
-                    mine = [t for t in tables.get("telemetry_transcripts", []) if str(t.get("session_id")) == child]
-                    index.setdefault(str(agent["entity_ref"]), (child, mine))
-        return index
-
-    def _final(self, child: str, rows: list[dict[str, Any]]) -> str | None:
-        from scripts.persona_contracts import findings_read
-        from scripts.persona_contracts.findings import BLOCK_MARKER
-        from scripts.telemetry_content import fetch_row
-
-        agent_rows = [r for r in rows if r.get("origin") == "agent" and r.get("purpose") in ("response", "tool_input")]
-        agent_rows.sort(key=lambda r: int(r.get("source_ordinal") or 0), reverse=True)
-        last: str | None = None
-        for row in agent_rows[: findings_read.MAX_FETCH]:
-            for attempt in range(3):
-                try:
-                    text, _env = fetch_row(self.content, child, row["producer"], row["event_id"], int(row["parser_version"]))
-                    break
-                except Exception:  # noqa: BLE001 -- rec-5913: the reader is flaky; a third failure reads as no text
-                    time.sleep(5 * (attempt + 1))
-            else:
-                continue
-            last = findings_read.decode_entry(text)
-            if BLOCK_MARKER in last:
-                return last
-        return last
+            for key in sorted(self.keys):
+                for run in findings_read.in_session_runs(self.named, key, day):
+                    if run["transcript_row_count"]:
+                        sessions.setdefault(str(run["entity_ref"]), str(run["session_id"]))
+        texts = findings_read.final_texts(self.content, list(sessions.values()))
+        return {ref: texts[session].text for ref, session in sessions.items()}
 
     def text(self, run_ref: str) -> str | None:
         path = self.cache_dir / f"{hashlib.sha256(run_ref.encode()).hexdigest()[:16]}.txt"
@@ -423,48 +396,30 @@ class InSessionTexts:
             return path.read_text(encoding="utf-8")
         if self.index is None:
             self.index = self._build()
-        found = self.index.get(run_ref)
-        text = self._final(*found) if found else None
+        text = self.index.get(run_ref)
         if text:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
         return text
 
 
-def _retrying_fetch_row(original: Callable[..., Any], failures: list[str]) -> Callable[..., Any]:
-    """telemetry_content.fetch_row with five attempts per row (rec-5913); a row that never reads returns no text."""
-
-    def fetch(reader: Any, session_id: str, producer: str, event_id: str, parser_version: int) -> Any:
-        for attempt in range(5):
-            try:
-                return original(reader, session_id, producer, event_id, parser_version)
-            except Exception:  # noqa: BLE001 -- a flaky reader or proxy, retried; the failure count is reported
-                time.sleep(5 * (attempt + 1))
-        failures.append(session_id)
-        return "", {}
-
-    return fetch
-
-
-def _cached_in_session(original: Callable[..., Any], cache: Path, failures: list[str]) -> Callable[..., Any]:
-    """read_in_session_subjects one day at a time, each day's rows pickled so a restart resumes (all personas share a day)."""
+def _cached_in_session(original: Callable[..., Any], cache: Path) -> Callable[..., Any]:
+    """read_in_session_subjects one day at a time, each persona-day's rows pickled so a restart resumes."""
     import pickle
 
     from scripts.persona_contracts import findings_read
 
-    def read(named: Any, content: Any, day_from: str, day_to: str) -> Any:
+    def read(named: Any, content: Any, day_from: str, day_to: str, persona: str | None = None) -> Any:
         rows: list[Any] = []
         subjects: dict[str, str] = {}
         for day in findings_read._days(day_from, day_to):
-            path = cache / f"insession-{day}.pkl"
+            path = cache / f"insession-{persona or 'all'}-{day}.pkl"
             if path.exists():
                 got = pickle.loads(path.read_bytes())  # noqa: S301 -- written by this function under the pass dir
             else:
-                before = len(failures)
-                got = original(named, content, day, day)
-                if len(failures) == before:
-                    cache.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes(pickle.dumps(got))
+                got = original(named, content, day, day, persona)
+                cache.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(pickle.dumps(got))
             rows += got[0]
             subjects.update(got[1])
         return rows, subjects
@@ -484,13 +439,10 @@ def fetch_phase(
     doc = json.loads(readback.read_text(encoding="utf-8"))
     if not isinstance(doc.get("registration_sha256"), str):
         raise PacketError("readback_lacks_registration")
-    import scripts.telemetry_content as content_reader
     from scripts.persona_contracts import findings_read as reader
 
-    failures: list[str] = []
-    original, original_read = content_reader.fetch_row, reader.read_in_session_subjects
-    content_reader.fetch_row = _retrying_fetch_row(original, failures)
-    reader.read_in_session_subjects = _cached_in_session(original_read, directory / "cache", failures)
+    original_read = reader.read_in_session_subjects
+    reader.read_in_session_subjects = _cached_in_session(original_read, directory / "cache")
     try:
         for attempt in range(4):
             try:
@@ -501,7 +453,6 @@ def fetch_phase(
                     raise PacketError("network_unavailable") from exc
                 _time.sleep(10 * (attempt + 1))
     finally:
-        content_reader.fetch_row = original
         reader.read_in_session_subjects = original_read
     recorded = records.load_records(
         win.git, persona, until=_time.time(), epoch_time=win.reg.records_epoch_time, disposition=win.reg.row.disposition
@@ -521,7 +472,7 @@ def fetch_phase(
 
     fetch = build_fetch(persona, win.prs, win.ctx, doc["undisposed"], title_of, recorded, excludes, doc["registration_sha256"])
     raw = assign_tokens(fetch, seed)
-    fetch["fetch_failures"] = len(failures)
+    fetch["fetch_failures"] = 0  # a run that stays unreadable now fails the phase; kept for readers of the file
     (directory / f"fetch-{persona}.json").write_text(json.dumps(fetch, indent=1, sort_keys=True), encoding="utf-8")
     (directory / f"raw-titles-{persona}.json").write_text(json.dumps(raw, indent=1, sort_keys=True), encoding="utf-8")
     return fetch

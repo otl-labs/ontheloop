@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import yaml
+
+from scripts.checks.decisions.consolidation_inventory import _citations
 from scripts.checks.decisions.consolidation_inventory import _structured as s
 from scripts.checks.decisions.consolidation_inventory._model import Gate
-from scripts.paths import role_rel
-from tests.checks.decisions.consolidation_inventory import build_repo
+from scripts.paths import current, role_rel, role_table
+from tests.checks.decisions.consolidation_inventory import REAL_ROOT, build_repo
 from tests.fixtures.declared_testpaths import declare_source_roots
 
 
@@ -84,7 +87,7 @@ def test_markers_waivers_census_and_manifests(tmp_path: Path) -> None:
     _write(tmp_path, "scripts/x.sh", "# raise-approved: dec-9001 why\n# raise-approved: dec-5 other\n")
     _write(
         tmp_path,
-        "config/decision_supersession_waivers.yaml",
+        "ontheloop/decisions/supersession_waivers.yaml",
         "waivers:\n  - {superseder: 9001, victim: 4}\n  - {superseder: 5, victim: 6}\n",
     )
     _write(
@@ -113,7 +116,7 @@ def test_every_surface_reads_the_fixture_repo(tmp_path: Path) -> None:
         kinds |= {h.kind for h in hits}
     edited = [h for fn in s.SURFACES for h in _run(fn, root, (9001, 9002))[0]]
     budgets = s.size_budgets(root, edited, Gate(root))
-    assert {h.locator for h in budgets} == {"config/structural_size_budgets.yaml:tests/test_pin.py"} or budgets == []
+    assert {h.locator for h in budgets} == {"ontheloop/checks/structural_size_budgets.yaml:tests/test_pin.py"} or budgets == []
     assert {"chain_edge", "delegated_key", "authorizing_marker", "graduated_record", "decision_list"} <= kinds
     assert [h.victim for h in _run(s.delegated_keys, root, (9001, 9002))[0]] == [9001]
     assert [h.locator for h in _run(s.chain_edges, root, (9001, 9003))[0]] == []
@@ -126,9 +129,43 @@ def test_a_marker_in_a_package_below_the_top_level_is_found(tmp_path: Path) -> N
     assert [h.locator for h in hits] == ["packages/x/src/lib/y.py:1"] and notes == []
 
 
+def test_markers_and_decision_lists_read_the_instance_folder_but_not_a_clones_own_state(tmp_path: Path) -> None:
+    budgets, census = role_rel("structural_size_budgets"), role_rel("decision_census")
+    local = _citations._folder(current().runtime_root)
+    _write(tmp_path, budgets, "budgets:\n  docs/x.yaml: 9  # raise-approved: dec-9001 why\n")
+    _write(tmp_path, census, "acknowledged:\n  - {decision: 9001}\n")
+    _write(tmp_path, f"{local}/cache.yaml", "decisions: [9001]  # raise-approved: dec-9001 why\n")
+    declare_source_roots(tmp_path)
+    assert [h.locator for h in _run(s.markers, tmp_path)[0]] == [f"{budgets}:2"]
+    assert [h.locator for h in _run(s.decision_lists, tmp_path)[0]] == [f"{census}:acknowledged[0].decision"]
+
+
+def test_every_marker_and_decision_key_in_this_repositorys_instance_lists_is_found() -> None:
+    marked: set[tuple[str, int]] = set()
+    keyed: set[tuple[str, int]] = set()
+    for rel in (role_rel(name) for name, row in role_table().items() if row.root == "instance" and row.path.endswith(".yaml")):
+        text = (REAL_ROOT / rel).read_text(encoding="utf-8") if (REAL_ROOT / rel).is_file() else ""
+        for lineno, line in enumerate(text.splitlines(), 1):
+            marked |= {(f"{rel}:{lineno}", int(found.group(2))) for found in [s._MARKER.search(line)] if found}
+        for key, dotted, value in s._walk(yaml.safe_load(text), "") if "verification_registry" not in rel else ():
+            if "decision" in key.lower() and key not in s._KEY_DECISION_SKIPPED and isinstance(value, (int, list)):
+                keyed |= {(f"{rel}:{dotted}", number) for number in s._ints(value)}
+    victims = sorted({number for _, number in marked | keyed})
+    assert marked and marked <= {(h.locator, h.victim) for h in _run(s.markers, REAL_ROOT, victims)[0]}
+    assert keyed and keyed <= {(h.locator, h.victim) for h in _run(s.decision_lists, REAL_ROOT, victims)[0]}
+
+
+def test_a_file_below_two_walked_folders_is_read_once(tmp_path: Path) -> None:
+    declare_source_roots(tmp_path, "scripts", "config/tools")
+    _write(tmp_path, "config/tools/y.py", "# raise-approved: dec-9001 why\n")
+    _write(tmp_path, "config/tools/z.yaml", "decisions_cited: [9001]\n")
+    assert [h.locator for h in _run(s.markers, tmp_path)[0]] == ["config/tools/y.py:1"]
+    assert [h.locator for h in _run(s.decision_lists, tmp_path)[0]] == ["config/tools/z.yaml:decisions_cited"]
+
+
 def test_size_budget_rows_follow_the_files_hits_edit(tmp_path: Path) -> None:
-    _write(tmp_path, "config/prose_budgets.yaml", "  docs/CLAUDE.md: 100\n")
-    _write(tmp_path, "config/structural_size_budgets.yaml", '  "docs/x.yaml": 7\n  docs/other.yaml: 9\n')
+    _write(tmp_path, "ontheloop/checks/prose_budgets.yaml", "  docs/CLAUDE.md: 100\n")
+    _write(tmp_path, "ontheloop/checks/structural_size_budgets.yaml", '  "docs/x.yaml": 7\n  docs/other.yaml: 9\n')
     from scripts.checks.decisions.consolidation_inventory._model import Evidence, make_hit
 
     edited = [
@@ -138,8 +175,8 @@ def test_size_budget_rows_follow_the_files_hits_edit(tmp_path: Path) -> None:
     ]
     rows = s.size_budgets(tmp_path, edited, Gate(tmp_path))
     assert sorted(h.locator for h in rows) == [
-        "config/prose_budgets.yaml:docs/CLAUDE.md",
-        "config/structural_size_budgets.yaml:docs/x.yaml",
+        "ontheloop/checks/prose_budgets.yaml:docs/CLAUDE.md",
+        "ontheloop/checks/structural_size_budgets.yaml:docs/x.yaml",
     ]
 
 
@@ -147,7 +184,7 @@ def test_odd_shapes_are_skipped_without_raising(tmp_path: Path) -> None:
     assert s._ints(True) == set() and s._ints(3.5) == set() and s._ints("a 7, 8") == {7, 8}
     assert s._strings(5) == [] and s._strings({"a": ["x", {"b": "y"}]}) == ["x", "y"]
     _write(tmp_path, role_rel("verification_registry") + "entries/list.yaml", "- a\n- b\n")
-    _write(tmp_path, "config/decision_supersession_waivers.yaml", "waivers: [1, {superseder: 9001, victim: 2}]\n")
+    _write(tmp_path, "ontheloop/decisions/supersession_waivers.yaml", "waivers: [1, {superseder: 9001, victim: 2}]\n")
     _write(tmp_path, "audits/standards-cleanup-census.yaml", "rows: [1]\nexceptions: [2]\n")
     _write(tmp_path, "docs/decision-migration/consolidations/m.yaml", "- not a mapping\n")
     _write(tmp_path, "docs/decisions-index.json", '{"decisions": "no"}')

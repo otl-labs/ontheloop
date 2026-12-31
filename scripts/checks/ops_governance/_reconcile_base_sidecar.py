@@ -2,28 +2,31 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
 
 from scripts.checks import _common
 from scripts.paths import PathRoleError, role_rel
-from scripts.paths.roles import ROLES_REL, parse_roles
+from scripts.paths.at_ref import table_from
+from scripts.paths.roots import files
 
 
 def base_sidecar_rel(root: Path) -> str:
     """The sidecar's path at origin/main; the head role path when that table is absent, unparseable, lacks the row,
     or the row is not a project-root file."""
     head = role_rel("field_semantics_static")
-    result = _common.run(
-        ["git", "show", f"origin/main:{ROLES_REL}"], capture_output=True, text=True, encoding="utf-8", cwd=root
-    )
-    if result.returncode != 0:
-        return head
+
+    def read(rel: str) -> str | None:
+        result = _common.run(["git", "show", f"origin/main:{rel}"], capture_output=True, text=True, encoding="utf-8", cwd=root)
+        return result.stdout if result.returncode == 0 else None
+
     try:
-        table = parse_roles(result.stdout, f"origin/main:{ROLES_REL}")
+        table = table_from(read, PurePosixPath(files().project_file).parent.as_posix(), "origin/main")
     except PathRoleError:
+        return head
+    if table is None:
         return head
     row = table.roles.get("field_semantics_static")
     if row is None or table.roots.get(row.root) != "project_root" or row.path.endswith("/"):

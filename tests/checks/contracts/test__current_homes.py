@@ -9,8 +9,9 @@ from typing import Any
 import pytest
 import yaml
 
+from scripts.checks.contracts._current_homes import read_homes
 from scripts.checks.contracts.validate_project_configuration import validate_project_configuration
-from tests.fixtures.settings_registry import CONTRACT, HOMES, REPO, build_root, expect_failure, mutate
+from tests.fixtures.settings_registry import CONTRACT, FILES, HOMES, REPO, build_root, expect_failure, mutate
 
 REGION = "clouds.aws.region"
 MODEL = "ports.run_persona.litellm.model"
@@ -96,8 +97,14 @@ def test_a_registry_row_may_not_carry_the_block_again(root: Path, capsys: pytest
     expect_failure(root, capsys, "this_repository")
 
 
+def test_homes_are_read_where_the_checked_trees_own_files_table_says(root: Path) -> None:
+    mutate(root, lambda d: d["files"].update(project_file="elsewhere/project.yaml"), FILES)
+    homes, findings = read_homes(root, [])
+    assert homes == {} and len(findings) == 1 and "holds no elsewhere/project.yaml" in findings[0]
+
+
 def test_resolved_row_home_reads_the_files_key(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    mutate(root, lambda d: d["files"].update(project_file="ontheloop/other.yaml"))
+    mutate(root, lambda d: d["files"].update(project_file="ontheloop/other.yaml"), FILES)
     expect_failure(root, capsys, "holds no ontheloop/other.yaml")
     (root / "ontheloop/other.yaml").write_text("schema_version: 1\n", encoding="utf-8")
     expect_failure(root, capsys, f"setting {REGION}: resolved row's current_home does not match its local home")

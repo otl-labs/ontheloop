@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from scripts.north_star_models import load_north_star
-from scripts.personas import execute, materialise, scout_input
+from scripts.personas import execute, materialise, persona_index, scout_input
 from scripts.personas.materialise import Unusable
 from scripts.roadmap import plan_fingerprint
 
@@ -28,7 +28,7 @@ COPIED = (
     scout_input.DECISIONS,
     scout_input.ROADMAP,
     "docs/ROADMAP-PLATFORM-ARCHIVE.yaml",
-    execute.INDEX,
+    *persona_index.rels(),
     f"{execute.CONTRACTS}/{PERSONA}.yaml",
 )
 PLAN = {"slug": "sample", "intent": "x", "scope": [{"file": "scripts/personas/route.py", "action": "Modify"}]}

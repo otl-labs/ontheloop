@@ -37,8 +37,8 @@ from typing import Any
 import yaml
 
 from scripts.checks import _common, _marker_guard
+from scripts.paths import role_rel
 
-_BASELINE_REL_PATH = "config/composite_action_body_baseline.yaml"
 _BASELINE_SECTION = "r3_workflows"
 _WORKFLOW_GLOBS = ("*.yml", "*.yaml")
 _WORKFLOW_SURFACE = ".github/workflows"
@@ -152,7 +152,7 @@ def workflow_mention_candidates(key: str) -> list[str]:
 
 
 _R3_WORKFLOWS_SPEC = _marker_guard.RegistrySpec(
-    rel_path=_BASELINE_REL_PATH,
+    role="composite_action_body_baseline",
     token="raise-approved",
     gated_direction="up",
     extractor=_marker_guard.make_section_extractor(
@@ -172,7 +172,8 @@ def check_workflow_bodies(decision_bodies: dict[int, str]) -> list[str]:
     workflow violation is never read as a composite-action one in CI failure text (Decision 104),
     even though the enclosing registered check name and its `failed.append` label are unchanged.
     """
-    baseline_path = _common.ROOT / _BASELINE_REL_PATH
+    baseline_rel = role_rel("composite_action_body_baseline")
+    baseline_path = _common.ROOT / baseline_rel
     raw_text = baseline_path.read_text(encoding="utf-8") if baseline_path.exists() else ""
     parsed = yaml.safe_load(raw_text) or {}
     baseline = parsed if isinstance(parsed, dict) else {}
@@ -185,7 +186,7 @@ def check_workflow_bodies(decision_bodies: dict[int, str]) -> list[str]:
     unknown_sections = sorted(set(baseline) - _KNOWN_BASELINE_SECTIONS)
     if unknown_sections:
         violations.append(
-            f"R3-workflow: {_BASELINE_REL_PATH} carries unrecognised top-level section(s) "
+            f"R3-workflow: {baseline_rel} carries unrecognised top-level section(s) "
             f"{unknown_sections}. The sections of the file governing {_WORKFLOW_SURFACE}/ bodies are a "
             f"frozen allowlist ({sorted(_KNOWN_BASELINE_SECTIONS)}) held in this guard's own "
             "_KNOWN_BASELINE_SECTIONS constant -- admitting a fourth grandfather roster here requires "
@@ -197,7 +198,7 @@ def check_workflow_bodies(decision_bodies: dict[int, str]) -> list[str]:
         if entry is None:
             violations.append(
                 f"R3-workflow: {key} ({line_count} lines) is an inline `run:` body under "
-                f"{_WORKFLOW_SURFACE}/ with no {_BASELINE_REL_PATH} {_BASELINE_SECTION} entry -- register "
+                f"{_WORKFLOW_SURFACE}/ with no {baseline_rel} {_BASELINE_SECTION} entry -- register "
                 "it (with a `# raise-approved: dec-NNN <reason>` marker if intentionally large), or "
                 "extract it into a script under scripts/ci/ (Decision 162 R3; audit finding SGE-03)."
             )

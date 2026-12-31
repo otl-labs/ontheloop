@@ -136,6 +136,14 @@ def test_persona_filter_returns_only_that_persona() -> None:
     assert len(_runs(con, "all")) == 4
 
 
+def test_runs_carry_their_tenant_and_project_ids() -> None:
+    con = _catalog()
+    _session(con, "drill-cr", "litellm", "code-review", project=_DRILL)
+    rows = _runs(con, "all")
+    assert {r["producer"] for r in rows} == {"claude_code", "litellm"}
+    assert {(r["tenant_id"], r["project_id"]) for r in rows} == {(_TENANT, _REAL)}
+
+
 def test_claude_code_run_reads_its_child_session_only() -> None:
     con = _catalog()
     (row,) = [r for r in _runs(con, "code-review") if r["producer"] == "claude_code"]

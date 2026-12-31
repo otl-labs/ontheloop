@@ -11,12 +11,12 @@ content_hash), a client-side content_hash skip gate (reads the current row's has
 ducklake_reader boundary to decide whether a write is needed -- the write source stays
 DECISIONS.md, never a read cache), and a per-run fidelity tripwire that fails loudly on a
 NEW live-h2 entry with an empty decision_text or a non-ISO decided_date, checked against the
-checked-in allowlist at config/agent/data_quality/decisions/fidelity_baseline.yaml.
+checked-in allowlist at ontheloop/decisions/fidelity_baseline.yaml.
 
 DCG-03 divergence guard (PLAN-dcg-compaction-lifecycle, Decision 149): the backfill also
 asserts every ops_decisions current-projection id has a matching '## Decision N:' header in
 docs/DECISIONS.md or docs/DECISIONS_ARCHIVE.md (scripts.decisions_md.decision_header_numbers()),
-via an allowlist-diff baseline at config/agent/data_quality/decisions/orphan_baseline.yaml
+via an allowlist-diff baseline at ontheloop/decisions/orphan_baseline.yaml
 (mirrors the fidelity_baseline.yaml pattern). Raises RuntimeError loudly (Decision 55) on any
 NEW orphan -- a warehouse current row with no backing header and not in the baseline.
 
@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, Optional, cast
 
 import yaml
 
+from scripts.decisions.ids import DEC_ID_TEXT
 from scripts.ops_portal._common import decisions_jsonl
 from scripts.ops_portal.cache import _refresh_cache_after_write, _sanitize_record, _sync_table
 from scripts.ops_portal.reader_transient import is_reader_unavailable
@@ -155,7 +156,7 @@ def _assert_no_orphaned_current_rows(profile: Optional[str] = None, reader: Opti
 
     An "orphan" is an ops_decisions current-projection row (identified by its 'id' column) with
     no matching '## Decision N:' header in docs/DECISIONS.md or docs/DECISIONS_ARCHIVE.md, and
-    not present in the checked-in config/agent/data_quality/decisions/orphan_baseline.yaml
+    not present in the checked-in ontheloop/decisions/orphan_baseline.yaml
     allowlist. If a header were ever removed from both files without a replacement, its
     warehouse current row would otherwise be served forever in its last state with no signal it
     was retired -- this guard makes that latent hazard loud instead (Decision 55).
@@ -259,7 +260,7 @@ def _fetch_decision_from_reader(decision_id: str, profile: Optional[str] = None)
     ops table, its sole backend. Decision 69: raises on reader failure; never returns cache.
     Returns the coerced record dict or None if not found.
     """
-    if not re.fullmatch(r"dec-\d+", decision_id):
+    if not re.fullmatch(DEC_ID_TEXT, decision_id):
         raise ValueError(f"_fetch_decision_from_reader: invalid decision_id: {decision_id!r}")
 
     from scripts.sync.ops import _coerce_ops_decisions_row  # noqa: PLC0415

@@ -13,6 +13,7 @@ from typing import Callable
 import pytest
 import yaml
 
+from scripts.checks import registry
 from scripts.checks.contracts import _rule_grammar as grammar
 from scripts.checks.contracts import validate_ops_rule_source as check_mod
 from scripts.checks.contracts._manifest import ENTRIES
@@ -50,6 +51,7 @@ _FILES = (
     *(f"docs/contracts/{name}.yaml" for name in (*_WRITER_TABLES, *_BASELINES, *_FILE_BACKED)),
     "config/agent/data_quality/ops.yaml",
     *source_registry.part_rels(),
+    role_rel("exemption_owners"),
     "src/common/ducklake_scd2_schema.py",
     "src/schemas/rec.py",
     "src/common/ducklake_named_reads.py",
@@ -140,7 +142,7 @@ def _bad_leg(field: str, kind: str, **sub) -> Callable[[dict], None]:
 
 
 def _drop_exemption(doc: dict) -> None:
-    del _fields(doc)["acceptance"]["dq_intent"]["write_time_exemptions"]
+    del _fields(doc)["acceptance"]["dq_intent"]["write_time_exemptions"]["acceptance_lint"]
 
 
 def _exemption(field: str, kind: str, **values) -> Callable[[dict], None]:
@@ -387,7 +389,7 @@ def test_registered_in_the_contracts_manifest() -> None:
         True,
         "full_after_lint",
     )
-    globs = set(entry.pre_globs or ())
+    globs = set(registry.entry_globs(entry) or ())
     for required in (
         "docs/contracts/ops_recommendations.yaml",
         "docs/contracts/ops_decisions.yaml",

@@ -19,6 +19,7 @@ from scripts.verify_ci_workflow._apply import (
     _check_terraform_apply_concurrency,
     _recovery_step_body,
 )
+from scripts.verify_ci_workflow._blocking import _check_validate_blocks
 from scripts.verify_ci_workflow._ci_rca import (
     _CI_RCA_FETCH_STEP,
     _PATTERN_MATCHING_CONSTRUCT_RE,
@@ -73,6 +74,7 @@ __all__ = [
     "_check_recovery_workflow_topology",
     "_check_signal_green_needs",
     "_check_terraform_apply_concurrency",
+    "_check_validate_blocks",
     "_check_validate_single_source",
     "_ci_rca_fetch_source_comment",
     "_decision_72_entry",

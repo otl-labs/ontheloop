@@ -1,4 +1,5 @@
-"""Rule (r) of validate_project_configuration: the tracked settings file validates against the registry schema.
+"""Rule (r) of validate_project_configuration: the tracked settings file validates against the registry schema; and the
+contract's files key, a copy, equals the path resolver's own table (rec-6813).
 
 The tmp-root helper copies every input the check reads and touches every reader and role path, so each negative case
 carries only its own finding and the green cases are green.
@@ -13,16 +14,22 @@ import pytest
 import yaml
 
 from scripts.checks.contracts.validate_project_configuration import validate_project_configuration
+from scripts.personas import persona_index
 
 _REPO = Path(__file__).resolve().parents[3]
 _CONTRACT = "docs/contracts/project-configuration.yaml"
+_FILES = "scripts/paths/files.yaml"
+_TABLES = ("scripts/paths/roles.yaml", "ontheloop/paths/roles.yaml")
 _COPIED = (
     _CONTRACT,
     "ontheloop/settings/current_homes.yaml",
     "docs/contracts/ports.yaml",
     "docs/contracts/path-roles.yaml",
+    _FILES,
+    *_TABLES,
     "docs/contracts/release-classification.yaml",
-    "docs/contracts/executor-personas.yaml",
+    "config/release/classification_rows.yaml",
+    *persona_index.rels(),
     "docs/contracts/inference-provider.yaml",
     "docs/contracts/decision-entry.yaml",
     "docs/ROADMAP-PLATFORM.yaml",
@@ -53,8 +60,7 @@ def _seed(tmp_path: Path) -> Path:
         for reader in row["readers"]:
             if "/" in reader:
                 _touch(tmp_path, reader)
-    roles = yaml.safe_load((_REPO / "docs/contracts/path-roles.yaml").read_text(encoding="utf-8"))["roles"]
-    for role in roles.values():
+    for role in [r for t in _TABLES for r in yaml.safe_load((_REPO / t).read_text(encoding="utf-8"))["roles"].values()]:
         _touch(tmp_path, f"ontheloop/{role['path']}" if role["root"] == "instance" else role["path"])
     for rel in (".claude/settings.json", "scripts/aws_profile.py"):
         _touch(tmp_path, rel)
@@ -86,6 +92,12 @@ def test_green_helper_root_is_green(root: Path, capsys: pytest.CaptureFixture[st
     assert failed == [], out
 
 
+def test_a_broken_part_of_the_persona_index_fails_rule_l(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (root / persona_index.rels()[1]).write_text("personas: []\n", encoding="utf-8")
+    failed, out = _run(root, capsys)
+    assert failed and "cannot be read for rule (l)" in out and persona_index.rels()[1] in out
+
+
 @pytest.mark.parametrize(
     ("text", "needle"),
     [
@@ -114,3 +126,29 @@ def test_settings_rule_never_reads_local_root(root: Path, capsys: pytest.Capture
     clone.write_text("this: [is: not valid\n", encoding="utf-8")
     failed, out = _run(root, capsys)
     assert failed == [], out
+
+
+@pytest.mark.parametrize(
+    ("rel", "values", "needle"),
+    [
+        (_CONTRACT, {"files": {"project_file": "x.yaml"}}, f"files must equal {_FILES} files"),
+        (_CONTRACT, {"files": None}, f"files must equal {_FILES} files"),
+        (_FILES, {"extra": 1}, f"{_FILES} must hold exactly the key files"),
+    ],
+)
+def test_contract_files_copy_must_equal_the_table(
+    root: Path, capsys: pytest.CaptureFixture[str], rel: str, values: dict[str, object], needle: str
+) -> None:
+    body = yaml.safe_load((root / rel).read_text(encoding="utf-8"))
+    (root / rel).write_text(yaml.safe_dump({**body, **values}), encoding="utf-8")
+    failed, out = _run(root, capsys)
+    assert failed == [_LABEL], out
+    assert needle in out
+
+
+@pytest.mark.parametrize("files", [None, {"project_file": "x.yaml"}, {"project_file": 1, "local_root": "a/", "retired": []}])
+def test_files_block_that_does_not_load_fails(root: Path, files: object) -> None:
+    (root / _FILES).write_text(yaml.safe_dump({} if files is None else {"files": files}), encoding="utf-8")
+    failed: list[str] = []
+    validate_project_configuration(failed, root=root)
+    assert failed == ["Project configuration contract"]

@@ -3,7 +3,7 @@ docs/contracts/check-accounting.yaml).
 
 AST-scans every registered check's defining module for an examined()/skipped() declaration
 (scripts.checks.registry's accounting API -- see that module's docstring). A check absent from
-config/check_accounting_baseline.yaml that declares nothing FAILS. The baseline is a ONE-TIME,
+ontheloop/checks/accounting_baseline.yaml that declares nothing FAILS. The baseline is a ONE-TIME,
 shrink-only grandfather roster with NO marker escape grammar (Decision 165). It is paid down: this
 module's own frozen `_BASELINE_SEED`, the ceiling on what a roster may name, is empty, so any entry
 FAILS and an absent roster reads as an empty one. The touch-it-fix-it obligation stays: editing a

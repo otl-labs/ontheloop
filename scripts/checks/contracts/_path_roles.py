@@ -1,38 +1,61 @@
-"""Rules for docs/contracts/path-roles.yaml (rec-5908), run by validate_project_configuration.
+"""Rules for the path role tables (rec-5908), run by validate_project_configuration.
+
+The shipped table is scripts/paths/roles.yaml, package data; this repository's own roles are in the project table under
+the instance root; docs/contracts/path-roles.yaml holds their field semantics and names both files.
 
 Binds this repository only (Decision 211 cl.2): the existence and classification rules read this repository's layout and
 release-classification.yaml; scripts/paths/roles.py holds the parse rules that ship. One finding per defect; the table is
-read fresh on every call through parse_roles, so the body, roots and roles come from the one parser.
+read fresh on every call through the resolver's own parsers, so the body, roots and roles come from them.
 """
 
 from __future__ import annotations
 
 from pathlib import Path, PurePosixPath
 
+import yaml
+
 from scripts.checks.contracts import release_table
-from scripts.paths import ProjectRootNotFound, resolve
-from scripts.paths.roles import ROLES_REL, PathRoleError, Role, RoleTable, parse_roles
+from scripts.paths import ProjectRootNotFound, contract_rel, resolve
+from scripts.paths.at_ref import tree_reader
+from scripts.paths.roles import ROLES_REL, PathRoleError, Role, RoleTable, parse_project_roles, parse_roles, project_roles_rel
+from scripts.paths.roots import TABLES_REL, files
 
 _ENVELOPE = frozenset({"contract", "amendment_log"})
-_BODY_KEYS = frozenset({"semantics", "roots", "roles"})
+_CONTRACT_KEYS = frozenset({"semantics", "tables"})
+_TABLE_KEYS = frozenset({"roots", "roles"})
 _ROW_FIELDS = frozenset({"root", "path", "required"})
 _PROJECT_BUCKETS = frozenset({"repository_only", "init_scaffold"})
 _LABEL = "path-roles"
 _TABLE = "path-roles.yaml"
 
 
-def _structure(table: RoleTable) -> list[str]:
-    out: list[str] = []
-    for key in table.body:
-        if key not in _ENVELOPE | _BODY_KEYS:
-            out.append(f"{_LABEL}: unexpected top-level key {key!r} in {_TABLE}")
-    names = list(table.roles)
-    if names != sorted(names):
-        out.append(f"{_LABEL}: roles are not sorted by name")
-    semantics = table.body.get("semantics")
+def instance_rel() -> str:
+    return PurePosixPath(files().project_file).parent.as_posix()
+
+
+def _structure(shipped: RoleTable, own_names: list[str]) -> list[str]:
+    out = [f"{_LABEL}: unexpected top-level key {key!r} in {ROLES_REL}" for key in shipped.body if key not in _TABLE_KEYS]
+    for rel, names in ((ROLES_REL, list(shipped.roles)), (project_roles_rel(instance_rel()), own_names)):
+        if names != sorted(names):
+            out.append(f"{_LABEL}: roles are not sorted by name in {rel}")
+    return out
+
+
+def _contract(root: Path) -> list[str]:
+    try:
+        body = yaml.safe_load((root / contract_rel(_TABLE)).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        return [f"{_LABEL}: cannot read {_TABLE}: {exc}"]
+    if not isinstance(body, dict):
+        return [f"{_LABEL}: {_TABLE} is not a mapping"]
+    out = [f"{_LABEL}: unexpected top-level key {key!r} in {_TABLE}" for key in body if key not in _ENVELOPE | _CONTRACT_KEYS]
+    homes = {"shipped": ROLES_REL, "project": project_roles_rel(instance_rel())}
+    if body.get("tables") != homes:
+        out.append(f"{_LABEL}: {_TABLE} tables must be {homes}, where the resolver reads the tables")
+    semantics = body.get("semantics")
     if not isinstance(semantics, dict):
         return [*out, f"{_LABEL}: semantics must be a mapping"]
-    wanted = _BODY_KEYS | _ROW_FIELDS
+    wanted = _CONTRACT_KEYS | _TABLE_KEYS | _ROW_FIELDS
     for key in sorted(map(str, set(semantics) - wanted)):
         out.append(f"{_LABEL}: semantics key {key!r} names no body key or row field")
     for key in sorted(wanted - set(semantics)):
@@ -68,7 +91,7 @@ def _classification(table: RoleTable, root: Path, base_rel: dict[str, str], loca
             continue
         own = rows.resolve(rel)
         if own is None:
-            out.append(f"{_LABEL}: role {role.name} path {rel} is unclassified in release-classification.yaml")
+            out.append(f"{_LABEL}: role {role.name} path {rel} is unclassified in {release_table.ROWS_REL}")
             continue
         candidates = [(rel, own)]
         if role.path.endswith("/"):
@@ -114,14 +137,19 @@ def _rel(path: Path, base: Path) -> str:
 
 
 def check_path_roles(root: Path) -> list[str]:
-    path = root / ROLES_REL
+    own_rel = project_roles_rel(instance_rel())
     try:
-        table = parse_roles(path.read_text(encoding="utf-8"), str(path))
+        read = tree_reader(root)
+        text, own = read(ROLES_REL), read(own_rel)
+        if text is None:
+            return [f"{_LABEL}: {ROLES_REL} is missing"]
+        shipped = parse_roles(text, ROLES_REL)
+        table = parse_project_roles(own, own_rel, shipped) if own is not None else shipped
     except (OSError, PathRoleError) as exc:
         return [f"{_LABEL}: {exc}"]
-    findings = _structure(table)
+    findings = [*_contract(root), *_structure(shipped, [n for n in table.roles if n not in shipped.roles])]
     try:
-        paths = resolve(root, release_root=root)
+        paths = resolve(root, release_root=root, tables=root / TABLES_REL)
     except ProjectRootNotFound as exc:
         return [*findings, f"{_LABEL}: {exc}"]
     base_rel = {

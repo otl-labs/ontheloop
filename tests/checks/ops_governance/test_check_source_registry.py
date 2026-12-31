@@ -1,6 +1,5 @@
 """Tests for check_source_registry() (widened scan set, PLAN-convergence-health-prod-drift-red)."""
 
-import re
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,28 +13,15 @@ from scripts.ops_portal import source_registry
 from scripts.ops_portal.rec_write_guidance import load_source_registry, registry_ids
 from scripts.ops_portal.source_registry import part_paths
 from scripts.paths import contract_rel, role_rel
+from scripts.personas import persona_index
+from tests.fixtures.persona_parts import OURS, PLACEMENT_CASES, SHIPS, write_persona_parts
 from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
-from tests.fixtures.source_registry import write_registry
+from tests.fixtures.project_root import with_own_roles
+from tests.fixtures.source_registry import probes_checked, raw_probe_count, write_registry
 
 
 def _mk_entry(cid: str) -> dict:
     return {"canonical_id": cid, "description": "d", "signal_interpretation": "s", "added_date": "2026-01-01"}
-
-
-def _raw_probe_count(text: str) -> int:
-    """Quoted entries under every acceptance_probes key, counted from the raw text (flow or block style)."""
-    lines, total = text.split("\n"), 0
-    for n, line in enumerate(lines):
-        key = re.match(r"\s+acceptance_probes:(.*)$", line)
-        if not key:
-            continue
-        chunks = [key.group(1)]
-        for follow in lines[n + 1 :]:
-            if not re.match(r"\s+- [\"']", follow):
-                break
-            chunks.append(follow)
-        total += sum(len(re.findall(r"\"[^\"]*\"|'[^']*'", c)) for c in chunks)
-    return total
 
 
 class TestScannedPaths:
@@ -102,7 +88,7 @@ class TestCheckSourceRegistry:
         """A no---assert probe, a two-segment probe, a non-str and an empty probe, and a null or non-list value each
         fail the check and are named."""
 
-        root = fixture_project
+        root = with_own_roles(fixture_project)
         entry = _mk_entry("doc-freshness") | {
             "acceptance_probes": ["bin/venv-python -m a --check", "x --assert-a && y --assert-b", 7, ""]
         }
@@ -130,15 +116,15 @@ class TestCheckSourceRegistry:
         failed: list[str] = []
         check_source_registry(failed)
         assert failed == []
-        checked = int(re.search(r"(\d+) acceptance probe\(s\) checked", capsys.readouterr().out).group(1))  # type: ignore[union-attr]
+        checked = probes_checked(capsys.readouterr().out)
         parts = part_paths(Path(__file__).resolve().parents[3])
-        assert checked == sum(_raw_probe_count(part.read_text(encoding="utf-8")) for part in parts)
+        assert checked == sum(raw_probe_count(part.read_text(encoding="utf-8")) for part in parts)
         assert checked >= 28
 
     def test_repeated_assert_token_on_one_source_fails(self, fixture_project: Path, capsys) -> None:
         """Two probes on one entry sharing an --assert token fail; two distinct tokens pass."""
 
-        root = fixture_project
+        root = with_own_roles(fixture_project)
         (root / "scripts").mkdir(parents=True, exist_ok=True)
         (root / "scripts" / "ops_data_portal.py").write_text("", encoding="utf-8")
         for probes, ok in (
@@ -172,7 +158,7 @@ class TestCheckSourceRegistry:
     ) -> None:
         """Every monitor_closes item names one probe of its own entry, once; anything else fails and is named."""
 
-        root = fixture_project
+        root = with_own_roles(fixture_project)
         (root / "scripts").mkdir(parents=True, exist_ok=True)
         (root / "scripts" / "ops_data_portal.py").write_text("", encoding="utf-8")
         entry = _mk_entry("doc-freshness") | {
@@ -189,7 +175,7 @@ class TestCheckSourceRegistry:
     def test_schedule_yaml_is_not_read(self, fixture_project: Path) -> None:
         """A schedule.yaml naming an unregistered agent is ignored: the schedule leg is retired (Decision 302)."""
 
-        root = fixture_project
+        root = with_own_roles(fixture_project)
         write_registry(root, [_mk_entry("doc-freshness")])
         (root / ".github" / "agents").mkdir(parents=True)
         (root / ".github" / "agents" / "schedule.yaml").write_text(
@@ -272,7 +258,7 @@ class TestCheckSourceRegistry:
 
     def test_declares_examined_outcome(self, tmp_path: Path) -> None:
         """Decision 170: the check declares examined() so it can shed its
-        config/check_accounting_baseline.yaml grandfather entry."""
+        ontheloop/checks/accounting_baseline.yaml grandfather entry."""
 
         write_registry(tmp_path, [_mk_entry("manual")])
         (tmp_path / "scripts").mkdir(parents=True)
@@ -339,6 +325,7 @@ class TestRegistryParts:
     }
 
     def _run(self, root: Path, capsys, shipped: tuple, instance: list, *, classes: bool = True) -> str:
+        with_own_roles(root)
         write_registry(root, instance, shipped=shipped)
         files = {
             "scripts/ops_portal/writer.py": "NAMES = 'code-review'\n",
@@ -456,6 +443,7 @@ class TestAgentIdReferences:
 
     @staticmethod
     def _run(root: Path, capsys, entries: object, files: dict[str, object] | None = None) -> str:
+        with_own_roles(root)
         write_registry(root, entries)
         for rel, content in (files or {}).items():
             path = root / rel
@@ -562,3 +550,28 @@ class TestAgentIdReferences:
             "implement-session": "implement-agent",
             "Autonomous Postflight Cleanup": "autonomous-postflight-cleanup",
         }.items() <= legacy.items()
+
+
+class TestPersonaRowPlacement:
+    """Each persona index row stands in the part its contract's release class decides (rec-7809)."""
+
+    @staticmethod
+    def _run(capsys) -> tuple[list[str], str]:
+        failed: list[str] = []
+        check_source_registry(failed)
+        return failed, capsys.readouterr().out
+
+    @pytest.mark.parametrize(("shipped", "own", "expected"), PLACEMENT_CASES)
+    def test_a_row_stands_in_the_part_its_contract_decides(
+        self, fixture_project: Path, capsys, shipped: str, own: str, expected: str | None
+    ) -> None:
+        write_persona_parts(fixture_project, shipped, own)
+        failed, out = self._run(capsys)
+        if expected is None:
+            assert failed == [] and "belongs in" not in out
+        else:
+            assert failed and expected.format(*persona_index.rels()) in out
+
+    def test_without_a_release_table_no_row_is_judged(self, fixture_project: Path, capsys) -> None:
+        write_persona_parts(fixture_project, OURS, SHIPS, classes=None)
+        assert "belongs in" not in self._run(capsys)[1]

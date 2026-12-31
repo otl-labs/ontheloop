@@ -56,7 +56,7 @@ class TestPromotedGateClosures:
 
     @staticmethod
     def _covered(path: str) -> bool:
-        globs = next(e for e in _manifest.ENTRIES if e.name == "validate_executor_boundary").pre_globs or ()
+        globs = registry.entry_globs(next(e for e in _manifest.ENTRIES if e.name == "validate_executor_boundary")) or ()
         return any(fnmatch(path, glob) for glob in globs)
 
     @pytest.mark.parametrize("path", _CLOSURE_INPUTS)

@@ -49,9 +49,9 @@ class TestRoadmapManifest:
         assert entry.full_segment == "full_after_lint"
         assert {
             "docs/contracts/roadmap-liveness.yaml",
-            "config/roadmap_liveness_baseline.yaml",
+            "ontheloop/roadmap/liveness_baseline.yaml",
             "scripts/platform_roadmap_liveness.py",
-        } <= set(entry.pre_globs or ())
+        } <= set(registry.entry_globs(entry) or ())
 
     def test_approval_routing_entry_is_pre_without_globs_and_in_the_full_tier(self) -> None:
         entry = next(e for e in _manifest.ENTRIES if e.name == "validate_approval_routing")
@@ -67,7 +67,7 @@ class TestGatedEntryInputClosures:
 
     @staticmethod
     def _globs(name: str) -> set[str]:
-        return set(next(e for e in _manifest.ENTRIES if e.name == name).pre_globs or ())
+        return set(registry.entry_globs(next(e for e in _manifest.ENTRIES if e.name == name)) or ())
 
     @pytest.mark.parametrize(
         "name",
@@ -188,7 +188,7 @@ _CLOSURE_INPUTS: dict[str, tuple[str, ...]] = {
     ),
     "validate_roadmap_liveness": (
         "docs/contracts/roadmap-liveness.yaml",
-        "config/roadmap_liveness_baseline.yaml",
+        "ontheloop/roadmap/liveness_baseline.yaml",
         "scripts/platform_roadmap_liveness.py",
         "scripts/platform_roadmap_models.py",
         "scripts/platform_roadmap_state.py",
@@ -214,7 +214,7 @@ class TestClosureMembersAreCovered:
 
     @staticmethod
     def _covered(name: str, path: str) -> bool:
-        globs = next(e for e in _manifest.ENTRIES if e.name == name).pre_globs or ()
+        globs = registry.entry_globs(next(e for e in _manifest.ENTRIES if e.name == name)) or ()
         return any(fnmatch(path, glob) for glob in globs)
 
     @pytest.mark.parametrize(

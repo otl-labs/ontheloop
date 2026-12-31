@@ -6,9 +6,9 @@ evaluator.none_grandfathered debt record to a machine-enforced check:
 
   1. known_r1_violators (keys AND pinned_lines) equals BOTH
      scripts/checks/ci_guards/validate_composite_action_shell_bodies.py's frozen
-     _R1_KNOWN_VIOLATORS constant (keys) and config/composite_action_body_baseline.yaml's `r1:`
+     _R1_KNOWN_VIOLATORS constant (keys) and ontheloop/checks/composite_action_body_baseline.yaml's `r1:`
      section (keys + pinned-line ceilings).
-  2. baseline_file.path equals the guard's own _BASELINE_REL_PATH constant.
+  2. baseline_file.path equals the composite_action_body_baseline path role.
   3. baseline_file.section_allowlist.sections equals
      scripts/checks/ci_guards/_workflow_shell_bodies.py's frozen _KNOWN_BASELINE_SECTIONS
      constant.
@@ -105,7 +105,7 @@ def _check_baseline_file(data: dict, baseline_rel_path: str, known_baseline_sect
     if declared_path != baseline_rel_path:
         failed.append(
             f"Composite-action-shape roster parity: {_CONTRACT_NAME} baseline_file.path {declared_path!r} "
-            f"does not equal the guard's _BASELINE_REL_PATH {baseline_rel_path!r}"
+            f"does not equal the composite_action_body_baseline role path {baseline_rel_path!r}"
         )
     sections = _dig(baseline_file, "section_allowlist", "sections")
     if not isinstance(sections, list) or not sections:
@@ -219,7 +219,7 @@ def validate_composite_action_shape_rosters(
     """Fail if composite-action-shape.yaml's declared rosters diverge from the live guard/config
     surfaces, or if a declared delegate/script does not resolve on disk.
 
-    `baseline_config_path` overrides config/composite_action_body_baseline.yaml's location for
+    `baseline_config_path` overrides ontheloop/checks/composite_action_body_baseline.yaml's location for
     test isolation -- it is a SEPARATE file from `contracts_dir`, injected independently so a
     red-path test can perturb either surface without touching the real repo tree. `repo_root`
     likewise overrides the tree assertion group 5's agent-loop cap census scans (.github/**) --
@@ -229,7 +229,6 @@ def validate_composite_action_shape_rosters(
     # small) -- these two modules are only needed when this check actually runs.
     from scripts.checks.ci_guards._workflow_shell_bodies import _KNOWN_BASELINE_SECTIONS  # noqa: PLC0415
     from scripts.checks.ci_guards.validate_composite_action_shell_bodies import (  # noqa: PLC0415
-        _BASELINE_REL_PATH,
         _R1_KNOWN_VIOLATORS,
     )
 
@@ -256,7 +255,9 @@ def validate_composite_action_shape_rosters(
     examined_count = 0
 
     violators_failed, violators_examined = _check_known_r1_violators(data, baseline_config_path, _R1_KNOWN_VIOLATORS)
-    baseline_failed, baseline_examined = _check_baseline_file(data, _BASELINE_REL_PATH, _KNOWN_BASELINE_SECTIONS)
+    baseline_failed, baseline_examined = _check_baseline_file(
+        data, role_rel("composite_action_body_baseline"), _KNOWN_BASELINE_SECTIONS
+    )
     conformant_failed, conformant_examined = _check_known_r1_conformant(data)
     closing_failed, closing_examined = _check_closing_instance(data)
     caps_failed, caps_examined = _check_agent_loop_caps(data, repo_root if repo_root is not None else _common.ROOT)
@@ -275,7 +276,7 @@ def validate_composite_action_shape_rosters(
 
 
 def _read_baseline_section(baseline_config_path: Path | None, section: str) -> dict[str, int] | None:
-    """Read `section` from config/composite_action_body_baseline.yaml (or the injected override).
+    """Read `section` from ontheloop/checks/composite_action_body_baseline.yaml (or the injected override).
     Returns None if the file, the section, or the section's shape is missing/malformed."""
     baseline_path = (
         baseline_config_path if baseline_config_path is not None else _common.ROOT / role_rel("composite_action_body_baseline")

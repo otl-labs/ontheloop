@@ -1,0 +1,277 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: ci-rca-check-prints-filed-ids
+intent: >-
+  The failure investigator's check step prints a four-field summary of the run and the ids of the recs it filed, or its
+  error, and never the investigator's result, so the public job log carries only what the job itself decides to say
+  (rec-2028).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-ci-rca-check-prints-filed-ids.yaml
+implementation_declared: true
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-2028 (Medium, ws-agents-in-github). No tier_item is claimed.
+closes_criteria: []
+cites: ["dec:235", "dec:290"]
+amends: []
+introduces: []
+scope:
+  - file: scripts/ci_rca/filing.py
+    action: Modify
+    purpose: >-
+      New function run_summary(output_path) -> dict and a --summary mode of main() that prints it as one compact JSON
+      line (json.dumps with separators (",", ":"), keys in the order below) and exits 0 whatever the file holds. The
+      dict has exactly four keys. subtype: the envelope's subtype when it is a str that fully matches [a-z_]{1,40},
+      "unrecognised" when it is anything else. is_error: the envelope's value when it is a bool, else null. num_turns:
+      the envelope's value when it is an int, not a bool, from 0 to 9999, else null. permission_denials: a list with one
+      {"tool_name": NAME} object per entry of the envelope's list, NAME being the entry's tool_name when it is a str
+      that fully matches [A-Za-z][A-Za-z_-]{0,79} (letters, underscore and hyphen, no digit) and "unrecognised" otherwise, an entry that is not an object included; an absent or non-list value gives []. A
+      file that is missing, unreadable, not JSON or not a JSON object gives subtype "unreadable", null, null, []. No
+      other field of the envelope is read, and --summary never calls _warn_if_corrupt_envelope. main()'s positional
+      filter and usage line learn the new flag, --summary wins when both flags are given, and --all and the bare mode are unchanged.
+  - file: scripts/ci/ci_rca_steps.sh
+    action: Modify
+    purpose: >-
+      check() loses its first command, the one that copies the result file to stdout. In its place it runs
+      bin/venv-python -m scripts.ci_rca.filing --summary "$output" || true, so the summary line is printed before the
+      no-marker branch can exit 1. After it has written rec_id to GITHUB_OUTPUT it prints one line, "ci-rca filed: "
+      followed by the rec ids of the pairs scripts.ci_rca.filing --all returned, space separated, ids only (the first
+      comma field of each pair). An id is printed as it is only when it is rec- and one to seven digits, or equals the
+      step's own CI_RCA_SMOKE_ID; any other id prints as the word unrecognised (the rec_id written to GITHUB_OUTPUT is
+      not changed by this). The no-marker branch keeps its ::error:: line and exit 1. Nothing else in the file
+      changes: prompt, reference and mark are untouched, and so is the header comment's subcommand list.
+  - file: tests/ci_rca/test_rca_agent_entrypoint.py
+    action: Modify
+    purpose: >-
+      test_check_does_not_print_the_agent_result is new: an envelope whose result holds a sentinel sentence and two
+      FILED markers, with subtype success, num_turns 7, a session_id and one permission_denials entry carrying a
+      tool_input that holds a second sentinel, gives exit 0, a stdout of exactly two lines (the summary line, then
+      "ci-rca filed: rec-1 rec-2") and a stdout and stderr without either sentinel or the session_id; a marker
+      whose id is rec- and twelve digits prints as unrecognised on the filed line; the same
+      envelope without a marker gives exit 1, the summary line then the ::error:: line, and no sentinel.
+      test_check_summary_line_reads_as_the_turn_budget_proof_reads_it is new: the summary line contains the literal
+      "permission_denials" (with its quotes), starts with "{", parses as JSON, and subtype, num_turns and a list
+      permission_denials read back (the reads PLAN-ci-rca-turn-budget.yaml step 5 makes of an entry that is not Bash).
+      test_check_writes_last_filed_rec stops asserting that stdout equals the result file and asserts the two printed
+      lines instead; its GITHUB_OUTPUT assertion stays. test_check_without_marker_fails_loud is not edited.
+  - file: tests/test_ci_rca_filing.py
+    action: Modify
+    purpose: >-
+      Three new tests of run_summary and --summary. test_summary_keeps_four_fields_and_nothing_else: a full envelope
+      gives exactly the four keys with tool_input dropped, and --all --summary together print that one summary line.
+      test_summary_replaces_values_outside_the_allowed_shapes, one case per value: subtype "two words" gives
+      "unrecognised"; tool_name "a/b", tool_name "123456789012" and a denials entry that is the number 1 each give
+      {"tool_name":"unrecognised"}; num_turns "7", num_turns 123456789012 and is_error "false" each give null.
+      test_summary_of_a_file_that_is_no_envelope: a missing file, plain text and a JSON list each give subtype
+      "unreadable", exit 0, one line and an empty stderr. No existing test in the file is edited.
+bundled_recommendations: [rec-2028]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One print replaced in a step that reads one result file; no item is taken from a queue, stored or dropped.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - check prints the summary line and then the filed rec ids on one line when the result holds a FILED marker, and its stdout and stderr hold no other text of the result file.
+  - "check without a FILED marker prints the summary line and its error line, exits 1, and its stdout and stderr hold no other text of the result file."
+  - "Covers: a result file that holds one JSON object, of which the summary carries subtype, is_error, num_turns and each permission_denials entry's tool_name, each only in the shape the filing.py scope row names. Not covered: a missing file, text that is not JSON and JSON that is not an object, which all print subtype unreadable; no other envelope field is printed in either case. Residual (Decision 290 cl.2): text inside a shape is still the investigator's, namely a subtype of lower-case letters and underscores up to 40 characters, a tool name of letters, underscores and hyphens up to 80 characters with no digit, a turn count from 0 to 9999, and rec numbers of up to seven digits. The seven-digit bound is the printed line's; the rec_id output and the PR comment that uses it are unchanged by this plan."
+  - check still writes the same rec_id line to GITHUB_OUTPUT, and mark, prompt and reference behave as before; the mark, prompt and reference tests pass unchanged.
+  - .github/workflows/ci-rca.yml, .github/workflows/ci-rca-smoke.yml and .claude/agents/scheduled/ci-rca.md are not edited.
+  - The CI RCA Smoke run on the build's merge commit passes, and its job log holds one summary line with exactly the four keys and the filed line.
+  - Every real CI RCA run that starts the investigator within 14 days of the merge prints one summary line with exactly the four keys; when none starts in that window, step 4's proof row stays UNPROVEN and names rec-2028.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-2028's acceptance, the summary tests, and the check, mark and prompt tests beside them.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/ci_rca/test_rca_agent_entrypoint.py::test_check_does_not_print_the_agent_result
+      tests/ci_rca/test_rca_agent_entrypoint.py::test_check_summary_line_reads_as_the_turn_budget_proof_reads_it
+      tests/ci_rca/test_rca_agent_entrypoint.py::test_check_writes_last_filed_rec
+      tests/ci_rca/test_rca_agent_entrypoint.py::test_check_prefers_filed_rec_over_trailing_none
+      tests/ci_rca/test_rca_agent_entrypoint.py::test_check_without_marker_fails_loud
+      tests/ci_rca/test_rca_agent_entrypoint.py::test_mark_posts_one_status_per_pair
+      tests/ci_rca/test_rca_agent_entrypoint.py::test_rca_agent_step_calls_extracted_entrypoint
+      tests/test_ci_rca_filing.py::test_summary_keeps_four_fields_and_nothing_else
+      tests/test_ci_rca_filing.py::test_summary_replaces_values_outside_the_allowed_shapes
+      tests/test_ci_rca_filing.py::test_summary_of_a_file_that_is_no_envelope
+    expected: exit 0; five of the nodes are new
+    fix_if: a sentinel reaches stdout or stderr, then remove that print; never loosen a sentinel assertion
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: ci-rca-check-prints-no-agent-result
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      The full tier, met by main's covering run after the merge and never run in the session (Decision 325): the row
+      reads expected until that run ends, then names its run id. The build runs validate --pre before the push.
+    command: bin/venv-python -m scripts.validate
+    expected: exit 0 in main's covering run
+    fix_if: a check fails in the covering run; fix the code forward, never the check
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+  - step: 3
+    phase: post-deploy
+    action: Real run - the CI RCA Smoke run on the build's merge commit passes and prints the summary line, the filed line and no result envelope.
+    command: >-
+      git fetch -q origin main &&
+      SHA=$(git log origin/main --first-parent -1 --format=%H -S'ci-rca filed:' -- scripts/ci/ci_rca_steps.sh) &&
+      RUN=$(gh api -X GET repos/otl-labs/ontheloop/actions/workflows/ci-rca-smoke.yml/runs -f head_sha="$SHA" --jq '.workflow_runs[0].id') &&
+      JOB=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RUN/jobs" --jq '.jobs[] | select(.name == "smoke") | .id') &&
+      gh api "repos/otl-labs/ontheloop/actions/jobs/$JOB" --jq '"sha=" + .head_sha + " job=" + .conclusion' &&
+      gh api "repos/otl-labs/ontheloop/actions/jobs/$JOB/logs" > /tmp/ci-rca-smoke-job.log &&
+      echo "filed_lines=$(grep -c 'ci-rca filed: smoke-' /tmp/ci-rca-smoke-job.log) summaries=$(grep -c '"permission_denials"' /tmp/ci-rca-smoke-job.log)" &&
+      grep '"permission_denials"' /tmp/ci-rca-smoke-job.log | sed 's/^[^{]*//' | jq -r '"summary keys=" + (keys | join(",")) + " subtype=" + .subtype'
+    expected: >-
+      job=success for the merge commit's sha, then filed_lines=1 summaries=1, then one line reading
+      keys=is_error,num_turns,permission_denials,subtype subtype=success
+    fix_if: >-
+      More keys or a second summary line: find the command that still prints the result and remove it in a fix PR. A
+      red job: read its Verify line and fix forward, or revert the build the same day
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: the smoke runs only on a push to main
+    after_merge_due_days: 2
+  - step: 4
+    phase: post-deploy
+    action: Real run - every real CI RCA run that started the investigator after the merge prints one summary line with exactly the four keys.
+    command: >-
+      git fetch -q origin main &&
+      SINCE=$(TZ=UTC git log origin/main --first-parent -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd -S'ci-rca filed:' -- scripts/ci/ci_rca_steps.sh) &&
+      echo "since=$SINCE" &&
+      for C in success failure; do for P in 1 2 3; do gh api -X GET repos/otl-labs/ontheloop/actions/workflows/ci-rca.yml/runs -f status=$C -f per_page=100 -f page=$P -f created=">=$SINCE" --jq '.workflow_runs[].id'; done; done | sort -u |
+      while read -r RUN; do
+      JOB=$(gh api "repos/otl-labs/ontheloop/actions/runs/$RUN/jobs" --jq '.jobs[] | select(any(.steps[]?; .name == "Run ci-rca agent" and .conclusion != "skipped")) | .id' < /dev/null);
+      [ -n "$JOB" ] || continue;
+      gh api "repos/otl-labs/ontheloop/actions/jobs/$JOB/logs" < /dev/null > /tmp/ci-rca-real-job.log;
+      echo "run=$RUN job=$JOB summaries=$(grep -c '"permission_denials"' /tmp/ci-rca-real-job.log)";
+      grep '"permission_denials"' /tmp/ci-rca-real-job.log | sed 's/^[^{]*//' | jq -r '"  keys=" + (keys | join(",")) + " subtype=" + .subtype'; done
+    expected: >-
+      at least one run= line; every run= line reads summaries=1 and is followed by one line reading
+      keys=is_error,num_turns,permission_denials,subtype; the subtype is reported, not judged here
+      (PLAN-ci-rca-turn-budget.yaml step 5 judges it)
+    fix_if: >-
+      No run= line at all: no real failure has started the investigator since the merge; record UNPROVEN and re-run
+      later. summaries=0 on any run: the summary was not printed, a FAIL; read that job's log for why and fix it in a fix
+      PR the same day. summaries above 1, or more keys: a command still prints the result; remove it the same day
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: needs a real failed run on main after the merge
+    after_merge_due_days: 14
+test_obligations:
+  - source: scripts/ci/ci_rca_steps.sh
+    behavior: check prints the summary line, the filed rec ids or its error, and no other text of the investigator's result
+    verification_step: 1
+    test_selector: tests/ci_rca/test_rca_agent_entrypoint.py::test_check_does_not_print_the_agent_result
+    red_green_expectation: red before (the test is new), green after
+  - source: scripts/ci_rca/filing.py
+    behavior: the summary holds four fields in fixed shapes and nothing else of the envelope
+    verification_step: 1
+    test_selector: tests/test_ci_rca_filing.py::test_summary_keeps_four_fields_and_nothing_else
+    red_green_expectation: red before (the test is new), green after
+weakening_dispositions:
+  # rec-2028: the test asserted the very print this plan removes; it asserts the two printed lines in its place.
+  - candidate: "[assertion-changed] tests/ci_rca/test_rca_agent_entrypoint.py::test_check_writes_last_filed_rec"
+    disposition: planned-change
+    cite: "acceptance_criteria[0]"
+constraints:
+  - Only check() changes in the script. The two workflows, the investigator's instructions (its Turn Budget section included), the tally step and the fallback filing are not edited.
+  - The filed line holds rec ids only, each matched by scripts.ci_rca.filing's marker pattern and by the scope row's printed-id rule; no category and no other text read from the result.
+  - The summary line holds the four fields of the filing.py scope row only; a later wish for another field is a new plan, never a build-time addition.
+  - The wrapper scripts/ci/claude_p_retry.sh is not edited; it replays the CLI's stderr, never the result, which is stdout only.
+  - "Decision 235 cl.5 floor: scripts/ci/ci_rca_steps.sh is a boundary_patterns path, so the one changed assertion (weakening_dispositions) is named here for the operator and no other existing assertion may change; one that fails means the code is wrong."
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator: Benjamin approved planning and building this 2026-12-29 15:28Z (item 10 of the list he answered in the project chat). "
+  - "AGREED with the rec-5519 build thread 2026-12-30: PLAN-ci-rca-turn-budget.yaml step 5 (due 2027-01-06) greps each real run's job log for the literal \"permission_denials\", strips to the first {, and reads .subtype, .num_turns and .permission_denials[] with jq. The summary line keeps .subtype, .num_turns and each entry's .tool_name, so that step's command prints the run line for every run whose list holds no Bash entry, before and after this build, and neither plan waits on the other. It also reads .tool_input.command of a Bash entry, which the summary drops: for such a run its jq stops with an error and prints no run line. None is expected, since the investigator starts with --tools Read,Glob,Grep only (ci-rca.yml since PR 3933). Owner of that case: the rec-5519 thread, told 2026-12-30, which then reads subtype and num_turns off that run's summary line and says so in its proof evidence."
+  - "Measured (re-measure at build: gh api repos/otl-labs/ontheloop/actions/jobs/162845174218/logs) on the smoke run of eab9e71c (job 162845174218): the result file is one JSON object with type, subtype, is_error, num_turns and a permission_denials list among 26 keys; the log holds one line with that literal today."
+  - "rec-4441's proof (class_tally --reconcile, PLAN-ci-rca-failure-class-tally.yaml step 5) reads stored reds, never the job log."
+  - "Plan from main at eab9e71c or later (PR 3933): check() is unchanged by it. Both workflows call it as their agent step's last line (ci-rca.yml rca_agent, ci-rca-smoke.yml)."
+  - "The smoke select job runs the smoke when a file a smoke step names changes; scripts/ci/ci_rca_steps.sh is named by two of them (reference and rca_agent), so the merge commit gets a smoke run. In the smoke the filed id is smoke-N (CI_RCA_SMOKE_SINK)."
+  - "Other readers of the result file read the file, not the log: scripts.ci_rca.fallback, the mark subcommand, scripts.ci_rca.smoke verify."
+  - "Amendment 2026-12-30 (build merged as bd4e8999, PR 4062; step 3's PASS is already in the proof file): steps 3 and 4 searched history for the filed-line text with a trailing space, which the script does not hold (it prints ci-rca filed:$shown, the space coming from $shown), so git log -S matched no commit. The search text now ends at the colon. Measured on main 0434da7d: it matches one first-parent commit, bd4e8999, and step 4 prints CI RCA run 52794402185 (the first real failure since the build) with summaries=1 and the four keys. No expected line, due day or judgement changes."
+  - "handoff_policy stays as the schema has it until rec-7747 changes the field; Decision 325 cl.5 governs, so step 2 is met by main's covering run."
+  - "red_overlap 2026-12-30: blocked by rec-7630 (slo_breached, no shared file). Deferral: rec-7630 is the Terraform apply workflow's sign-in, a deliberate red the operator deferred on 2026-12-29 and rec-7548 fixes; this plan edits none of its files and nothing here can repair or worsen it. The build re-runs red_overlap before it starts. At the amendment, 17:00Z, it also names rec-7799 (overlap by two selected test files, tests/ops_portal/test_acceptance_closable.py and tests/test_ci_rca_fallback.py). Deferral: rec-7799 is main-validate's one-hour AWS session ending before the full tier does, fixed in .github/workflows/ci.yml; the amendment edits this plan file only."
+  - "Open recs on the same script with other owners or none (rec-5495, rec-6168 ws-ci-reform, rec-2700) change other lines; none is bundled."
+  - "Decision-scout verdict + CITE list: round 1 FLAGS_FOUND (one NOTE on Decision 290, folded: tool names carry no digit and printed rec numbers are bounded; the Covers criterion names the residual); CITE dec:235, dec:290. Decisions triaged: 273 of 273. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: none 2/5 -- a confidentiality fix under Decision 290, which no north star carries; engaged NS.8, NS.9."
+  - "Operator confirmation: Benjamin chose Write the plan 2026-12-30 14:11Z on a decision card that named the changed assertion of test_check_writes_last_filed_rec on the protected script (Decision 235 cl.1 and cl.5)."
+  - "Prototype 2026-12-30 on origin/main 0e9977fc (/mnt/project-files/ci-rca-check-prints-filed-ids/prototype.patch, code only, no tests): tests/ci_rca, test_ci_rca_filing.py, test_ci_rca_fallback.py and test_ci_rca_range_step.py give 487 passed and one failure, test_check_writes_last_filed_rec, the planned one."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:c45d42f8c046d8ceb26f0c3138204229e205ed1c8ca4c7d8863cfd68eb77977d"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/163328923558
+    blocking: 3
+    nits: 2
+    findings:
+      - {id: '5d:context[0]', severity: blocking, origin: judgement, anchor: 'context[0]', subject: 'the pointer to a recorded confirmation is removed; the confirmation itself is now recorded in context', disposition: fixed}
+      - {id: '6:context[11]', severity: blocking, origin: judgement, anchor: 'context[11]', subject: 'the operator confirmed the plan on 2026-12-30 14:11Z on a card naming the changed assertion; recorded in context', disposition: fixed}
+      - {id: '12c:verification_plan[step=4].command', severity: blocking, origin: judgement, anchor: 'verification_plan[step=4].command', subject: 'step 4 prints one line per qualifying run with its summary count, pages 1 to 3, and reads summaries=0 as a FAIL', disposition: fixed}
+      - {id: '5d:context[5]', severity: nit, origin: judgement, anchor: 'context[5]', subject: 'two smoke steps name the script, not three', disposition: fixed}
+      - {id: '5d:scope[scripts/ci_rca/filing.py]', severity: nit, origin: judgement, anchor: 'scope[scripts/ci_rca/filing.py]', subject: 'a denials entry that is no object prints unrecognised and has a test case; --summary wins over --all', disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/163334545405
+    blocking: 1
+    nits: 4
+    findings:
+      - {id: '5d:context[1]', severity: blocking, origin: judgement, anchor: 'context[1]', subject: 'the shared-shape claim now excludes a run with a Bash entry, says why none is expected and names the owner of that case', disposition: fixed}
+      - {id: '12c-1:test_obligations[1]', severity: nit, origin: mechanical, anchor: 'test_obligations[1]', subject: 'the first summary test also runs --all --summary', disposition: fixed}
+      - {id: '5d:scope[tests/test_ci_rca_filing.py]', severity: nit, origin: judgement, anchor: 'scope[tests/test_ci_rca_filing.py]', subject: 'each bad value is listed with its outcome', disposition: fixed}
+      - {id: '11:acceptance_criteria[6]', severity: nit, origin: judgement, anchor: 'acceptance_criteria[6]', subject: 'bound to the 14-day window, with what a window without a run means', disposition: fixed}
+      - {id: '5d:context[2]', severity: nit, origin: judgement, anchor: 'context[2]', subject: 'the measurement names the command that reproduces it', disposition: fixed}
+  - gate: plan-critique
+    round: 3
+    verdict: PROCEED
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/163340327767
+    blocking: 0
+    nits: 9
+    findings:
+      - {id: '11:acceptance_criteria[2]', severity: nit, origin: judgement, anchor: 'acceptance_criteria[2]', subject: 'the seven-digit bound is said to be the printed line only', disposition: applied-wording}
+      - {id: '11:acceptance_criteria[3]', severity: nit, origin: judgement, anchor: 'acceptance_criteria[3]', subject: 'names the mark, prompt and reference tests as the ones that pass unchanged', disposition: applied-wording}
+      - {id: '5d:verification_plan[step=3].expected', severity: nit, origin: judgement, anchor: 'verification_plan[step=3].expected', subject: 'In step 3 report the subtype and do not judge it - a smoke that files but prints error_max_turns is not a failure of this plan', disposition: build-note}
+      - {id: '5d:verification_plan[step=4].command', severity: nit, origin: judgement, anchor: 'verification_plan[step=4].command', subject: 'In step 4 also list the runs with status cancelled and timed_out, and page further if any status returns 300 runs', disposition: build-note}
+      - {id: '5d:execution_steps[5]', severity: nit, origin: judgement, anchor: 'execution_steps[5]', subject: 'step 2 is excepted by name', disposition: applied-wording}
+      - {id: '6:verification_plan[step=2]', severity: nit, origin: judgement, anchor: 'verification_plan[step=2]', subject: 'context cites Decision 325 cl.5 and rec-7747 for the handoff_policy field', disposition: applied-wording}
+      - {id: '12c-1:test_obligations[1]', severity: nit, origin: mechanical, anchor: 'test_obligations[1]', subject: 'The shapes half of this obligation is asserted by test_summary_replaces_values_outside_the_allowed_shapes, also run by step 1 - show both red before and green after', disposition: build-note}
+      - {id: '12c-1:test_obligations[0]', severity: nit, origin: mechanical, anchor: 'test_obligations[0]', subject: 'In test_check_does_not_print_the_agent_result add a case with CI_RCA_SMOKE_SINK and CI_RCA_SMOKE_ID set - the equal smoke id prints as it is, another smoke-N prints unrecognised', disposition: build-note}
+      - {id: '5d:context[2]', severity: nit, origin: judgement, anchor: 'context[2]', subject: 'Re-measure the smoke job log line count at build with the command the context line names', disposition: build-note}
+  - gate: plan-critique
+    round: 4
+    verdict: PROCEED
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/163433483867
+    blocking: 0
+    nits: 7
+    findings:
+      - {id: '5d:verification_plan[step=3].expected', severity: nit, origin: judgement, anchor: 'verification_plan[step=3].expected', subject: 'Step 3 is already recorded PASS with subtype=success; on any re-run report the subtype and do not judge it', disposition: build-note}
+      - {id: '5d:verification_plan[step=4].command', severity: nit, origin: judgement, anchor: 'verification_plan[step=4].command', subject: 'For the proof also list the runs with status cancelled and timed_out, and page further when a page comes back full', disposition: build-note}
+      - {id: '5d:verification_plan[step=4].fix_if', severity: nit, origin: judgement, anchor: 'verification_plan[step=4].fix_if', subject: 'On summaries=0 first read whether the agent step reached check - a step that timed out or was cancelled before it is recorded as that, not as a missing summary', disposition: build-note}
+      - {id: '5d:verification_plan[step=3].command', severity: nit, origin: judgement, anchor: 'verification_plan[step=3].command', subject: 'Compare the printed sha= with bd4e8999 on any re-run of step 3; it matched on 2026-12-30', disposition: build-note}
+      - {id: '5d:context[6]', severity: nit, origin: judgement, anchor: 'context[6]', subject: 'Check that since= reads bd4e8999''s commit time, 2026-12-30T15:24:19Z, before using step 4''s output, and name the row''s main sha in the proof comment', disposition: build-note}
+      - {id: '12c-1:test_obligations[1]', severity: nit, origin: mechanical, anchor: 'test_obligations[1]', subject: 'The shapes half is asserted by test_summary_replaces_values_outside_the_allowed_shapes, which step 1 also runs', disposition: build-note}
+      - {id: '11:acceptance_criteria[3]', severity: nit, origin: judgement, anchor: 'acceptance_criteria[3]', subject: 'The prompt and reference tests of this criterion are met by step 2''s covering run, not by step 1', disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - scripts/ci_rca/filing.py, run_summary and the --summary mode, as the scope row says.
+  - scripts/ci/ci_rca_steps.sh, check() only, as the scope row says.
+  - tests/ci_rca/test_rca_agent_entrypoint.py and tests/test_ci_rca_filing.py, the five new tests and the one changed assertion.
+  - "Weakening walk (Decision 235 cl.1): run validate_weakening_candidates and record each candidate it prints in weakening_dispositions; the one planned change is test_check_writes_last_filed_rec's stdout assertion (cite acceptance_criteria[0]). Any other existing assertion that fails means the code is wrong, never the assertion."
+  - "Break step (the Covers criterion): try to get text of the result file past check with envelopes the criterion names as not covered, with odd values in the four fields and with odd ids in FILED markers."
+  - Execute Verification Plan -- run each step except step 2, which main's covering run meets (Decision 325); loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Closure -- write step 1's registry shard (graduation_check_id) and set implementation_declared true in this plan.
+  - "Merge per git-ops.yaml. This plan is proof-gated (post-merge-proof.yaml): the build PR and its merge carry no Resolves trailer; the proof PR that first makes steps 3 and 4 both PASS carries Resolves: rec-2028 and closes it."
+  - "Proof PR: step 3 cites the smoke run, whose head sha is the implementation merge. Step 4 cites a comment on the proof PR that names the main sha and holds the printed run lines, because a CI RCA run may end red and still print the right line; until a real run exists its row is UNPROVEN and names rec-2028."
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; check prints the result file again.

@@ -11,6 +11,7 @@ from __future__ import annotations
 import pytest
 
 import scripts.checks.registry as registry
+from ontheloop import checks
 
 
 class TestCheckValidation:
@@ -44,3 +45,8 @@ class TestOwnerMetadata:
             check = registry.get_check(name)
             assert check.name == name
             assert isinstance(check.product_coupled, bool), name
+
+    def test_a_check_registered_with_the_package_gets_the_defaults_here(self) -> None:
+        name = "validate_schedule_removal_markers"
+        assert type(checks.get_check(name)) is checks.Check
+        assert registry.get_check(name) == registry.all_checks()[name] == registry.Check(name, "platform", False)

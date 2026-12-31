@@ -12,6 +12,7 @@ import pytest
 import src.lambdas.ducklake_telemetry_content_reader.handler as h
 from src.common import ducklake_event_reads as ev
 from src.common import ducklake_runtime as rt
+from src.common.ducklake_content_read_verbs import CONTENT_READS, DEFAULT_PURPOSES
 from src.lambdas.ducklake_telemetry_content_reader import window_search
 from src.sensitive_values import mask
 
@@ -23,7 +24,7 @@ _SIDS = tuple(f"01ARZ3NDEKTSV4RRFFQ69G5F{n:02d}" for n in range(9))
 
 
 def _row(
-    text: str | None, session_id: str | None = _SIDS[1], at: int = 0, flagged: bool = False, clean: int = 0, **over: Any
+    text: str | None, session_id: str | None = _SIDS[1], at: int = 0, flagged: bool = False, **over: Any
 ) -> dict[str, Any]:
     return {
         "unsearched_objects": 0,
@@ -36,7 +37,6 @@ def _row(
         "source_ordinal": at,
         "purpose": "response",
         "flagged": flagged,
-        "clean_matches": clean,
         "content": text,
         **over,
     }
@@ -86,8 +86,60 @@ def test_mask_calls_are_the_same_for_a_planted_secret_and_a_random_phrase(monkey
 def test_changed_unflagged_row_fails_the_call_closed() -> None:
     for text in (f"needle {_TOKEN}", "no phrase here"):
         with pytest.raises(window_search.GateDefectError) as refused:
-            _serve([_row(text, clean=1)], _values())
+            _serve([_row(text)], _values())
         assert _TOKEN not in str(refused.value) and "needle " not in str(refused.value)
+
+
+def test_the_day_is_fetched_in_batches_and_folded_as_it_arrives(
+    wired: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows = [_row(f"needle {_TOKEN}", at=0, flagged=True)] + [
+        _row(f"needle {n}", at=n % 60, event_id=f"E{n}") for n in range(1, 200)
+    ]
+    names = list(_row(None))
+    events: list[str] = []
+
+    class Cursor:
+        description = [(n,) for n in names]
+        left = [tuple(r[n] for n in names) for r in rows]
+
+        def fetchall(self) -> list[tuple[Any, ...]]:
+            raise AssertionError("the day must not be fetched whole")
+
+        def fetchmany(self, size: int) -> list[tuple[Any, ...]]:
+            events.append("fetch")
+            batch, self.left = self.left[:size], self.left[size:]
+            return batch
+
+    class Con:
+        def execute(self, sql: str, params: Any = None) -> Cursor:
+            return Cursor()
+
+    def run(query: Any) -> Any:
+        events.append("enter")
+        out = query(Con())
+        events.append("leave")
+        return out
+
+    def counting(text: str, profile: str) -> Any:
+        events.append("mask")
+        return mask(text, profile)
+
+    monkeypatch.setattr(window_search, "mask", counting)
+    day = _day(1)
+    result = window_search.read_window(
+        CONTENT_READS[_VERB],
+        {"day_from": day, "day_to": day, "pattern": "needle"},
+        {},
+        lambda: run,
+        lambda: datetime.now(timezone.utc),
+    )
+    assert result is not None
+    ((envelope,), _) = result
+    assert envelope["sessions"][0]["more"] == 197
+    assert events.count("fetch") > 2
+    last_fetch = len(events) - 1 - events[::-1].index("fetch")
+    assert events.index("enter") < events.index("mask") < last_fetch < events.index("leave")
 
 
 def test_day_budget_stops_before_a_new_day_and_names_the_next() -> None:
@@ -107,9 +159,9 @@ def test_day_budget_stops_before_a_new_day_and_names_the_next() -> None:
 
 
 def test_three_hits_per_session_and_max_sessions_truncate() -> None:
-    rows = [_row(f"needle {n}", at=n, clean=5) for n in (2, 0, 1)]
-    rows += [_row(f"needle {_TOKEN}", at=4, flagged=True, clean=5)]
-    rows += [_row("needle", _SIDS[2], 6, clean=1), _row("needle", _SIDS[3], 7, clean=1)]
+    rows = [_row(f"needle {n}", at=n) for n in (2, 0, 1, 3, 5)]
+    rows += [_row(f"needle {_TOKEN}", at=4, flagged=True)]
+    rows += [_row("needle", _SIDS[2], 6), _row("needle", _SIDS[3], 7)]
     envelope = _serve(rows, _values())
     assert [s["session_id"] for s in envelope["sessions"]] == [_SIDS[3], _SIDS[2], _SIDS[1]]
     last = envelope["sessions"][-1]
@@ -150,6 +202,10 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
 
         def fetchall(self) -> list[tuple[Any, ...]]:
             return self.result
+
+        def fetchmany(self, size: int) -> list[tuple[Any, ...]]:
+            batch, self.result = self.result[:size], self.result[size:]
+            return batch
 
         def close(self) -> None:
             pass
@@ -204,7 +260,7 @@ def test_response_and_log_carry_no_pre_mask_signal_phrase_or_raw_hash(
     assert (line["day_from"], line["day_to"], line["rows"]) == (_day(1), _day(1), 1)
     assert line["mask_counts"] == {"GITHUB_TOKEN": 1} and line["masked_bytes"] > 0
     assert wired["bound"][0]["phrase"] == "needlephrase" and "needlephrase" not in wired["bound"][0]["gate"]
-    wired["rows"] = [_row(f"needlephrase {_TOKEN}", clean=1)]
+    wired["rows"] = [_row(f"needlephrase {_TOKEN}")]
     status, body = _call(day_from=_day(1), day_to=_day(1), pattern="needlephrase")
     assert (status, body) == (500, {"ok": False, "error_type": "gate_defect"})
 
@@ -243,3 +299,69 @@ def test_day_outside_the_read_window_is_404_before_any_connection(wired: dict[st
     status, body = _call(day_from=_day(89), day_to=_day(83), pattern="needle")
     assert status == 200 and wired["opened"] == 1 and body["rows"][0]["days_searched"] == 7
     assert len(wired["bound"]) == 7
+
+
+_EVERY = list(DEFAULT_PURPOSES)
+_NO_RESULTS = [p for p in DEFAULT_PURPOSES if p != "tool_result"]
+
+
+def _window(monkeypatch: pytest.MonkeyPatch, rows_for: Any, **params: Any) -> tuple[dict[str, Any], list[list[str]]]:
+    """read_window over three days; rows_for(days ago) gives a day's rows. Returns the envelope and each day's purposes."""
+    asked: list[list[str]] = []
+    newest = datetime.now(timezone.utc).date() - timedelta(days=1)
+
+    def run_day(con: Any, day: datetime, values: dict[str, Any]) -> list[dict[str, Any]]:
+        asked.append(values["purposes"])
+        return rows_for((newest - day.date()).days)
+
+    monkeypatch.setattr(window_search, "run_day", run_day)
+    monkeypatch.setattr(ev, "require_production_pin", lambda: None)
+    result = window_search.read_window(
+        CONTENT_READS[_VERB],
+        {"day_from": _day(3), "day_to": _day(1), "pattern": "needle", **params},
+        {},
+        lambda: lambda query: query(None),
+        lambda: datetime.now(timezone.utc),
+    )
+    assert result is not None
+    ((envelope,), _) = result
+    return envelope, asked
+
+
+def _one_session_on_the_newest_day(ago: int) -> list[dict[str, Any]]:
+    return [_row("needle")] if ago == 0 else [_row(None, session_id=None)]
+
+
+def test_a_default_search_skips_tool_results_once_the_session_list_is_full(monkeypatch: pytest.MonkeyPatch) -> None:
+    envelope, asked = _window(monkeypatch, _one_session_on_the_newest_day, max_sessions=1)
+    assert asked == [_EVERY, _NO_RESULTS, _NO_RESULTS] and envelope["tool_results_skipped_days"] == 2
+    envelope, asked = _window(monkeypatch, lambda ago: [_row("needle", _SIDS[ago])], max_sessions=2)
+    assert asked == [_EVERY, _EVERY, _NO_RESULTS] and envelope["tool_results_skipped_days"] == 1
+    assert envelope["sessions_matched"] == 3 and envelope["truncated"] is True
+
+
+def test_a_search_that_names_purposes_reads_them_on_every_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    for named in (["response", "tool_result"], _EVERY):
+        envelope, asked = _window(monkeypatch, _one_session_on_the_newest_day, max_sessions=1, purposes=named)
+        assert asked == [named] * 3
+        assert envelope["tool_results_skipped_days"] == 0 and envelope["complete"] is True
+
+
+def test_a_skipped_day_makes_the_answer_incomplete(monkeypatch: pytest.MonkeyPatch) -> None:
+    envelope, _ = _window(monkeypatch, _one_session_on_the_newest_day, max_sessions=1)
+    assert envelope["truncated"] is False and envelope["next_day_to"] is None and envelope["unsearched_objects"] == 0
+    assert envelope["tool_results_skipped_days"] == 2 and envelope["complete"] is False
+
+
+def test_a_default_search_with_room_answers_as_before(monkeypatch: pytest.MonkeyPatch) -> None:
+    default, asked = _window(monkeypatch, _one_session_on_the_newest_day)
+    named, _ = _window(monkeypatch, _one_session_on_the_newest_day, purposes=_EVERY)
+    assert asked == [_EVERY] * 3 and default == named
+    assert default["tool_results_skipped_days"] == 0 and default["complete"] is True
+
+
+def test_read_window_binds_one_statement_per_day_with_that_days_purposes(wired: dict[str, Any]) -> None:
+    wired["rows"] = [_row("needle")]
+    status, body = _call(day_from=_day(3), day_to=_day(1), pattern="needle", max_sessions=1)
+    assert status == 200 and body["rows"][0]["tool_results_skipped_days"] == 2
+    assert [b["purposes"] for b in wired["bound"]] == [_EVERY, _NO_RESULTS, _NO_RESULTS]

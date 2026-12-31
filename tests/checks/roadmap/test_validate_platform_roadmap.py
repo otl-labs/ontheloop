@@ -430,7 +430,7 @@ class TestAccountingDeclaration:
     def test_the_roster_no_longer_exempts_this_check(self) -> None:
         import yaml  # noqa: PLC0415
 
-        roster = yaml.safe_load((ROOT / "config" / "check_accounting_baseline.yaml").read_text(encoding="utf-8"))
+        roster = yaml.safe_load((ROOT / "ontheloop/checks/accounting_baseline.yaml").read_text(encoding="utf-8"))
 
         assert "validate_platform_roadmap" not in roster["entries"]
 

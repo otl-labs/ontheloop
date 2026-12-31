@@ -6,6 +6,8 @@ import ast
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from scripts.checks import _common
 from scripts.checks.contracts import release_table
 from scripts.checks.contracts import validate_release_classification as mod
@@ -29,7 +31,7 @@ def _tracked() -> list[str]:
     return [p for p in out.stdout.decode().split("\0") if p]
 
 
-def test_reclassified_check_modules_carry_a_reason(tmp_path: Path) -> None:
+def test_reclassified_check_modules_carry_a_reason(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     table = release_table.load()
     reasons = {k: r.reason for k, r in {**table.directories, **table.files}.items() if r.reason is not None}
     bases = table.data["reason_bases"]
@@ -43,14 +45,20 @@ def test_reclassified_check_modules_carry_a_reason(tmp_path: Path) -> None:
     mod.validate_release_classification(failed, paths=_tracked())
     assert failed == []
     victim = next(k for k in overrides if "until" not in reasons[k])
-    text = (_common.ROOT / release_table.CONTRACT_REL).read_text(encoding="utf-8")
+    text = (_common.ROOT / release_table.ROWS_REL).read_text(encoding="utf-8")
     row = f"  {victim}: {{repository_only:"
     lines = text.split("\n")
     assert sum(ln.startswith(row) for ln in lines) == 1
     kept = [f"  {victim}: repository_only" if ln.startswith(row) else ln for ln in lines]
     removed: list[str] = []
-    contract = tmp_path / "probe.yaml"
-    contract.write_text("\n".join(kept), encoding="utf-8")
+    contract, rows = tmp_path / release_table.CONTRACT_REL, tmp_path / release_table.ROWS_REL
+    for target, body in (
+        (contract, (_common.ROOT / release_table.CONTRACT_REL).read_text(encoding="utf-8")),
+        (rows, "\n".join(kept)),
+    ):
+        target.parent.mkdir(parents=True)
+        target.write_text(body, encoding="utf-8")
+    monkeypatch.setattr(_common, "status_diff_base", lambda root=None: None)
     mod.validate_release_classification(removed, contract_path=contract, paths=_tracked())
     assert len(removed) == 1 and victim in removed[0]
 

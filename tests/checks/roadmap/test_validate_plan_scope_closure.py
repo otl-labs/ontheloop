@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 import yaml
 
 from scripts.checks import _common, registry
@@ -201,8 +202,8 @@ class TestDerivedFindingsGate:
         plan = fx.make_plan(("docs/contracts/c.yaml", "Modify", "p"))
         assert self._run(tmp_path, plan) == []
 
-    def test_a_flipped_row_gates_the_same_finding(self, tmp_path: Path) -> None:
-        fx.write_structural_registry(tmp_path, limit=1)
+    def test_a_flipped_row_gates_the_same_finding(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        fx.write_structural_registry(tmp_path, 1, monkeypatch)
         fx.write(tmp_path, "docs/contracts/c.yaml", "a: 1\n")
         plan = fx.make_plan(("docs/contracts/c.yaml", "Modify", "p"))
         with patch.object(_common, "ROOT", tmp_path):

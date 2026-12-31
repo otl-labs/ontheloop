@@ -167,11 +167,12 @@ def test_list_valued_source_is_red_not_a_crash(tmp_path: Path) -> None:
 
 def test_pre_globs_name_the_instance_role() -> None:
     entry = registry._ALL_ENTRIES["validate_full_tier_range"]
-    assert role_rel("ci_rca_taxonomy_instance") in entry.pre_globs
-    assert not any("ci_rca_taxonomy" in g for g in entry.pre_globs)
+    globs = registry.entry_globs(entry) or ()
+    assert role_rel("ci_rca_taxonomy_instance") in globs
+    assert not any("ci_rca_taxonomy" in g for g in globs)
 
 
 def test_pre_globs_wake_on_the_source_registry() -> None:
-    globs = registry._ALL_ENTRIES["validate_full_tier_range"].pre_globs
+    globs = registry.entry_globs(registry._ALL_ENTRIES["validate_full_tier_range"]) or ()
     for path in (*source_registry.part_rels(), "scripts/ops_portal/source_registry.py"):
         assert any(fnmatch(path, glob) for glob in globs), path

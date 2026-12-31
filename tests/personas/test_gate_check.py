@@ -13,6 +13,7 @@ import yaml
 
 from scripts.personas import app_token, gate_check, override, post_verdict, resolve_pr, route
 from scripts.session import merge_checks
+from tests.personas import posting
 
 ROOT = Path(__file__).resolve().parents[2]
 SHA = "a" * 40
@@ -231,7 +232,7 @@ def _wire(monkeypatch: pytest.MonkeyPatch, runs: list[dict[str, Any]] | Exceptio
     log: list[tuple[str, str]] = []
 
     @contextlib.contextmanager
-    def session(repo: str) -> Iterator[str]:
+    def session(repo: str, app: int) -> Iterator[str]:
         log.append(("mint", ""))
         yield "app-token"
 
@@ -257,34 +258,34 @@ def test_post_all_posts_the_gate_last_with_every_read_before_the_mint(tmp_path: 
     log = _wire(monkeypatch, [_run(CRITIC, "failure")])
     monkeypatch.setattr(post_verdict, "plan_all", lambda *a: [_body(CRITIC, "success")])
     work = _work(tmp_path / "a", gate=_gate(CRITIC))
-    assert post_verdict.post_all(ROOT, work, "o/r", "t") == [persona, gate_check.CHECK_NAME]
+    assert posting.post_all(ROOT, work, "o/r", "t") == [persona, gate_check.CHECK_NAME]
     kinds = [k for k, _ in log]
     assert kinds.index("mint") > max(i for i, k in enumerate(kinds) if k == "read")
     assert kinds.count("mint") == 1 and log[-1] == ("post", gate_check.CHECK_NAME)
 
     _wire(monkeypatch, [])
     monkeypatch.setattr(post_verdict, "plan_all", lambda *a: [])
-    assert post_verdict.post_all(ROOT, _work(tmp_path / "b", gate=_gate()), "o/r", "t") == [gate_check.CHECK_NAME]
+    assert posting.post_all(ROOT, _work(tmp_path / "b", gate=_gate()), "o/r", "t") == [gate_check.CHECK_NAME]
 
     _wire(monkeypatch, RuntimeError("500"))
     monkeypatch.setattr(post_verdict, "plan_all", lambda *a: [_body(CRITIC, "success")])
-    assert post_verdict.post_all(ROOT, _work(tmp_path / "c", gate=_gate(CRITIC)), "o/r", "t") == [persona]
+    assert posting.post_all(ROOT, _work(tmp_path / "c", gate=_gate(CRITIC)), "o/r", "t") == [persona]
 
     _wire(monkeypatch, [_run(CRITIC, None, None)])
-    assert post_verdict.post_all(ROOT, _work(tmp_path / "d", gate=_gate(CRITIC)), "o/r", "t") == [persona]
+    assert posting.post_all(ROOT, _work(tmp_path / "d", gate=_gate(CRITIC)), "o/r", "t") == [persona]
 
     _wire(monkeypatch, [])
-    assert post_verdict.post_all(ROOT, _work(tmp_path / "e"), "o/r", "t") == [persona]
+    assert posting.post_all(ROOT, _work(tmp_path / "e"), "o/r", "t") == [persona]
     monkeypatch.setattr(post_verdict, "plan_all", lambda *a: [])
-    assert post_verdict.post_all(ROOT, _work(tmp_path / "f"), "o/r", "t") == []
+    assert posting.post_all(ROOT, _work(tmp_path / "f"), "o/r", "t") == []
 
     def refused() -> int:
         raise override.Refused("none")
 
     monkeypatch.setattr(override, "app_id", refused)
     monkeypatch.setattr(post_verdict, "plan_all", lambda *a: [])
-    assert post_verdict.post_all(ROOT, _work(tmp_path / "g", gate=_gate()), "o/r", "t") == []
-    assert post_verdict.post_all(ROOT, _work(tmp_path / "h", gate=_gate(refusal="r")), "o/r", "t") == []
+    assert posting.post_all(ROOT, _work(tmp_path / "g", gate=_gate()), "o/r", "t") == []
+    assert posting.post_all(ROOT, _work(tmp_path / "h", gate=_gate(refusal="r")), "o/r", "t") == []
 
 
 def _main(
@@ -294,7 +295,9 @@ def _main(
     monkeypatch.chdir(tmp_path)
     ws = tmp_path / "ws" / "main"
     (ws / "docs/contracts").mkdir(parents=True)
-    (ws / route.PERSONAS_CONTRACT).write_text((ROOT / route.PERSONAS_CONTRACT).read_text(encoding="utf-8"))
+    (ws / "ontheloop/agents").mkdir(parents=True)
+    for rel in route.persona_index.rels():
+        (ws / rel).write_text((ROOT / rel).read_text(encoding="utf-8"))
     if config is not None:
         (ws / route.CONFIG).write_text(config)
     monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path / "ws"))

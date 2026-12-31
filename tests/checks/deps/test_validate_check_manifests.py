@@ -423,3 +423,36 @@ class TestManifestIsData:
         _write_tree(tmp_path, _ENTRY_LITERAL.replace("Entry(name", 'Entry(owner="a".upper(), name'))
         failed = _run(tmp_path)
         assert any("scripts/checks/fake_domain/_manifest.py: line 3: code beyond" in f for f in failed), failed
+
+
+class TestRolePatterns:
+    _TABLE = (
+        "roots: {project: project_root, runtime: runtime_root}\nroles:\n"
+        "  log: {root: project, path: docs/LOG.md, required: true}\n"
+        "  plans: {root: project, path: docs/plans/, required: true}\n"
+        "  cache: {root: runtime, path: cache/, required: false}\n"
+    )
+
+    def _failed(self, tmp_path: Path, glob: str) -> list[str]:
+        _write_tree(tmp_path, _ENTRY_LITERAL.replace('attr="validate_x"', f'pre=True, pre_globs=("{glob}",)'))
+        table = tmp_path / "scripts" / "paths" / "roles.yaml"
+        table.parent.mkdir(parents=True)
+        table.write_text(self._TABLE, encoding="utf-8")
+        return _run(tmp_path)
+
+    @pytest.mark.parametrize("glob", ["role:log", "role:plans/**", "role:plans/PLAN-*.yaml"])
+    def test_a_pattern_the_scanned_tree_resolves_passes(self, tmp_path: Path, glob: str) -> None:
+        assert self._failed(tmp_path, glob) == []
+
+    @pytest.mark.parametrize(
+        ("glob", "reason"),
+        [
+            ("role:nowhere", "unknown role 'nowhere'"),
+            ("role:log/**", "takes no tail"),
+            ("role:plans", "needs a tail"),
+            ("role:cache/**", "has no path in the project"),
+        ],
+    )
+    def test_a_pattern_it_cannot_resolve_fails(self, tmp_path: Path, glob: str, reason: str) -> None:
+        failed = self._failed(tmp_path, glob)
+        assert len(failed) == 1 and "'validate_x'" in failed[0] and reason in failed[0]

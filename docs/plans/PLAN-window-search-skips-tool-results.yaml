@@ -1,0 +1,348 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: window-search-skips-tool-results
+intent: >-
+  A default seven-day transcript search stops reading tool results on the days it searches after its session list is
+  full, so those days cost about a third less and no search ever costs more than today (rec-7625; NS.6).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-window-search-skips-tool-results.yaml
+phase: >-
+  T2.36 (telemetry on DuckLake): rec-7625, which purposes the seven-day transcript search reads on each day; closes no
+  criterion.
+closes_criteria: []
+cites: ["dec:239", "dec:272", "dec:321", "dec:79"]
+scope:
+  - file: src/lambdas/ducklake_telemetry_content_reader/window_search.py
+    action: Modify
+    purpose: >-
+      When the caller named no purposes, each day's one statement is bound before it runs -- the default purposes while
+      the answer's session list holds fewer than max_sessions, the default purposes without tool_result once it is full.
+      The envelope gains tool_results_skipped_days (an integer, 0 when the caller named purposes) and complete is false
+      when it is above 0. The list of purposes without tool results is derived from DEFAULT_PURPOSES, never spelled out.
+      One statement per day, as today. No decomposition is needed (202 of 500 SLOC).
+  - file: scripts/telemetry_capture/content_days.py
+    action: Modify
+    purpose: >-
+      search-days adds each answer's tool_results_skipped_days (0 when an older reader sends none), always prints the
+      total on the machine line, before content_calls, and reports complete=false when it is above 0; its help text
+      says so.
+  - file: scripts/telemetry_fact_index/verb_outputs.py
+    action: Modify
+    purpose: The declared outputs of transcript_window_search_masked gain tool_results_skipped_days.
+  - file: docs/contracts/ducklake_telemetry_content_reader.yaml
+    action: Modify
+    purpose: >-
+      The window search's text says what a default search reads on each day, names tool_results_skipped_days, says
+      complete is false when a day left tool results out and that sessions_matched is then a lower bound (Decision 321
+      cl.5), keeping tool_result and tool_output distinct. The verb's description that describe serves stays as it is
+      (it lives in src/common/ducklake_content_read_verbs.py, which constraints keep untouched as part of Decision 272
+      cl.1's watched set; the qualification a caller needs is in this text and in the envelope's complete flag). The
+      text says a default search stops reading tool results once its session list is full (the operator's 2026-12-29
+      choice), that sessions_matched is then a lower bound that unsearched_objects likewise counts only the purposes a day read (conflicts are not filtered), that a caller
+      needing the counts names purposes, and that the description describe serves is unchanged; one anchored terse amendment_log row (keys date, semantic_break false, change_class field_add, summary of at most 160
+      characters naming this plan and rec-7625, the new key, complete false and the lower-bound sessions_matched).
+  - file: tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py
+    action: Modify
+    purpose: The new nodes of step 1 for the reader.
+  - file: tests/telemetry_capture/test_content_days.py
+    action: Modify
+    purpose: >-
+      The new node of step 1 for search-days. Planned change to one existing assertion --
+      test_search_days_follows_the_next_day_and_retries_a_typed_504_twice pins the whole machine line, which gains
+      tool_results_skipped_days=0 before content_calls; only that expected string is updated (acceptance_criteria[2]).
+implementation_declared: true
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/telemetry_capture/test_content_days.py::test_search_days_follows_the_next_day_and_retries_a_typed_504_twice"
+    disposition: planned-change
+    cite: "acceptance_criteria[2]"
+bundled_recommendations: [rec-7625]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    A search that names no purposes reads the default purposes on every day until its session list holds max_sessions,
+    and the default purposes without tool_result on every day after that; each day runs exactly one statement.
+  - >-
+    A search that names purposes reads exactly those on every day and reports tool_results_skipped_days 0, as does a
+    default search whose list never fills; for those two the sessions, counts and flags of the answer equal today's.
+  - >-
+    tool_results_skipped_days counts the days searched without tool results, complete is false when it is above 0, and
+    search-days prints the total and reports complete=false with it.
+  - >-
+    No statement, request parameter or registry default (DEFAULT_PURPOSES, max_sessions, snippet_bytes) changes --
+    src/common/ducklake_content_read_verbs.py is untouched, only the purposes bound for a day change -- and
+    transcript_search_masked, the slice and the whole-session read are untouched.
+  - >-
+    Live, after the reader's deploy, on a pair of days whose newer day holds a matching session -- a two-day default
+    search with max_sessions 1 reports tool_results_skipped_days 1 and takes at most 0.90 of the time of the same
+    search with the default purposes named. The 0.90 is a hypothesis that step 5's command tests after the merge.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The reader's choice of purposes per day, the envelope, the declared outputs and search-days.
+    command: >-
+      bin/venv-python -m pytest
+      tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py::test_a_default_search_skips_tool_results_once_the_session_list_is_full
+      tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py::test_a_search_that_names_purposes_reads_them_on_every_day
+      tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py::test_a_skipped_day_makes_the_answer_incomplete
+      tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py::test_a_default_search_with_room_answers_as_before
+      tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py::test_read_window_binds_one_statement_per_day_with_that_days_purposes
+      tests/telemetry_capture/test_content_days.py::test_search_days_reports_days_without_tool_results
+      tests/telemetry_fact_index/test_verb_outputs.py::test_window_search_declarations_equal_what_serve_window_search_returns
+      tests/telemetry_capture/test_content_days.py::test_search_days_follows_the_next_day_and_retries_a_typed_504_twice -q
+    expected: exit 0 with every test passing; red before (the six new nodes are absent)
+    fix_if: >-
+      a default search reads tool results after its list is full, a named search loses a purpose, a day runs two
+      statements, a skipped day leaves complete true, or the declared outputs differ from the envelope
+    hermetic: true
+    expected_literals: [" passed"]
+    graduation: graduate
+    graduation_check_id: window-search-skips-tool-results-once-its-list-is-full
+  - step: 2
+    phase: pre-deploy
+    action: The window statement and its real-DuckDB answers are unchanged, and the reader's protective statements file has no diff.
+    command: >-
+      git fetch -q origin main && git diff --quiet "$(git merge-base origin/main HEAD)" -- src/common/ducklake_content_read_verbs.py
+      src/lambdas/ducklake_telemetry_content_reader/search.py src/lambdas/ducklake_telemetry_content_reader/handler.py &&
+      out=$(bin/venv-python -m pytest tests/common/test_content_window_search.py -q -rs 2>&1); echo "$out" | tail -3;
+      echo "$out" | grep -q " passed" && ! echo "$out" | grep -Eq "skipped|failed|error"
+    expected: exit 0, no test skipped; green before and after (a regression guard, nothing here is new)
+    fix_if: this branch changed a statement or another verb's file (out of scope -- revert it), or a real-DuckDB answer moved
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      Needs duckdb and its ducklake extension, which the fast tier does not install (rec-4071 owns that gap); the
+      tests it runs already stand in the full tier.
+  - step: 3
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regressions.
+  - step: 4
+    phase: post-deploy
+    action: >-
+      The content reader is the one affected function (scripts.lambda_manifest names no other; Decision 79). Its
+      protective set changed, so deploy-telemetry-content.yml wakes on the green main run after the merge and waits in
+      its Environment for Benjamin's approval (Decision 272), which he gives on his own words in the build thread
+      naming this deploy. Save the successful run's jobs JSON to $CONTENT_JOBS_JSON (gh api, read only).
+    command: |
+      test -s "$CONTENT_JOBS_JSON" && git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-window-search-skips-tool-results.yaml) && test -n "$build" || exit 1
+      head=$(bin/venv-python -c "import json,os;jobs=json.load(open(os.environ['CONTENT_JOBS_JSON']))['jobs'];j={x['name']:x['conclusion'] for x in jobs};assert j.get('deploy')=='success' and j.get('record')=='success',j;print(jobs[0]['head_sha'])") || exit 1
+      git merge-base --is-ancestor "$build" "$head" && echo CONTENT_READER_DEPLOYED "$head"
+    expected: CONTENT_READER_DEPLOYED and the run's head, which holds this build's merge
+    fix_if: >-
+      a failed deploy is an RCA (Decision 55), never a manual deploy. An unapproved run waits, and so does a run whose
+      deploy was skipped by the telemetry production hold (TELEMETRY_PRODUCTION_HOLD in its build job) -- neither is a
+      failure, and exit 1 on such a run means wait. Re-read the waiting run's jobs JSON after the operator's approval
+      (or the first run after the hold clears); a later run whose deploy is skipped because this build is already
+      deployed is not the run to read
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the build merged, a green main run and the operator's Environment approval.
+    after_merge_due_days: 7
+  - step: 5
+    phase: post-deploy
+    action: >-
+      The pre-registered figure. On the two closed UTC days that end two days before the run, time three default
+      searches for the phrase Verdict: (review runs print it every day, in far fewer rows than a common word) with
+      max_sessions 1 and three with the default purposes named, turn about, after one search of the newer day alone
+      that proves it holds a match; the
+      named search is today's behaviour on the same reader and days. Every read is agent-platform-session over the
+      signed route; nothing it prints is transcript text. Run after step 4, in the background.
+    command: |
+      OTL_OPS_VERBS_TRANSPORT=execute_api PYTHONPATH=. bin/venv-python - <<'PY'
+      import datetime as D, statistics, sys, time
+      from scripts.telemetry_capture.read_route import content_reader
+      from src.common.ducklake_content_read_verbs import DEFAULT_PURPOSES
+      text = content_reader()
+      today = D.datetime.now(D.timezone.utc).date()
+      span = {"day_from": str(today - D.timedelta(days=3)), "day_to": str(today - D.timedelta(days=2))}
+      EVERY = list(DEFAULT_PURPOSES)
+      def timed(**kw):
+          start = time.monotonic()
+          (env,) = text.named("transcript_window_search_masked", pattern="Verdict:", max_sessions=1, **span, **kw)
+          return time.monotonic() - start, env
+      newer = {"day_from": span["day_to"], "day_to": span["day_to"]}
+      (probe,) = text.named("transcript_window_search_masked", pattern="Verdict:", max_sessions=1, **newer)
+      if not probe["sessions"]:
+          sys.exit("NO MATCH ON THE NEWER DAY, so no day can come after a full list: run on another pair of days, not a fault of the change")
+      new, old = [], []
+      for _ in range(3):
+          t, a = timed(); new.append(t)
+          t, b = timed(purposes=EVERY); old.append(t)
+      skipped = a.get("tool_results_skipped_days")
+      ratio = statistics.median(new) / statistics.median(old)
+      print(f"days {span['day_from']}..{span['day_to']} default_s {statistics.median(new):.1f} named_s {statistics.median(old):.1f} ratio {ratio:.2f} "
+            f"days_searched {a['days_searched']} skipped {skipped} named_skipped {b.get('tool_results_skipped_days')} listed {len(a['sessions'])} complete {a['complete']} "
+            f"sessions_matched {a['sessions_matched']}/{b['sessions_matched']} truncated {a['truncated']}/{b['truncated']}")
+      if a["days_searched"] != 2 or b["days_searched"] != 2:
+          sys.exit("A DAY WAS NOT REACHED in time: run again, not a fault of the change")
+      ok = skipped == 1 and b.get("tool_results_skipped_days") == 0 and len(a["sessions"]) == 1 and a["complete"] is False
+      print("LATER_DAYS_SKIP_TOOL_RESULTS") if ok and ratio <= 0.9 else sys.exit(1)
+      PY
+    expected: >-
+      the probe proves the newer day holds a matching session, so the list is full before the older day -- one line
+      with days_searched 2, skipped 1, named_skipped 0, listed 1, complete False and a ratio of 0.90 or less, then
+      LATER_DAYS_SKIP_TOOL_RESULTS, exit 0. If the older day holds fewer than a tenth of the newer day's runs the ratio
+      says little -- run it a day later rather than judge it.
+    fix_if: >-
+      the only no-fault exits are the probe finding no match on the newer day and a day not reached in time. After
+      the probe matched, skipped other than 1 (0 included), a named search that skipped a day, or complete not False
+      -- a defect, RCA (Decision 55). A ratio above 0.90 with the
+      right counts means the gain is not real live -- tell the planning thread and the operator, who was promised
+      the one-statement search back in that case; revert through the reader's channel on his word.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Reads the deployed content reader, which step 4 ships on the operator's approval.
+    after_merge_due_days: 9
+test_obligations:
+  - source: src/lambdas/ducklake_telemetry_content_reader/window_search.py
+    behavior: A default search reads tool results only while its session list has room, one statement per day, and says how many days went without.
+    verification_step: 1
+    test_selector: tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py::test_a_default_search_skips_tool_results_once_the_session_list_is_full
+    red_green_expectation: red before (node absent), green after
+  - source: scripts/telemetry_capture/content_days.py
+    behavior: search-days totals the skipped days, prints them and never reports complete=true with any.
+    verification_step: 1
+    test_selector: tests/telemetry_capture/test_content_days.py::test_search_days_reports_days_without_tool_results
+    red_green_expectation: red before (node absent), green after
+  - source: scripts/telemetry_fact_index/verb_outputs.py
+    behavior: The declared outputs of the window search equal the keys the reader returns.
+    verification_step: 1
+    test_selector: tests/telemetry_fact_index/test_verb_outputs.py::test_window_search_declarations_equal_what_serve_window_search_returns
+    red_green_expectation: red once the reader returns the new key and the declaration lacks it, green after
+  - source: docs/contracts/ducklake_telemetry_content_reader.yaml
+    behavior: The window search's text names the new key and what a default search reads on each day.
+    verification_step: 1
+    test_selector: tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py::test_a_skipped_day_makes_the_answer_incomplete
+    waiver_reason: The prose has no mechanical reader; the new amendment_log row is checked only for terse shape and presence (contract-population.yaml amendment_log_retention), and the behaviour is tested at the reader.
+constraints:
+  - One statement per day, always -- a second statement costs about 11 s a day live; never add a second pass for tool results.
+  - >-
+    src/common/ducklake_content_read_verbs.py (Decision 272's protective statements), the handler, search.py, the
+    slice and the whole-session read are out of scope; if the change cannot be made inside window_search.py, stop and
+    tell the planning thread.
+  - No request parameter, registry default or statement changes -- only the purposes bound for a day; a caller that names purposes sees today's answer plus one key that reads 0.
+  - This repository is public; no transcript text in tests, logs, evidence or comments -- all test text is synthetic, and step 5 prints counts and seconds only.
+  - The content reader deploys only through its channel, on Benjamin's own words naming it; no agent deploys it, dispatches it with force or edits stored data.
+  - No SLOC or structural budget raise (Decision 128).
+  - No rescue agents or workaround loops (Decision 55); never skip, disable or quarantine a test (Decision 235).
+context:
+  - "Sign-off: Benjamin picked 'New column, two-stage search' and wrote 'perfect, good design. write the plan' (2026-12-29 15:37Z, thread cmsg_013uUnYHc1Muc8Nd9vFP7qXyJVs9u1hAEE32davhvzmfpf); at 21:12Z he asked that both searches be covered and at 21:30Z chose 'Pause and find the fixed time' for the column builds (rec-7623, rec-7624). This plan is the search half, rec-7625, re-scoped by live timings; it does not depend on the column."
+  - "Why only the seven-day search (live, 2026-12-29, day 2026-12-26; figures on rec-7494 and rec-7625): a one-session search takes 3.75 s of which 3.5 s does not depend on the text read, so two stages cannot help it and it stays one statement -- the fallback the operator was promised, told in the thread. One day of the seven-day search takes 18.0 s with tool results, 11.6 s without and 17.4 s for tool results alone, so a second statement per day costs about 11 s and is ruled out."
+  - "Why before each day: the list fills across days, newest first, so whether a day needs tool results is known before its statement runs. Days after the list is full are searched only to count sessions_matched and set truncated."
+  - "What a caller loses: on a skipped day a session that matches only in tool results is not counted in sessions_matched. The answer says so (tool_results_skipped_days above 0, complete false); a caller that needs the count names purposes."
+  - "Control runs of step 5 on 2026-12-29 before any change (one-off observations, never a pass condition; days 2026-12-26..2026-12-27, the reader has no such key yet, so each exits 1): with the word the, ratio 1.00 once and the older day unreached once, because a newest day over 40 s stops the search (DAY_BUDGET_S); hence the phrase Verdict:, which took 45.7 s by default and 27.2 s with tool results left out on both days, 2 days searched, 1 session listed. The step as it now stands, run whole: default_s 46.1 named_s 46.2 ratio 1.00 days_searched 2 skipped None named_skipped None listed 1 complete False sessions_matched 943/943 truncated True/True, exit 1."
+  - "Kept, not in scope: tests/common/test_content_window_search.py and tests/common/test_ducklake_content_read_verbs.py (statements unchanged; step 2 runs the first), tests/telemetry_fact_index/test_verb_outputs.py (its window node compares the declaration with the live envelope and needs no edit), tests/test_telemetry_content.py (search-days is dispatched to content_days and its machine line is asserted in tests/telemetry_capture/test_content_days.py); the graduated shards transcript-window-search-streams and transcript-window-search-unit, whose nodes in test_window_search.py stay as they are. Unbuilt plans that edit the same files, whichever builds second rebases: PLAN-transcript-last-rows-read and PLAN-transcript-tool-text-column (paused)."
+  - "Live-infrastructure assumptions: deploy-telemetry-content.yml wakes on a change under src/lambdas/ducklake_telemetry_content_reader (TELEMETRY_CONTENT_SOURCE_PATHSPECS in scripts/convergence_health/code_drift.py) and its job names deploy and record, as PLAN-transcript-tool-text-writer step 9 reads them. The timings above are one day's; step 5 is the check."
+  - "red_overlap 2026-12-29: blocked by rec-7630 (rule slo_breached; no scope file is shared). Deferral: rec-7630 is a known failure in the apply-sandbox job that rec-7548 ends, and this plan neither repairs nor touches it; the build re-runs red_overlap before it starts."
+  - "Decision-scout round 1 (2026-12-29, head c534788c): Verdict: FLAGS_FOUND. Decisions triaged: 271 of 271. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.6 4/5. CITE: 79, 239, 272, 321. Flag folded: 321 NOTE -- once the list is full a default search's sessions_matched is a lower bound (a session matching only in tool results on a later day is not counted). Decision 321 cl.5 is kept by complete false; cl.2 is kept because the choice turns only on how many sessions the answer already lists. The operator chose this trade on the 2026-12-29 15:37Z card (other text first, tool results only while the limit is not filled) and is told again at handoff; the contract text must say it in words a caller reads before trusting the count."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:cce2b1ae3fdbc6ab63de798b83810516dbae2bd5aadbb850f2044ec201c940b1"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/162839284299
+    blocking: 1
+    nits: 6
+    findings:
+      - {id: '5d:scope[scripts/telemetry_capture/content_days.py]', severity: blocking, origin: judgement, anchor: 'scope[scripts/telemetry_capture/content_days.py]', subject: 'the machine-line change breaks an exact-line assertion the plan did not plan to update; the update is now named', disposition: fixed}
+      - {id: '5d:acceptance_criteria[3]', severity: nit, origin: judgement, anchor: 'acceptance_criteria[3]', subject: 'no default changes read against the changed per-day purposes; reworded to registry default', disposition: fixed}
+      - {id: '5d:verification_plan[1]', severity: nit, origin: judgement, anchor: 'verification_plan[1]', subject: 'step 2 diffs against the merge base', disposition: fixed}
+      - {id: '5d:verification_plan[3]', severity: nit, origin: judgement, anchor: 'verification_plan[3]', subject: 'step 4 checks the run head holds the merge and says a held run waits', disposition: fixed}
+      - {id: '5d:verification_plan[4]', severity: nit, origin: judgement, anchor: 'verification_plan[4]', subject: 'step 5 asks for another pair of days when no session is listed', disposition: fixed}
+      - {id: '5d:constraints[1]', severity: nit, origin: judgement, anchor: 'constraints[1]', subject: 'the describe description stays unchanged and the contract amendment row says so', disposition: fixed}
+      - {id: '11:acceptance_criteria[4]', severity: nit, origin: judgement, anchor: 'acceptance_criteria[4]', subject: 'the live criterion is conditional on a matching newer day and the ratio is a hypothesis', disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/162845905074
+    blocking: 0
+    nits: 5
+    findings:
+      - {id: '5d:scope[docs/contracts/ducklake_telemetry_content_reader.yaml]', severity: nit, origin: judgement, anchor: 'scope[docs/contracts/ducklake_telemetry_content_reader.yaml]', subject: 'the reason for leaving the describe description alone now names the watched set, not content_read_version', disposition: applied-wording}
+      - {id: '5d:verification_plan[step 4].fix_if', severity: nit, origin: judgement, anchor: 'verification_plan[step 4].fix_if', subject: 'fix_if says exit 1 on an unapproved or held run means wait', disposition: applied-wording}
+      - {id: '5d:verification_plan[step 5].fix_if', severity: nit, origin: judgement, anchor: 'verification_plan[step 5].fix_if', subject: 'In step 5, treat skipped 0 with one session listed (only the older day matched) like an empty list -- say run on another pair of days and exit; any other miss is the defect', disposition: build-note}
+      - {id: '5d:verification_plan[step 1].command', severity: nit, origin: mechanical, anchor: 'verification_plan[step 1].command', subject: 'Step 1 named the nodes and then both files; the next head names nodes only (pr-validate rule v and red-before), so nothing is left for the build here', disposition: build-note}
+      - {id: '5d:verification_plan[step 5].command', severity: nit, origin: judgement, anchor: 'verification_plan[step 5].command', subject: 'In step 5, pass list(DEFAULT_PURPOSES) imported from src.common.ducklake_content_read_verbs as the named arm instead of the spelled-out list', disposition: build-note}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/162863653893
+    blocking: 1
+    nits: 4
+    findings:
+      - {id: '5d:verification_plan[4].fix_if', severity: blocking, origin: judgement, anchor: 'verification_plan[4].fix_if', subject: 'step 5 called an older-day-only match a defect; it now exits with run on another pair of days, and the named arm reads DEFAULT_PURPOSES', disposition: fixed}
+      - {id: '5d:scope[docs/contracts/ducklake_telemetry_content_reader.yaml]', severity: nit, origin: judgement, anchor: 'scope[docs/contracts/ducklake_telemetry_content_reader.yaml]', subject: 'literally true dropped; the reason is the constraint and where the caller reads the qualification', disposition: fixed}
+      - {id: '5b:scope[docs/contracts/ducklake_telemetry_content_reader.yaml]', severity: nit, origin: mechanical, anchor: 'scope[docs/contracts/ducklake_telemetry_content_reader.yaml]', subject: 'the amendment row is an anchored terse row that names the meaning change', disposition: fixed}
+      - {id: '6:context[7]', severity: nit, origin: judgement, anchor: 'context[7]', subject: 'the contract text carries the operator choice, the lower bound and the way to get the count', disposition: fixed}
+      - {id: '12o:execution_steps', severity: nit, origin: judgement, anchor: 'execution_steps', subject: 'a closure line names the registry shard and the implementation_declared flip', disposition: fixed}
+  - gate: plan-critique
+    round: 4
+    verdict: PROCEED
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/162872916956
+    blocking: 0
+    nits: 6
+    findings:
+      - {id: '12c-1:test_obligations[3].waiver_reason', severity: nit, origin: judgement, anchor: 'test_obligations[3].waiver_reason', subject: 'the waiver says the amendment row is checked for terse shape and presence', disposition: applied-wording}
+      - {id: '5d:verification_plan[5].expected', severity: nit, origin: judgement, anchor: 'verification_plan[5].expected', subject: 'When step 5 runs, record the pair of days and both medians beside the result, so the 0.90 threshold reads against a real day', disposition: build-note}
+      - {id: '5d:execution_steps', severity: nit, origin: judgement, anchor: 'execution_steps', subject: '_serve defaults a missing purposes to DEFAULT_PURPOSES and treats the serve_window_search seam as named purposes (never skipping); only read_window passes the not-named flag', disposition: build-note}
+      - {id: '5d:scope[docs/contracts/ducklake_telemetry_content_reader.yaml]', severity: nit, origin: judgement, anchor: 'scope[docs/contracts/ducklake_telemetry_content_reader.yaml]', subject: 'In the contract text, say unsearched_objects and sessions_matched count only the purposes a day read', disposition: build-note}
+      - {id: '11:acceptance_criteria[4]', severity: nit, origin: judgement, anchor: 'acceptance_criteria[4]', subject: 'Record the dates, medians and ratio of step 5 in the proof row even when the ratio is above 0.90', disposition: build-note}
+      - {id: '5d:scope[tests/telemetry_capture/test_content_days.py]', severity: nit, origin: judgement, anchor: 'scope[tests/telemetry_capture/test_content_days.py]', subject: 'In weakening_dispositions, name the test and say the machine line gains tool_results_skipped_days=0 before content_calls', disposition: build-note}
+  - gate: plan-critique
+    round: 5
+    verdict: REVISE
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/162879660120
+    blocking: 1
+    nits: 3
+    findings:
+      - {id: '5d:verification_plan[4].fix_if', severity: blocking, origin: judgement, anchor: 'verification_plan[4].fix_if', subject: 'skipped 0 could pass as no fault on a reader that never skips; a probe of the newer day now proves a match first, and skipped 0 after it is a defect', disposition: fixed}
+      - {id: '5d:scope[docs/contracts/ducklake_telemetry_content_reader.yaml]', severity: nit, origin: judgement, anchor: 'scope[docs/contracts/ducklake_telemetry_content_reader.yaml]', subject: 'the contract text says unsearched_objects counts only the purposes a day read and that the describe description is unchanged', disposition: fixed}
+      - {id: '5d:verification_plan[3].fix_if', severity: nit, origin: judgement, anchor: 'verification_plan[3].fix_if', subject: 'step 4 says to re-read the waiting run after approval, not a later skipped run', disposition: fixed}
+      - {id: '5d:scope[src/lambdas/ducklake_telemetry_content_reader/window_search.py]', severity: nit, origin: judgement, anchor: 'scope[src/lambdas/ducklake_telemetry_content_reader/window_search.py]', subject: 'the line count is dropped', disposition: fixed}
+  - gate: plan-critique
+    round: 6
+    verdict: PROCEED
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/162890069867
+    blocking: 0
+    nits: 6
+    findings:
+      - {id: '5d:verification_plan[2]', severity: nit, origin: judgement, anchor: 'verification_plan[2]', subject: 'Run step 3 after the closure commit and before the push, on a clean tree, or --verify-head exits 1', disposition: build-note}
+      - {id: '5d:verification_plan[1].command', severity: nit, origin: judgement, anchor: 'verification_plan[1].command', subject: 'Step 2 needs the full requirements (duckdb); judge it by the pytest summary line, since a warning that holds the word skipped, failed or error also trips its grep', disposition: build-note}
+      - {id: '5d:acceptance_criteria[0]', severity: nit, origin: judgement, anchor: 'acceptance_criteria[0]', subject: 'In the contract text, say the session list is one answer (one reader call), so a caller that follows next_day_to starts a new list', disposition: build-note}
+      - {id: '11:acceptance_criteria[4]', severity: nit, origin: judgement, anchor: 'acceptance_criteria[4]', subject: 'The ratio also needs an older day with enough runs (a tenth of the newer day or more); judge step 5 on such a pair', disposition: build-note}
+      - {id: '5d:scope[docs/contracts/ducklake_telemetry_content_reader.yaml]', severity: nit, origin: judgement, anchor: 'scope[docs/contracts/ducklake_telemetry_content_reader.yaml]', subject: 'The amendment row keeps exactly the keys date, semantic_break, change_class and summary (160 characters at most, naming the plan and rec-7625); no migration_story', disposition: build-note}
+      - {id: '5d:verification_plan[4].expected', severity: nit, origin: judgement, anchor: 'verification_plan[4].expected', subject: 'Record the pair of days, both medians and the ratio in the proof row whether or not the ratio passes', disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - >-
+    src/lambdas/ducklake_telemetry_content_reader/window_search.py -- read_window notes whether the caller named
+    purposes (bind_values' result holds None when not, before window_search_values applies the default); _serve asks
+    for each day with the purposes that day needs and counts the days it asked for without tool_result; the envelope
+    carries the count and complete honours it. Callers that pass serve_window_search a run of one argument keep working.
+  - The tests of step 1 in tests/lambdas/ducklake_telemetry_content_reader/test_window_search.py, red first.
+  - scripts/telemetry_fact_index/verb_outputs.py, then scripts/telemetry_capture/content_days.py with its test.
+  - docs/contracts/ducklake_telemetry_content_reader.yaml -- the verb's text and one amendment_log row.
+  - Weakening walk (Decision 235 cl.1) -- run validate_weakening_candidates and record each candidate it prints in weakening_dispositions at build; the one planned change is the machine-line string of test_search_days_follows_the_next_day_and_retries_a_typed_504_twice (cite acceptance_criteria[2]); any other existing assertion that fails means the code is wrong, never the assertion.
+  - Execute the Verification Plan -- run each step; loop until pass; on an unrecoverable V3 failure stop and RCA (Decision 55).
+  - Closure -- write step 1's registry shard (graduation_check_id), set implementation_declared true in this plan, and record the machine-line disposition from the weakening walk.
+  - After merge -- steps 4 and 5 as proof rows; step 4 waits on Benjamin's approval of the reader's deploy.
+  - "Report: what was implemented, verification results."
+rollback: >-
+  Revert the build's squash commit; the reader's channel then offers the revert for the operator's approval. Nothing is
+  stored by this change, so nothing needs repair; until the revert deploys, a caller gets today's answer by naming purposes.

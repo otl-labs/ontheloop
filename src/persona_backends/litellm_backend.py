@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, TextIO
 
 from jsonschema import Draft202012Validator
 
-from src.persona_backends import budget_notice, output, read_input, repo_read
+from src.persona_backends import budget_notice, output, read_input, repo_read, whole_reads
 from src.persona_backends import events as ev
 from src.persona_backends.contract import LoadedContract, RunRefused, load
 
@@ -106,6 +106,11 @@ class _Run:
         self.deadline = 0.0
         self.read_tree: repo_read.ReadTree | None = None
         self.turn_reads: list[dict[str, Any]] = []
+        self.whole: whole_reads.WholeReads | None = None
+        if loaded.whole_reads:
+            texts = {name: read_input.blob_text(value) for name, value in self.blobs.items()}
+            self.whole = whole_reads.WholeReads(loaded.whole_reads, texts)
+        self.turn_inputs: list[dict[str, Any]] = []
         self.wrap: budget_notice.WrapUp | None = None
         if loaded.wrap_up is not None:
             self.wrap = budget_notice.WrapUp(loaded.max_turns, *loaded.wrap_up)
@@ -338,8 +343,16 @@ class _Run:
         if result.tool_calls:
             return await self.on_tools(result, probe, started, returned, common)
         checked = output.check(result.content, result.finish_reason, self.loaded)
-        kind = "terminal_valid" if checked.value is not None else "terminal_invalid"
+        held = None if self.whole is None else self.whole.hold(checked.value)
+        kind = "terminal_held" if held else "terminal_valid" if checked.value is not None else "terminal_invalid"
         self.transport_turn(result.attempts, True, probe, started, kind, result, **common)
+        if held is not None and held[0]:
+            return self.end(output.failure(whole_reads.FAILURE_ID, held[1]))
+        if held is not None:
+            if result.message is not None:
+                self.messages.append(result.message)
+            self.messages.append({"role": "user", "content": held[1]})
+            return None
         if checked.value is not None:
             return self.end(checked.value)
         return self.invalid(checked.errors, result.message)
@@ -349,6 +362,7 @@ class _Run:
     ) -> dict[str, Any] | None:
         texts: list[str] = []
         self.turn_reads = []
+        self.turn_inputs = []
         problem: BaseException | None = None
         tool_errors: tuple[type[BaseException], ...] = (asyncio.TimeoutError, *self.bridge_errors)
         try:
@@ -367,6 +381,7 @@ class _Run:
             tool_result_bytes=[len(text.encode("utf-8")) for text in texts],
             ended_at_ms=returned,
             reads=self.turn_reads,
+            input_reads=self.turn_inputs,
             **common,
         )
         if problem is not None and not isinstance(problem, asyncio.TimeoutError):
@@ -396,7 +411,11 @@ class _Run:
             self.wrap.refused()
             return budget_notice.REFUSAL
         if name == "read_input" and self.loaded.blob_names:
-            return read_input.serve(function["arguments"], self.blobs)
+            text, row = read_input.serve_recorded(function["arguments"], self.blobs)
+            if row is not None and self.whole is not None:
+                self.turn_inputs.append(row)
+                self.whole.record(row)
+            return text
         if name == "read_tree" and self.read_tree is not None:
             text, record = self.read_tree.serve(function["arguments"])
             self.turn_reads.append(record)

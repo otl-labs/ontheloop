@@ -19,7 +19,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 import yaml
 
-from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused, assert_closure_basis, bound_statuses
+from scripts.ops_portal.closing_record_gate import assert_closure_basis
+from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused, bound_statuses
 from scripts.ops_portal.registered_probes import _registered_probes
 
 ROOT = Path(__file__).resolve().parents[1]

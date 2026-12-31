@@ -25,6 +25,7 @@ from scripts.checks.decisions.consolidation_inventory._model import (
     with_probe,
 )
 from scripts.checks.decisions.validate_supersession_annotations import extract_supersession_edges
+from scripts.paths import ProjectRootNotFound
 
 NODE_TIMEOUT_S = 900
 GIT_TIMEOUT_S = 120
@@ -205,7 +206,11 @@ def _run_record(wt: Path, check_id: str, stub_dir: str) -> bool:
     from scripts.checks.verification import validate_graduated_rerun as rerun
 
     cmd = [sys.executable, "-m", _RERUN_MODULE, "--check-id", check_id, "--root", str(wt)]
-    timed_out, out, _, _ = _run_group(cmd, rerun.HEAD_ROOT, _env(stub_dir), rerun.RECORD_TIMEOUT_S)
+    try:
+        cwd = rerun.head_root()
+    except ProjectRootNotFound as exc:
+        raise ProbeError(f"record {check_id} has no project to run from: {exc}") from exc
+    timed_out, out, _, _ = _run_group(cmd, cwd, _env(stub_dir), rerun.RECORD_TIMEOUT_S)
     if timed_out:
         raise ProbeError(f"record {check_id} timed out after {rerun.RECORD_TIMEOUT_S} s")
     try:

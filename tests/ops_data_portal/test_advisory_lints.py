@@ -17,6 +17,7 @@ from tests.fixtures.ops_portal_records import VALID_FIELDS
 from tests.fixtures.ops_rec_rows import reader_rec_row, writer_stand_in
 from tests.fixtures.portal_gate import assert_portal_gate_clean
 from tests.fixtures.project_root import make_fixture_project
+from tests.fixtures.source_registry import write_registry
 
 _BAD_TITLE = "Fix the platform runner for retries"
 
@@ -175,3 +176,13 @@ def test_portal_gate_helper_fails_on_a_glossary_finding() -> None:
     assert_portal_gate_clean("ops_recommendations", ops_rec_fields(), insert=True)
     with pytest.raises(AssertionError, match="title glossary_lint finding"):
         assert_portal_gate_clean("ops_recommendations", {**ops_rec_fields(), "title": _BAD_TITLE}, insert=True)
+
+
+def test_a_second_project_is_judged_by_its_own_rows_and_unreadable_rows_refuse_the_write(tmp_path: Path) -> None:
+    """rec-7894: the first project's rules are not served to the second, and rules that can't be read are no empty rules."""
+    second = make_fixture_project(tmp_path)
+    write_registry(second, [{"canonical_id": "twice"}] * 2)
+    gate_write("ops_recommendations", ops_rec_fields(), insert=True)
+
+    with use_project(second), pytest.raises(ValueError, match="duplicate canonical_id values"):
+        gate_write("ops_recommendations", ops_rec_fields(), insert=True)

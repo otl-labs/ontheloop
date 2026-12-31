@@ -1,0 +1,185 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: critic-asks-no-local-full-run
+implementation_declared: true
+intent: >-
+  The plan critic stops asking a plan to promise a local full run (Decision 325): neither the Actions critic's prompt nor
+  the plan-critique skill requires handoff_policy or rejects a full run that only GitHub makes, so a plan that leaves both
+  out is judged on its content.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-critic-asks-no-local-full-run.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7800 (ws-ci-reform), operator-directed 2026-12-30. No tier_item criterion
+  is claimed.
+closes_criteria: []
+cites: ["dec:163", "dec:235", "dec:296", "dec:325"]
+amends: []
+introduces: []
+scope:
+  - file: docs/contracts/personas/plan_critic.yaml
+    action: Modify
+    purpose: >-
+      The prompt's paragraph beginning "Reject a plan that invents a third validation tier" becomes: "Reject a plan that
+      invents a third validation tier, treats mapped coverage or readiness as authoritative, or counts a red, unfinished or
+      unread full run on main as a pass. The full tier runs on main after the merge, never as a condition of a push: a plan
+      without a handoff_policy or a full-tier step is no finding." contract_version is one above main's at build (8 to 9 on
+      main 9c144cf6) and rendered_prompt_sha256 is the hash render --write prints. No other prompt line, schema, capability,
+      budget or model changes.
+  - file: docs/contracts/personas/rendered/plan_critic.txt
+    action: Modify
+    purpose: Re-rendered by bin/venv-python -m scripts.persona_contracts.render --write plan_critic, never hand-edited; step 2's render --check is its test.
+  - file: .claude/skills/plan-critique/SKILL.md
+    action: Modify
+    purpose: >-
+      The Phase 1 paragraph with the same start says the same: its last clause becomes "or counts a red, unfinished or unread
+      full run on main as a pass. The full tier runs on main after the merge: a plan without a `handoff_policy` or a full-tier
+      step is no finding." It leaves out the prompt's "never as a condition of a push" on purpose, for the byte cap.
+      Nothing else changes. The file is at its byte cap and gets smaller (17713 to 17709 B).
+  - file: tests/persona_contracts/test_plan_critic_prompt.py
+    action: Modify
+    purpose: >-
+      One new test, test_prompt_does_not_require_handoff_policy (the rec's acceptance): over the prompt template and the
+      skill it asserts that the two old demands are gone, that the no-finding sentence is there, and that the three kept
+      reasons to reject are still there; contract_version is at least 9. No existing test changes.
+bundled_recommendations: [rec-7800]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One paragraph of a reviewer's prompt, its skill twin and a test; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    Neither the rendered plan_critic prompt nor the plan-critique skill requires handoff_policy or rejects a full run that
+    only GitHub makes, and both say that a plan without the field or a full-tier step is no finding.
+  - >-
+    Review rule loosened, by name (Decision 235 cl.1): the critic's demand for the blocking handoff policy, and its rejection
+    of a full run that is a CI-only handoff. Kept in both texts: a plan that invents a third validation tier, or treats mapped
+    coverage or readiness as authoritative, is rejected. A full run that timed out, stayed incomplete or was only a warning
+    becomes a red, unfinished or unread full run on main counted as a pass; "unfinished" covers a run that timed out,
+    was cancelled or stayed incomplete.
+  - >-
+    No test or saved check is removed or changed (plan-critic-self-consistency-units is kept and still resolves), and
+    render --check exits 0.
+  - The Actions critic follows the new text once config/persona_image.yaml pins a build that holds the merge; the operator merges that pin (Decision 296).
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Neither critic lane asks for the promise, and the kept reasons to reject are still there.
+    command: bin/venv-python -m pytest -q --no-cov tests/persona_contracts/test_plan_critic_prompt.py::test_prompt_does_not_require_handoff_policy
+    expected: exit 0. Red before - on main the test does not exist, so pytest exits 4.
+    fix_if: an old demand survives in either text, or a kept reason to reject was lost
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: plan-critic-asks-no-local-full-run
+  - step: 2
+    phase: pre-deploy
+    action: The rendered prompt matches the contract, and the persona and critic suites pass unchanged.
+    command: >-
+      bin/venv-python -m scripts.persona_contracts.render --check && bin/venv-python -m pytest -q --no-cov
+      tests/persona_contracts tests/personas/test_plan_critic_outcome_trace.py tests/personas/test_plan_input.py
+      tests/checks/contracts/test_validate_persona_contracts.py tests/checks/contracts/test_plan_critic_flip.py
+      tests/test_plan_critique_guard_consequence_rules.py
+    expected: the render check and pytest both exit 0
+    fix_if: the rendered file is stale (re-render, never hand-edit), or a test outside the scoped file needed a change
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: validate_persona_contracts runs the render check on every pull request, and the full tier runs these suites.
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      The full tier. No build runs it in the session (Decision 325 cl.5): it is met by main's run that covers the merge. The
+      step exists because validate_handoff_full_tier asks a plan that declares the field for one.
+    command: bin/venv-python -m scripts.validate
+    expected: Recorded as expected until main's covering run has ended, then by that run's id and result.
+    fix_if: the covering run is red on a file this plan changed; repair forward (Decision 226)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+  - step: 4
+    phase: post-deploy
+    action: >-
+      The reviewer image that main pins was built from a commit that holds the merge. The re-pin is a separate pull request,
+      which the operator merges; this build never edits config/persona_image.yaml.
+    command: >-
+      git fetch origin main --quiet && git merge-base --is-ancestor <merge_sha> "$(git show origin/main:config/persona_image.yaml
+      | sed -n 's/^source_commit: "\([0-9a-f]*\)".*/\1/p')" && echo PINNED
+    expected: Prints PINNED.
+    fix_if: No PINNED by the due date - report to the coordinator that the re-pin has not landed; never open a pin pull request from this build.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The image is published from main after the merge, and the operator merges the pin (Decision 296).
+    after_merge_due_days: 14
+test_obligations:
+  - source: docs/contracts/personas/plan_critic.yaml
+    behavior: the prompt asks for no handoff_policy and keeps its other reasons to reject
+    verification_step: 1
+    test_selector: tests/persona_contracts/test_plan_critic_prompt.py::test_prompt_does_not_require_handoff_policy
+    red_green_expectation: red before the wording change, once the test exists; green after
+  - source: .claude/skills/plan-critique/SKILL.md
+    behavior: the skill asks for no handoff_policy and keeps the same reasons to reject as the prompt
+    verification_step: 1
+    test_selector: tests/persona_contracts/test_plan_critic_prompt.py::test_prompt_does_not_require_handoff_policy
+    red_green_expectation: red before the wording change, once the test exists; green after
+constraints:
+  - >-
+    The plan template, the plan schema and validate_handoff_full_tier do not change here (rec-7772, after the re-pin;
+    it is the part of rec-7747, which Decision 325 cl.5 names, that drops them).
+  - config/persona_image.yaml and docs/contracts/persona-dual-run.yaml are not edited.
+  - >-
+    No other plan file under docs/plans/ is edited. In this plan's own file the build edits only the bookkeeping fields that
+    the implement skill names.
+  - No size budget is raised (Decision 128) and no CI job is added.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator approval (Decision 235 cl.1): given by Benjamin 2026-12-30 22:24Z, option 'Yes, all of it' on the decision card 'Remove the last three things that enforce local full test runs?', item 3 (the plan reviewer no longer turns back a plan that leaves out a full run before merging)."
+  - "Decision-scout round 1 on 71fa56e2: FLAGS_FOUND, one NOTE (contradict:235: a cancelled or incomplete run was not named), folded: the new text says 'unfinished'. CITE dec:325, dec:163, dec:235, dec:296. Decisions triaged: 277 of 277. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: mission 2/5."
+  - "Order: this plan, the re-pin, then rec-7772, which drops the field from the plan template. Until rec-7772 lands new plans keep the field, so the old image and the new text agree on every plan."
+  - "Hand-off to the builder: report the merge commit to the coordinator. The reviewer lane's owner prepares the re-pin from it, and its running plan_critic sample (persona-dual-run.yaml samples.plan_critic, batch from ce895937) names both the merge and the re-pin in its report."
+  - "Dual-run effect: the plan_critic row is closed, so no count restarts. The image digest is a decision_scout reset source, which resets nothing while that row is calibrating; rec-5809 waits for the re-pin."
+  - "The skill's one prose budget entry goes down with the file: implement-scope-boundary.yaml's prose_budgets_ratchet_down row covers ontheloop/checks/prose_budgets.yaml, so it has no scope row."
+  - "Overlap 2026-12-30 on 306aed91: no open pull request edits these four files; rec-6078 and rec-5821 (unplanned) touch the critic texts, neither the test file. PR 4063 edits other rows of ontheloop/checks/prose_budgets.yaml, so whichever merges second updates its branch."
+  - "Selection (selection_budget on main 9c144cf6): breadth_waived, test half 91-347 s against 347 s; declared."
+  - "Rehearsal 2026-12-30 (scratch worktree of main 9c144cf6, a plan-time observation, not committed and not proof): the new test is red on the old text; 2649 passed over the test files that name the critic; the one failure came from the scratch tree's .venv link. Repeated on 306aed91 with the final wording: red on the old text, then step 2's 353 tests pass. The build reports its own figures."
+  - "red_overlap 2026-12-30 on 306aed91: blocked by rec-7630 and rec-7799 (slo_breached, no shared path) and by rec-7816 and rec-7817 (overlap through shared tests). Deferral: rec-7630 is a known failure that rec-7548 repairs; rec-7799 has its plan (PR 4077); PR 4088 fixed the other two and main's covering full run 52820662273 passed. This plan causes and repairs none of them."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:9aa659d4595fed8dc02f4c1972ae170b68e77cb9ea871613a9ddc99373adca32"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 3
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/163625391066
+    findings:
+      - {id: "5d:execution_steps[4]", severity: blocking, origin: judgement, anchor: "execution_steps[4]", disposition: fixed, subject: "execution_steps told the build to run the full-tier step that the same plan says no build runs"}
+      - {id: "6:constraints[0]", severity: nit, origin: judgement, anchor: "constraints[0]", disposition: fixed, subject: "The follow-on rec id differs from the one Decision 325 cl.5 names"}
+      - {id: "5d:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", disposition: fixed, subject: "The skill leaves out a clause that the prompt keeps"}
+      - {id: "12c-1:test_obligations", severity: nit, origin: mechanical, anchor: "test_obligations", disposition: fixed, subject: "The rendered prompt has no obligation row of its own; its scope row now names the render check"}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 2
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/163634170065
+    findings:
+      - {id: "5d:context", severity: nit, origin: judgement, anchor: "context", disposition: build-note, subject: "The rehearsal counts are plan-time observations; the build reports its own figures"}
+      - {id: "12n:execution_steps[3]", severity: nit, origin: mechanical, anchor: "execution_steps[3]", disposition: build-note, subject: "In ontheloop/checks/prose_budgets.yaml change only the skill entry's number, and keep its raise-approved comment"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Write the new test; see it fail on the unchanged texts.
+  - Change the paragraph in plan_critic.yaml and raise contract_version; render --write plan_critic and set rendered_prompt_sha256 to the hash it prints.
+  - Change the skill's paragraph and set its prose budget entry to the new size (wc -c).
+  - Run bin/venv-python -m scripts.checks.verification.validate_weakening_candidates on the diff; it lists none. A candidate is a plan defect - stop and report it.
+  - Execute Verification Plan steps 1 and 2 -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55). Step 3 is met by main's covering run and never run in the session (Decision 325 cl.5)
+  - Graduation walk for step 1 -- write ontheloop/verification_registry/entries/plan-critic-asks-no-local-full-run.yaml as the implement skill says
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says; the build pull request carries no Resolves trailer (proof-gated, post-merge-proof.yaml)
+  - 'Report: what was implemented, verification results and the merge commit, to the coordinator; step 4 is proven in a proof pull request after the re-pin'
+rollback: Revert the merge and re-pin the image. That is harmless while plans carry the field; once rec-7772 has landed, revert that first.

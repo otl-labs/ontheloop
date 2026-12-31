@@ -8,16 +8,16 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
-import yaml
 
 from scripts.checks.contracts import release_table
 from scripts.paths import release_root, role, role_rel, role_table
+from scripts.paths.roots import files
 from scripts.settings.current_homes import load_current_homes
 
 leg = importlib.import_module("scripts.checks.hygiene._config_role_reads")
 host = importlib.import_module("scripts.checks.hygiene.validate_file_location_roots")
 _REPO = Path(__file__).resolve().parents[3]
-ROLES_PATH = "docs/contracts/path-roles.yaml"
+ROLES_PATH = "scripts/paths/roles.yaml"
 CLS_PATH = "docs/contracts/release-classification.yaml"
 CLS = """directories:
   scripts/: repository_only
@@ -191,34 +191,34 @@ REPLACED = {
     "capture": "config/telemetry/capture.yaml",
     "ci_rca_coverage": "ontheloop/ci_rca/coverage.yaml",
     "ci_rca_taxonomy_instance": "ontheloop/ci_rca/taxonomy.yaml",
-    "composite_action_body_baseline": "config/composite_action_body_baseline.yaml",
+    "composite_action_body_baseline": "ontheloop/checks/composite_action_body_baseline.yaml",
     "config_personal": "config/config.personal.yaml",
     "cost_reconciliation": "config/agent/cost_reconciliation.yaml",
     "current_homes": "ontheloop/settings/current_homes.yaml",
-    "coverage_baseline": "config/coverage_baseline.yaml",
+    "coverage_baseline": "ontheloop/checks/coverage_baseline.yaml",
     "data_quality": "config/agent/data_quality/",
     "data_quality_ops": "config/agent/data_quality/ops.yaml",
-    "decision_census": "config/agent/decision_census.yaml",
-    "decision_supersession_waivers": "config/decision_supersession_waivers.yaml",
+    "decision_census": "ontheloop/decisions/census.yaml",
+    "decision_supersession_waivers": "ontheloop/decisions/supersession_waivers.yaml",
     "dq_tombstones": "config/agent/data_quality/dq_tombstones.yaml",
     "ducklake_version": "config/lambda/ducklake/version.yaml",
     "feature_flags": "config/feature_flags.yaml",
-    "fidelity_baseline": "config/agent/data_quality/decisions/fidelity_baseline.yaml",
+    "fidelity_baseline": "ontheloop/decisions/fidelity_baseline.yaml",
     "glossary_read_as": "ontheloop/glossary/read_as.yaml",
-    "mypy_baseline": "config/mypy_baseline.yaml",
+    "mypy_baseline": "ontheloop/checks/mypy_baseline.yaml",
     "ops_decisions": "config/agent/data_quality/decisions/ops_decisions.yaml",
     "ops_execution_plans": "config/agent/data_quality/decisions/ops_execution_plans.yaml",
     "ops_recommendations": "config/agent/data_quality/decisions/ops_recommendations.yaml",
-    "orphan_baseline": "config/agent/data_quality/decisions/orphan_baseline.yaml",
+    "orphan_baseline": "ontheloop/decisions/orphan_baseline.yaml",
     "parser_versions": "config/session_capture/parser_versions.yaml",
     "persona_image": "config/persona_image.yaml",
     "persona_verdict_egress": "config/persona_verdict_egress.yaml",
     "read_sets": "ontheloop/roadmap/read_sets.yaml",
-    "roadmap_liveness_baseline": "config/roadmap_liveness_baseline.yaml",
+    "roadmap_liveness_baseline": "ontheloop/roadmap/liveness_baseline.yaml",
     "schedules": "config/lambda/scheduled_workflow_dispatcher/schedules.yaml",
     "source_registry_instance": "ontheloop/agents/source_registry.yaml",
     "status_sources": "ontheloop/telemetry/status_sources.yaml",
-    "structural_size_budgets": "config/structural_size_budgets.yaml",
+    "structural_size_budgets": "ontheloop/checks/structural_size_budgets.yaml",
 }
 
 
@@ -236,10 +236,9 @@ def test_roles_resolve_to_replaced_literals() -> None:
 
 
 def test_current_homes_name_roles() -> None:
-    body = yaml.safe_load((_REPO / "docs/contracts/project-configuration.yaml").read_text(encoding="utf-8"))
-    settings = body["files"]["project_file"]
+    settings = files().project_file
     instance = settings.rsplit("/", 1)[0] + "/"
-    clone = body["files"]["local_root"].rstrip("/") + "/config.yaml"
+    clone = files().local_root.rstrip("/") + "/config.yaml"
     held = {str(e["current_home"]) for e in load_current_homes().values() if e and e["current_home"]}
     homes = sorted(h for h in held - {settings, clone} if h.startswith(("config/", instance)))
     rels = {role_rel(r.name).rstrip("/") for r in role_table().values() if r.root in ("project", "instance")}

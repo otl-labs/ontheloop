@@ -71,7 +71,7 @@ def expected_set(plan: dict[str, Any], root: Path, base: str, head: str) -> list
 
 def undeclared_line(slug: str, ref: str) -> str:
     return (
-        f"{slug}: implementation_declared is false at {ref} -- set it ('Run the full gate locally first' item 3), "
+        f"{slug}: implementation_declared is false at {ref} -- set it ('Before the first push' item 3), "
         "commit, re-run CI; never drop the trailer"
     )
 
@@ -227,7 +227,7 @@ def _decision_collisions(root: Path) -> bool:
     for old, new in sorted(found.items()):
         print(
             f"PREMERGE DECISION COLLISION {old} -> {new}: run git fetch origin main && "
-            "bin/venv-python -m scripts.session.rebase_resolve, then the full tier, push and wait for CI"
+            "bin/venv-python -m scripts.session.rebase_resolve, then push and wait for CI"
         )
     return not found
 

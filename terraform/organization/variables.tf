@@ -4,6 +4,11 @@ variable "aws_region" {
   default     = "eu-west-2"
 }
 
+variable "organization_id" {
+  description = "Id of the Organization the operator created in this account; the sitting scripts read it live."
+  type        = string
+}
+
 variable "alerts_email" {
   description = "Company alerts address; read from the tfvars SecureString the CloudShell blocks fetch."
   type        = string

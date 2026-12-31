@@ -2,8 +2,8 @@
 
 TestCommittedCensus reads docs/DECISIONS.md, docs/decisions-index.json, docs/ROADMAP-PLATFORM.yaml,
 docs/contracts/decision-entry.yaml, docs/contracts/decision-compaction.yaml, docs/contracts/contract-population.yaml,
-config/structural_size_budgets.yaml and config/decision_options_exemptions.yaml through the module, so a change to one
-of them selects this file.
+ontheloop/checks/structural_size_budgets.yaml and ontheloop/decisions/options_exemptions.yaml through the module, so a
+change to one of them selects this file.
 """
 
 from __future__ import annotations
@@ -121,10 +121,12 @@ def root(tmp_path: Path) -> Path:
     _write(tmp_path, "docs/contracts/covered.yaml", _contract("D", alpha=1))
     _write(tmp_path, "docs/contracts/trig.yaml", _contract("D", beta=1))
     _write(tmp_path, "docs/contracts/classa.yaml", _contract("A", delta=1))
-    _write(tmp_path, "config/structural_size_budgets.yaml", yaml.safe_dump({"byte_budgets": {"b.yaml": 1, "a.yaml": 2}}))
+    _write(
+        tmp_path, "ontheloop/checks/structural_size_budgets.yaml", yaml.safe_dump({"byte_budgets": {"b.yaml": 1, "a.yaml": 2}})
+    )
     _write(
         tmp_path,
-        "config/decision_options_exemptions.yaml",
+        "ontheloop/decisions/options_exemptions.yaml",
         yaml.safe_dump({"exempt_sidecars": [{"slug": "s", "title": EXEMPT_TITLE}]}),
     )
     _write(
@@ -160,7 +162,7 @@ class TestQueries:
         assert sc.byte_seeded(root) == ["a.yaml", "b.yaml"]
 
     def test_malformed_budgets_file_reads_empty(self, root: Path) -> None:
-        _write(root, "config/structural_size_budgets.yaml", "a: [unterminated\n")
+        _write(root, "ontheloop/checks/structural_size_budgets.yaml", "a: [unterminated\n")
         assert sc.byte_seeded(root) == []
 
     def test_byte_seeded_absent(self, tmp_path: Path) -> None:

@@ -81,6 +81,19 @@ def test_later_passes_leave_a_finished_file_alone(tmp_path: Path, small_bounds: 
     assert finished and finished <= set(_files(con))
 
 
+def test_merged_files_are_zstd_and_an_idle_pass_rewrites_nothing(tmp_path: Path, small_bounds: None) -> None:
+    con = db.open_local_lake(tmp_path)
+    _add_files(con, 0, 60)
+    before = _digest(con)
+    bm.merge_table(con, _TABLE, catalog=db.ALIAS)
+    merged = _files(con)
+    for file in merged:
+        assert con.execute(f"SELECT DISTINCT compression FROM parquet_metadata('{file}')").fetchall() == [("ZSTD",)]
+    bm.merge_table(con, _TABLE, catalog=db.ALIAS)
+    assert _files(con) == merged
+    assert _digest(con) == before
+
+
 def test_the_maintenance_login_may_set_the_option_on_the_telemetry_catalog(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _allow_network_for_integration: None
 ) -> None:
@@ -95,8 +108,10 @@ def test_the_maintenance_login_may_set_the_option_on_the_telemetry_catalog(
         for _ in range(2):
             bm.merge_table(con, _TABLE, catalog=rt.CATALOG_ALIAS)
         assert con.execute(snapshots).fetchone()[0] == taken + 1
-        rows = stage.sql(f"SELECT value, scope FROM {pg_stage.TELEMETRY}.ducklake_metadata WHERE key = 'target_file_size'")
-        assert rows == [("128000000", "table")]
+        rows = stage.sql(
+            f"SELECT key, value, scope FROM {pg_stage.TELEMETRY}.ducklake_metadata WHERE scope = 'table' ORDER BY key"
+        )
+        assert rows == [("parquet_compression", "zstd", "table"), ("target_file_size", "64000000", "table")]
         assert con.execute(f"SELECT list(a ORDER BY a) FROM {rt.CATALOG_ALIAS}.{_TABLE}").fetchone()[0] == [1, 2, 3]
     finally:
         stage.close()

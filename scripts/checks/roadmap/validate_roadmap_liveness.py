@@ -4,7 +4,7 @@ rec-3394; docs/contracts/roadmap-liveness.yaml).
 Three heterogeneous legs sharing one registered check and one RoadmapDocument load (governance
 rationale: docs/contracts/roadmap-liveness.yaml's `governance_note`):
 
-  Leg A -- toxic-SCC shrink-only ratchet against config/roadmap_liveness_baseline.yaml, mirroring
+  Leg A -- toxic-SCC shrink-only ratchet against ontheloop/roadmap/liveness_baseline.yaml, mirroring
   scripts/checks/hygiene/validate_check_accounting.py's (a)/(b)/(c) structure, plus a fourth
   sub-leg (d) that gives the ratchet teeth in the shrinking direction too.
   Leg B -- every 'rehomed' exit criterion's met_by target must carry at least one open criterion.
@@ -23,6 +23,7 @@ import re
 import yaml
 
 from scripts.checks import _common, _marker_guard, registry
+from scripts.checks._marker_guard_state_options import base_role_rel
 from scripts.paths import role_rel
 from scripts.platform_roadmap_liveness import toxic_node_ids
 from scripts.platform_roadmap_models import RoadmapDocument, TierItem
@@ -39,7 +40,7 @@ _ROADMAP_REL_PATH = "docs/ROADMAP-PLATFORM.yaml"
 
 # The ratchet's frozen seed -- the 19 toxic node ids measured on the live roadmap when this check
 # landed. Growing this set requires editing this constant in a reviewed code change; a
-# config/roadmap_liveness_baseline.yaml edit alone can never admit an id absent from here
+# ontheloop/roadmap/liveness_baseline.yaml edit alone can never admit an id absent from here
 # (Decision 165/166 precedent: scripts/checks/hygiene/validate_check_accounting.py's own
 # _BASELINE_SEED).
 _BASELINE_SEED: frozenset[str] = frozenset(
@@ -219,7 +220,8 @@ def validate_roadmap_liveness(failed: list[str]) -> None:
         )
 
     # Leg A(c) -- shrink-only diff, SKIP scoped to this sub-leg only.
-    base_text = _marker_guard.default_base_reader(_baseline_rel())
+    reader = _marker_guard.default_base_reader
+    base_text = reader(base_role_rel("roadmap_liveness_baseline", reader))
     if base_text is None:
         print(
             f"  SKIP (leg A sub-leg c only): {_baseline_rel()} unreachable at origin/main (advisory "

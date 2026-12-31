@@ -75,6 +75,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       # TODO(bedrock): When this runner migrates to GitHub-hosted (target: 90-day window),
       # replace this step and the `claude -p` invocation below with a Python entrypoint
@@ -90,6 +93,20 @@ jobs:
 
       - uses: ./.github/actions/aws-region
 
+      # An automatic start is read from the event; a manual start is read by run id (scripts/ci/ci_rca_accept.sh).
+      - name: Accept a run of main
+        id: accept
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id || github.event.inputs.run_id }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_REPOSITORY: ${{ github.event.workflow_run.repository.full_name }}
+          RUN_HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+        run: bash scripts/ci/ci_rca_accept.sh
+
       - name: Checkout at failing commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -104,6 +121,7 @@ jobs:
           # could not resolve it and classify_closed_head misfiled every stale-code rerun as a
           # fresh REGRESSION instead of dropping it (ci-rca-identity-lifecycle post-merge fix).
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -117,7 +135,6 @@ jobs:
         # job).
         run: |
           python -m venv .venv
-          .venv/bin/pip install --quiet --upgrade pip
           .venv/bin/pip install -r requirements.txt -e "packages/ontheloop-py[aws,github]"
 
       - name: Configure AWS credentials (OIDC -- branch role)
@@ -147,10 +164,10 @@ jobs:
           WORKFLOW_NAME="$WORKFLOW_NAME_RAW"
 
           if [ -z "$HEAD_SHA" ]; then
-            HEAD_SHA=$(gh api "repos/${{ github.repository }}/actions/runs/${RUN_ID}" --jq '.head_sha' 2>/dev/null || echo "")
+            HEAD_SHA=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}" --jq '.head_sha' 2>/dev/null || echo "")
           fi
           if [ -z "$WORKFLOW_NAME" ]; then
-            WORKFLOW_NAME=$(gh api "repos/${{ github.repository }}/actions/runs/${RUN_ID}" --jq '.name' 2>/dev/null || echo "unknown")
+            WORKFLOW_NAME=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}" --jq '.name' 2>/dev/null || echo "unknown")
           fi
 
           WORKFLOW_SLUG=$(echo "$WORKFLOW_NAME" | tr '[:upper:]' '[:lower:]' | tr ' /' '_-' | sed 's/[^a-z0-9_-]//g')
@@ -203,10 +220,10 @@ jobs:
         id: jobs_json
         env:
           GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ steps.meta.outputs.run_id }}
         continue-on-error: true
         run: |
-          RUN_ID="${{ steps.meta.outputs.run_id }}"
-          gh run view "$RUN_ID" --repo "${{ github.repository }}" --json jobs \
+          gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json jobs \
             > /tmp/ci-rca-jobs.json 2>/dev/null || echo '{}' > /tmp/ci-rca-jobs.json
 
       - name: Rejected-deployment check
@@ -214,8 +231,9 @@ jobs:
         # the jobs JSON alone, before the log fetch. Fails closed: a failing predicate (an older checkout rejects the flag)
         # reads skip=false, so the run still fetches its log and files.
         id: rejected_deployment
+        env:
+          WORKFLOW_SLUG: ${{ steps.meta.outputs.workflow_slug }}
         run: |
-          WORKFLOW_SLUG="${{ steps.meta.outputs.workflow_slug }}"
           OUTPUT=$(bin/venv-python -m scripts.ci_rca.designed_refusal --jobs-json /tmp/ci-rca-jobs.json --workflow-slug "$WORKFLOW_SLUG" --rejected-deployment-only) || OUTPUT="skip=false"
           echo "$OUTPUT"
           SKIP=$(echo "$OUTPUT" | grep '^skip=' | cut -d= -f2) || SKIP="false"
@@ -234,9 +252,9 @@ jobs:
         if: steps.rejected_deployment.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ steps.meta.outputs.run_id }}
         run: |
-          RUN_ID="${{ steps.meta.outputs.run_id }}"
-          bin/venv-python -m scripts.ci_rca.fetch_logs --run-id "$RUN_ID" --repo "${{ github.repository }}" --out /tmp/ci-rca-log-evidence.json
+          bin/venv-python -m scripts.ci_rca.fetch_logs --run-id "$RUN_ID" --repo "$GITHUB_REPOSITORY" --out /tmp/ci-rca-log-evidence.json
           bin/venv-python -m scripts.ci_rca.log_evidence --validate /tmp/ci-rca-log-evidence.json --extract-body /tmp/ci-rca-failed.log
           test -s /tmp/ci-rca-log-evidence.json
           test -s /tmp/ci-rca-failed.log
@@ -248,8 +266,9 @@ jobs:
         # push. No network call -- consumes the jobs JSON the step above already wrote. Fails
         # CLOSED (skip=false) on any uncertainty, so an undeclared failure always files.
         id: designed_refusal
+        env:
+          WORKFLOW_SLUG: ${{ steps.meta.outputs.workflow_slug }}
         run: |
-          WORKFLOW_SLUG="${{ steps.meta.outputs.workflow_slug }}"
           OUTPUT=$(bin/venv-python -m scripts.ci_rca.designed_refusal --jobs-json /tmp/ci-rca-jobs.json --workflow-slug "$WORKFLOW_SLUG")
           echo "$OUTPUT"
           SKIP=$(echo "$OUTPUT" | grep '^skip=' | cut -d= -f2)
@@ -264,11 +283,11 @@ jobs:
         # log-tail signature when the file is missing, never fails the job.
         env:
           GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ steps.meta.outputs.run_id }}
         continue-on-error: true
         run: |
-          RUN_ID="${{ steps.meta.outputs.run_id }}"
           mkdir -p /tmp/ci-rca-junit
-          gh run download "$RUN_ID" --repo "${{ github.repository }}" --name pytest-junit --dir /tmp/ci-rca-junit \
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name pytest-junit --dir /tmp/ci-rca-junit \
             || echo "No pytest-junit artifact for run ${RUN_ID} -- falling back to log-tail signature."
 
       - name: Fetch validation-result artifact (CI-RCA attribution substrate)
@@ -281,11 +300,11 @@ jobs:
         # missing, never fails the job.
         env:
           GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ steps.meta.outputs.run_id }}
         continue-on-error: true
         run: |
-          RUN_ID="${{ steps.meta.outputs.run_id }}"
           mkdir -p /tmp/ci-rca-validation-result
-          gh run download "$RUN_ID" --repo "${{ github.repository }}" --name validation-result --dir /tmp/ci-rca-validation-result \
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name validation-result --dir /tmp/ci-rca-validation-result \
             || echo "No validation-result artifact for run ${RUN_ID} -- falling back to log-derived classification."
 
       - name: Fetch merged PR's selection-manifest (Decision 135 escape-attribution)
@@ -297,28 +316,28 @@ jobs:
         # resolution failure degrades to no manifest -- escape_class is simply omitted.
         env:
           GH_TOKEN: ${{ github.token }}
+          ANCHOR_SHA: ${{ steps.meta.outputs.anchor_sha }}
         continue-on-error: true
         run: |
-          ANCHOR_SHA="${{ steps.meta.outputs.anchor_sha }}"
           mkdir -p /tmp/ci-rca-manifest
-          PR_NUMBER=$(gh api "repos/${{ github.repository }}/commits/${ANCHOR_SHA}/pulls" --jq '.[0].number' 2>/dev/null || echo "")
+          PR_NUMBER=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${ANCHOR_SHA}/pulls" --jq '.[0].number' 2>/dev/null || echo "")
           if [ -z "$PR_NUMBER" ] || [ "$PR_NUMBER" = "null" ]; then
             echo "No merged PR resolved for commit ${ANCHOR_SHA} -- skipping selection-manifest (escape_class omitted)."
             exit 0
           fi
-          PR_HEAD_SHA=$(gh pr view "$PR_NUMBER" --repo "${{ github.repository }}" --json headRefOid --jq .headRefOid 2>/dev/null || echo "")
+          PR_HEAD_SHA=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid 2>/dev/null || echo "")
           if [ -z "$PR_HEAD_SHA" ]; then
             echo "Could not resolve head SHA for PR #${PR_NUMBER} -- skipping selection-manifest."
             exit 0
           fi
-          ARTIFACT_ID=$(gh api "repos/${{ github.repository }}/actions/artifacts" --paginate \
+          ARTIFACT_ID=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts" --paginate \
             --jq ".artifacts[] | select(.name==\"selection-manifest\" and .workflow_run.head_sha==\"${PR_HEAD_SHA}\") | .id" \
             2>/dev/null | head -1 || echo "")
           if [ -z "$ARTIFACT_ID" ]; then
             echo "No selection-manifest artifact found for PR #${PR_NUMBER} (head ${PR_HEAD_SHA}) -- skipping."
             exit 0
           fi
-          gh api "repos/${{ github.repository }}/actions/artifacts/${ARTIFACT_ID}/zip" > /tmp/ci-rca-manifest.zip \
+          gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip" > /tmp/ci-rca-manifest.zip \
             && unzip -o -q /tmp/ci-rca-manifest.zip -d /tmp/ci-rca-manifest \
             && echo "Downloaded selection-manifest for PR #${PR_NUMBER}." \
             || echo "Selection-manifest download/unzip failed -- escape_class will be omitted."
@@ -330,9 +349,9 @@ jobs:
         env:
           S3_LOG_BUCKET: agent-platform-data-lake
           CI_RCA_RANGE_PREV: ${{ steps.range.outputs.diff_base || steps.range_fallback.outputs.diff_base }}
+          RUN_ID: ${{ steps.meta.outputs.run_id }}
+          WORKFLOW_NAME: ${{ steps.meta.outputs.workflow_name }}
         run: |
-          RUN_ID="${{ steps.meta.outputs.run_id }}"
-          WORKFLOW_NAME="${{ steps.meta.outputs.workflow_name }}"
           JUNIT_FLAG=""
           if [ -f /tmp/ci-rca-junit/pytest-junit.xml ]; then
             JUNIT_FLAG="--junit-file /tmp/ci-rca-junit/pytest-junit.xml"
@@ -388,13 +407,13 @@ jobs:
         if: steps.rejected_deployment.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          ANCHOR_SHA: ${{ steps.meta.outputs.anchor_sha }}
+          WORKFLOW_SLUG: ${{ steps.meta.outputs.workflow_slug }}
+          CATEGORIES: ${{ steps.evidence.outputs.categories }}
+          FORCE_RCA: ${{ github.event.inputs.force_rca }}
         run: |
-          ANCHOR_SHA="${{ steps.meta.outputs.anchor_sha }}"
-          WORKFLOW_SLUG="${{ steps.meta.outputs.workflow_slug }}"
-          CATEGORIES="${{ steps.evidence.outputs.categories }}"
-
           ALREADY_FILED="false"
-          if [ "${{ github.event.inputs.force_rca }}" = "true" ]; then
+          if [ "$FORCE_RCA" = "true" ]; then
             echo "force_rca=true; bypassing per-category dedup check."
           elif [ -n "$ANCHOR_SHA" ] && [ -n "$CATEGORIES" ]; then
             # Per-category dedup: check each category's status context separately so a real
@@ -403,7 +422,7 @@ jobs:
             IFS=',' read -ra CAT_ARRAY <<< "$CATEGORIES"
             for CAT in "${CAT_ARRAY[@]}"; do
               CONTEXT="ci-rca/${WORKFLOW_SLUG}/${CAT}"
-              STATE=$(gh api "repos/${{ github.repository }}/commits/${ANCHOR_SHA}/statuses" \
+              STATE=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${ANCHOR_SHA}/statuses" \
                 --jq ".[] | select(.context == \"${CONTEXT}\") | .state" 2>/dev/null | head -1)
               if [ "$STATE" != "success" ]; then
                 ALREADY_FILED="false"
@@ -425,13 +444,13 @@ jobs:
           # SAME commit (ANCHOR_SHA already equals the red record's commit_sha for this
           # workflow -- see "Resolve run metadata" above). All other paths (non-sandbox
           # workflows, force_rca, non-convergence categories) are untouched.
-          if [ "$ALREADY_FILED" != "true" ] && [ "${{ github.event.inputs.force_rca }}" != "true" ] && \
+          if [ "$ALREADY_FILED" != "true" ] && [ "$FORCE_RCA" != "true" ] && \
              [ "$WORKFLOW_SLUG" = "terraform-apply-sandbox" ] && \
              echo "$CATEGORIES" | tr ',' '\n' | grep -qx "convergence_refused"; then
             echo "convergence_refused present with no direct per-category match; checking cause-aware convergence dedup."
             aws s3 cp "s3://agent-platform-data-lake/convergence/personal/sandbox.json" /tmp/convergence-record.json 2>/dev/null \
               || echo '{}' > /tmp/convergence-record.json
-            gh api "repos/${{ github.repository }}/commits/${ANCHOR_SHA}/statuses" > /tmp/commit-statuses.json 2>/dev/null \
+            gh api "repos/${GITHUB_REPOSITORY}/commits/${ANCHOR_SHA}/statuses" > /tmp/commit-statuses.json 2>/dev/null \
               || echo '[]' > /tmp/commit-statuses.json
             CONV_OUT=$(bin/venv-python -m scripts.ci_rca.convergence_dedup \
               --record /tmp/convergence-record.json --commit-statuses /tmp/commit-statuses.json)
@@ -464,9 +483,11 @@ jobs:
         # shell. A matched-open bundle is skipped+bumped independently of any co-occurring novel
         # bundle; a genuinely-novel fingerprint always runs the agent (Decision 55).
         if: steps.dedup.outputs.already_filed != 'true' && steps.rejected_deployment.outputs.skip != 'true'
+        env:
+          FORCE_RCA: ${{ github.event.inputs.force_rca }}
         run: |
           FORCE_FLAG=""
-          if [ "${{ github.event.inputs.force_rca }}" = "true" ]; then
+          if [ "$FORCE_RCA" = "true" ]; then
             FORCE_FLAG="--force-rca"
           fi
           OUTPUT=$(bin/venv-python -m scripts.ci_rca.dedup --bundles-dir /tmp/ci-rca-bundles ${FORCE_FLAG})
@@ -489,18 +510,27 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GATE_RUN_ID}/jobs?per_page=100" > /tmp/ci-rca-gate-jobs.json
           bin/venv-python scripts/ci/persona_dispatch_gate.py --root . --own-failure --run-json /tmp/ci-rca-gate-run.json --jobs-json /tmp/ci-rca-gate-jobs.json --watched-from .github/workflows/ci-rca.yml
 
+      - name: Write the agent's reference files
+        id: reference
+        timeout-minutes: 3
+        if: steps.dedup.outputs.already_filed != 'true' && steps.fp_dedup.outputs.deduped != 'true' && steps.designed_refusal.outputs.skip != 'true' && steps.persona_gate.outputs.refused != 'true' && steps.rejected_deployment.outputs.skip != 'true'
+        env:
+          CI_RCA_RANGE_PREV: ${{ steps.range.outputs.diff_base || steps.range_fallback.outputs.diff_base }}
+          CI_RCA_RANGE_HEAD: ${{ steps.meta.outputs.head_sha }}
+        run: bash scripts/ci/ci_rca_steps.sh reference
+
       - name: Run ci-rca agent
         id: rca_agent
         timeout-minutes: 17
         if: steps.dedup.outputs.already_filed != 'true' && steps.fp_dedup.outputs.deduped != 'true' && steps.designed_refusal.outputs.skip != 'true' && steps.persona_gate.outputs.refused != 'true' && steps.rejected_deployment.outputs.skip != 'true'
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          GH_TOKEN: ${{ github.token }}
+          S3_LOG_BUCKET: agent-platform-data-lake
           CI_RCA_BUNDLE_EMIT_DIR: /tmp/ci-rca-bundles
           # CIRCA-03(c) / Decision 74: force_rca must bypass BOTH the pre-agent fp_dedup skip
           # (already reads github.event.inputs.force_rca directly) AND the write-time backstop
-          # inside file_rec(), which the agent invokes as a Bash tool call within this step --
-          # env vars set here propagate to that child process.
+          # inside file_rec(), which the filing tool calls within this step -- env vars set here
+          # propagate to that child process.
           CI_RCA_FORCE_RCA: ${{ github.event.inputs.force_rca }}
           RANGE_NOTE: ${{ steps.range.outputs.prompt_note }}
           RUN_ID: ${{ steps.meta.outputs.run_id }}
@@ -515,8 +545,8 @@ jobs:
           bash scripts/ci/ci_rca_steps.sh prompt > /tmp/ci-rca-prompt.txt
           ${GITHUB_WORKSPACE}/scripts/ci/claude_p_retry.sh /tmp/ci-rca-output.json -- \
             --output-format json --model "opus[1m]" --effort high \
-            --max-turns 30 --mcp-config "${GITHUB_WORKSPACE}/.mcp.json" --strict-mcp-config \
-            --allowedTools "Read,Glob,Grep,Bash(grep:*),Bash(cat:*),Bash(git log:*),Bash(bin/venv-python -m scripts.ops_data_portal:*),mcp__ducklake-reads__ci_rca_since,mcp__ducklake-reads__ci_rca_open,mcp__ducklake-reads__recs_by_ids" < /tmp/ci-rca-prompt.txt || true
+            --max-turns 30 --mcp-config "${GITHUB_WORKSPACE}/.mcp.json" "${GITHUB_WORKSPACE}/scripts/ci_rca/filing_mcp.json" --strict-mcp-config --tools "Read,Glob,Grep" \
+            --allowedTools "Read(//tmp/ci-rca-failed.log),Read(//tmp/ci-rca-range.json),Read(//tmp/ci-rca-guidance.yaml),Read(//tmp/ci-rca-git-log.txt),Read(//tmp/ci-rca-range.patch),Read(//tmp/ci-rca-bundles/**),mcp__ducklake-reads__ci_rca_since,mcp__ducklake-reads__ci_rca_open,mcp__ducklake-reads__recs_by_ids,mcp__ci-rca-filing__file_ci_rca_rec" < /tmp/ci-rca-prompt.txt || true
           bash scripts/ci/ci_rca_steps.sh check
 
       - name: Fallback filing (rec-4678)
@@ -524,7 +554,7 @@ jobs:
         timeout-minutes: 4
         # Deterministic, no LLM: files an undetermined source=ci_rca rec for any failed bundle the agent left without a
         # record (max turns, crash, no FILED marker, an earlier step failed). Exit 1 keeps the run red when it had to file.
-        if: ${{ !cancelled() && hashFiles('scripts/ci_rca/fallback.py') != '' && steps.rejected_deployment.outputs.skip != 'true' && steps.designed_refusal.outputs.skip != 'true' && steps.dedup.outputs.already_filed != 'true' && steps.fp_dedup.outputs.deduped != 'true' && (github.event_name != 'workflow_dispatch' || steps.persona_gate.outcome == 'success') }}
+        if: ${{ !cancelled() && steps.accept.outcome == 'success' && hashFiles('scripts/ci_rca/fallback.py') != '' && steps.rejected_deployment.outputs.skip != 'true' && steps.designed_refusal.outputs.skip != 'true' && steps.dedup.outputs.already_filed != 'true' && steps.fp_dedup.outputs.deduped != 'true' && (github.event_name != 'workflow_dispatch' || steps.persona_gate.outcome == 'success') }}
         env:
           CI_RCA_BUNDLE_EMIT_DIR: /tmp/ci-rca-bundles
           CI_RCA_FORCE_RCA: ${{ github.event.inputs.force_rca }}
@@ -533,7 +563,7 @@ jobs:
           HEAD_SHA: ${{ steps.meta.outputs.head_sha }}
           WORKFLOW_NAME: ${{ steps.meta.outputs.workflow_name }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ steps.meta.outputs.run_id }}
-          STEP_OUTCOMES: evidence=${{ steps.evidence.outcome }} dedup=${{ steps.dedup.outcome }} fp_dedup=${{ steps.fp_dedup.outcome }} persona_gate=${{ steps.persona_gate.outcome }} rca_agent=${{ steps.rca_agent.outcome }}
+          STEP_OUTCOMES: evidence=${{ steps.evidence.outcome }} dedup=${{ steps.dedup.outcome }} fp_dedup=${{ steps.fp_dedup.outcome }} persona_gate=${{ steps.persona_gate.outcome }} reference=${{ steps.reference.outcome }} rca_agent=${{ steps.rca_agent.outcome }}
         run: |
           bin/venv-python -m scripts.ci_rca.fallback file --agent-output /tmp/ci-rca-output.json --bundles-dir /tmp/ci-rca-bundles --jobs /tmp/ci-rca-jobs.json --run-id "$RUN_ID" --head-sha "$HEAD_SHA" --workflow-name "$WORKFLOW_NAME" --run-url "$RUN_URL" --force-rca "$CI_RCA_FORCE_RCA" --step-outcomes "$STEP_OUTCOMES" --out /tmp/ci-rca-fallback-filed.txt >> "$GITHUB_OUTPUT"
 
@@ -551,7 +581,7 @@ jobs:
         timeout-minutes: 4
         # Deterministic, no LLM: recomputes from the stored reds, after the red is filed, so a failure here reds
         # the job but never loses the red.
-        if: ${{ !cancelled() && hashFiles('scripts/ci_rca/class_tally.py') != '' && steps.rejected_deployment.outputs.skip != 'true' }}
+        if: ${{ !cancelled() && steps.accept.outcome == 'success' && hashFiles('scripts/ci_rca/class_tally.py') != '' && steps.rejected_deployment.outputs.skip != 'true' }}
         run: bin/venv-python -m scripts.ci_rca.class_tally
 
       - name: Comment on originating PR
@@ -560,10 +590,10 @@ jobs:
         if: ${{ steps.rca_agent.outcome == 'success' && github.event.workflow_run.pull_requests[0] != null && github.event.workflow_run.pull_requests[0].number != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_NUM: ${{ github.event.workflow_run.pull_requests[0].number }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          REC_ID: ${{ steps.rca_agent.outputs.rec_id }}
         run: |
-          PR_NUM="${{ github.event.workflow_run.pull_requests[0].number }}"
-          RUN_ID="${{ github.event.workflow_run.id }}"
-          REC_ID="${{ steps.rca_agent.outputs.rec_id }}"
           gh pr comment "${PR_NUM}" \
             --body "ci-rca agent diagnosed CI run ${RUN_ID} and filed ${REC_ID}. Review in the next /plan session under 'CI RCA Recs (open)'."
 

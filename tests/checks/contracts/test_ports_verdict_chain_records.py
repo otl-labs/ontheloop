@@ -4,15 +4,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import yaml
-
+from scripts.checks.contracts import _port_registry
 from scripts.checks.contracts._structural_assumptions import load_structural_assumptions
 
 _REPO = Path(__file__).resolve().parents[3]
 
 
 def _ports() -> dict:
-    return yaml.safe_load((_REPO / "docs/contracts/ports.yaml").read_text(encoding="utf-8"))
+    return _port_registry.load(_REPO)
 
 
 def test_sa14_records_the_verdict_chain_shell() -> None:

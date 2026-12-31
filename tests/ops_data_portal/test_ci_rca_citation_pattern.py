@@ -28,7 +28,7 @@ class TestCitationPatternExtensions:
         assert _WHY_CHAIN_CITATION_RE.search(".github/workflows/ci.yml:12") is not None
 
     def test_post_fix_pattern_still_accepts_yaml(self) -> None:
-        assert _WHY_CHAIN_CITATION_RE.search("config/sloc_budgets.yaml:42") is not None
+        assert _WHY_CHAIN_CITATION_RE.search("ontheloop/checks/sloc_budgets.yaml:42") is not None
 
     def test_post_fix_pattern_still_accepts_py(self) -> None:
         assert _WHY_CHAIN_CITATION_RE.search("scripts/validate.py:284") is not None

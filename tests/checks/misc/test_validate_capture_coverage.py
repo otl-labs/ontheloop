@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 from scripts.checks.misc import validate_capture_coverage as subject
+from scripts.personas import persona_index
 from tests.fixtures.declared_testpaths import declare_source_roots
 from tests.fixtures.source_registry import write_registry
 
@@ -263,6 +264,14 @@ def test_persona_id_agent_refused(tmp_path: Path) -> None:
     assert [p for p in _problems(good) if "agent " in p] == []
     odd = _tree(tmp_path / "odd", _doc(surfaces=BASE["surfaces"] + [_row(id="r3", agent=["x"], capture=PENDING)]), files)
     assert _any(_problems(odd), "L1", "agent")
+
+
+def test_a_persona_of_the_projects_own_part_is_known_by_its_registry_key(tmp_path: Path) -> None:
+    surfaces = BASE["surfaces"] + [_row(id="r2", agent="terraform_plan_reviewer", capture=PENDING)]
+    files = {rel: (REPO / rel).read_text(encoding="utf-8") for rel in persona_index.rels()}
+    assert _any(
+        _problems(_tree(tmp_path, _doc(surfaces=surfaces), files)), "'terraform_plan_reviewer'", "'terraform-plan-review'"
+    )
 
 
 def test_ci_workflows_copy_disagreement_fails(tmp_path: Path) -> None:

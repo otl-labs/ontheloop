@@ -102,7 +102,7 @@ def _announce(line: str) -> None:
             handle.write(line + "\n")
 
 
-def close_groups(census_doc: dict[str, Any], head: str) -> list[tuple[str, list[str]]]:
+def close_groups(census_doc: dict[str, Any], head: str, *, announce: bool = True) -> list[tuple[str, list[str]]]:
     ids = list(census_doc.get("ids") or [])
     entries = {e["rec_id"]: e for e in census_doc.get("entries") or [] if isinstance(e, dict) and e.get("rec_id")}
     covers = census_doc.get("covers", True)
@@ -111,6 +111,8 @@ def close_groups(census_doc: dict[str, Any], head: str) -> list[tuple[str, list[
         for rec_id in ids:
             if (entries.get(rec_id) or {}).get("route") == _ROUTE_JUNIT:
                 held.add(rec_id)
+                if not announce:
+                    continue
                 if covers is False:
                     why = f"run {head} did not run the full tier; its covering run binds it"
                     _announce(f"{DEFERRED_MARKER}: {rec_id} left OPEN -- {why}")

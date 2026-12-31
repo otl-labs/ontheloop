@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from tests.fixtures.validate_module import _validate
+from scripts.checks import _terraform
 
 
 class TestRunTerraformChecks:
@@ -22,11 +22,11 @@ class TestRunTerraformChecks:
 
         with (
             patch("scripts.checks._terraform.validate_terraform_try"),
-            patch("validate.shutil.which", return_value="/usr/bin/terraform"),
+            patch("scripts.checks._terraform.shutil.which", return_value="/usr/bin/terraform"),
             patch("scripts.checks._common.run", side_effect=mock_run),
         ):
             failed: list[str] = []
-            _validate.run_terraform_checks(failed)
+            _terraform.run_terraform_checks(failed)
 
         captured = capsys.readouterr()
         assert "WARNING: Terraform changes pending" in captured.out
@@ -45,11 +45,11 @@ class TestRunTerraformChecks:
 
         with (
             patch("scripts.checks._terraform.validate_terraform_try"),
-            patch("validate.shutil.which", return_value="/usr/bin/terraform"),
+            patch("scripts.checks._terraform.shutil.which", return_value="/usr/bin/terraform"),
             patch("scripts.checks._common.run", side_effect=mock_run),
         ):
             failed: list[str] = []
-            _validate.run_terraform_checks(failed)
+            _terraform.run_terraform_checks(failed)
 
         captured = capsys.readouterr()
         assert "WARNING" not in captured.out
@@ -73,11 +73,11 @@ class TestRunTerraformChecks:
 
         with (
             patch("scripts.checks._terraform.validate_terraform_try"),
-            patch("validate.shutil.which", return_value="/usr/bin/terraform"),
+            patch("scripts.checks._terraform.shutil.which", return_value="/usr/bin/terraform"),
             patch("scripts.checks._common.run", side_effect=mock_run),
         ):
             failed: list[str] = []
-            _validate.run_terraform_checks(failed)
+            _terraform.run_terraform_checks(failed)
 
         captured = capsys.readouterr()
         assert "Terraform plan skipped: backend/init unavailable" in captured.out
@@ -102,11 +102,11 @@ class TestRunTerraformChecks:
 
         with (
             patch("scripts.checks._terraform.validate_terraform_try"),
-            patch("validate.shutil.which", return_value="/usr/bin/terraform"),
+            patch("scripts.checks._terraform.shutil.which", return_value="/usr/bin/terraform"),
             patch("scripts.checks._common.run", side_effect=mock_run),
         ):
             failed: list[str] = []
-            _validate.run_terraform_checks(failed)
+            _terraform.run_terraform_checks(failed)
 
         captured = capsys.readouterr()
         assert "Terraform plan skipped or failed (credentials unavailable)" in captured.out
@@ -117,11 +117,11 @@ class TestRunTerraformChecks:
         """No terraform binary -> creds-free helper prints a skip and `run` is never invoked."""
         with (
             patch("scripts.checks._terraform.validate_terraform_try"),
-            patch("validate.shutil.which", return_value=None),
+            patch("scripts.checks._terraform.shutil.which", return_value=None),
             patch("scripts.checks._common.run", side_effect=AssertionError("run must not be called when terraform is absent")),
         ):
             failed: list[str] = []
-            _validate.run_terraform_checks(failed)
+            _terraform.run_terraform_checks(failed)
 
         captured = capsys.readouterr()
         assert "skipped" in captured.out
@@ -145,11 +145,11 @@ class TestRunTerraformChecks:
             return result
 
         with (
-            patch("validate.shutil.which", return_value="/usr/bin/terraform"),
+            patch("scripts.checks._terraform.shutil.which", return_value="/usr/bin/terraform"),
             patch("scripts.checks._common.run", side_effect=mock_run),
         ):
             failed: list[str] = []
-            _validate.run_terraform_creds_free(failed)
+            _terraform.run_terraform_creds_free(failed)
 
         chdirs = {arg for cmd in calls for arg in cmd if isinstance(arg, str) and arg.startswith("-chdir=")}
         flat = [tok for cmd in calls for tok in cmd]
@@ -167,11 +167,11 @@ class TestRunTerraformChecks:
     def test_creds_free_skips_when_terraform_absent(self, capsys: pytest.CaptureFixture) -> None:
         """run_terraform_creds_free() emits a visible skip and calls nothing when terraform is absent."""
         with (
-            patch("validate.shutil.which", return_value=None),
+            patch("scripts.checks._terraform.shutil.which", return_value=None),
             patch("scripts.checks._common.run", side_effect=AssertionError("run must not be called")),
         ):
             failed: list[str] = []
-            _validate.run_terraform_creds_free(failed)
+            _terraform.run_terraform_creds_free(failed)
         assert "skipped" in capsys.readouterr().out
         assert failed == []
 
@@ -199,12 +199,12 @@ class TestRunTerraformChecks:
             return result
 
         with (
-            patch("validate.shutil.which", return_value="/usr/bin/terraform"),
+            patch("scripts.checks._terraform.shutil.which", return_value="/usr/bin/terraform"),
             patch("scripts.checks._common.run", side_effect=mock_run),
-            patch("validate.time.sleep"),
+            patch("scripts.checks._terraform.time.sleep"),
         ):
             failed: list[str] = []
-            _validate.run_terraform_creds_free(failed, roots=("terraform",))
+            _terraform.run_terraform_creds_free(failed, roots=("terraform",))
 
         assert init_call_count == 3
         assert failed == []
@@ -228,12 +228,12 @@ class TestRunTerraformChecks:
             return result
 
         with (
-            patch("validate.shutil.which", return_value="/usr/bin/terraform"),
+            patch("scripts.checks._terraform.shutil.which", return_value="/usr/bin/terraform"),
             patch("scripts.checks._common.run", side_effect=mock_run),
-            patch("validate.time.sleep"),
+            patch("scripts.checks._terraform.time.sleep"),
         ):
             failed: list[str] = []
-            _validate.run_terraform_creds_free(failed, roots=("terraform",))
+            _terraform.run_terraform_creds_free(failed, roots=("terraform",))
 
         assert init_call_count == 1
         assert len(failed) == 1
@@ -258,12 +258,12 @@ class TestRunTerraformChecks:
             return result
 
         with (
-            patch("validate.shutil.which", return_value="/usr/bin/terraform"),
+            patch("scripts.checks._terraform.shutil.which", return_value="/usr/bin/terraform"),
             patch("scripts.checks._common.run", side_effect=mock_run),
-            patch("validate.time.sleep"),
+            patch("scripts.checks._terraform.time.sleep"),
         ):
             failed: list[str] = []
-            _validate.run_terraform_creds_free(failed, roots=("terraform",))
+            _terraform.run_terraform_creds_free(failed, roots=("terraform",))
 
         assert init_call_count == 5  # all attempts consumed
         assert len(failed) == 1
@@ -293,12 +293,12 @@ class TestRunTerraformChecks:
             return result
 
         with (
-            patch("validate.shutil.which", return_value="/usr/bin/terraform"),
+            patch("scripts.checks._terraform.shutil.which", return_value="/usr/bin/terraform"),
             patch("scripts.checks._common.run", side_effect=mock_run),
-            patch("validate.time.sleep"),
+            patch("scripts.checks._terraform.time.sleep"),
         ):
             failed: list[str] = []
-            _validate.run_terraform_creds_free(failed, roots=("terraform",))
+            _terraform.run_terraform_creds_free(failed, roots=("terraform",))
 
         assert init_call_count == 3
         assert failed == []
@@ -325,12 +325,12 @@ class TestRunTerraformChecks:
             return result
 
         with (
-            patch("validate.shutil.which", return_value="/usr/bin/terraform"),
+            patch("scripts.checks._terraform.shutil.which", return_value="/usr/bin/terraform"),
             patch("scripts.checks._common.run", side_effect=mock_run),
-            patch("validate.time.sleep"),
+            patch("scripts.checks._terraform.time.sleep"),
         ):
             failed: list[str] = []
-            _validate.run_terraform_creds_free(failed, roots=("terraform",))
+            _terraform.run_terraform_creds_free(failed, roots=("terraform",))
 
         assert init_call_count == 1
         assert len(failed) == 1
@@ -357,12 +357,12 @@ class TestRunTerraformChecks:
             return result
 
         with (
-            patch("validate.shutil.which", return_value="/usr/bin/terraform"),
+            patch("scripts.checks._terraform.shutil.which", return_value="/usr/bin/terraform"),
             patch("scripts.checks._common.run", side_effect=mock_run),
-            patch("validate.time.sleep"),
+            patch("scripts.checks._terraform.time.sleep"),
         ):
             failed: list[str] = []
-            _validate.run_terraform_creds_free(failed, roots=("terraform/personal",))
+            _terraform.run_terraform_creds_free(failed, roots=("terraform/personal",))
 
         captured = capsys.readouterr()
         assert "SKIP" in captured.out
@@ -386,12 +386,12 @@ class TestRunTerraformChecks:
             return result
 
         with (
-            patch("validate.shutil.which", return_value="/usr/bin/terraform"),
+            patch("scripts.checks._terraform.shutil.which", return_value="/usr/bin/terraform"),
             patch("scripts.checks._common.run", side_effect=mock_run),
-            patch("validate.time.sleep"),
+            patch("scripts.checks._terraform.time.sleep"),
         ):
             failed: list[str] = []
-            _validate.run_terraform_creds_free(failed, roots=("terraform/personal",))
+            _terraform.run_terraform_creds_free(failed, roots=("terraform/personal",))
 
         assert len(failed) == 1
         assert "Terraform init" in failed[0]
@@ -411,7 +411,7 @@ class TestRunTerraformChecks:
                 "unexpected EOF",
             )
         )
-        assert frozenset(_validate._TRANSIENT_INIT_SIGNATURES) == expected
+        assert frozenset(_terraform._TRANSIENT_INIT_SIGNATURES) == expected
 
     def test_creds_free_init_retries_on_gateway_timeout(self, capsys: pytest.CaptureFixture) -> None:
         """A '504 Gateway Timeout returned from github.com' body is classified transient and retried."""
@@ -437,12 +437,12 @@ class TestRunTerraformChecks:
             return result
 
         with (
-            patch("validate.shutil.which", return_value="/usr/bin/terraform"),
+            patch("scripts.checks._terraform.shutil.which", return_value="/usr/bin/terraform"),
             patch("scripts.checks._common.run", side_effect=mock_run),
-            patch("validate.time.sleep"),
+            patch("scripts.checks._terraform.time.sleep"),
         ):
             failed: list[str] = []
-            _validate.run_terraform_creds_free(failed, roots=("terraform",))
+            _terraform.run_terraform_creds_free(failed, roots=("terraform",))
 
         assert init_call_count == 3
         assert failed == []
@@ -471,12 +471,12 @@ class TestRunTerraformChecks:
             return result
 
         with (
-            patch("validate.shutil.which", return_value="/usr/bin/terraform"),
+            patch("scripts.checks._terraform.shutil.which", return_value="/usr/bin/terraform"),
             patch("scripts.checks._common.run", side_effect=mock_run),
-            patch("validate.time.sleep"),
+            patch("scripts.checks._terraform.time.sleep"),
         ):
             failed: list[str] = []
-            _validate.run_terraform_creds_free(failed, roots=("terraform",))
+            _terraform.run_terraform_creds_free(failed, roots=("terraform",))
 
         assert init_call_count == 4
         assert failed == []
@@ -505,12 +505,12 @@ class TestRunTerraformChecks:
             return result
 
         with (
-            patch("validate.shutil.which", return_value="/usr/bin/terraform"),
+            patch("scripts.checks._terraform.shutil.which", return_value="/usr/bin/terraform"),
             patch("scripts.checks._common.run", side_effect=mock_run),
-            patch("validate.time.sleep"),
+            patch("scripts.checks._terraform.time.sleep"),
         ):
             failed: list[str] = []
-            _validate.run_terraform_creds_free(failed, roots=("terraform",))
+            _terraform.run_terraform_creds_free(failed, roots=("terraform",))
 
         assert init_call_count == 5
         assert failed == []
@@ -538,12 +538,12 @@ class TestRunTerraformChecks:
             sleep_delays.append(delay)
 
         with (
-            patch("validate.shutil.which", return_value="/usr/bin/terraform"),
+            patch("scripts.checks._terraform.shutil.which", return_value="/usr/bin/terraform"),
             patch("scripts.checks._common.run", side_effect=mock_run),
-            patch("validate.time.sleep", side_effect=mock_sleep),
+            patch("scripts.checks._terraform.time.sleep", side_effect=mock_sleep),
         ):
             failed: list[str] = []
-            _validate.run_terraform_creds_free(failed, roots=("terraform",))
+            _terraform.run_terraform_creds_free(failed, roots=("terraform",))
 
         # attempts 1-4 sleep (attempt 5 is final, no sleep after); uncapped would be [2, 4, 8, 16]
         # at attempt 4 -> 2**4=16 (already at the cap); the cap only bites once attempt would exceed

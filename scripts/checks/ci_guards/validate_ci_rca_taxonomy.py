@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from scripts.checks import registry
 from scripts.checks.contracts import release_table
-from scripts.paths import release_root, role, role_rel
+from scripts.paths import role_rel, role_table
 
 _SHIPPING_BUCKETS = ("core_engine", "optional_profile")
 
 
 def _part_names() -> tuple[str, str]:
-    return role("ci_rca_taxonomy").relative_to(release_root()).as_posix(), role_rel("ci_rca_taxonomy_instance")
+    return role_table()["ci_rca_taxonomy"].path, role_rel("ci_rca_taxonomy_instance")
 
 
 def _belongs_in_shipped(name: str, table: release_table.Table) -> bool:

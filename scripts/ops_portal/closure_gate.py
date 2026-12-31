@@ -1,8 +1,7 @@
-"""Closure-time artifact obligation for escape-classified recs (Decision 186); Decision 201's
-trailer-acceptance verdict precondition (ACCEPTANCE_VERDICTS, AcceptanceVerdictRefused,
-assert_acceptance_verdict, and its wrapper for the other record kinds, assert_closure_basis) shares this module as its single
-predicate home, beside the closure
-obligation it is asserted next to at update_rec's own single enforcement site.
+"""Closure-time artifact obligation for escape-classified recs (Decision 186), with the vocabulary and the two refusal types
+of Decision 201's closing-record gate, which scripts/ops_portal/closing_record_gate.py asserts next to it at update_rec's
+own single enforcement site. That gate is a module of its own so that a reader of the obligation does not import the rule
+the ops writer shares.
 
 Owner-concern: the escape-classified predicate, the `<kind>:<ref>` artifact grammar and its
 FIX-BOUND resolver for the four kinds, the categorised waiver vocabulary, and the single
@@ -18,10 +17,6 @@ registry entry's TIER fact (scripts.checks._schema.Entry.pre is True), NEVER bar
 scripts.checks.registry._ALL_ENTRIES -- membership alone is vacuous for the majority escape mode
 (tier_misplaced), whose catching check is already registered before any fix lands.
 
-A supplied closing record is checked on every write whose resulting status is bound, a re-close and a move between
-bound statuses included (scripts/ops_portal/closure_basis.py holds the kinds beside the holds verdict). A write that
-supplies no record is refused when it moves a rec into a bound status from any other status.
-
 Never remediates (Decision 55/72): every function here either resolves a fact or raises. Nothing
 in this module writes, files, retries, or downgrades a status. The single subprocess call is a
 read-only local `git diff-tree` -- no network, no reader egress (Decision 88).
@@ -29,25 +24,17 @@ read-only local `git diff-tree` -- no network, no reader egress (Decision 88).
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import subprocess  # noqa: S404 -- one read-only local `git diff-tree` call; see module docstring
-from datetime import datetime
 from functools import lru_cache
+from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Optional
 
 import yaml
 
-from scripts.ops_portal.closure_basis import (  # noqa: F401 -- re-exported beside the gate that reads them
-    CLOSURE_BASES,
-    STALE_NO_RECURRENCE,
-    attested_refusal,
-    basis_record_for,
-    basis_refusal,
-)
-from scripts.paths import ProjectRootNotFound, UnknownRole, contract, current, role_rel
+from scripts.paths import ProjectRootNotFound, UnknownRole, contract_schema, current, role_rel
 from scripts.paths.at_ref import FORMER
 
 # Declared strength ordering (contract: docs/contracts/ci-rca-lifecycle.yaml::closure_obligation.
@@ -73,13 +60,13 @@ _ARTIFACT_TOKEN_RE = re.compile(r"^(shard|pytest|check|fixture):(.+)$")
 
 
 @lru_cache(maxsize=None)
-def _resolved_set(path: Path) -> frozenset[str]:
+def _resolved_set(path: Path | Traversable) -> frozenset[str]:
     doc = yaml.safe_load(path.read_text(encoding="utf-8"))
     return frozenset(doc["fields"]["status"]["status_sets"]["resolved"])
 
 
 def _bound_statuses() -> frozenset[str]:
-    return _resolved_set(contract("ops_recommendations.yaml"))
+    return _resolved_set(contract_schema("ops_recommendations.yaml"))  # type: ignore[arg-type]
 
 
 def bound_statuses() -> frozenset[str]:
@@ -411,110 +398,11 @@ class AcceptanceVerdictRefused(ValueError):
     """Raised when a supplied acceptance_verdict record does not resolve to a holds verdict
     correctly keyed to this rec, its current acceptance text and the closing sha. Writes nothing
     -- the caller (scripts.ops_data_portal::update_rec) never reaches _ducklake_write on this
-    path. An absent record is refused too, on a move into a bound status (assert_acceptance_verdict);
+    path. An absent record is refused too, on a move into a bound status (closing_record_gate.py);
     ci_rca_lifecycle.close_recs_from_trailer's require_acceptance_verdict flag (Decision 163) still
     keeps a trailer-named rec with no verdict out of update_rec, one layer up."""
-
-
-AWAITING_PROOF_TAG = "awaiting-proof"
-
-
-def awaits_proof(row: dict) -> bool:
-    """True when the row's tags hold AWAITING_PROOF_TAG (scripts.ops_portal.awaiting_proof_tag is its one writer)."""
-    return AWAITING_PROOF_TAG in (row.get("tags") or [])
 
 
 class AwaitingProofRefused(AcceptanceVerdictRefused):
     """The STORED row still owes a post-merge proof, so no record of any kind may close it. Writes nothing. A held close is
     a monitor's to report, never to retry around."""
-
-
-def holds_record_for(record: Optional[dict], rec_id: str, acceptance: Optional[str]) -> bool:
-    """True iff record is a holds verdict keyed to rec_id and the sha256 of the CURRENT acceptance text."""
-    if not isinstance(record, dict):
-        return False
-    acceptance_sha256 = hashlib.sha256((acceptance or "").encode("utf-8")).hexdigest()
-    return (
-        record.get("verdict") == HOLDS
-        and record.get("rec_id") == rec_id
-        and record.get("acceptance_sha256") == acceptance_sha256
-    )
-
-
-def assert_acceptance_verdict(
-    existing_status: Optional[str],
-    new_status: Optional[str],
-    rec_id: str,
-    acceptance: Optional[str],
-    closing_sha: Optional[str],
-    record: Optional[dict],
-) -> None:
-    """Raise AcceptanceVerdictRefused iff the resulting status is bound ({closed, declined, superseded}) and either a
-    supplied `record` is not a holds verdict correctly keyed to `rec_id`, the sha256 of the CURRENT `acceptance` text,
-    and `closing_sha` (the existing status does not matter, so a re-close and a move between bound statuses are checked
-    too), or no record is supplied and the write moves the status (a write that leaves it as it was needs none).
-
-    `closing_sha` is compared against `record["sha"]` as an INDEPENDENT gate input, supplied by
-    the caller from its own commit_sha, never read back out of `record` itself -- doing the
-    latter would make the sha arm a self-comparison, vacuously true in production while a direct
-    call to this predicate (as in the VP suite) still stayed green.
-    """
-    if new_status not in _bound_statuses() or (record is None and existing_status == new_status):
-        return
-    if record is None:
-        raise AcceptanceVerdictRefused(
-            f"{rec_id}: a move into {new_status!r} carries no record: pass a holds verdict, a closure basis or an "
-            "attested operator approval as acceptance_verdict. See docs/contracts/git-ops.yaml::trailer_acceptance_gate."
-        )
-    if not holds_record_for(record, rec_id, acceptance) or record.get("sha") != closing_sha:
-        raise AcceptanceVerdictRefused(
-            f"{rec_id}: acceptance_verdict record does not resolve to a holds verdict keyed to this "
-            f"rec, its current acceptance text and closing sha {closing_sha!r} -- record={record!r}. "
-            "See docs/contracts/git-ops.yaml::trailer_acceptance_gate (Decision 201)."
-        )
-
-
-def assert_closure_basis(
-    existing: dict,
-    merged: dict,
-    rec_id: str,
-    closing_sha: Optional[str],
-    record: Optional[dict],
-    *,
-    now: Optional[datetime] = None,
-) -> None:
-    """update_rec's one acceptance-side gate. A row whose stored tags await proof is first refused any move into a bound
-    status (AwaitingProofRefused), whatever the record; that refusal comes before the record kinds but after update_rec's
-    Decision 186 obligation. A verdict record or no record takes assert_acceptance_verdict (Decision
-    201 cl.2). A basis or attested record licenses only a close and is checked on every write into a bound status. A
-    basis is recomputed from the STORED row, never from the write, so a context_v2_json in the same write cannot supply
-    its own proof. An absent record is refused on a move into a bound status."""
-    status = merged.get("status")
-    if awaits_proof(existing) and status in _bound_statuses() and status != existing.get("status"):
-        raise AwaitingProofRefused(
-            f"{rec_id}: PROOF-GATED: a move into {status!r} is refused while the rec awaits a post-merge proof "
-            "(docs/contracts/post-merge-proof.yaml closer). `bin/venv-python -m scripts.ops_portal.awaiting_proof_tag list` "
-            "names the plan. It closes on that plan's all-PASS proof merge, or a plan amendment unbundles it."
-        )
-    if not isinstance(record, dict) or not {"basis", "attested"} & set(record):
-        assert_acceptance_verdict(
-            existing.get("status"), merged.get("status"), rec_id, merged.get("acceptance"), closing_sha, record
-        )
-        return
-    if merged.get("status") not in _bound_statuses():
-        refusal: Optional[str] = "a closure basis or attested record licenses only a close"
-    elif record.get("rec_id") != rec_id:
-        refusal = f"the record names {record.get('rec_id')!r}"
-    elif closing_sha is not None:
-        refusal = "a basis or attested record is not commit-bound (no closing sha)"
-    elif "attested" in record:
-        refusal = attested_refusal(record)
-    elif set(record) != {"rec_id", "basis"}:
-        refusal = "a basis record carries exactly rec_id and basis"
-    else:
-        refusal = basis_refusal(record["basis"], existing, parse_context_json(existing.get("context_v2_json")), now=now)
-    if refusal is not None:
-        raise AcceptanceVerdictRefused(
-            f"{rec_id}: closure record refused: {refusal} -- record={record!r}. "
-            "See docs/contracts/git-ops.yaml::trailer_acceptance_gate."
-        )

@@ -21,6 +21,7 @@ from scripts.checks.contracts.validate_project_configuration import validate_pro
 from scripts.decisions import ids
 from scripts.session.merge_checks import positive_int_row
 from tests.fixtures.settings_registry import CONTRACT as _CONTRACT
+from tests.fixtures.settings_registry import FILES as _FILES
 from tests.fixtures.settings_registry import REPO as _REPO
 from tests.fixtures.settings_registry import ROLES, build_root
 from tests.fixtures.settings_registry import expect_failure as _expect_failure
@@ -38,7 +39,7 @@ def test_real_contract_passes() -> None:
     failed: list[str] = []
     validate_project_configuration(failed)
     assert failed == []
-    declaration = registry._CURRENT_DECLARATION
+    declaration = registry.pop_declaration()
     settings = yaml.safe_load((_REPO / _CONTRACT).read_text(encoding="utf-8"))["settings"]
     assert declaration is not None and declaration.count == len(settings)
 
@@ -242,7 +243,7 @@ def test_role_table_finding_fails_the_check(root: Path, capsys: pytest.CaptureFi
     failed: list[str] = []
     validate_project_configuration(failed, root=root)
     assert failed == []
-    path = root / ROLES
+    path = root / ROLES[0]
     body = yaml.safe_load(path.read_text(encoding="utf-8"))
     names = list(body["roles"])
     names[-1], names[-2] = names[-2], names[-1]
@@ -281,7 +282,7 @@ def test_rejects_gates_row_value_outside_the_enum(root: Path, capsys: pytest.Cap
 
 
 def _project_file(root: Path) -> Path:
-    target = root / yaml.safe_load((root / _CONTRACT).read_text(encoding="utf-8"))["files"]["project_file"]
+    target = root / yaml.safe_load((root / _FILES).read_text(encoding="utf-8"))["files"]["project_file"]
     target.parent.mkdir(parents=True, exist_ok=True)
     return target
 
@@ -357,21 +358,22 @@ def _set_files(**values: Any) -> Callable[[dict[str, Any]], None]:
 
 
 def test_paths_are_read_from_the_files_key(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _mutate(root, _set_files(project_file="cfg/settings.yaml"))
+    _mutate(root, _set_files(project_file="cfg/settings.yaml"), _FILES)
     (root / "cfg").mkdir()
     (root / "cfg" / "settings.yaml").write_text("gates:\n  plan_critic:\n    verdict_source: actions\n", encoding="utf-8")
     _expect_failure(root, capsys, "cfg/settings.yaml sets a gate no reader reads")
 
 
 def test_retired_path_present_is_a_finding(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _mutate(root, _set_files(retired=["old/settings.yaml"]))
+    _mutate(root, _set_files(retired=["old/settings.yaml"]), _FILES)
     (root / "old").mkdir()
     (root / "old" / "settings.yaml").write_text("other: 1\n", encoding="utf-8")
     _expect_failure(root, capsys, "old/settings.yaml is retired and must not exist")
 
 
 def test_retired_folder_or_absent_path_is_not_a_finding(root: Path) -> None:
-    _mutate(root, _set_files(retired=["old/settings.yaml", "gone/settings.yaml"]))
+    for rel in (_CONTRACT, _FILES):
+        _mutate(root, _set_files(retired=["old/settings.yaml", "gone/settings.yaml"]), rel)
     (root / "old" / "settings.yaml").mkdir(parents=True)
     _seed_every_reader(root)
     failed: list[str] = []
@@ -401,26 +403,12 @@ def test_retired_folder_or_absent_path_is_not_a_finding(root: Path) -> None:
     ],
 )
 def test_files_shape_is_checked(root: Path, capsys: pytest.CaptureFixture[str], values: dict[str, Any], needle: str) -> None:
-    _mutate(root, _set_files(**values))
+    _mutate(root, _set_files(**values), _FILES)
     _expect_failure(root, capsys, needle)
 
 
-@pytest.mark.parametrize("files", [None, {"project_file": "x.yaml"}, {"project_file": 1, "local_root": "a/", "retired": []}])
-def test_files_block_that_does_not_load_fails(root: Path, capsys: pytest.CaptureFixture[str], files: Any) -> None:
-    def _put(d: dict[str, Any]) -> None:
-        if files is None:
-            del d["files"]
-        else:
-            d["files"] = files
-
-    _mutate(root, _put)
-    failed: list[str] = []
-    validate_project_configuration(failed, root=root)
-    assert failed == ["Project configuration contract"]
-
-
 def test_retired_platform_file_is_a_finding(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    files = yaml.safe_load((_REPO / _CONTRACT).read_text(encoding="utf-8"))["files"]
+    files = yaml.safe_load((_REPO / _FILES).read_text(encoding="utf-8"))["files"]
     assert files == {
         "project_file": "ontheloop/project.yaml",
         "local_root": "ontheloop/.local/",
@@ -433,7 +421,7 @@ def test_retired_platform_file_is_a_finding(root: Path, capsys: pytest.CaptureFi
 
 
 def test_clone_file_lives_under_ontheloop_local() -> None:
-    files = yaml.safe_load((_REPO / _CONTRACT).read_text(encoding="utf-8"))["files"]
+    files = yaml.safe_load((_REPO / _FILES).read_text(encoding="utf-8"))["files"]
     assert files["local_root"] == "ontheloop/.local/"
     grammar = yaml.safe_load((_REPO / "docs/contracts/visual-grammar.yaml").read_text(encoding="utf-8"))["rendered_output"]
     assert grammar["default_folder"].startswith(files["local_root"])
@@ -586,3 +574,8 @@ def test_the_release_id_grammar_is_read_once_per_run(root: Path, monkeypatch: py
     failed: list[str] = []
     validate_project_configuration(failed, root=root)
     assert (failed, opened) == ([], [ids.GRAMMAR_CONTRACT])
+
+
+def test_an_extra_key_in_the_files_table_fails(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _mutate(root, lambda d: d.update(extra=1), _FILES)
+    _expect_failure(root, capsys, "must hold exactly the key files")

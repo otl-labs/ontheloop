@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -160,11 +161,17 @@ def test_only_real_projects_are_searched_and_counted() -> None:
 
 
 _BIG_ROWS, _BIG_BYTES, _BIG_SESSIONS = 40_000, 10_240, 200
+# 300 strings of base64 of hash bytes: text that barely compresses, as a stored day's large rows may.
+_POOL_SQL = (
+    "CREATE TABLE pool AS SELECT p, (SELECT string_agg(to_base64(unhex(md5((p * 100000 + j)::VARCHAR))), '') "
+    "FROM range(2700) x(j)) AS t FROM range(300) q(p)"
+)
 
 
-def _write_day(path: Path) -> list[str]:
+def _write_day(path: Path, rows: int = _BIG_ROWS, size: int = _BIG_BYTES, content: str | None = None) -> list[str]:
     con = duckdb_connect.connect()
     con.execute("SET TimeZone='UTC'")
+    con.execute(_POOL_SQL)
     sessions = [_sid(0, n) for n in range(_BIG_SESSIONS)]
     con.execute("CREATE TABLE ids (i BIGINT, sid VARCHAR)")
     con.executemany("INSERT INTO ids VALUES (?, ?)", list(enumerate(sessions)))
@@ -182,26 +189,22 @@ def _write_day(path: Path) -> list[str]:
         "source_ordinal": "n",
         "purpose": "'response'",
         "origin": "'agent'",
-        "content": f"repeat(md5(CAST(n AS VARCHAR)), {_BIG_BYTES // 32})",
+        "content": content or f"repeat(md5(CAST(n AS VARCHAR)), {size // 32})",
         "content_sha256": "md5(CAST(n AS VARCHAR)) || md5(CAST(n AS VARCHAR))",
-        "content_bytes": str(_BIG_BYTES),
+        "content_bytes": str(size),
     }
     columns = ", ".join(
         f"CAST({values.get(name, 'NULL')} AS {sql_type}) AS {name}"
         for name, sql_type in db.table_columns("telemetry_transcripts").items()
     )
     con.execute(
-        f"COPY (SELECT {columns} FROM range({_BIG_ROWS}) t(n) JOIN ids ON ids.i = n % {_BIG_SESSIONS}) "
-        f"TO '{path}' (FORMAT PARQUET)"
+        f"COPY (SELECT {columns} FROM range({rows}) t(n) JOIN ids ON ids.i = n % {_BIG_SESSIONS}) TO '{path}' (FORMAT PARQUET)"
     )
     con.close()
     return sessions
 
 
-def test_key_first_scan_runs_inside_the_reader_memory_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    day = tmp_path / "day.parquet"
-    sessions = _write_day(day)
-
+def _reader_con(day: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     def open_connection(**_: Any) -> Any:
         con = duckdb_connect.connect()
         con.execute("SET threads=1")
@@ -222,7 +225,13 @@ def test_key_first_scan_runs_inside_the_reader_memory_limit(tmp_path: Path, monk
     monkeypatch.setattr(rt, "open_connection", open_connection)
     monkeypatch.setattr(rt, "fetch_dsn", lambda *a, **k: {})
     monkeypatch.setattr(ev, "TELEMETRY_TEMP_DIRECTORY", str(tmp_path / "spill"))
-    con = ev._telemetry_opener("m", "p", "/e", memory_limit=cv.CONTENT_MEMORY_LIMIT, settings=cv.CONTENT_READER_SETTINGS)()
+    return ev._telemetry_opener("m", "p", "/e", memory_limit=cv.CONTENT_MEMORY_LIMIT, settings=cv.CONTENT_READER_SETTINGS)()
+
+
+def test_key_first_scan_runs_inside_the_reader_memory_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    day = tmp_path / "day.parquet"
+    sessions = _write_day(day)
+    con = _reader_con(day, tmp_path, monkeypatch)
     pattern = "c4ca4238a0b9"  # pragma: allowlist secret (the head of md5 of 1)
     params = {"day_from": "2026-12-18", "day_to": "2026-12-18", "pattern": pattern, "max_sessions": 200}
     values = cv.window_search_values(ev.bind_values(_ENTRY, params), params, _NOW)
@@ -231,4 +240,25 @@ def test_key_first_scan_runs_inside_the_reader_memory_limit(tmp_path: Path, monk
             lambda d: window_search.run_day(con, d, values), values, lambda: 0.0
         )
         assert [s["session_id"] for s in envelope["sessions"]] == [sessions[1]]
+    con.close()
+
+
+_FLAGGED_ROWS, _FLAGGED_BYTES = 9_000, 45_000  # 405 MB of flagged text in one day
+
+
+def test_window_scan_fits_the_reader_memory_limit_on_a_large_day(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every row is flagged, so none may be held for the whole day (rec-7598). Masking 405 MB takes minutes: identity."""
+    day = tmp_path / "day.parquet"
+    number = "1234" + "5678" + "9012"
+    content = f"(SELECT substr(t, 1 + CAST(n % 997 AS INTEGER), {_FLAGGED_BYTES}) FROM pool WHERE p = n % 300) || ' {number} '"
+    _write_day(day, rows=_FLAGGED_ROWS, size=_FLAGGED_BYTES, content=content)
+    monkeypatch.setattr(window_search, "mask", lambda text, profile: SimpleNamespace(text=text, counts={}))
+    con = _reader_con(day, tmp_path, monkeypatch)
+    params = {"day_from": "2026-12-18", "day_to": "2026-12-18", "pattern": number, "max_sessions": 200}
+    values = cv.window_search_values(ev.bind_values(_ENTRY, params), params, _NOW)
+    (envelope,), _served = window_search.serve_window_search(
+        lambda d: window_search.run_day(con, d, values), values, lambda: 0.0
+    )
+    assert len(envelope["sessions"]) == _BIG_SESSIONS
+    assert sum(len(s["hits"]) + s["more"] for s in envelope["sessions"]) == _FLAGGED_ROWS
     con.close()

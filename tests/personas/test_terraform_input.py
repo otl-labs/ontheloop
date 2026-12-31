@@ -12,9 +12,10 @@ import pytest
 import yaml
 
 from scripts.ci.terraform_hcl_lexer import LexRefusal, lex
-from scripts.personas import execute, materialise
+from scripts.personas import execute, materialise, persona_index
 from scripts.personas.materialise import Unusable
 from scripts.personas.terraform_review import builder
+from src.persona_backends.read_input import READ_CAP_BYTES, serve
 
 ROOT = Path(__file__).resolve().parents[2]
 PERSONA = "terraform_plan_reviewer"
@@ -29,7 +30,7 @@ DOC = {"slug": "sample", "intent": "rename q", "scope": [{"file": TF}], "accepta
 def base(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     work, root = tmp_path / "work", tmp_path / "base"
     (work / "prepared").mkdir(parents=True)
-    for rel in (execute.INDEX, builder.CONTRACT):
+    for rel in (*persona_index.rels(), builder.CONTRACT):
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text((ROOT / rel).read_text(encoding="utf-8"), encoding="utf-8")
     (root / PLAN).parent.mkdir(parents=True)
@@ -65,11 +66,12 @@ def test_the_reviewer_reads_the_digest_the_code_change_and_the_plan_purpose(base
 def test_the_shared_modules_load_the_builder_only_through_the_registry(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delitem(sys.modules, builder.__name__)
     monkeypatch.delitem(materialise.PROVIDERS, PERSONA)
-    index = yaml.safe_load((base / execute.INDEX).read_text(encoding="utf-8"))
+    own = base / persona_index.rels()[1]
+    index = yaml.safe_load(own.read_text(encoding="utf-8"))
     row = next(r for r in index["personas"] if r["persona"] == PERSONA)
     for place in ("scripts/ci/terraform_plan_digest.py", "scripts/personas/../ci/redaction_check.py", "/tmp/x.py"):
         row["implementation"]["location"] = place
-        (base / execute.INDEX).write_text(yaml.safe_dump(index), encoding="utf-8")
+        own.write_text(yaml.safe_dump(index), encoding="utf-8")
         assert materialise._provider(base, PERSONA) is None, place
     loaded = materialise._provider(ROOT, PERSONA)
     assert loaded is not None and loaded.__module__ == builder.__name__
@@ -143,6 +145,26 @@ def test_a_comment_it_cannot_remove_refuses_the_file(text: str) -> None:
 def test_a_change_it_cannot_show_in_full_is_refused_never_cut(files: list[dict[str, Any]], said: str) -> None:
     with pytest.raises(Unusable, match=said) as caught:
         builder.code_change(files)
+    assert caught.value.failure == "input_unusable"
+
+
+@pytest.mark.parametrize("held_by", ["terraform_digest", "terraform_change", "plan_purpose"])
+def test_a_line_over_the_read_cap_is_refused(held_by: str) -> None:
+    def fields(size: int) -> dict[str, Any]:
+        line = "a" * size
+        files = [{"path": TF, "before": None, "after": f'x = "{line}"\n' if held_by == "terraform_change" else BEFORE}]
+        return builder.fields(
+            line if held_by == "terraform_digest" else "d", files, line if held_by == "plan_purpose" else "p"
+        )
+
+    longest = READ_CAP_BYTES - len('4: +x = ""\n' if held_by == "terraform_change" else "1: \n")
+    shown = fields(longest)
+    got = shown[held_by].split("\n")
+    number = next(n for n, line in enumerate(got, 1) if "a" * 99 in line)
+    read = serve(json.dumps({"blob": held_by, "mode": "lines", "start": number, "end": number}), shown)
+    assert "a" * longest in read and "truncated" not in read
+    with pytest.raises(Unusable, match=f"line {number} of {held_by} is longer than one read can show") as caught:
+        fields(longest + 1)
     assert caught.value.failure == "input_unusable"
 
 

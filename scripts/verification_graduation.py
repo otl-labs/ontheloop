@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from scripts.checks._scaffolding import _excluded_and_absent, _excluded_heavy_import_names
+from scripts.checks._source_roots import tree_env
 from scripts.checks.verification import _graduation_git
 from scripts.checks.verification._graduation_git import (  # noqa: F401 -- re-exported for existing importers
     GraduationError,
@@ -508,7 +509,7 @@ def _module_name_for(verifier_file: str) -> str:
 def _run_verifier_subprocess(module_name: str, class_name: str, cwd: Path) -> str:
     """Run the verifier in a fresh subprocess (loads the code at ``cwd``, not this process's cache)."""
     cmd = [sys.executable, "-m", "scripts.verification_graduation", "--run-verifier", module_name, class_name]
-    result = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True, encoding="utf-8")
+    result = subprocess.run(cmd, cwd=str(cwd), env=tree_env(cwd), capture_output=True, text=True, encoding="utf-8")
     if result.returncode not in (0, 1):
         raise GraduationError(
             f"verifier subprocess crashed (rc={result.returncode}) for {module_name}.{class_name}: "

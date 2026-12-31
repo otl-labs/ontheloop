@@ -7,6 +7,11 @@ ships (.claude/hooks/, packages/), wherever it lies, so a shipped file outside t
 The targets are likewise every repository_only Python file: what the linter's graph does not hold is found by reading
 each shipped file, where a name may also resolve beside or above the file, as it does when a script runs.
 
+Loading a module also runs the __init__.py of every package above it, so each of those is judged with the module: when
+the imported module is not repository_only itself, the edge names the nearest package above it whose __init__.py is
+repository_only and holds a statement besides a docstring. The packages above a shipped module are judged the same way
+as its own imports. An __init__.py with no such statement runs nothing and is no edge from above (rec-6895).
+
 Edges already there are not listed anywhere: they are read from the diff base, each commit judged under its own table
 (Decision 187 cl.1's shape), so the set only shrinks and nothing can go stale. A new edge passes only when it takes the
 place of one base edge that this change removes, where each end is the same module, a git-detected move of it, or a
@@ -33,7 +38,7 @@ import tempfile
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import yaml
 
@@ -69,6 +74,7 @@ class Side:
     imports: dict[str, list[str]]
     edges: frozenset[Edge]
     packages: frozenset[str]
+    files: frozenset[str]
     roots: tuple[SourceRoot, ...]
 
 
@@ -124,6 +130,23 @@ def _file_imports(tree: Path, rel: str, names: dict[str, str]) -> set[str]:
     return {f for f in found if f is not None}
 
 
+def _above(node: str) -> list[str]:
+    """The packages above one module, nearest first: dotted names inside the roots, __init__.py paths outside them."""
+    if "/" not in node:
+        parts = node.split(".")
+        return [".".join(parts[:i]) for i in range(len(parts) - 1, 0, -1)]
+    path = PurePosixPath(node)
+    held = path.parent if path.name == "__init__.py" else path
+    return [f"{d.as_posix()}/__init__.py" for d in held.parents if d.as_posix() != "."]
+
+
+def _runs_code(init: Path) -> bool:
+    body = ast.parse(init.read_text(encoding="utf-8-sig")).body
+    return any(
+        not (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) and isinstance(s.value.value, str)) for s in body
+    )
+
+
 def _python_files(root: Path) -> list[str]:
     listed = _common.run(["git", "ls-files", "-zco", "--exclude-standard", "--", "*.py"], capture_output=True, cwd=root)
     if listed.returncode != 0:
@@ -137,10 +160,13 @@ def read_side(tree: Path, files: Iterable[str] | None = None) -> Side:
         table = release_table.load(tree / release_table.CONTRACT_REL)
         roots = _root_packages(tree)
         graph = _graph(tree, roots)
-        nodes = {_node(f, roots): f for f in (_python_files(tree) if files is None else files)}
+        held = _python_files(tree) if files is None else list(files)
+        nodes = {_node(f, roots): f for f in held}
         names = {_modname(f): n for n, f in nodes.items()} | {m: m for m in graph}
-        rows = {n: table.resolve(f) for n, f in nodes.items()}
-        rows |= {m: table.resolve(_module_file(tree, m, roots)) for m in graph}
+        where = nodes | {m: _module_file(tree, m, roots) for m in graph}
+        rows = {n: table.resolve(f) for n, f in where.items()}
+        closed = {m for m, r in rows.items() if r is not None and r.kind == "bucket" and r.bucket == REPOSITORY_ONLY}
+        inits = {m for m in closed if PurePosixPath(where[m]).name == "__init__.py" and _runs_code(tree / where[m])}
         linted = frozenset(graph)
         for node, rel in nodes.items():
             if _ships(rows[node]):
@@ -148,10 +174,14 @@ def read_side(tree: Path, files: Iterable[str] | None = None) -> Side:
                 graph[node] = sorted(set(graph[node]) | (found - linted)) if node in linted else sorted(found)
     except (OSError, ValueError, SyntaxError, yaml.YAMLError, configparser.Error) as exc:
         raise BoundaryError(f"{type(exc).__name__}: {exc}") from exc
-    closed = {m for m, row in rows.items() if row is not None and row.kind == "bucket" and row.bucket == REPOSITORY_ONLY}
-    edges = frozenset((m, t) for m, targets in graph.items() if _ships(rows[m]) for t in targets if t in closed)
+
+    def above(node: str) -> str | None:
+        return next((p for p in _above(node) if p in inits), None)
+
+    loads = {m: [above(m), *(t if t in closed else above(t) for t in ts)] for m, ts in graph.items() if _ships(rows[m])}
+    edges = frozenset((m, t) for m, found in loads.items() for t in found if t is not None)
     packages = frozenset(m for m in graph if (tree / module_stem(m, roots) / "__init__.py").is_file())
-    return Side(graph, edges, packages, roots)
+    return Side(graph, edges, packages, frozenset(held), roots)
 
 
 def _base_side(root: Path, base: str) -> Side:
@@ -159,6 +189,9 @@ def _base_side(root: Path, base: str) -> Side:
     if shown.returncode != 0:
         raise BoundaryError(f"{LINTER_REL} cannot be read")
     wanted = [":(glob)**/*.py", LINTER_REL, release_table.CONTRACT_REL]
+    rows = _common.run(["git", "cat-file", "-e", f"{base}:{release_table.ROWS_REL}"], capture_output=True, cwd=root)
+    if rows.returncode == 0:
+        wanted.append(release_table.ROWS_REL)
     packed = _common.run(["git", "archive", "--format=tar", base, "--", *wanted], capture_output=True, cwd=root)
     if packed.returncode != 0:
         raise BoundaryError("the tree cannot be exported")
@@ -174,6 +207,14 @@ def _base_side(root: Path, base: str) -> Side:
         raise BoundaryError(f"the tree cannot be unpacked: {type(exc).__name__}: {exc}") from exc
 
 
+def _replaced(node: str, head: Side, base: Side) -> set[str]:
+    """The base modules whose file gave way to a package that holds this node, wherever the file lies."""
+    stem = node if "/" in node else module_stem(node, head.roots)
+    above = [stem, *(p.as_posix() for p in PurePosixPath(stem).parents)]
+    old = [d for d in above if f"{d}.py" in base.files - head.files and f"{d}/__init__.py" in head.files - base.files]
+    return {_node(f"{d}.py", base.roots) for d in old}
+
+
 def unfunded(head: Side, base: Side, moves: Iterable[tuple[str, str]]) -> list[Edge]:
     """Head edges that neither the base holds nor a removed base edge pays for."""
     sources: dict[str, set[str]] = {}
@@ -184,7 +225,7 @@ def unfunded(head: Side, base: Side, moves: Iterable[tuple[str, str]]) -> list[E
         parts = node.split(".")
         above = {".".join(parts[:i]) for i in range(1, len(parts) + 1)}
         became = {p for p in above if p in base.imports and p not in base.packages and p in head.packages}
-        return [node, *sorted((sources.get(node, set()) | became) - {node})]
+        return [node, *sorted((sources.get(node, set()) | became | _replaced(node, head, base)) - {node})]
 
     gone, out = set(base.edges - head.edges), []
     for importer, target in sorted(head.edges - base.edges):

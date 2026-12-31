@@ -1,7 +1,13 @@
-"""Loader and bucket lookup for docs/contracts/release-classification.yaml (rec-5563).
+"""Loader and bucket lookup for docs/contracts/release-classification.yaml (rec-5563) and its rows file (rec-6719).
 
 The sole read path for consumers of the release classification table. A lookup, not Decision 292 cl.5's path
-resolver (rec-5564's role-to-path seam). Never raises at import; load() raises ValueError on a bad table.
+resolver (rec-5564's role-to-path seam). Never raises at import; load() raises ValueError on a table that is bad or cannot
+be read, and no other error.
+
+The contract holds the rules and ROWS_REL the path tables (ROW_KEYS). A table is read from one place only: where a rows
+file stands beside the contract it holds all three keys and the contract none, and a contract that holds none of them
+needs the rows file. The rows file is looked for only beside a contract that stands at CONTRACT_REL, so load() refuses a
+contract without rows at any other path: neither a lost file nor a copied contract reads as an empty table.
 
 CLI: python -m scripts.checks.contracts.release_table --path P | --list KIND
 """
@@ -20,6 +26,8 @@ import yaml
 from scripts.checks import _common
 
 CONTRACT_REL = "docs/contracts/release-classification.yaml"
+ROWS_REL = "config/release/classification_rows.yaml"
+ROW_KEYS = ("exact_only", "directories", "files")
 REASONED = "repository_only"
 
 
@@ -89,6 +97,7 @@ class Table:
     directories: dict[str, Row]
     files: dict[str, Row]
     exact_only: tuple[str, ...]
+    rows_apart: bool = False
 
     def inherited(self, path: str) -> Row | None:
         best = ""
@@ -105,33 +114,68 @@ class Table:
         return self.inherited(path)
 
 
-def loads(text: str, label: str = "release classification") -> Table:
+def _mapping(text: str, label: str) -> dict[Any, Any]:
     try:
         data = yaml.load(text, Loader=_LOADER)  # noqa: S506 - SafeLoader subclass
     except yaml.YAMLError as exc:
         raise ValueError(f"{label}: {exc}") from exc
     if not isinstance(data, dict):
         raise ValueError(f"{label}: not a YAML mapping")
+    return data
+
+
+def loads(text: str, label: str = "release classification", rows_text: str | None = None) -> Table:
+    data = _mapping(text, label)
+    if rows_text is not None:
+        rows = _mapping(rows_text, ROWS_REL)
+        if set(rows) != set(ROW_KEYS):
+            raise ValueError(f"{ROWS_REL} must hold exactly {', '.join(ROW_KEYS)}")
+        if both := [k for k in ROW_KEYS if k in data]:
+            raise ValueError(f"{label}: {', '.join(both)} belongs in {ROWS_REL} only")
+        data = {**data, **rows}
     exact = data.get("exact_only", [])
     if not isinstance(exact, list) or not all(isinstance(e, str) for e in exact):
         raise ValueError("exact_only must be a list of directory strings")
-    return Table(data, _rows("directories", data.get("directories", {})), _rows("files", data.get("files", {})), tuple(exact))
+    directories, files = _rows("directories", data.get("directories", {})), _rows("files", data.get("files", {}))
+    return Table(data, directories, files, tuple(exact), rows_text is not None)
 
 
 def load(path: Path | None = None) -> Table:
     target = path if path is not None else _common.ROOT / CONTRACT_REL
-    return loads(target.read_text(encoding="utf-8"), str(target))
+    full, rows = target.absolute(), None
+    reading = target
+    try:
+        text = target.read_text(encoding="utf-8")
+        if full.parts[-3:] == Path(CONTRACT_REL).parts and (beside := full.parents[2] / ROWS_REL).is_file():
+            reading = beside
+            rows = beside.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"{reading} cannot be read: {exc}") from exc
+    try:
+        table = loads(text, str(target), rows)
+    except RecursionError as exc:
+        raise ValueError(f"{target}: nested too deeply to read") from exc
+    if not any(key in table.data for key in ROW_KEYS):
+        raise ValueError(f"{target}: holds no {', '.join(ROW_KEYS)}, and no {ROWS_REL} stands beside it")
+    return table
+
+
+def _listed(root: Path | None, *options: str) -> set[str]:
+    cwd = root if root is not None else _common.ROOT
+    result = _common.run(["git", "ls-files", "-z", *options], capture_output=True, cwd=cwd)
+    if result.returncode != 0:
+        raise ValueError("git ls-files failed")
+    return {p for p in result.stdout.decode("utf-8", "replace").split("\0") if p}
+
+
+def deleted_paths(root: Path | None = None) -> list[str]:
+    """Tracked files gone from the working tree; git's answer, so a link to nowhere counts as there."""
+    return sorted(_listed(root, "--deleted"))
 
 
 def tracked_paths(root: Path | None = None) -> list[str]:
-    cwd = root if root is not None else _common.ROOT
-    found: set[str] = set()
-    for extra in ([], ["--others", "--exclude-standard"]):
-        result = _common.run(["git", "ls-files", "-z", *extra], capture_output=True, cwd=cwd)
-        if result.returncode != 0:
-            raise ValueError("git ls-files failed")
-        found.update(p for p in result.stdout.decode("utf-8", "replace").split("\0") if p)
-    return sorted(found)
+    """Every file git knows or would add, as the working tree stands: a tracked file deleted there is left out."""
+    return sorted((_listed(root) | _listed(root, "--others", "--exclude-standard")) - set(deleted_paths(root)))
 
 
 def _kind(row: Row | None) -> str:

@@ -26,11 +26,13 @@ def _load_guards() -> list[tuple[str, Callable[[], None]]]:
         _check_recovery_workflow_topology,
         _check_signal_green_needs,
         _check_terraform_apply_concurrency,
+        _check_validate_blocks,
         _check_validate_single_source,
     )
 
     return [
         ("jobs-and-flags", _check_jobs_and_flags),
+        ("validate-blocks", _check_validate_blocks),
         ("fetch-depth", _check_fetch_depth),
         ("concurrency", _check_concurrency),
         ("canary", _check_canary),
@@ -63,7 +65,7 @@ except Exception:
 def validate_ci_workflow_guards(failed: list[str]) -> None:
     """Assert CI workflow structural invariants are met (Decision 60, CD.21).
 
-    Wires _check_jobs_and_flags, _check_fetch_depth, _check_concurrency, _check_canary,
+    Wires _check_jobs_and_flags, _check_validate_blocks, _check_fetch_depth, _check_concurrency, _check_canary,
     _check_apply_rca_fallback, _check_validate_single_source, _check_signal_green_needs,
     _check_terraform_apply_concurrency, _check_ci_rca_fetch_classification, and
     _check_recovery_workflow_topology from scripts/verify_ci_workflow into the presubmit tier.

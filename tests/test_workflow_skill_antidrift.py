@@ -1,7 +1,7 @@
 """Anti-drift contract for the /plan and /implement workflow surfaces.
 
 Each assertion here pins a decision that has no other enforcement counterpart: the shared
-preflight venv row, the one-full-tier rule, the verify-do-not-re-derive shape of the critique
+preflight venv row, no full tier before a push, the verify-do-not-re-derive shape of the critique
 checks, the single author-side `plan_obligations` run, the plan context-block cap, and (PLAN-
 plan-followon-recs-field, PDB-01) the follow-on filing contract -- the Step 7 filing block's
 guarded, correctly-ordered instruction text, the Step 8 planning-time split clause, the planning
@@ -39,53 +39,23 @@ def test_preflight_venv_row_is_shared_verbatim_between_planning_and_implement() 
         assert "source .venv/bin/activate" not in text
 
 
-def test_full_tier_runs_once_and_only_in_the_step7_closure() -> None:
-    """The full `scripts.validate` tier runs once per /implement session, in Step 7's closure."""
+def test_commit_flow_pushes_after_rebase_with_no_full_tier() -> None:
+    """The implement skill's Commit Flow block commits, rebases and pushes, running no full tier in between."""
+    skill = _IMPLEMENT_SKILL.read_text(encoding="utf-8")
+    flow = skill[skill.index("### IMPLEMENTATION Commit Flow") :]
+    block = flow[flow.index("```bash") + len("```bash") : flow.index("\n```\n")]
+    assert block.index("git commit") < block.index("scripts.session.rebase_resolve") < block.index("git push")
+    for line in block.splitlines():
+        assert "--verify-head" not in line
+        assert _FULL_TIER not in line or "--pre" in line
+
+
+def test_command_names_no_full_tier_before_push() -> None:
     workflow = _IMPLEMENT_CMD.read_text(encoding="utf-8")
-    step6 = workflow[workflow.index("## Step 6") : workflow.index("## Step 7")]
-    assert f"{_FULL_TIER} --pre" in step6
-    assert "One-full-tier rule" in step6
-    assert not any(line.strip().rstrip("`").endswith(_FULL_TIER) and "--pre" not in line for line in step6.splitlines())
-
-    skill = _IMPLEMENT_SKILL.read_text(encoding="utf-8")
-    closure = skill[skill.index("### Run the full gate locally first") :]
-    assert skill.count(f"`{_FULL_TIER}`") == 1
-    assert f"`{_FULL_TIER}`" in closure
-
-
-def test_handoff_full_tier_runs_after_commit_and_rebase() -> None:
-    """PLAN-handoff-validates-committed-tree: within the implement skill's IMPLEMENTATION Commit
-    Flow, the full tier runs on the COMMITTED, rebased tree -- git commit < git rebase < the full
-    tier < --verify-head < git push. Also asserts the retired pre-commit-HEAD / no-commit-happened
-    / --log-housekeeping language is gone from both surfaces, and that the skill's single
-    backticked full-tier mention (pinned by test_full_tier_runs_once_and_only_in_the_step7_closure
-    above) sits in the Commit Flow's own closure item, not detached from it."""
-    skill = _IMPLEMENT_SKILL.read_text(encoding="utf-8")
-    command = _IMPLEMENT_CMD.read_text(encoding="utf-8")
-
-    commit_flow = skill[skill.index("### IMPLEMENTATION Commit Flow") :]
-    verify_head_line = "bin/venv-python -m scripts.checks.validation_result --verify-head"
-    assert (
-        commit_flow.index("git commit")
-        < commit_flow.index("scripts.session.rebase_resolve")
-        < commit_flow.index(f"\n{_FULL_TIER}\n")
-        < commit_flow.index(verify_head_line)
-        < commit_flow.index("git push")
-    )
-
-    assert "STOP on conflict" not in commit_flow
-
-    for text in (skill, command):
-        assert "pre-commit HEAD" not in text
-        assert "pre-commit-HEAD" not in text
-
-    assert "no commit has happened" not in command
-    assert "--log-housekeeping" not in command
-
-    assert ", then `bin/venv-python -m scripts.validate`" not in skill
-    for line in skill.splitlines():
-        if f"`{_FULL_TIER}`" in line:
-            assert "Commit Flow" in line
+    assert "One-full-tier rule" not in workflow
+    assert "--verify-head" not in workflow
+    for line in workflow.splitlines():
+        assert _FULL_TIER not in line or "--pre" in line, line
 
 
 def test_critique_verifies_rather_than_rederives() -> None:
@@ -324,7 +294,7 @@ def test_implement_step7_files_the_deferred_half_and_writes_followon_recs() -> N
         "--source manual",
         "--tags follow-on",
         "Deferred half of PLAN-{slug}",
-        "lint_acceptance_command(require_discrimination=True)",
+        "one pytest `::node_id` command",
         write_back,
     ):
         assert needle in flat, needle

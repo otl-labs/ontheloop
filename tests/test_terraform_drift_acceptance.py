@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts.checks._scaffolding import _TRANSIENT_INIT_SIGNATURES
+from scripts.checks._terraform import _TRANSIENT_INIT_SIGNATURES
 from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 from tests.fixtures.workflow_filings import step_filings
 

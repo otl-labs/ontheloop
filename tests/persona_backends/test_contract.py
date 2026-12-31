@@ -4,7 +4,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from src.persona_backends.contract import BUILT, RunRefused, load, wrap_up_problem
+from scripts.personas import persona_index
+from src.persona_backends.contract import BUILT, RunRefused, load, whole_reads_problem, wrap_up_problem
 from tests.persona_backends.fakes import FIXTURE
 from tests.persona_contracts.fixture_tree import MALFORMED_RULES
 
@@ -52,7 +53,7 @@ def test_missing_budget_value_is_refused(tmp_path):
 
 
 def test_capability_gate_matches_index():
-    index = yaml.safe_load(INDEX.read_text(encoding="utf-8"))
+    index = persona_index.load(INDEX.parents[2])
     owned = {
         row["id"]
         for row in index["capability_vocabulary"]["capabilities"]
@@ -187,3 +188,60 @@ def test_valid_wrap_up_loads_as_a_tuple_and_absent_is_none(tmp_path):
     assert load(_copy(tmp_path, _wrap({"notice_turns_left": 3, "stop_tools_turns_left": 1}))).wrap_up == (3, 1)
     assert load(FIXTURE).wrap_up is None
     assert wrap_up_problem({}, 6) is None
+
+
+def _whole(value, failure: bool = True):
+    def mutate(data):
+        data["budget"]["whole_reads"] = value
+        if failure:
+            data["failure_outputs"].append({"id": "changes_unread", "meaning": "A result came before every line was read."})
+
+    return mutate
+
+
+_ROW = {"blob": "notes", "headings": ["## "], "verdicts": ["PROCEED"]}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        [],
+        {"blob": "notes"},
+        ["notes"],
+        [{"blob": "notes", "headings": ["## "]}],
+        [{**_ROW, "extra": 1}],
+        [{**_ROW, "blob": "other"}],
+        [{**_ROW, "blob": 5}],
+        [_ROW, _ROW],
+        [{**_ROW, "headings": []}],
+        [{**_ROW, "headings": "## "}],
+        [{**_ROW, "headings": ["## ", ""]}],
+        [{**_ROW, "headings": [5]}],
+        [{**_ROW, "verdicts": []}],
+        [{**_ROW, "verdicts": "PROCEED"}],
+        [{**_ROW, "verdicts": ["BLOCK"]}],
+        [{**_ROW, "verdicts": [None]}],
+    ],
+)
+def test_bad_whole_reads_shapes_are_refused(tmp_path, value):
+    with pytest.raises(RunRefused, match="whole_reads"):
+        load(_copy(tmp_path, _whole(value)))
+
+
+def test_whole_reads_needs_the_changes_unread_failure_output(tmp_path):
+    with pytest.raises(RunRefused, match="changes_unread"):
+        load(_copy(tmp_path, _whole([_ROW], failure=False)))
+
+
+def test_valid_whole_reads_loads_as_tuples_and_absent_is_empty(tmp_path):
+    assert load(_copy(tmp_path, _whole([_ROW]))).whole_reads == (("notes", ("## ",), ("PROCEED",)),)
+    assert load(FIXTURE).whole_reads == ()
+    assert whole_reads_problem({}) is None
+    assert whole_reads_problem({"budget": {}}) is None
+
+
+def test_index_budget_field_names_whole_reads():
+    index = yaml.safe_load(INDEX.read_text(encoding="utf-8"))
+    assert "whole_reads" in index["persona_contract"]["fields"]["budget"]
+    assert "whole_reads" in index["budget_rules"]["rule"]

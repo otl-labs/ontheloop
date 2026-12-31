@@ -13,10 +13,12 @@ import time
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 from scripts.paths import role_rel
 from tests.fixtures.declared_testpaths import declare_source_roots
+from tests.fixtures.structural_registry import CLASS_TABLE, class_table_under_root
 
 ROWS = {
     "pre_glob_closure": True,
@@ -71,7 +73,7 @@ def coverage_plan(
 
 
 def write_baseline(root: Path, names: list[str]) -> None:
-    write_yaml(root, "config/check_accounting_baseline.yaml", {"entries": names})
+    write_yaml(root, "ontheloop/checks/accounting_baseline.yaml", {"entries": names})
 
 
 def write_class_d(root: Path, rel: str, *, with_log: bool) -> None:
@@ -87,9 +89,11 @@ def write_shard(root: Path, check_id: str, node_id: str) -> str:
     return rel
 
 
-def write_structural_registry(root: Path, limit: int) -> None:
+def write_structural_registry(root: Path, limit: int, monkeypatch: pytest.MonkeyPatch) -> None:
     classes = [{"slug": "contracts", "include": ["docs/contracts/*.yaml"], "governed": True, "limit": limit}]
-    write_yaml(root, "config/structural_size_budgets.yaml", {"exclusions": {}, "classes": classes, "budgets": {}})
+    write_yaml(root, CLASS_TABLE, {"exclusions": {}, "classes": classes})
+    write_yaml(root, "ontheloop/checks/structural_size_budgets.yaml", {"budgets": {}})
+    class_table_under_root(monkeypatch)
 
 
 def write_closure_repo(root: Path) -> None:

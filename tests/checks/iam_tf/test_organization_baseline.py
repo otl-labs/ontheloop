@@ -163,6 +163,8 @@ def hygiene_problems(texts: dict[str, str]) -> list[str]:
     backend = re.search(r'backend\s+"s3"\s*\{([^}]*)\}', _strip_comments(texts["main.tf"]), re.S)
     if backend is None or re.search(r"^\s*region\s*=", backend.group(1), re.M):
         problems.append("the s3 backend is missing or sets a region")
+    elif re.search(r"^\s*bucket\s*=", backend.group(1), re.M):
+        problems.append("the s3 backend names a bucket: the predecessor root owns the unsuffixed name")
     return problems
 
 
@@ -172,6 +174,9 @@ def account_problems(texts: dict[str, str]) -> list[str]:
     if not body:
         return ["aws_organizations_account.sit is not declared"]
     problems = []
+    imported = re.search(r"import\s*\{[^}]*aws_organizations_account\.sit", _strip_comments("".join(texts.values())))
+    if _attr(body, "count") != "0" and imported is None:
+        problems.append("aws_organizations_account.sit is neither count 0 nor imported, so an apply would create an account")
     expect = {
         "name": '"SIT"',
         "email": "var.sit_account_email",
@@ -283,6 +288,22 @@ def test_root_files() -> None:
     assert root_files_problems() == []
 
 
+def test_baseline_policy_depends_on_organization() -> None:
+    """rec-5465: without the edge CreatePolicy raced the Organization on the first apply."""
+    texts = _texts()
+    assert policy_edge_problems(texts) == []
+    assert policy_edge_problems(_drop("depends_on = [aws_organizations_organization.this]", "scps.tf")(texts)) != []
+
+
+def policy_edge_problems(texts: dict[str, str]) -> list[str]:
+    return [
+        f"aws_organizations_policy.{name} does not depend on the Organization"
+        for _, rtype, name in _resources(texts["scps.tf"])
+        if rtype == "aws_organizations_policy"
+        and "depends_on = [aws_organizations_organization.this]" not in _strip_comments(_body(texts, rtype, name))
+    ]
+
+
 def _drop(fragment: str, file: str) -> Callable[[dict[str, str]], dict[str, str]]:
     return lambda t: {**t, file: t[file].replace(fragment, "", 1)}
 
@@ -349,6 +370,14 @@ _REDS: dict[str, tuple[Callable[[dict[str, str]], list[str]], Callable[[dict[str
     "account baseline depends dropped": (
         account_problems,
         _edit_acct("aws_organizations_policy_attachment.baseline_sit,", ""),
+    ),
+    "account created without an import": (account_problems, _edit_acct("  count = 0\n", "")),
+    "backend names a bucket": (
+        hygiene_problems,
+        lambda t: {
+            **t,
+            "main.tf": t["main.tf"].replace('backend "s3" {', 'backend "s3" {\n    bucket = "agent-platform-x"', 1),
+        },
     ),
     "account root features depends dropped": (account_problems, _edit_acct("aws_iam_organizations_features.this,", "")),
     "account ignore_changes widened": (account_problems, _edit_acct("[role_name, ", "[role_name, email, ")),

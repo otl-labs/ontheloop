@@ -24,6 +24,8 @@ import yaml
 
 from scripts.checks import _common, registry
 from scripts.checks._source_roots import declared_source_roots, import_bases
+from scripts.checks.contracts import _port_registry
+from scripts.paths import role_rel
 
 _BOUNDARY = "docs/contracts/import-boundary.yaml"
 _PORTS = "docs/contracts/ports.yaml"
@@ -148,16 +150,29 @@ def _parse_boundary(text: str, where: str) -> tuple[dict | None, list[str]]:
     return (None if errs else data), errs
 
 
-def _ports_adapters(text: str | None, where: str) -> tuple[dict[str, str | None], list[str]]:
-    ports, problem = None, "is absent"
-    if text is not None:
-        try:
-            data = yaml.safe_load(text)
-            ports, problem = data.get("ports") if isinstance(data, dict) else None, "has no ports list"
-        except (yaml.YAMLError, ValueError) as exc:
-            problem = f"does not parse: {exc}"
-    if not isinstance(ports, list):
-        return {}, [f"{_PORTS} ({where}) {problem}; no family_adapters id can be told from a stale entry"]
+def _parsed(text: str | None, rel: str, where: str) -> object:
+    if text is None:
+        raise ValueError(f"{rel} ({where}) is absent")
+    try:
+        return _port_registry.parse(text)
+    except (yaml.YAMLError, ValueError) as exc:
+        raise ValueError(f"{rel} ({where}) does not parse: {exc}") from exc
+
+
+def _ports_adapters(text: str | None, status: str | None, base: str | None) -> tuple[dict[str, str | None], list[str]]:
+    where = base or "HEAD"
+    try:
+        contract = _parsed(text, _PORTS, where)
+        if not isinstance(contract, dict) or not isinstance(contract.get("ports"), list):
+            raise ValueError(f"{_PORTS} ({where}) has no ports list")
+        # A merge base from before rec-7808 has the build status inside the contract; the work tree may not.
+        if base is None or not _port_registry.holds_build_status(contract):
+            contract = _port_registry.join(contract, _parsed(status, role_rel(_port_registry.ROLE), where))
+    except _port_registry.PortRegistryError as exc:
+        return {}, [f"{_PORTS} ({where}): {exc}; no family_adapters id can be told from a stale entry"]
+    except ValueError as exc:
+        return {}, [f"{exc}; no family_adapters id can be told from a stale entry"]
+    ports = contract["ports"]
     out: dict[str, str | None] = {}
     for port in ports:
         for adapter in port.get("adapters", []) if isinstance(port, dict) else []:
@@ -178,7 +193,7 @@ def _load(root: Path, base: str | None) -> _Snap:
     where = base or "HEAD"
     snap = _Snap()
     texts: dict[str, str | None] = {}
-    for rel in (_BOUNDARY, _LINTER, _PORTS):
+    for rel in (_BOUNDARY, _LINTER, _PORTS, role_rel(_port_registry.ROLE)):
         try:
             texts[rel] = _read(root, base, rel)
         except _Unreadable as exc:
@@ -204,7 +219,7 @@ def _load(root: Path, base: str | None) -> _Snap:
             snap.errs.append(f"{_LINTER} ({where}) does not parse: {exc}")
         if snap.cfg is not None and not snap.roots:
             snap.errs.append(f"{_LINTER} ({where}) has no root_packages")
-    snap.adapters, errs = _ports_adapters(texts[_PORTS], where)
+    snap.adapters, errs = _ports_adapters(texts[_PORTS], texts[role_rel(_port_registry.ROLE)], base)
     snap.errs += errs
     return snap
 

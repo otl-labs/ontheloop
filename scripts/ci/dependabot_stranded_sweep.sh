@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Body of dependabot-stranded.yml's sweep step, extracted per Decision 162 R1/R3 so the sweep logic
 # is directly testable (tests/test_dependabot_stranded_wiring.py) and the workflow step stays a
-# one-line delegate registered as a 1-line body in config/composite_action_body_baseline.yaml.
+# one-line delegate registered as a 1-line body in ontheloop/checks/composite_action_body_baseline.yaml.
 #
 # ERREXIT: the workflow step declares no `shell:` key, so GitHub runs the step body as
 # "bash --noprofile --norc -e -o pipefail {0}" -- but that body spawns a CHILD bash to run this

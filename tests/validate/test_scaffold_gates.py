@@ -9,17 +9,16 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from scripts.checks import validation_result
+from scripts.checks import _data_quality, validation_result
 from scripts.checks.sloc._shared import iter_gated_py_files
 from scripts.checks.sloc.cc_limits import validate_cc_limits
 from scripts.checks.sloc.sloc_limits import _update_sloc_budgets, validate_sloc_limits
 from tests.fixtures.subprocess_stubs import _mock_completed
 from tests.fixtures.validate_module import _validate
 
-# ensure_fresh_dq_results/run_coverage_check/get_changed_files/ROOT are still reachable on the
-# "validate" module object -- all four are retained _common/_scaffolding re-exports
-# (scripts/validate.py:42-61), unaffected by Decision 169's check-facade deletion.
-ensure_fresh_dq_results = _validate.ensure_fresh_dq_results
+# run_coverage_check/get_changed_files/ROOT are reachable on the "validate" module object as retained
+# _common/_scaffolding re-exports.
+ensure_fresh_dq_results = _data_quality.ensure_fresh_dq_results
 run_coverage_check = _validate.run_coverage_check
 get_changed_files = _validate.get_changed_files
 ROOT = _validate.ROOT
@@ -206,23 +205,23 @@ class TestEnsureFreshDqResults:
         """Coverage-debt payoff: the isinstance tier's `except ImportError: pass` -- when
         botocore.exceptions genuinely cannot be imported, the message-pattern tier alone must
         still discriminate correctly (constraint 5's own stated degradation)."""
-        from scripts.checks._scaffolding import _is_credentials_unavailable
+        from scripts.aws_identity import is_credentials_unavailable
 
         with patch.dict(sys.modules, {"botocore": None, "botocore.exceptions": None}):
-            assert _is_credentials_unavailable(Exception("Token has expired")) is True
-            assert _is_credentials_unavailable(RuntimeError("boom: unrelated bug")) is False
+            assert is_credentials_unavailable(Exception("Token has expired")) is True
+            assert is_credentials_unavailable(RuntimeError("boom: unrelated bug")) is False
 
 
 class TestWholeRepoScanCoverage:
     """Tests for the Decision 130 whole-repo scan extension (tests/ is now gated)."""
 
     def _write_budget(self, tmp_path: Path, entries: dict[str, int]) -> None:
-        config_dir = tmp_path / "config"
-        config_dir.mkdir(exist_ok=True)
+        checks_dir = tmp_path / "ontheloop/checks"
+        checks_dir.mkdir(parents=True, exist_ok=True)
         lines = ["budgets:"]
         for k, v in entries.items():
             lines.append(f"  {k}: {v}")
-        (config_dir / "sloc_budgets.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (checks_dir / "sloc_budgets.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def test_oversized_unregistered_tests_file_fails(self, tmp_path: Path) -> None:
         """A tests/ file over 500 SLOC with no budget entry fails validate_sloc_limits."""

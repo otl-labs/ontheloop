@@ -26,10 +26,13 @@ _SDIST_GENERATED = ("PKG-INFO", "setup.cfg", "src/ontheloop.egg-info/")
 
 
 class BuildFailedError(RuntimeError):
-    """The build backend refused the tree; the message carries the end of its output."""
+    """The tree cannot be built: a package file is missing from it, or the backend refused it and its output's end is here."""
 
 
 def _tracked(root: Path, prefix: str) -> dict[str, bytes]:
+    gone = [p for p in release_table.deleted_paths(root) if p.startswith(prefix)]
+    if gone:
+        raise BuildFailedError(f"deleted here but not staged: {', '.join(gone)}; stage the deletion or restore the file")
     return {p[len(prefix) :]: (root / p).read_bytes() for p in release_table.tracked_paths(root) if p.startswith(prefix)}
 
 
@@ -86,7 +89,7 @@ def _cannot_ship(path: str, table: release_table.Table) -> str | None:
         return f"{release_table.describe(path, row)}: only a file whose whole row is a bucket that ships may be packaged"
     is_code = PurePosixPath(path).suffix == ".py" or PurePosixPath(path).name == TYPE_MARKER
     if not is_code and (path not in table.files or row.bucket != _DATA_BUCKET):
-        return f"{path}: a data file needs its own {_DATA_BUCKET} row in {release_table.CONTRACT_REL}"
+        return f"{path}: a data file needs its own {_DATA_BUCKET} row in {release_table.ROWS_REL}"
     return None
 
 

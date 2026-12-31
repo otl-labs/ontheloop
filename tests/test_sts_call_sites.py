@@ -23,7 +23,6 @@ ACCOUNT_ID_ONLY = "account-id-only"
 
 ALLOWED: dict[str, str] = {
     "scripts/aws_identity.py": IDENTITY_READING,
-    "scripts/checks/_scaffolding.py": EXIT_CODE_ONLY,
     "scripts/preflight/aws_infra.py": EXIT_CODE_ONLY,
     "scripts/sync/ops.py": EXIT_CODE_ONLY,
     "scripts/ci/iam_simulate.py": ACCOUNT_ID_ONLY,
