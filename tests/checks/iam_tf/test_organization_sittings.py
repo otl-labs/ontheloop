@@ -281,6 +281,28 @@ def test_accept_asks_for_the_code_and_can_ask_for_a_new_one(tmp_path: Path) -> N
     assert "--one-time-passcode 123456" in result.writes[-1]
 
 
+@pytest.mark.parametrize(
+    ("reply", "typed", "resends", "line"),
+    [
+        (
+            ("*resend-one-time-passcode*", "(OneTimePasscodeResendCooldownException)", "254"),
+            ("", "123456"),
+            1,
+            "RESEND_FAILED",
+        ),
+        (("*resend-one-time-passcode*", "2", "0"), ("", "", "", ""), 3, "NO_CODES_LEFT"),
+    ],
+)
+def test_accept_stops_on_a_refused_or_fourth_new_code(
+    reply: tuple[str, str, str], typed: tuple[str, ...], resends: int, line: str, tmp_path: Path
+) -> None:
+    replies = (_NEW_TRUST, _handshake(MANAGEMENT, "ONE_TIME_PASSCODE"), reply)
+    result = run_sitting("sit_accept.sh", _sit(*replies, typed_after=typed), tmp_path)
+    assert result.code != 0 and line in result.out
+    sent = [c for c in result.writes if "skeleton" not in c]
+    assert sent == ["organizations resend-one-time-passcode --resource-id h-12345678 --output text"] * resends
+
+
 def test_old_way_closes_only_after_the_move(tmp_path: Path) -> None:
     early = run_sitting("sit_close_old_way.sh", _sit(_NEW_TRUST), tmp_path / "a")
     assert early.code != 0 and "NOT_MOVED_YET" in early.out and early.writes == []

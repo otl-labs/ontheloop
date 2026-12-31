@@ -6,6 +6,8 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/account_check.sh"
 require_sit_account AccountAdmin || exit 1
 ask() { aws organizations "$@" --output text 2>> "$SITTING_LOG"; }
+# The error's name from the last failed call, never its message.
+error_name() { tail -n 1 "$SITTING_LOG" | grep -oE '\([A-Za-z]+\)|[A-Z]+(_[A-Z]+)+'; }
 NEW=$(trusted_account)
 [ -n "$NEW" ] || { echo TRUST_UNREADABLE; exit 1; }
 [ "$MASTER" != "$NEW" ] || { echo ALREADY_MOVED; exit 0; }
@@ -18,13 +20,18 @@ CODE=()
 if [ "$METHOD" = ONE_TIME_PASSCODE ]; then
   aws organizations accept-handshake --handshake-id "$ID" --one-time-passcode 0 --generate-cli-skeleton output > /dev/null 2>> "$SITTING_LOG" ||
     { echo CLI_TOO_OLD; exit 1; }
+  # ResendOneTimePasscode names its handshake --resource-id, not --handshake-id.
+  SENT=0
   while read -r -s -p "Code e-mailed to SIT's address (press Enter alone for a new code): " TYPED && echo && [ -z "$TYPED" ]; do
-    echo "CODES_LEFT $(ask resend-one-time-passcode --resource-id "$ID")"
+    [ "$SENT" -lt 3 ] || { echo NO_CODES_LEFT; exit 1; }
+    SENT=$((SENT + 1))
+    LEFT=$(ask resend-one-time-passcode --resource-id "$ID") || { echo RESEND_FAILED; error_name; exit 1; }
+    echo "CODES_LEFT $LEFT"
   done
   [[ "$TYPED" =~ ^[A-Za-z0-9]{1,20}$ ]] || { echo CODE_REJECTED; exit 1; }
   CODE=(--one-time-passcode "$TYPED")
 fi
-ask accept-handshake --handshake-id "$ID" "${CODE[@]}" > /dev/null || { echo ACCEPT_FAILED; tail -n 1 "$SITTING_LOG" | grep -oE '\([A-Za-z]+\)|[A-Z]+(_[A-Z]+)+'; exit 1; }
+ask accept-handshake --handshake-id "$ID" "${CODE[@]}" > /dev/null || { echo ACCEPT_FAILED; error_name; exit 1; }
 echo ACCEPTED
 for _ in 1 2 3 4 5 6; do
   [ "$(ask describe-organization --query Organization.MasterAccountId)" = "$NEW" ] && { echo 'MANAGED_BY new'; exit 0; }
