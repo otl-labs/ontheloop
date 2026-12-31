@@ -286,9 +286,6 @@ Derive the plan slug from the task, not the branch. Author only `docs/plans/PLAN
 The plan is a YAML document validated against the `PlanDocument` Pydantic schema (`scripts/roadmap/plan_document.py`, enforced by `validate.py` in both tiers). Unknown keys FAIL validation (`extra="forbid"`). Use exactly this structure -- comments document field semantics:
 ```yaml
 schema_version: 7 # NEW plans: the newest version on main; versions 1-6 stay valid
-handoff_policy:
-  full_validation_required_before_commit: true # exact literal; commit/PR waits for completed full exit 0
-  timeout_disposition: blocked # exact literal; resume later and rerun full from the start
 slug: "{slug}" # must match the filename PLAN-{slug}.yaml
 intent: >- # 1-2 sentences: how this work contributes toward the North Star
   ...
