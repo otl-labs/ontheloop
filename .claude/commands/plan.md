@@ -92,6 +92,13 @@ Complete the `docs/plans/PLAN-{slug}.yaml` Step 6 wrote and pushed, using the ex
 
 **If Plan Type is REPORT-ONLY:** Additionally write the report deliverable file(s) referenced in the PLAN's Scope table (e.g. `docs/REPORT-{slug}.md`). The deliverable IS the substantive output of a REPORT-ONLY plan; the PLAN file itself is just the planning artefact that points at it. Both files land in the same initial commit.
 
+**Try the plan's commands before the push.** Before a push that starts a critique round, commit the plan and run once each pre-deploy command you wrote that is new or changed since the last round; in a new plan leave out the `graduate` ones, which CI replays. Run them in a throwaway clone where the plan counts as merged and nothing is built; anywhere else a command that diffs against `origin/main` trips on the plan file and hides its own defect. From the repo root, in one shell call with the commands:
+```bash
+export OTL_VENV_PYTHON="$PWD/.venv/bin/python" T="$(mktemp -d)"
+git clone -q --shared . "$T" && cd "$T" && git remote set-url origin . && git branch -q -f main && git fetch -q origin main
+```
+A command should fail there, and because the change is missing: a test that does not exist yet, or the old state it looks for. Fix a command that passes, unless its step says why it already passes, and one that fails for another reason, such as a typo, a wrong path or a tool that behaves differently. Skip one that starts `scripts.validate` or writes outside the clone. The run finds your own mistakes; to a reviewer its output is your claim, not proof.
+
 After writing, commit to the branch and push immediately (after the push hold once a head is pushed), so no unpushed commit spans a gate turn boundary:
 ```bash
 git add docs/plans/PLAN-{slug}.yaml   # plus any REPORT-ONLY deliverable file(s)

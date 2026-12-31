@@ -29,7 +29,7 @@ from src.common.ducklake_content_read_verbs import (
     utc_now,
 )
 from src.common.ducklake_metrics import log_invocation
-from src.lambdas.ducklake_telemetry_content_reader import access_log, last_rows, masked, search, window_search
+from src.lambdas.ducklake_telemetry_content_reader import access_log, kept_files, last_rows, masked, search, window_search
 from src.lambdas.ducklake_telemetry_content_reader import slice as slicing
 
 FUNCTION = "telemetry_content_reader"
@@ -148,18 +148,23 @@ def _reads(meta: dict[str, Any], remaining_ms: Callable[[], float] | None) -> Ca
         settings=CONTENT_READER_SETTINGS,
     )
     under_deadline = deadline.runner(remaining_ms, None, lambda: ev._INTERRUPTED_SLOTS.add(ev.TELEMETRY_SLOT))
+    keep = kept_files.keeps(meta["verb"], meta["session_id"])
+
+    def prepared(con: Any, query: Callable[[Any], Any]) -> Any:
+        kept_files.prepare(con, keep)
+        return query(con)
 
     def run(query: Callable[[Any], Any]) -> Any:
         con, conn_meta = acquire()
         meta.update(connect_ms=conn_meta["connect_ms"], connect_reused=conn_meta["reused"])
         try:
-            return under_deadline(con, lambda: query(con))
+            return under_deadline(con, lambda: prepared(con, query))
         except Exception as exc:  # noqa: BLE001 -- narrowed immediately to the dead-connection case
             if not rt.is_dead_connection_error(exc):
                 raise
             con, conn_meta = acquire(force_reopen=True)
             meta.update(connect_ms=conn_meta["connect_ms"], connect_reused=conn_meta["reused"], reopened=True)
-            return under_deadline(con, lambda: query(con))
+            return under_deadline(con, lambda: prepared(con, query))
 
     return run
 
