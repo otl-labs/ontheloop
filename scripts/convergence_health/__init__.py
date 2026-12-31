@@ -47,6 +47,7 @@ from scripts.convergence_health.approvals import (
     filter_stuck_runs,
     find_reconcile_runs_since,
     find_stuck_gated_approvals,
+    find_unfinished_apply,
     has_in_flight_reconcile_for_episode,
 )
 from scripts.convergence_health.assess import (
@@ -139,6 +140,7 @@ __all__ = [
     "fleet_threshold_seconds",
     "find_reconcile_runs_since",
     "find_stuck_gated_approvals",
+    "find_unfinished_apply",
     "has_in_flight_reconcile_for_episode",
     "ingest_budget_breaches",
     "main",

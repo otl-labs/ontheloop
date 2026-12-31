@@ -6,10 +6,13 @@ Mirror test for _shared.py -- identifier and data_path guards, 100% line coverag
 
 from __future__ import annotations
 
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import yaml
 
+from src.common.catalog_dr import CatalogDrError
 from src.common.ducklake_runtime import DuckLakeRuntimeError
 from src.lambdas.ducklake_maintenance import _shared
 
@@ -29,6 +32,109 @@ def test_require_identifier_accepts_bare_identifier():
 def test_require_identifier_rejects_non_identifier(bad):
     with pytest.raises(DuckLakeRuntimeError, match="invalid SQL identifier"):
         _shared._require_identifier(bad)
+
+
+def test_the_scratch_catalogues_are_a_closed_set_that_holds_no_live_catalogue():
+    assert _shared.SCRATCH_META_SCHEMAS == {"ducklake_smoke", "ducklake_restore_drill", "ducklake_canary_rehearsal"}
+    assert _shared.rt.SMOKE_META_SCHEMA in _shared.SCRATCH_META_SCHEMAS
+    for live in (_shared.rt.META_SCHEMA, _shared.rt.TELEMETRY_PROD_META_SCHEMA):
+        assert live not in _shared.SCRATCH_META_SCHEMAS
+        assert live.lower() not in {name.lower() for name in _shared.SCRATCH_META_SCHEMAS}
+
+
+def test_the_canary_script_names_a_scratch_catalogue():
+    from scripts.ducklake_smoke import canary  # noqa: PLC0415
+
+    assert canary._CANARY_SCRATCH_META == _shared.CANARY_META_SCHEMA
+
+
+@pytest.mark.parametrize("scratch", ["ducklake_smoke", "ducklake_restore_drill", "ducklake_canary_rehearsal"])
+def test_a_scratch_catalogue_name_is_returned_unchanged(scratch):
+    assert _shared._require_scratch_catalog(scratch) == scratch
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        "ducklake_ops",
+        "DUCKLAKE_OPS",
+        "DuckLake_Ops",
+        "ducklake_telemetry",
+        "Ducklake_Telemetry",
+        "public",
+        "ducklake_added_later",
+        "DUCKLAKE_SMOKE",
+        "ducklake_smoke\n",
+        " ducklake_smoke",
+        '"ducklake_smoke"',
+        "ducklake_smoke;",
+        "",
+        None,
+        42,
+        ["ducklake_smoke"],
+        {"ducklake_smoke": 1},
+    ],
+)
+def test_any_name_outside_the_scratch_set_is_refused(other):
+    with pytest.raises(DuckLakeRuntimeError, match="is not a scratch catalogue"):
+        _shared._require_scratch_catalog(other)
+
+
+_OWNER_DSN = {"username": "u", "password": "p", "host": "ep-main.eu.example.test", "dbname": "db", "sslmode": "require"}
+
+
+def test_a_branch_dsn_keeps_the_owner_login_and_requires_channel_binding():
+    owner = dict(_OWNER_DSN)
+    assert _shared._branch_dsn(owner, "br-one.eu.example.test") == {
+        **_OWNER_DSN,
+        "host": "br-one.eu.example.test",
+        "channel_binding": "require",
+    }
+    assert owner == _OWNER_DSN
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        None,
+        "",
+        42,
+        "br-one.eu.example.test:5432",
+        "br-one.eu.example.test.",
+        "BR-ONE.eu.example.test",
+        "br-one.eu.Example.Test",
+        "evilexample.test",
+        "br-one.evilexample.test",
+        "example.test",
+        "br-one.eu.example.test.other.test",
+        "10.0.0.1",
+        "br-one.eu.example.test/db",
+        "br-one.eu.example.test dbname=x",
+        "br-one.eu.example.test\n",
+        "user@br-one.eu.example.test",
+    ],
+)
+def test_a_branch_host_outside_the_owner_domain_or_not_a_plain_host_is_refused(bad):
+    with pytest.raises(CatalogDrError, match="not a host of this project's database provider"):
+        _shared._branch_dsn(dict(_OWNER_DSN), bad)
+
+
+@pytest.mark.parametrize("owner_host", ["10.0.0.5", "localhost", "EP-MAIN.EU.EXAMPLE.TEST", "ep-main.eu.example.test."])
+def test_an_owner_host_that_names_no_lower_case_domain_refuses_every_branch_host(owner_host):
+    owner = {**_OWNER_DSN, "host": owner_host}
+    for branch in ("10.1.0.5", "br-one.localhost", "br-one.eu.example.test", owner_host):
+        with pytest.raises(CatalogDrError, match="not a host of this project's database provider"):
+            _shared._branch_dsn(owner, branch)
+
+
+def test_the_contract_states_the_scratch_catalogue_rule_and_the_branch_host_rule():
+    contract = Path(__file__).resolve().parents[3] / "docs/contracts/ducklake_maintenance.yaml"
+    verbs = yaml.safe_load(contract.read_text(encoding="utf-8"))["verbs"]
+    for name in sorted(_shared.SCRATCH_META_SCHEMAS):
+        assert name in verbs["catalog_reinit"]["payload_schema_ref"]
+    assert "only a scratch catalogue" in verbs["restore_drill"]["payload_schema_ref"]
+    assert "channel_binding=require" in verbs["clone_catalog"]["payload_schema_ref"]
+    assert "last two labels of the owner DSN's host" in verbs["clone_catalog"]["payload_schema_ref"]
 
 
 def test_require_data_path_accepts_s3_uri():

@@ -12,9 +12,10 @@ import yaml
 
 import scripts.contract_rules as rules_mod
 import scripts.field_semantics_event_projection as proj_mod
+from scripts import contract_rule_census
 from scripts.checks.contracts._exemption_owners import exemption, load_owners
+from scripts.checks.roadmap import validate_plan_item_outcomes as plan_item_outcomes
 from scripts.contract_rules import (
-    REPO_ROOT,
     DeclaredRule,
     check_rule_keys,
     declared_rules,
@@ -26,6 +27,10 @@ from scripts.contract_rules import (
     split_ref,
 )
 from scripts.ops_portal import source_registry
+from scripts.ops_portal.write_validators import gate_write
+from scripts.paths import ENV_VAR, ProjectRootNotFound, contracts_dir, current, role, use_project
+from tests.fixtures.ducklake_fakes import ops_rec_fields
+from tests.fixtures.project_root import make_fixture_project
 from tests.fixtures.source_registry import write_registry
 
 _D = "2026-05-01"
@@ -67,7 +72,7 @@ def _shape(rule: DeclaredRule) -> tuple:
 
 def test_ops_recommendations_declares_its_rule_list() -> None:
     cols = _by_column("ops_recommendations")
-    registry_doc = source_registry.load_entries(rules_mod.REPO_ROOT)
+    registry_doc = source_registry.load_entries(current().project_root)
     registry = sorted(entry["canonical_id"] for entry in registry_doc)
     expected: dict[str, dict[str, tuple]] = {
         "ulid": {"not_null": ({}, None)},
@@ -119,7 +124,9 @@ def test_ops_recommendations_declares_its_rule_list() -> None:
     assert cols["acceptance"]["acceptance_lint"].exemption["class"] == "repository_state"
     closable = cols["acceptance"]["acceptance_closable"].exemption
     assert closable.keys() == {"class", "reason"}
-    joined = exemption("ops_recommendations", "acceptance", "acceptance_closable", closable, load_owners(REPO_ROOT))
+    joined = exemption(
+        "ops_recommendations", "acceptance", "acceptance_closable", closable, load_owners(current().project_root)
+    )
     assert (joined["class"], joined["owner"]) == ("temporary", "rec-6828")
     for column in ("title", "context", "verification"):
         assert cols[column]["glossary_lint"].exemption["class"] == "repository_state"
@@ -136,7 +143,7 @@ def test_ops_decisions_keeps_only_its_not_null_rules() -> None:
 
 
 def test_source_values_come_from_the_registry() -> None:
-    contracts = rules_mod.CONTRACTS_DIR
+    contracts = contracts_dir()
     raw = load_yaml(contracts / "ops_recommendations.yaml")
     local = raw["fields"]["source"]["dq_intent_local"]
     assert "write_time" not in local["not_null"] and "accepted_values" not in local
@@ -144,10 +151,10 @@ def test_source_values_come_from_the_registry() -> None:
         "ops_recommendations",
         {},
         contracts_dir=contracts,
-        repo_root=rules_mod.REPO_ROOT,
+        repo_root=current().project_root,
         registry_key_ref=rules_mod.REGISTRY_KEY_REF,
     )
-    registry = source_registry.load_entries(rules_mod.REPO_ROOT)
+    registry = source_registry.load_entries(current().project_root)
     assert intents["source"]["accepted_values"]["values"] == sorted(e["canonical_id"] for e in registry)
     assert intents["source"]["not_null"] == {"exclude_before": _D}
 
@@ -217,6 +224,24 @@ def test_reference_failures(tmp_path: Path) -> None:
     (tmp_path / "fx.yaml").write_text(yaml.safe_dump(own), encoding="utf-8")
     with pytest.raises(ValueError, match="declares no accepted_values of its own"):
         declared_rules("fx", contracts_dir=tmp_path, repo_root=tmp_path, registry_key_ref=("target.yaml", "t"))
+
+
+def test_by_default_the_rules_are_the_releases_and_the_ids_are_the_projects_too(tmp_path: Path) -> None:
+    here = {(rule.column, rule.kind): rule for rule in declared_rules("ops_recommendations")}
+    shipped, _instance = source_registry.load_parts(*source_registry.part_paths())
+    root = make_fixture_project(tmp_path)
+    own = root / "docs" / "contracts" / "ops_recommendations.yaml"
+    own.parent.mkdir(parents=True)
+    own.write_text("fields: {}\n", encoding="utf-8")
+    write_registry(root, [{"canonical_id": "only-here"}])
+    with use_project(root):
+        there = {(rule.column, rule.kind): rule for rule in declared_rules("ops_recommendations")}
+        with pytest.raises(ValueError, match="no contract for table 'ops_no_such_table'"):
+            declared_rules("ops_no_such_table")
+    ids = there.pop(("source", "accepted_values")).params["values"]
+    assert ids == sorted([*(entry["canonical_id"] for entry in shipped), "only-here"])
+    here.pop(("source", "accepted_values"))
+    assert there == here
 
 
 def test_projection_imports_the_reader() -> None:
@@ -348,3 +373,20 @@ def test_the_parse_memory_clears_switches_off_bounds_and_reloads_a_value_too_dee
     monkeypatch.setattr(rules_mod, "PARSE_MEMORY_ON", False)
     assert rules_mod.parse_yaml("a: 1") == {"a": 1}
     rules_mod.clear_parse_memory()
+
+
+def test_readers_fail_cleanly_without_a_project_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """rec-7894: outside any project the census exits 2, the portal refuses by name and an explicit folder is still read."""
+    plans, patterns = role("plans"), plan_item_outcomes._load_patterns(None)
+    monkeypatch.delenv(ENV_VAR, raising=False)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ProjectRootNotFound):
+        current()
+
+    assert contract_rule_census.main(["--table", "ops_recommendations", "--dry-run"]) == contract_rule_census.EXIT_UNCLEAN
+    assert capsys.readouterr().err.startswith("census could not compile: no project root")
+    with pytest.raises(ProjectRootNotFound):
+        gate_write("ops_recommendations", ops_rec_fields(), insert=True)
+    assert plan_item_outcomes._load_patterns(plans) == patterns

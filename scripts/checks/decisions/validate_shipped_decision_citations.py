@@ -159,8 +159,9 @@ def validate_shipped_decision_citations(failed: list[str], root: Path | None = N
         if status != _DELETED:
             try:
                 now = citation_sites(path, (tree / path).read_text(encoding="utf-8-sig", errors="replace"), grammar)
-            except (SyntaxError, ValueError) as exc:
-                failed.append(f"shipped decision citations: {path} does not parse: {exc}")
+            except (OSError, SyntaxError, ValueError) as exc:
+                why = "cannot be read" if isinstance(exc, OSError) else "does not parse"
+                failed.append(f"shipped decision citations: {path} {why}: {exc}")
                 unjudged.add(path)
                 continue
             head += [(path, site) for site in now]

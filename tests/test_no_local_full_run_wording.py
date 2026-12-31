@@ -89,3 +89,27 @@ def test_two_tier_full_row_names_main_only() -> None:
     when = rows[0].split("|")[2].strip()
     assert when == "On GitHub, post-merge on `main`"
     assert when == yaml.safe_load(_GIT_OPS.read_text(encoding="utf-8"))["two_tier_presubmit_model"]["full"]["when"]
+
+
+_OLD_ORDER = {
+    ".claude/commands/implement.md": ("before the full tier and the first push",),
+    ".claude/skills/implement/SKILL.md": ("Run the full gate locally first",),
+    "docs/PROJECT_CONTEXT.md": ("before handoff and",),
+    "docs/contracts/overseer-dispatch.yaml": ("pre-handoff local",),
+    "ontheloop/telemetry/status_sources.yaml": ("verify-head",),
+    "scripts/session/merge_step.py": ("Run the full gate", "then the full tier"),
+    "scripts/session/merge_step_proof.py": ("Run the full gate", "locally first"),
+    "scripts/session/postflight.py": ("verify-head", "verify_head"),
+}
+
+
+def test_workflow_texts_order_no_full_tier_before_a_push() -> None:
+    held = [f"{path}: {old}" for path, olds in _OLD_ORDER.items() for old in olds if old in Path(path).read_text("utf-8")]
+    assert held == []
+
+
+def test_merge_refusals_quote_a_heading_the_skill_has() -> None:
+    heading = "Before the first push"
+    assert f"### {heading} (in order)" in Path(".claude/skills/implement/SKILL.md").read_text(encoding="utf-8")
+    for module in ("merge_step", "merge_step_proof"):
+        assert f"('{heading}' item 3)" in Path(f"scripts/session/{module}.py").read_text(encoding="utf-8"), module

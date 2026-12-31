@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts.personas import execute, keyed_run
+from scripts.personas import execute, keyed_run, persona_index
 
 ROOT = Path(__file__).resolve().parents[2]
 ENV_RUN = {"PERSONA_ROLE": "primary", "GITHUB_JOB": "run"}
@@ -20,7 +20,7 @@ def _pending_root(tmp_path: Path) -> Path:
     """A synthetic root whose persona index lists plan_critic as pending (the live tree has none left)."""
     root = tmp_path / "pending-root"
     (root / execute.INDEX).parent.mkdir(parents=True)
-    index = yaml.safe_load((ROOT / execute.INDEX).read_text(encoding="utf-8"))
+    index = persona_index.load(ROOT)
     for row in index["personas"]:
         if row["persona"] == "plan_critic":
             row["implementation"] = {"status": "pending", "owning_item": "T4.29:c3"}

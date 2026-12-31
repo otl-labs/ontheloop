@@ -52,3 +52,17 @@ def test_weakening_sentence_scoped_to_planned_change() -> None:
     assert "planned-change" in sentence
     assert "from the plan text alone" in span
     assert "before any read of main" not in span
+
+
+def test_prompt_does_not_require_handoff_policy() -> None:
+    """rec-7800: no push needs a local full run, so neither critic lane asks a plan to promise one."""
+    contract = _contract()
+    assert contract["contract_version"] >= 9
+    lanes = {"prompt": contract["prompt_template"], "skill": SKILL.read_text(encoding="utf-8").replace("`", "")}
+    for lane, raw in lanes.items():
+        text = _norm(raw)
+        assert "blocking handoff policy" not in text, lane
+        assert "CI-only handoff" not in text, lane
+        assert "a plan without a handoff_policy or a full-tier step is no finding" in text, lane
+        assert "invents a third validation tier, treats mapped coverage or readiness as authoritative" in text, lane
+        assert "counts a red, unfinished or unread full run on main as a pass" in text, lane

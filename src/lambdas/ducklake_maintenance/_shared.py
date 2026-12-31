@@ -15,6 +15,7 @@ import os
 import re
 from typing import Any
 
+from src.common import catalog_dr
 from src.common import ducklake_maintenance as maint
 from src.common import ducklake_runtime as rt
 
@@ -28,6 +29,12 @@ DATA_PATH = os.environ.get("DUCKLAKE_DATA_PATH")
 
 # A SQL identifier (meta-schema name) -- guards the few f-string-interpolated DDL sites.
 _IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_HOST_RE = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)+")
+
+RESTORE_DRILL_META_SCHEMA = "ducklake_restore_drill"
+CANARY_META_SCHEMA = "ducklake_canary_rehearsal"
+# The only catalogues catalog_reinit, restore_drill and _drop_meta_schema touch; any other name is refused.
+SCRATCH_META_SCHEMAS = frozenset({rt.SMOKE_META_SCHEMA, RESTORE_DRILL_META_SCHEMA, CANARY_META_SCHEMA})
 
 
 def _require_identifier(name: Any) -> str:
@@ -35,6 +42,35 @@ def _require_identifier(name: Any) -> str:
     if not isinstance(name, str) or not _IDENTIFIER_RE.match(name):
         raise rt.DuckLakeRuntimeError(f"invalid SQL identifier {name!r} (expected [A-Za-z_][A-Za-z0-9_]*)")
     return name
+
+
+def _require_scratch_catalog(meta_schema: Any) -> str:
+    """Accept only a name that equals a member of SCRATCH_META_SCHEMAS, exactly and case-sensitively."""
+    if not isinstance(meta_schema, str) or meta_schema not in SCRATCH_META_SCHEMAS:
+        raise rt.DuckLakeRuntimeError(
+            f"{meta_schema!r} is not a scratch catalogue: this function drops or resets only {sorted(SCRATCH_META_SCHEMAS)}"
+        )
+    return meta_schema
+
+
+def _branch_dsn(owner_dsn: dict[str, str], branch_host: Any) -> dict[str, str]:
+    """The owner DSN pointed at a branch of this project's own database.
+
+    The host must sit in the provider domain the owner DSN names. The proof is channel_binding=require: libpq then never
+    sends the password and drops any server that cannot show it holds this role's SCRAM verifier, which a branch
+    inherits and another project's database does not.
+    """
+    labels = str(owner_dsn["host"]).rsplit(".", 2)[-2:]
+    domain = "." + ".".join(labels)
+    named = len(labels) == 2 and not labels[-1].isdigit()
+    if (
+        not named
+        or not isinstance(branch_host, str)
+        or not _HOST_RE.fullmatch(branch_host)
+        or not branch_host.endswith(domain)
+    ):
+        raise catalog_dr.CatalogDrError("clone_catalog: branch_host is not a host of this project's database provider")
+    return {**owner_dsn, "host": branch_host, "channel_binding": "require"}
 
 
 def _require_data_path(value: Any) -> str:
