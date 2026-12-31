@@ -2,6 +2,140 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 333: Each tier role's provider and model is a project setting -- the contract keeps the roles, the rules and the limits (amends Decisions 122, 173 and 317) (Decided)
+
+```yaml
+number: 333
+status: Decided
+decided_date: "2026-12-31"
+kind:
+  value: direction
+  justification: >-
+    Unclear, so direction (decision-kind.yaml tie_break): it moves where a role's model is chosen, by the rule Decision
+    224 already sets, but it amends Decisions 122 and 173, which have no kind and so read as direction.
+amends: [122, 173, 317]
+plan: provider-choices-in-project-settings
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes the home Decision 173 cl.2 and cl.4 name, and an earlier entry's clause changes only by Decision
+    (Decision 276 cl.7). Dated notes on the three entries (amendment_forms, considered) cannot change a clause; the
+    rows of docs/contracts/project-configuration.yaml (considered) register the settings, not the change of home.
+```
+
+**Status:** Decided
+**Date:** 2026-12-31
+**Warehouse ID:** dec-333 (per Decision 84 backfill)
+
+**Problem:** docs/contracts/inference-provider.yaml holds the rules for choosing a model, which an adopter needs, beside
+this repository's own choices: each tier role's provider, model and billing shape, and the personas it runs. Decision 173
+cl.2 puts the choices there. It is older than Decision 224, which gives a project's choices one home, the project settings
+file. Shipped as it is, the contract would hand an adopter our models as if they were rules.
+
+**Intent:** An adopter gets the rules for choosing a model and makes the choice in their own settings file, as this
+repository does.
+
+**Decision:**
+1. **Home (amends 122, 173 cl.2 and 317 cl.1).** The project settings file (Decision 224 cl.2) states which provider and
+   model fill a tier role, under `ports.run_persona.litellm.model`, and which personas the LiteLLM lane serves, each with
+   the role its first route uses, under `ports.run_persona.litellm.personas`. docs/contracts/inference-provider.yaml no
+   longer states them, and a copy there is refused. Changing one still needs no amendment.
+2. **What stays.** The contract keeps the roles, the vocabulary, `retired_providers`, limits (a) to (d) of 173 cl.2 and the
+   rule of 173 cl.4. They bind an edit of the setting as they bound an edit of the contract.
+3. **Billing shape (amends 173 cl.4).** A role's `billing_shape` is a field of the setting, in the contract's vocabulary.
+   Its cold-start assertion is no longer written down: it follows from the shape and from whether the role is committed.
+4. **One source.** Both settings are read from the project settings file alone: no flag, variable or clone file changes
+   them (Decision 224 cl.3, narrowed by the rows' `layers`). A pull request's own copy never counts in the verdict on it
+   (Decision 205 cl.2).
+5. **Notice.** A settings file is not notice class (Decision 279), so a change of model no longer appears in the notice
+   digest. Its pull request shows it, and every call records the model that served it.
+
+**Options considered:** Dated notes alone: rejected, clauses change. Removing the values only when a release is built:
+rejected, this repository would then run on a file no adopter has (Decision 301). A file of its own under ontheloop/:
+rejected, a choice the user makes is a setting (Decision 224).
+
+**Coverage (Decision 181 cl.2):** Covers: cl.1 and cl.3 -- scripts/llm/tier_selection.py and
+validate_inference_provider_registry; the shipped form -- tests/checks/contracts/test_inference_provider_shipped.py; cl.2 --
+the resolver refuses a breach of limits (a), (b) and (d) and applies 173 cl.4's rule; cl.4 -- the settings loader, by the two rows'
+`layers`. Not covered: limit (c), which stays the duty of whoever makes the swap, unenforced as before; cl.5 states an
+effect. One graduated record looks elsewhere from now on (Decision 235 cl.1): inference-provider-backend-vocabulary finds
+four owner ids (CD.28, T4.2, T4.12 and T4.26) in the comments beside the contract's values, by exact line, no longer in the
+values, because a value that ships names none of this repository's own items.
+
+```yaml reversal-conditions
+decision: 333
+review_by: 2027-08-17
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: swap-went-unnoticed
+    kind: manual
+    description: "A change of provider or model reached main and the operator learned of it only later: give the setting a notice or an approval."
+  - id: clone-needs-its-own-model
+    kind: manual
+    description: "A user needs a different model in one clone only: re-decide clause 4."
+```
+
+**Related:** Decisions 122, 173 and 317 (amended), 116, 164, 181, 205, 206, 224, 234, 276, 279, 301; T4.17, T4.32, T4.40;
+rec-6549, rec-6741, rec-7810.
+
+---
+
+## Decision 332: The list of agent surfaces is ontheloop/agents/agents.yaml, and Decision 305's rule for changing its rows applies there unchanged (amends Decision 305 clause 4) (Decided)
+
+```yaml
+number: 332
+status: Decided
+decided_date: "2026-12-31"
+kind:
+  value: direction
+  justification: >-
+    Yes, by clause 2: it moves the key that Decision 305 delegates, and with it the rule under which the list's rows
+    change, to the list's new home; undone, the check on that rule finds no file and stops comparing the rows.
+amends: [305]
+plan: agent-surface-list-home
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: a delegation sits in an envelope that never changes in place (Decision 177), so a dated note on Decision 305
+    (amendment_forms, considered) cannot move it, and the path role row in ontheloop/paths/roles.yaml (considered) says
+    where the file is, not which rule its rows change under.
+delegates:
+  - key: ontheloop/agents/agents.yaml#surfaces
+    change_rule: contract_amendment
+    bounds: {text: "One row per model-calling surface, captured, pending (a rec-NNNN owner and a review-by date; only for a surface not captured) or exempt only by citing a Decided Decision clause that requires the withholding; a new ground for withholding is a new Decision."}
+```
+
+**Status:** Decided
+**Date:** 2026-12-31
+**Warehouse ID:** dec-332 (per Decision 84 backfill)
+
+**Problem:** Decision 301 cl.1 homes config/agents.yaml under ontheloop/, because its rows are this repository's own content
+and an adopter has its own. Decision 305 delegates the rows by the old path. Once the file moves, that key resolves to
+nothing, and validate_delegated_key_changes prints a warning and compares nothing for it.
+
+**Intent:** The list moves to where an adopter keeps it, and nothing that guards its rows gets weaker.
+
+**Decision:**
+1. **Home (amends Decision 305 cl.4).** The one list of model-calling surfaces is `ontheloop/agents/agents.yaml`. Its rows do
+   not change with the move. Decisions 305 and 306 keep their wording, and where they say config/agents.yaml they mean this
+   file (Decision 301 cl.6): a row that leaves captured, or a pending row's later review-by date, still needs Decision
+   235's human gate. An edit of a row still reaches the operator's digest: approval-routing.yaml's notice.surfaces gains
+   the list's folder (Decision 279).
+2. **Delegation.** This entry's delegation replaces Decision 305's, with the same change rule and bounds.
+3. **Coverage (Decision 181 cl.2).** Clause 1: validate_capture_coverage and validate_capture_review_by, which read the
+   list through its path role, and tests/checks/contracts/test_approval_routing_contract.py for the digest. Clause 2:
+   validate_delegated_key_changes, and tests/checks/misc/test_validate_capture_coverage.py, which holds the delegated key
+   equal to the path role. Decision 305's own key stays in its envelope and is reported as unresolved, a warning that
+   never fails.
+
+**Options considered:** no entry, reading the old path as the new one through Decision 301 cl.6 alone, or a dated note on
+Decision 305 (rejected: either leaves the delegation unchecked on every later change); teaching the check to follow a moved
+file (rejected: it reads delegations at the base so that a change cannot move one by itself).
+
+**Related:** Decisions 177, 181, 235, 276, 279, 301, 305 (amended), 306, 322; rec-6332.
+
+---
+
 ## Decision 331: The fast tier fails a pull request that adds a mypy error to a source file it changes or to a direct user of one, and reads the whole tree when the checker itself changes (amends Decision 161 clause 3) (Decided)
 
 ```yaml
@@ -1216,6 +1350,8 @@ by the operator, it keeps a separate setup.
 **Related:** Decisions 173 (amended), 181, 205 (amended), 238 (amended), 264, 265, 271, 277, 290, 305, 311; T4.26; rec-5443,
 rec-6524, rec-6527, rec-6528, rec-6529, rec-6563.
 
+> **Amended by Decision 333 (2026-12-31):** Clause 1's home for each role's provider and model is the project setting `ports.run_persona.litellm.model`, and `ports.run_persona.litellm.personas` names each persona's first role. This reviewer's first route is unchanged (Decision 333 cl.1).
+
 ---
 
 
@@ -2113,6 +2249,8 @@ conditions:
 **Related:** Decisions 177, 199 (content tier), 210, 221, 224, 231 (amended), 235, 236, 238, 239, 250, 276, 279, 290,
 299, 300 (amended);
 rec-6079, rec-6081 to rec-6086, rec-6092 to rec-6098, rec-4657, rec-6100, rec-6101, rec-6103, rec-6105.
+
+> **Amended by Decision 332 (2026-12-31):** Clause 4's list is now `ontheloop/agents/agents.yaml`, its rows unchanged; Decision 332 carries the delegation of its `surfaces` key with the same change rule and bounds.
 
 ---
 
@@ -12233,6 +12371,8 @@ T4.2 and T4.17.
 
 > **Amended by Decision 317 (2026-12-24):** Clause 1: the Terraform plan reviewer on the pull request takes the fallback role as its first route, by the operator's choice for a low-volume review; every other persona keeps the primary role, and neither role's provider changes. Its draw counts towards fixed-allowance-saturation (Decision 317 cl.1).
 
+> **Amended by Decision 333 (2026-12-31):** Clause 2's home for provider and model values and clause 4's `billing_shape` field move to the project setting `ports.run_persona.litellm.model`. Limits (a) to (d) bind an edit of that setting, and a role's cold-start assertion is derived by clause 4's rule, no longer stated (Decision 333 cl.1-3).
+
 ---
 
 ## Decision 172: GitHub's immutable OIDC subject-claim format governs post-rename repositories; trust additively, contract only with live proof (Decided)
@@ -14946,6 +15086,8 @@ Decision-121 layer reconciliation stand.]
 > **Update (2026-09-28):** Decision 206 clause 3 records the clarified reading of this entry's LiteLLM rule, not an amendment: every AI API call On The Loop code makes goes through LiteLLM, and a Claude Code run under an end user's own subscription is not such a call, so the claude_cli backend is subscription-only and every API key, BYOK included, runs on the litellm backend. This is the commitment, realized at T4.2 for the executor and at T4.12 for the github-models scheduled-agent and findings-processor path (Decision 173 clause 5). Tiers, roles and reversal conditions are unchanged.
 
 > **Update (2026-12-07):** Decision 302 removes the github-models scheduled-agent and findings-processor path, so its realization at T4.12 is a rebuild, not a migration.
+
+> **Amended by Decision 333 (2026-12-31):** The 2026-08-19 amendment's home for model ids and provider values is now the project setting `ports.run_persona.litellm.model`, and its two bans bind an edit of that setting (Decision 333 cl.1-2).
 
 ---
 

@@ -18,9 +18,10 @@ from scripts.checks.contracts.validate_inference_provider_registry import (
     UNRESOLVED_MEMBERS,
     validate_inference_provider_registry,
 )
-from scripts.llm import model_registry
+from scripts.llm import model_registry, tier_selection
 from scripts.ops_portal.source_registry import part_rels
 from scripts.personas import persona_index
+from tests.fixtures import provider_choices
 
 _CONTRACT_NAME = "inference-provider.yaml"
 
@@ -181,6 +182,7 @@ class TestPassLineOutput:
 _REAL_CONTRACTS = Path(__file__).resolve().parents[3] / "docs" / "contracts"
 _PROJECT_CONFIG_NAME = "project-configuration.yaml"
 _FILES = "scripts/paths/files.yaml"
+_SETTINGS = "ontheloop/project.yaml"
 
 
 def _copy_real_contracts(target: Path) -> Path:
@@ -193,6 +195,7 @@ def _copy_real_contracts(target: Path) -> Path:
         shutil.copy(_REAL_CONTRACTS.parents[1] / registry_rel, target / registry_rel)
     (target / _FILES).parent.mkdir(parents=True)
     shutil.copy(_REAL_CONTRACTS.parents[1] / _FILES, target / _FILES)
+    shutil.copy(_REAL_CONTRACTS.parents[1] / _SETTINGS, target / _SETTINGS)
     return contracts
 
 
@@ -216,8 +219,7 @@ class TestTierSelectionLeg:
 
     def test_same_vendor_fixture_fails_naming_rule(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         contracts = _copy_real_contracts(tmp_path)
-        provider = yaml.safe_load((contracts / _CONTRACT_NAME).read_text(encoding="utf-8"))
-        config = yaml.safe_load((contracts / _PROJECT_CONFIG_NAME).read_text(encoding="utf-8"))
+        provider, config = tier_selection.load(tmp_path)
         rows = provider["model_id_formats"]["litellm_tier_models"]
         for field in ("provider", "models", "default_model"):
             rows["tier_2"][field] = rows["tier_1"][field]
@@ -225,7 +227,7 @@ class TestTierSelectionLeg:
         by_id["ports.run_persona.litellm.api_key.warm_fetched_escape_hatch"]["variable"] = by_id[
             "ports.run_persona.litellm.api_key.primary"
         ]["variable"]
-        (contracts / _CONTRACT_NAME).write_text(yaml.safe_dump(provider), encoding="utf-8")
+        provider_choices.write(tmp_path, provider)
         (contracts / _PROJECT_CONFIG_NAME).write_text(yaml.safe_dump(config), encoding="utf-8")
 
         failed: list[str] = []
@@ -233,6 +235,20 @@ class TestTierSelectionLeg:
 
         assert any("2(b) vendor_independence" in f for f in failed)
         assert "PASS" not in capsys.readouterr().out
+
+    def test_a_choice_for_no_known_persona_fails(self, tmp_path: Path) -> None:
+        contracts = _copy_real_contracts(tmp_path)
+        joined, _ = tier_selection.load(tmp_path)
+        joined["model_id_formats"]["litellm_persona_selection"]["personas"].append("nobody")
+        provider_choices.write(tmp_path, joined)
+        failed: list[str] = []
+        validate_inference_provider_registry(failed, contracts_dir=contracts)
+        assert any("ports.run_persona.litellm.personas names 'nobody', which is no persona id" in f for f in failed)
+
+    def test_a_tree_with_no_project_file_is_refused_by_the_tier_leg(self, tmp_path: Path) -> None:
+        contracts = _copy_real_contracts(tmp_path)
+        (tmp_path / _SETTINGS).unlink()
+        assert any("tier selection refused" in f for f in _run(contracts))
 
     def test_missing_project_configuration_fails_naming_file(self, tmp_path: Path) -> None:
         contracts = _copy_real_contracts(tmp_path)
@@ -342,9 +358,9 @@ class TestCapabilityClass:
 
         self._edit(contracts, _PROJECT_CONFIG_NAME, drop)
         self._edit(
-            contracts,
-            _CONTRACT_NAME,
-            lambda p: p["model_id_formats"]["litellm_persona_selection"]["personas"].remove("canary_persona"),
+            tmp_path,
+            _SETTINGS,
+            lambda p: p["ports"]["run_persona"]["litellm"]["personas"].pop("canary_persona"),
         )
         assert any("persona canary_persona has no member row" in f for f in _run(contracts))
 
@@ -406,7 +422,7 @@ class TestCapabilityClass:
         assert any(platform.name in f and "could not be read" in f for f in _run(contracts))
         platform.write_text("- a\n", encoding="utf-8")
         assert any(platform.name in f and "not a YAML mapping" in f for f in _run(contracts))
-        platform.write_text("other: 1\n", encoding="utf-8")
+        platform.write_text((_REAL_CONTRACTS.parents[1] / _SETTINGS).read_text(encoding="utf-8"), encoding="utf-8")
         assert _run(contracts) == []
 
     @pytest.mark.parametrize("mode", ["absent", "unparseable", "no_list", "bad_entry"])
