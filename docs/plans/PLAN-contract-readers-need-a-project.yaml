@@ -1,0 +1,138 @@
+schema_version: 7
+slug: contract-readers-need-a-project
+intent: >-
+  The rule census, the plan ledger check and the rec portal say plainly what they lack when no project is found, and each project gets its
+  own rules when one process serves two. A release then fails in words an adopter can act on, and never writes a rec under rules it could
+  not read. Nothing changes in this repository's own runs (rec-7894, from the review of rec-7882).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-contract-readers-need-a-project.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7894 (ws-release-prep). No tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:84, dec:235, dec:292, dec:301]
+amends: []
+introduces: []
+scope:
+  - file: scripts/contract_rule_census.py
+    action: Modify
+    purpose: main reports ProjectRootNotFound as it reports a rule it can't compile, one line on stderr and exit 2.
+  - file: scripts/checks/roadmap/validate_plan_item_outcomes.py
+    action: Modify
+    purpose: >-
+      _contract_path takes the contracts folder's name from contract_rel, which needs no project, so a plans_dir that a caller gives is read
+      with none active.
+  - file: scripts/ops_portal/write_validators.py
+    action: Modify
+    purpose: >-
+      _producer_params keys its memory by table and project root, and its catch-all for ValueError goes. Rules that can't be read refuse the
+      write by name; today they turn into no params, which drops require_discrimination and makes an advisory lint refuse.
+  - file: tests/test_contract_rules.py
+    action: Modify
+    purpose: The rec's acceptance node, which runs the three readers outside any project.
+  - file: tests/ops_data_portal/test_advisory_lints.py
+    action: Modify
+    purpose: One node, a second project whose own rows can't be read, after a good write in the first.
+bundled_recommendations: [rec-7894]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Three readers change how they fail; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - Outside any project the census prints one line that names the missing project root and exits 2, with no traceback.
+  - Outside any project the portal refuses a rec with ProjectRootNotFound, as its other steps do.
+  - The plan ledger check reads the contract beside a plans_dir it is given, whether or not a project is active.
+  - A write in a second project is judged by that project's own rows, and rows that can't be read refuse it instead of giving no params.
+  - In this repository every write and every census run gives the answer it gives today.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The rec's acceptance and the second project.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/test_contract_rules.py::test_readers_fail_cleanly_without_a_project_root
+      tests/ops_data_portal/test_advisory_lints.py::test_a_second_project_is_judged_by_its_own_rows_and_unreadable_rows_refuse_the_write
+    expected: exit 0; red before (no such tests; with main's version of any one of the three modules, one of the two fails).
+    fix_if: a traceback, a silent empty rule set or a rule of the other project; correct the reader, never the assertion
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: contract-readers-need-a-project
+  - step: 2
+    phase: pre-deploy
+    action: The real census command, started in an empty folder, ends as the plan says; and started here it still compiles.
+    command: |-
+      set -e
+      root=$PWD; dir=$(mktemp -d)
+      code=0; (cd "$dir" && env -u OTL_PROJECT_ROOT PYTHONPATH="$root" "$root/bin/venv-python" -m scripts.contract_rule_census --dry-run) > "$dir/out" 2>&1 || code=$?
+      cat "$dir/out"; test "$code" -eq 2; test "$(wc -l < "$dir/out")" -eq 1; grep -q "no project root" "$dir/out"
+      bin/venv-python -m scripts.contract_rule_census --dry-run > "$dir/here"; test -s "$dir/here"
+    expected: exit 0, with the one line printed; red before (a traceback and exit 1).
+    fix_if: more than one line or another exit code; correct main's handler
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The same claim through a real process; step 1 holds it afterwards at a fraction of the cost.
+  - step: 3
+    phase: pre-deploy
+    action: The suites of the three modules and of what calls them.
+    command: |-
+      set -e
+      bin/venv-python -m pytest -q tests/ops_data_portal tests/ops_portal tests/test_ops_data_portal_validators.py tests/test_contract_rules.py tests/test_contract_rule_census.py tests/checks/roadmap/test_validate_plan_item_outcomes.py tests/checks/contracts/test_validate_ops_rule_source.py tests/checks/contracts/test_ops_rule_source_records.py
+      bin/venv-python -c 'from scripts.checks.typing.mypy_baseline import validate_mypy_ratchet; failed = []; validate_mypy_ratchet(failed); assert not failed, failed'
+    expected: every command exits 0
+    fix_if: a test fails; correct the module, never the assertion
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Suites and a type ratchet that every full tier already runs.
+test_obligations:
+  - source: scripts/contract_rule_census.py
+    behavior: outside any project the census exits 2 with a line that names the cause
+    verification_step: 1
+    test_selector: tests/test_contract_rules.py::test_readers_fail_cleanly_without_a_project_root
+    red_green_expectation: red before (ProjectRootNotFound leaves main), green after
+  - source: scripts/checks/roadmap/validate_plan_item_outcomes.py
+    behavior: a given plans_dir is read with no project active
+    verification_step: 1
+    test_selector: tests/test_contract_rules.py::test_readers_fail_cleanly_without_a_project_root
+    red_green_expectation: red before (the contract counts as unreadable), green after
+  - source: scripts/ops_portal/write_validators.py
+    behavior: each project has its own rules, and rules that can't be read refuse the write
+    verification_step: 1
+    test_selector: tests/ops_data_portal/test_advisory_lints.py::test_a_second_project_is_judged_by_its_own_rows_and_unreadable_rows_refuse_the_write
+    red_green_expectation: red before (the first project's rules are served), green after
+constraints:
+  - Nothing is loosened (Decision 235). No present assertion changes, and the portal refuses in more cases, never in fewer.
+  - scripts/contract_rules.py stays as it is. What a reader raises is right; what three callers do with it is not.
+  - "The resolver's import name: scripts.paths today. If rec-7811 (PR 4091) is on main when this is built, take it from ontheloop.paths, because that plan refuses a new use of the old name."
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "The fork, decided with notice: the rec leaves open whether the portal should go on with no params when no project is found. It refuses, for three reasons. A write that can't complete fails loudly (Decision 84 I-4). Every other project read of the portal already raises ProjectRootNotFound, and tests hold that (test_artifact_resolution_fails_closed_without_a_project). And with no params an acceptance command that proves nothing passes, while an advisory lint refuses."
+  - "Why the ValueError handler can go: of the seven tables the portal can write, only ops_recommendations has producer-side rules, and the release holds its contract. The return for a table with no contract is reached by none, and step 3 runs the portal's tests without it."
+  - "The census reads which tables it covers from the release, so it gets as far as the registry rows before it needs a project."
+  - "Not here: rec-7895 (Low, test and docstring leftovers of the same review) and rec-5284 (the glossary's own memory in the same module)."
+  - "Graduated shards whose test files this plan edits, kept and unedited: contract-readers-read-project-rows, ops-contract-rule-table, ops-row-rules-ratchet, producer-rec-templates-clear-glossary, rec-portal-advisory-lints, write-time-enforcement-advisory-decision."
+  - "Coverage homes: tests/test_contract_rule_census.py kept, tests/checks/roadmap/test_validate_plan_item_outcomes.py kept; their present tests reach the changed lines."
+  - "Same files, unbuilt or open: none in an open PR."
+  - "Prototype: /mnt/project-files/project-config/rec-7894/PROTOTYPE.diff (outside the repository; made on dc4ec789). Steps 1 to 3 pass on it, there and on 877d6ccf (step 3: 975 passed), and so does validate --pre: 115 test modules, non-test half 159.7 s of 270 s, no weakening candidate. The build measures all of it again on its own branch."
+  - "Selection breadth: selection_budget says breadth_waived for this scope (115 test files, 108 to 408 s for the test half)."
+  - "red_overlap on 877d6ccf, 2026-12-31: clear, no open red."
+  - "Nothing deploys: no changed path is in a Lambda manifest's patterns."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The two test nodes first; both fail.
+  - The three modules.
+  - The graduation shard.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7894; read it back as closed.
+  - 'Report: what was implemented and the verification results'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.
