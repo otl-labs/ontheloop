@@ -7,12 +7,15 @@ from pathlib import Path
 
 import yaml
 
+from scripts.checks.contracts import release_table
 from scripts.paths import role_rel
+from scripts.release import shipped_prose
 
 REPO = Path(__file__).resolve().parents[1]
 SKILL = REPO / ".claude/skills/consult/SKILL.md"
 POINTER = ".claude/skills/consult/SKILL.md"
 AGENT = ".claude/agents/consult.md"
+GUIDANCE = "ontheloop/guidance/skills/consult.md"
 SURFACES = [
     ".claude/skills/overseer/SKILL.md",
     ".claude/commands/overseer.md",
@@ -62,6 +65,21 @@ def test_consult_skill_holds_protocol_and_triggers() -> None:
         "rec synthesis",
     ):
         assert phrase in body, phrase
+
+
+def test_consult_skill_ships_clean() -> None:
+    table = release_table.load()
+    row = table.resolve(POINTER)
+    assert row is not None and row.bucket == "release_schema_defaults"
+    assert shipped_prose.unshippable_prose(table, release_table.tracked_paths()) == []
+
+
+def test_only_the_caller_reads_the_guidance() -> None:
+    skill = _norm(POINTER)
+    assert f"caller: before dispatching, read `{GUIDANCE}` if it exists" in skill
+    assert "never relaxes this skill, and never reaches the consult" in skill
+    assert skill.index(GUIDANCE) < skill.index("## dispatch (caller)")
+    assert "never reaches the consult" in _norm("docs/contracts/instruction-architecture.yaml")
 
 
 def test_live_surfaces_point_at_the_consult_skill() -> None:
