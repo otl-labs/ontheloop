@@ -28,7 +28,7 @@ from scripts.decisions_md import (
     iter_placeholder_headings,
 )
 from scripts.north_star_models import load_north_star
-from scripts.paths import contract, current, role, role_rel
+from scripts.paths import contract, contract_schema, current, role, role_rel
 from scripts.roadmap import approved_text
 
 _ENTRY_CONTRACT = "decision-entry.yaml"
@@ -48,7 +48,7 @@ class Finding:
 
 def _read_yaml(name: str) -> dict:
     try:
-        data = yaml.safe_load(contract(name).read_text(encoding="utf-8"))
+        data = yaml.safe_load(contract_schema(name).read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError):
         return {}
     return data if isinstance(data, dict) else {}
@@ -112,7 +112,7 @@ def _delegation_findings(env: dict, bound_files: set[str], meta: dict) -> list[F
 def _size_findings(block: str, slug: str | None) -> list[Finding]:
     """The options rule and the measured cap, read from the live contract and skipped when its keys are absent."""
     try:
-        text = contract(_ENTRY_CONTRACT).read_text(encoding="utf-8")
+        text = contract_schema(_ENTRY_CONTRACT).read_text(encoding="utf-8")
     except OSError:
         return []
     gov = decisions_size_measure.size_governance(text)
