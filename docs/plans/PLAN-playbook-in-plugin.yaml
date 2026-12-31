@@ -24,8 +24,9 @@ scope:
     purpose: >-
       Prints one UserPromptSubmit JSON object naming the playbook's version and absolute path, or nothing. Version = first 12
       hex digits of the sha256 of the plugin's coordinator/*.yaml in C order, from sha256sum or, in a shell without it, from
-      python3's hashlib; with neither, no line. A state file under HOME/.claude changes the word
-      version to NEW VERSION once per change. Silent with no playbook, when any of its files cannot be read, or when the path
+      python3's hashlib; without 12 hex digits, no line. A state file under HOME/.claude changes the word
+      version to NEW VERSION once per change; when HOME is empty or cannot hold it, nothing is written and every line says NEW
+      VERSION. Silent with no playbook, when any of its files cannot be read, or when the path
       holds a quote, a backslash or anything outside printable ASCII; exits 0 always.
   - file: .claude/hooks/locate_checkout.bash
     action: Modify
@@ -83,7 +84,7 @@ item_outcomes:
   not_pipeline_reason: A notice line and a file copy; nothing takes items from a source and acts on each.
 infrastructure_dependencies: []
 acceptance_criteria:
-  - "In a session with no checkout, every prompt carries one line with the playbook's version and path, and the first prompt after a change says NEW VERSION (steps 1, 5 and 6)."
+  - "In a session with no checkout, every prompt carries one line with the playbook's version and path, and the first prompt after a change, or in a HOME that has shown no version yet, says NEW VERSION (steps 1, 5 and 6)."
   - "The plugin's copies equal docs/contracts/coordinator.yaml and the harness profile, and a pull request that edits either source alone fails (step 1)."
   - "A session with a checkout, or a plugin with no playbook, gets no line; the hook never blocks a prompt (step 1)."
   - "Covers: a session whose start directory holds no ontheloop checkout, coordinator or not. Not covered: whether the coordinator then reads the file, and a session that never restarts its claude process and so keeps the plugin version it started with (step 6 measures it)."
@@ -97,6 +98,8 @@ verification_plan:
       tests/hooks/test_playbook_notice.py::test_a_session_with_no_checkout_is_told_the_playbook_version
       tests/hooks/test_playbook_notice.py::test_a_changed_file_is_a_new_version_once_and_the_line_stays
       tests/hooks/test_playbook_notice.py::test_a_home_that_cannot_hold_the_state_still_gets_the_line
+      tests/hooks/test_playbook_notice.py::test_an_empty_home_still_gets_the_line
+      tests/hooks/test_playbook_notice.py::test_no_digest_says_nothing
       tests/hooks/test_playbook_notice.py::test_a_plugin_without_the_playbook_says_nothing
       tests/hooks/test_playbook_notice.py::test_a_shell_without_sha256sum_gets_the_same_version
       tests/hooks/test_playbook_notice.py::test_a_path_the_shell_or_printf_could_expand_is_printed_as_it_is
@@ -179,7 +182,8 @@ verification_plan:
       comment with the main sha, the minutes and what restarted.
     fix_if: >-
       the old version stays through a day of turns; report to the planner, who weighs a check against main for public
-      repositories. Do not add one in the build.
+      repositories. Do not add one in the build. A result that contradicts the profile's plugin-updates fact corrects it. If no
+      merge changes a playbook source within the 14 days, report the step as pending for that reason, neither met nor failed.
     hermetic: false
     after_merge: true
     after_merge_reason: It needs a second merge that changes the playbook, after this one is live.
@@ -235,7 +239,7 @@ test_obligations:
 weakening_dispositions:
   - candidate: "[assertion-changed] tests/roadmap/plan_obligations/test_project_rows.py::test_this_repositorys_rows_are_the_ones_it_has"
     disposition: planned-change
-    cite: "scope[12]"
+    cite: "test_obligations[7]"
 constraints:
   - "The hook never exits 2 and never writes to stderr: a UserPromptSubmit exit 2 blocks the prompt."
   - "The hook makes no network call and touches only the plugin's own folder and its state file under HOME/.claude, so it works for a private repository."
@@ -322,6 +326,19 @@ gate_rounds:
       - {id: "12c-1:test_obligations[0].behavior", severity: nit, origin: judgement, anchor: "test_obligations[0].behavior", disposition: applied-wording, subject: "The behaviour is what its node asserts"}
       - {id: "10:constraints[1]", severity: nit, origin: judgement, anchor: "constraints[1]", disposition: applied-wording, subject: "The context says NEW VERSION is once per HOME"}
       - {id: "5d:context[11]", severity: nit, origin: judgement, anchor: "context[11]", disposition: build-note, subject: "Run scripts.checks.verification.validate_weakening_candidates on the build diff before the merge; a candidate the plan does not list is a plan defect to report"}
+  - gate: plan-critique
+    round: 5
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/163997249278
+    findings:
+      - {id: "5d:weakening_dispositions[0].cite", severity: blocking, origin: mechanical, anchor: "weakening_dispositions[0].cite", disposition: fixed, subject: "The cite is test_obligations[7] again, the form the check resolves; round 3's nit had asked for scope[12], which it does not"}
+      - {id: "5d:constraints[1]", severity: nit, origin: judgement, anchor: "constraints[1]", disposition: fixed, subject: "scope[0] states the outcome of an empty HOME and step 1 has its node"}
+      - {id: "5d:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", disposition: fixed, subject: "The criterion covers a HOME that has shown no version yet"}
+      - {id: "12c-1:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", disposition: fixed, subject: "Step 1 has a node for a missing and a failing python3"}
+      - {id: "12c:verification_plan[5]", severity: nit, origin: judgement, anchor: "verification_plan[5]", disposition: fixed, subject: "fix_if says the step is pending when no merge changes the playbook in the window"}
+      - {id: "6:context[4]", severity: nit, origin: judgement, anchor: "context[4]", disposition: fixed, subject: "No plan change, as the critic asks; rec-7921 names the copy"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -329,7 +346,7 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - "tests/hooks/test_playbook_notice.py and the new cases in tests/test_session_coordinator_copy.py first; see step 1 fail. Cases: version and path; NEW VERSION once per change of either file, then version; an unwritable HOME still gets the line; no playbook, a playbook file that cannot be read (a folder named like one), a checkout and a path with a quote, backslash, newline, other control character or non-ASCII letter each give nothing. A PATH that holds only bash, cat and python3 gives the same version, and a path with a percent sign, a dollar sign and backticks is printed as it is. write and check without a directory exit with a usage error. The equality test spells out both source paths, so an edit to either selects it."
+  - "tests/hooks/test_playbook_notice.py and the new cases in tests/test_session_coordinator_copy.py first; see step 1 fail. Cases: version and path; NEW VERSION once per change of either file, then version; an unwritable and an empty HOME still get the line; no sha256sum and a missing or failing python3 give nothing; no playbook, a playbook file that cannot be read (a folder named like one), a checkout and a path with a quote, backslash, newline, other control character or non-ASCII letter each give nothing. A PATH that holds only bash, cat and python3 gives the same version, and a path with a percent sign, a dollar sign and backticks is printed as it is. write and check without a directory exit with a usage error. The equality test spells out both source paths, so an edit to either selects it."
   - >-
     .claude/hooks/playbook_notice.bash -- the line, one JSON object: "[playbook] version <12 hex>: <absolute plugin
     path>/coordinator/coordinator.yaml. If you coordinate a workspace and this is not the version you last read, or you cannot
@@ -351,13 +368,14 @@ execution_steps:
     docs/contracts/coordinator-harness-claude-projects.yaml, dated 2026-12-31 -- coordinator-surfaces: the coordinator has the
     workspace instructions, memory, the shared folder, a shell (bash, curl, git, python3) and the synced plugin with its skills
     and agents; no checkout, no aws tool, no transcript file, and the GitHub API refuses it (the sentence on threads stays).
-    plugin-updates: the plugin follows main within seconds of a merge, and a session takes the new version when its claude
-    process starts, which also happens inside one long session; the operator never updates it by hand. New coordinator-hooks: a
+    plugin-updates, as observed that day in one coordinator session: the synced plugin follows main, and a claude process that
+    starts takes the version of that moment, which also happened inside one long session; how soon a running session gets a
+    change is not measured yet (step 6 of this plan); the operator never updates it by hand. New coordinator-hooks: a
     plugin UserPromptSubmit hook runs in a coordinator session, with CLAUDE_PROJECT_DIR set to a folder that holds no checkout,
     and its additionalContext reaches the coordinator's turn.
   - >-
     ontheloop/roadmap/plan_obligations.yaml -- registration_surfaces.coordinator_playbook_copy: file_pattern
-    ^docs/contracts/(?P<name>coordinator(?:-harness-[a-z0-9-]+)?)\.yaml$, action Modify, requires
+    ^docs/contracts/(?P<name>coordinator(?:-harness-[a-z0-9-]+)?)\.yaml$, no action so that a plan creating a profile is held too, requires
     .claude/coordinator/{name}.yaml; one amendment_log row. Then docs/contracts/mechanical-conflicts.yaml and the edited test
     files, as their scope rows say.
   - "Run coordinator_copy plugin after the last edit to either source, and commit the copies with it."
