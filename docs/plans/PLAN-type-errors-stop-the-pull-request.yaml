@@ -1,0 +1,289 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+implementation_declared: true
+slug: type-errors-stop-the-pull-request
+intent: >-
+  A pull request that adds a type error passes its checks today, which only print the error, and main goes red after the
+  merge. This plan makes the fast tier fail on a new type error in the source files a change touches or in their direct
+  users, and has it read the whole tree when the type checker itself changes.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-type-errors-stop-the-pull-request.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-4269 (Medium, ws-ci-reform) with rec-6453, operator-approved
+  2026-12-30. No tier_item criterion is claimed.
+closes_criteria: []
+cites: ["dec:161", "dec:208", "dec:254", "dec:281", "dec:325"]
+amends: ["dec:161"]
+introduces: [fast-tier-mypy-decision]
+scope:
+  - file: docs/DECISIONS.md
+    action: Modify
+    purpose: >-
+      The approved sidecar's two blocks, word for word: the new entry at the top and one dated Amended-by line on
+      Decision 161.
+  - file: scripts/checks/typing/validate_mypy_changed.py
+    action: Create
+    purpose: >-
+      The registered check validate_mypy_changed(failed). It takes the change from _common.get_status_aware_diff() (deleted
+      paths left out) and its base from _common.status_diff_base(). Its targets are the changed .py files under the declared
+      source roots plus the modules that scripts.dependency_graph's import_subgraph shows importing one, followed one more
+      step only through a package __init__.py. It reads the whole tree instead when there is no base, when the base copy
+      cannot be read, or when the pins (lines "mypy...==" and "types-...==" of the requirements_dev role's file) or pyproject.toml's
+      [tool.mypy] table differ from the base. It runs mypy_baseline.mypy_stdout, keeps the error lines under the source
+      roots, leaves out import-not-found for a module whose first name is not a source root's, and compares each file's
+      count with load_baseline(). A file over it is then compared with its own count on the base, read by mypy_stdout in a
+      temporary copy that git archive makes of pyproject.toml and the source roots; a file with no more errors than there is
+      reported and does not fail. That second look runs only on a would-be failure, never in a whole-tree read, and excuses
+      nothing when the base copy cannot be made. The check fails under one label with registry.failure_detail naming the files, and prints every
+      error line of a failing file. A run that mypy says it stopped early, with no file over its baseline, fails too. With no
+      source file changed it declares examined(0). scripts.dependency_graph is imported inside the function, because
+      it loads networkx.
+    new_imports: [scripts.checks._source_roots, scripts.checks._testpaths, scripts.checks.typing.mypy_baseline, scripts.dependency_graph, scripts.paths]
+  - file: scripts/checks/typing/mypy_baseline.py
+    action: Modify
+    purpose: >-
+      _run_mypy's body moves to mypy_stdout(failed, only=None, tree=None), which returns mypy's text or None and holds the
+      proof-of-execution guard unchanged; with `only` it passes --follow-imports=silent and those files in place of the
+      source roots, and with `tree` it runs in that copy of the project. _run_mypy keeps its name, result and command line and parses that text. validate_mypy_ratchet, --seed
+      and --update are unchanged.
+    new_imports: []
+  - file: scripts/checks/typing/_manifest.py
+    action: Modify
+    purpose: One Entry, validate_mypy_changed, pre=True, with no pre_globs and no full_segment. The two existing rows are unchanged.
+  - file: tests/checks/typing/test_validate_mypy_changed.py
+    action: Create
+    purpose: >-
+      Runs the check on a scratch git project. One test runs real mypy: a return type changed in one file fails for an
+      unchanged file that uses it, prints that line, and never names the broken test file. The others replace mypy_stdout
+      and assert which files it was given or what its text leads to, one test for each form that acceptance_criteria[4]
+      names.
+  - file: tests/checks/typing/test_mypy_baseline.py
+    action: Modify
+    purpose: >-
+      One new test, test_named_files_replace_the_source_roots_and_silence_their_imports, pins mypy_stdout's command line
+      with `only`. No existing test changes.
+  - file: ontheloop/ci_rca/taxonomy.yaml
+    action: Modify
+    purpose: One row, validate_mypy_changed code_regression, beside the two mypy rows.
+  - file: config/release/classification_rows.yaml
+    action: Modify
+    purpose: One row for the new module, repository_only dev_environment, as mypy_baseline.py has.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: The amendment_log row that the new classification row needs.
+bundled_recommendations: [rec-4269, rec-6453, rec-7816, rec-7817]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One check is added to the fast tier; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The fast tier fails a change after which a changed source file, or a source file that imports one, holds more mypy errors than its baseline allows and than it held on the change's base, and prints each of that file's error lines.
+  - A change that moves the mypy or stub-package pins in requirements-dev.txt, or pyproject.toml's [tool.mypy] table, has the fast tier read every source root against the same baseline, with no look at the base.
+  - An error count at or below the file's baseline or its count on the base, an error in a test file, and a missing third-party package never fail the check; mypy missing, crashed or stopped early does.
+  - validate_mypy_ratchet stays registered for the full tier with the same command line, no existing test is removed or changed, and no saved check is retired or edited (mypy-moved-from-same-diff-proof, which names test_mypy_baseline.py, is kept).
+  - >-
+    Covers: added, edited and untracked .py files under the source roots pyproject.toml declares; files that name one of
+    them in an absolute or relative import statement at any depth of the file, directly or through a package __init__.py
+    that imports it. Not covered: a user further away, users of a deleted module, an import built at run time, an upgrade
+    of a typed library, a mypy.ini file, and a baseline entry lowered below its file's real count; the full tier reads
+    all of these after the merge.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: A change that breaks an unchanged user of the changed file fails, with real mypy; rec-4269's acceptance.
+    command: bin/venv-python -m pytest tests/checks/typing/test_validate_mypy_changed.py::test_a_change_that_breaks_an_unchanged_user_fails_and_prints_the_line -q --no-cov
+    expected: exit 0. Red before - on main neither the test nor the check exists, so pytest exits 4.
+    fix_if: the user's error is not found, or its line is not printed
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: pull-request-type-error-fails-the-fast-tier
+  - step: 2
+    phase: pre-deploy
+    action: A changed mypy pin or setting reads the whole tree; rec-6453's acceptance.
+    command: bin/venv-python -m pytest tests/checks/typing/test_validate_mypy_changed.py::test_a_changed_mypy_pin_or_setting_reads_the_whole_tree -q --no-cov
+    expected: exit 0. Red before - on main the test does not exist, so pytest exits 4.
+    fix_if: a pin or setting change reads only some files, or none
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: mypy-pin-change-reads-the-whole-tree
+  - step: 3
+    phase: pre-deploy
+    action: The typing tests, and the tests of the check registry, the taxonomy and the release rows.
+    command: bin/venv-python -m pytest tests/checks/typing tests/checks/registry tests/ci_rca/taxonomy tests/checks/ci_guards/test_validate_ci_rca_taxonomy.py tests/checks/contracts/test_validate_release_classification.py tests/checks/deps -q --no-cov
+    expected: exit 0
+    fix_if: a kept rule broke; fix the code, never a test
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole test folders that every full run executes; a saved check would repeat them.
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      The change that turned main red on 2026-12-30 (PR 4081, be978483c) is stopped, replayed in a temporary worktree of that
+      commit with this branch's check.
+    command: |-
+      T=$(mktemp -d)/w && git worktree add -q --detach "$T" be978483c && bin/venv-python -c '
+      import subprocess, sys
+      from pathlib import Path
+      from scripts.checks import _common
+      from scripts.checks._source_roots import declared_source_roots, prefixes
+      from scripts.checks.typing import mypy_baseline as mb, validate_mypy_changed as v
+      _common.ROOT = Path(sys.argv[1])
+      roots = declared_source_roots(_common.ROOT).roots
+      out = subprocess.run(["git", "diff", "--name-only", "--diff-filter=AM", "HEAD~1", "HEAD"], cwd=_common.ROOT, capture_output=True, text=True, check=True).stdout
+      changed = [f for f in out.split() if f.endswith(".py") and f.startswith(prefixes(roots))]
+      failed = []
+      errors = v._errors_by_file(mb.mypy_stdout(failed, v._with_importers(changed, roots)), roots)
+      over = {p for p, lines in errors.items() if len(lines) > mb.load_baseline().get(p, 0)}
+      assert not failed and over == {"scripts/persona_contracts/findings_read.py"}, (failed, over)
+      print("replay-ok")' "$T"; R=$?; git worktree remove --force "$T"; exit $R
+    expected: exit 0 and the last line says that the replay passed.
+    fix_if: the replayed change passes, or another file is named
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: One replay of a past commit; steps 1 and 2 graduate the claims.
+  - step: 5
+    phase: pre-deploy
+    action: The fast tier on this branch runs the new check and passes; the time it adds is reported.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0; the section "mypy errors in changed files" is printed and says there are no new type errors.
+    fix_if: the check names a file the branch did not break, or is not run
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole fast-tier run; graduate steps may not invoke scripts.validate.
+  - step: 6
+    phase: pre-deploy
+    action: >-
+      The full tier. No build runs it in the session (Decision 325 cl.5): it is met by main's run that covers the merge.
+      The step exists because validate_handoff_full_tier asks a plan that declares the field for one.
+    command: bin/venv-python -m scripts.validate
+    expected: Recorded as expected until main's covering run has ended, then by that run's id and result.
+    fix_if: the covering run is red on a file this plan changed; repair forward (Decision 226)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/checks/typing/validate_mypy_changed.py
+    behavior: a new type error in a changed file or a direct user of one fails, and nothing within the baseline or already on the base does
+    verification_step: 1
+    test_selector: tests/checks/typing/test_validate_mypy_changed.py::test_a_change_that_breaks_an_unchanged_user_fails_and_prints_the_line
+    red_green_expectation: red before (no such check), green after
+  - source: scripts/checks/typing/mypy_baseline.py
+    behavior: mypy_stdout with named files reads those files only and reports nothing about what they import
+    verification_step: 3
+    test_selector: tests/checks/typing/test_mypy_baseline.py::test_named_files_replace_the_source_roots_and_silence_their_imports
+    red_green_expectation: red before (no such function), green after
+  - source: scripts/checks/typing/_manifest.py
+    behavior: the check runs on every pull request, with no path filter
+    verification_step: 3
+    test_selector: tests/checks/typing/test_validate_mypy_changed.py::test_the_check_runs_on_every_pull_request
+    red_green_expectation: red before, green after
+  - source: config/release/classification_rows.yaml
+    behavior: the new check stays out of the release
+    verification_step: 3
+    test_selector: tests/checks/typing/test_validate_mypy_changed.py::test_the_check_does_not_ship
+    red_green_expectation: red once the module exists without its row (seen on the prototype), green after
+  - source: ontheloop/ci_rca/taxonomy.yaml
+    behavior: the new check has a failure class
+    verification_step: 3
+    test_selector: tests/checks/ci_guards/test_validate_ci_rca_taxonomy.py::TestValidateCiRcaTaxonomy::test_complete_map_passes
+    red_green_expectation: red once the Entry exists without the row (seen on the prototype), green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: the changed row table has its new amendment_log entry
+    verification_step: 3
+    test_selector: tests/checks/contracts/test_validate_release_classification.py::test_a_row_change_needs_a_new_log_row
+    red_green_expectation: the node holds the rule on fixtures; on this branch validate_release_classification in validate --pre is red with the row added and no new entry, green after
+constraints:
+  - docs/DECISIONS.md takes the approved sidecar's words only; the number and date are filled at build (Decision 217 cl.5).
+  - >-
+    scripts/validate.py's printing step (mypy_diff) stays. Removing it changes tests that pin it, which the operator was not asked
+    about; it also warms mypy's cache for the new check.
+  - No CI job, workflow, budget or baseline entry is added, raised or lowered. No existing test or saved check is changed.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - >-
+    Operator approval: given by Benjamin 2026-12-30 22:19Z, option "Yes, write the plan" on decision card
+    cmsg_01DE2cGfmCsT1URMgE9SxkYhBu4ZSZtTMEP4otnkRmAMqw ("Stop a pull request when it adds a type error?"). It names the
+    changed files, the files that use them directly, and the whole tree for a checker upgrade.
+  - >-
+    Measured on main 306aed91b with a prototype of this scope. Its fast tier's tests pass (8731 passed in 406 s on 4 cores). 44 merges replayed: the check stops be978483c (PR 4081)
+    and no other. Median 7 files read for a merge; 0.2 to 3.5 s after the import graph, which the fast tier has already built.
+    Whole tree about 43 s, only for a changed checker, inside Decision 208's 270 s non-test half (median 130 s). Seeded faults: rec-4269.
+  - "Sizes in the prototype: mypy_baseline.py 302 lines, the new module about 160; plan_obligations gives the headroom."
+  - >-
+    Selection (selection_budget on 306aed91b): breach, test half 336-1283 s against 1110 s, from docs/DECISIONS.md together
+    with a check manifest; neither can leave the build. Declared: PRs 3944 and 3908, whose predictions were higher
+    (390-1495 s and 670-2581 s), passed pr-validate in 14 and 13 minutes. The build watches its own run.
+  - >-
+    red_overlap 2026-12-30: rec-7816 and rec-7817 are bundled (repairs_this_red). They are one failure, filed by two
+    workflows: the type error of PR 4081, repaired on main by PR 4088 (full runs from 52825264814 on are green). Both are
+    escape-classified and wait for a check that stops the next one, which is this plan's; the build stamps
+    pytest:tests/checks/typing/test_validate_mypy_changed.py::test_a_change_that_breaks_an_unchanged_user_fails_and_prints_the_line
+    as their closure artifact. rec-7630 and rec-7799 overlap by selected tests only, no file. Deferral: rec-7548 repairs the first, its own merged plan the second.
+  - "PLAN-ci-rca-taxonomy-split (unbuilt) moves rows of ontheloop/ci_rca/taxonomy.yaml; whichever builds second puts the new row where the file then keeps them."
+  - >-
+    Decision-scout round 1 (head 7aeb1957): FLAGS_FOUND. Decisions triaged: 277 of 277. Roadmap items intersected: 5; CONFLICT:
+    0; RELATED: 5. CITE 161, 208, 254, 281, 325. Serves: mission 2/5. spirit:254 WARN (a change that added no error would wait
+    on a red main) is folded: the check now compares with the base, so an inherited error never fails a change.
+    Round 2 (head 2b29ba462): FLAGS_FOUND, same counts and CITE list; spirit:254 NOTE accepted: only a checker or setting
+    change still waits on an error main holds, as the entry's Coverage says. Round 3 (head 0a1e41c9b, after Decision 330
+    amended 254 cl.5): FLAGS_FOUND, 279 of 279, the same CITE list and the same NOTE.
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:3598ff47b696a1970d5b218b6b5be5f80a9abd4f02bfe61f43ecd2409e1f2ec5"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:5be5d20f36d7500abf52a61a064e149764b490753ce937c3bfb9334f45c5721e"}
+  - {gate: wording-check, round: 1, verdict: FAIL, digest: cae7975e6fb7cc705ad461bb83b58cb7ac9979e003fc89e3d83270e2b2a63524, base: b9ed0a2bcab2ad3ce3c2c9b4874f447478dba3a6, selection: complete}  # pragma: allowlist secret
+  - {gate: wording-check, round: 2, verdict: PASS, digest: cae7975e6fb7cc705ad461bb83b58cb7ac9979e003fc89e3d83270e2b2a63524, base: c570192f988497ce9e766ef22dee15704c6ffe72, selection: complete}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/163637638035
+    category_consistency:
+      - {entry: "The fast tier fails a pull request that adds a mypy error to a source file it changes or to a direct user of one, and reads the whole tree when the checker itself changes (amends Decision 161 clause 3) (Decided)", verdict: PASS}
+    findings:
+      - {id: "5d:verification_plan.step4", severity: nit, origin: judgement, anchor: "verification_plan[3].command", disposition: build-note, subject: "Name the helpers _errors_by_file and _with_importers, the latter reading _common.ROOT; run git cat-file -e be978483c^{commit} before the replay step"}
+      - {id: "5d:constraints.mypy_diff_stays", severity: nit, origin: judgement, anchor: "constraints[1]", disposition: build-note, subject: "Leave scripts/validate.py alone; file one Low rec to reword its line 'informational - not blocking', and link it in the PR"}
+      - {id: "12c-1:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", disposition: build-note, subject: "The at-or-below-baseline and already-on-the-base half is proven by its own named tests in the same file; name them in the PR"}
+      - {id: "5b:plan_obligations.accounting", severity: nit, origin: mechanical, anchor: "scope[1].purpose", disposition: build-note, subject: "Declare examined(n) or skipped(reason) on every exit path; examined(0) only where no source file changed or on an early fail"}
+      - {id: "10:context.selection_budget", severity: nit, origin: judgement, anchor: "context[3]", disposition: build-note, subject: "Report the test-half time of the PR's own run in the first status; over 1110 s, say so on the PR and stop"}
+      - {id: "5b:plan_obligations.decision_draft_plan", severity: nit, origin: mechanical, anchor: "plan_obligations.decision_drafts", disposition: build-note, subject: "Run plan_obligations on the merged plan before filling {{N}}; the warning about the draft's plan name must be gone"}
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:8d9a0219725f9a0ccd65f9134f8e56cc58170d6f79153ac693f04a408cd3f612"}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 8
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/163667181922
+    category_consistency:
+      - {entry: "The fast tier fails a pull request that adds a mypy error to a source file it changes or to a direct user of one, and reads the whole tree when the checker itself changes (amends Decision 161 clause 3) (Decided)", verdict: PASS}
+    findings:
+      - {id: "5d:verification_plan[3].command", severity: nit, origin: judgement, anchor: "verification_plan[3].command", disposition: build-note, subject: "Name the helpers _errors_by_file and _with_importers, the latter reading _common.ROOT; if git cat-file -e be978483c^{commit} fails before the replay, stop and report, never skip"}
+      - {id: "5d:verification_plan[4].expected", severity: nit, origin: judgement, anchor: "verification_plan[4].expected", disposition: build-note, subject: "Print exactly '=== mypy errors in changed files ===' as the section heading and a clear pass line, as step 5 expects"}
+      - {id: "5b:plan_obligations.decision_draft_plan", severity: nit, origin: mechanical, anchor: "plan_obligations.decision_drafts", disposition: build-note, subject: "Run plan_obligations on the merged plan before filling {{N}}; the warning about the draft's plan name must be gone"}
+      - {id: "5b:plan_obligations.accounting", severity: nit, origin: mechanical, anchor: "scope[1].purpose", disposition: build-note, subject: "Declare examined(n) or skipped(reason) on every exit path; examined(0) only where no source file changed or on an early fail"}
+      - {id: "12n:scope[5].purpose", severity: nit, origin: mechanical, anchor: "scope[5].purpose", disposition: build-note, subject: "Measure test_mypy_baseline.py before and after its new test (454 of 500 today); if it would pass 500, stop and report, since the plan names that test's file"}
+      - {id: "10:context[3]", severity: nit, origin: judgement, anchor: "context[3]", disposition: build-note, subject: "Report the test-half time of the PR's own run in the first status; over 1110 s, say so on the PR and stop"}
+      - {id: "5c:scope[1].purpose", severity: nit, origin: judgement, anchor: "scope[1].purpose", disposition: build-note, subject: "An unreadable git diff must not pass as examined(0): treat an empty diff whose git command failed as a failure, with a test, and keep examined(0) for a diff that is truly empty"}
+      - {id: "12c-1:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", disposition: build-note, subject: "The at-or-below-baseline and already-on-the-base half is proven by its own named tests in the same file; name them in the PR"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - The wording approval run on the sidecar is approved
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Write tests/checks/typing/test_validate_mypy_changed.py and the new test in test_mypy_baseline.py; see them fail.
+  - Move _run_mypy's body to mypy_stdout; tests/checks/typing/test_mypy_baseline.py passes with no existing test edited.
+  - Write validate_mypy_changed.py, its manifest Entry, its taxonomy row, its classification row and the amendment_log row; see the tests pass.
+  - Fill the sidecar's number and date and place both blocks in docs/DECISIONS.md.
+  - Break step -- try to get a wrong answer past what acceptance_criteria[4] says it covers, relative and function-level imports and an error inherited from main included.
+  - Execute Verification Plan -- run each step; loop until pass
+  - Graduation walk for steps 1 and 2 -- write their entries under ontheloop/verification_registry/entries/ as the implement skill says
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says
+  - "Report: what was implemented, verification results, the PR's own pr-validate time against the declared breach, and the seconds validate_mypy_changed took there"
+rollback: Revert the merge; the fast tier then only prints type errors again. The Decision entry is undone by a later entry, never by the revert.

@@ -4,9 +4,9 @@ shipped_contract(name) is what a build calls: it refuses a contract whose releas
 release_schema_defaults (a split row still holds this repository's own content), and one whose shipped form still names
 something of this repository's (own_names). unshippable() asks the same of every contract with that row, for the
 release-classification check. shipped_form(name, text) is the change itself, text in and text out: HISTORY lists become
-empty lists, so the strict models that require the key still load the file, OWN_VALUES are taken out or replaced, and On
-The Loop's decisions are cited by otl id (otl-294#c4), since an adopter's own are dec ids; SAMPLES stay as written. A
-shipped form is build output: never write one into the tree, where the lost-row guard reads the history.
+empty lists, so the strict models that require the key still load the file, OWN_VALUES and OWN_PARTS are taken out or
+replaced, and On The Loop's decisions are cited by otl id (otl-294#c4), since an adopter's own are dec ids; SAMPLES stay as
+written. A shipped form is build output: never write one into the tree, where the lost-row guard reads the history.
 
 own_names reads the path or file name of a contract as well, and finds each that does not ship. It does not judge other paths
 outside bin/ and the declared source and test roots: those are cross-references, not code an
@@ -83,6 +83,17 @@ OWN_VALUES: dict[str, str | None] = {
     "last_updated": None,
     "decisions_cited": None,
 }
+# Parts of one contract that say something of this repository alone: None takes the part out, any other value stands in its
+# place. The source keeps them. This is an exception to otl-301#c1 (a file holding two kinds splits); an entry goes when its
+# part moves out of the contract or starts to ship.
+OWN_PARTS: dict[str, dict[str, Any]] = {
+    "implement-scope-boundary.yaml": {
+        "invariants.content.earned_autonomy": None,
+        "invariants.content.enforcement_coverage.*.residual_owner": "the upstream repository",
+        "sanction_rows.roadmap_liveness_baseline_shrink": None,
+        "unmodelled_companions": [],
+    },
+}
 # validate_glossary reads the Decision that ratified the glossary out of this value, so that Decision alone ships.
 KEPT = frozenset({("glossary.yaml", "contract.ratified_via")})
 # Where a contract shows a citation or an id as data: the text named here, or the whole value for None, ships as written.
@@ -127,29 +138,33 @@ _AT_ROOT = re.compile(r"(?<![\w./-])(?:\.|\$\w+|\$\{[^{}]*\}|\$\([^()]*\))/$")
 _CONTRACT_FILE = re.compile(rf"(?<![\w.$-])({re.escape(CONTRACTS_REL)}/)?((?:[\w-]+/)*[\w-]+\.(?:yaml|txt))(?![\w-])(?!\.\w)")
 _HISTORY_KEYS = frozenset(spec.rsplit(".", 1)[-1] for spec in HISTORY)
 _SHIPS = "release_schema_defaults"
+_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 class NotShippable(ValueError):
     """The contract has no shipped form as it stands."""
 
 
-def _plain(node: Any, above: tuple[int, ...] = ()) -> bool:
-    """Whether the walks below can follow the value: no set, no pair list, nothing that holds itself or nests past 50."""
-    if isinstance(node, set | tuple) or id(node) in above or len(above) > 50:
+def _plain(node: Any, depth: int = 0) -> bool:
+    """Whether the walks below can follow the value: no set, no pair list, nothing nested past 50."""
+    if isinstance(node, set | tuple) or depth > 50:
         return False
     items = node.values() if isinstance(node, dict) else node if isinstance(node, list) else ()
-    return all(_plain(value, (*above, id(node))) for value in items)
+    return all(_plain(value, depth + 1) for value in items)
 
 
 def _parse(name: str, text: str) -> dict[str, Any]:
     try:
-        data = contract_rules.parse_yaml(text)
+        aliased = any(isinstance(event, yaml.AliasEvent) for event in yaml.parse(text, Loader=_LOADER))
+        data = None if aliased else contract_rules.parse_yaml(text)
     except (yaml.YAMLError, ValueError) as exc:  # YAML reads 2026-13-45 as a date, and that is a plain ValueError
         raise NotShippable(f"{name}: {exc}") from exc
     except Exception as exc:  # a tag such as !!bool or !!int raises whatever its constructor trips on
         raise NotShippable(f"{name}: cannot be read as YAML ({exc!r})") from exc
+    if aliased:  # each walk below, and the shipped form itself, would hold every copy: a short chain never ends
+        raise NotShippable(f"{name}: repeats a value by a YAML alias; write the value out where it is used")
     if not _plain(data):
-        raise NotShippable(f"{name}: holds a set, a pair list or a value nested past 50 or inside itself")
+        raise NotShippable(f"{name}: holds a set, a pair list or a value nested past 50")
     if not isinstance(data, dict) or not isinstance(data.get("contract"), dict):
         raise NotShippable(f"{name}: no contract header, so not a contract")
     return data
@@ -363,6 +378,12 @@ def shipped_form(name: str, text: str) -> str:
                 del holder[key]
             else:
                 holder[key] = value
+    for spec, part in OWN_PARTS.get(name, {}).items():
+        for holder, key, _path in _sites(data, tuple(spec.split("."))):
+            if part is None:
+                del holder[key]
+            else:
+                holder[key] = part
     for path in _stray_history(data):
         raise NotShippable(f"{name}: change history at {path}, which HISTORY does not name")
     samples = {
