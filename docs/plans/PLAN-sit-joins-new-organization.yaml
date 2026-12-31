@@ -8,7 +8,7 @@ plan_type: IMPLEMENTATION
 verification_tier: V3
 plan_path: docs/plans/PLAN-sit-joins-new-organization.yaml
 phase: >-
-  T2.57 (SIT tier stood up), rec-7725. No exit criterion closes.
+  rec-7725, within T2.57 (SIT tier stood up). It closes none of T2.57's exit criteria.
 closes_criteria: []
 amends: []
 introduces: []
@@ -35,13 +35,21 @@ scope:
     purpose: The trust of SIT's new operator role - the new management account's principal, only as user org-admin-operator, only with MFA.
   - file: terraform/organization/sittings/account_check.sh
     action: Modify
-    purpose: Two more account checks beside the existing one - the first Organization's account, and the SIT account - each stopping before any write.
+    purpose: >-
+      Two more account checks beside the existing one, each stopping before any write. The first Organization's account holds
+      role PlatformAdmin, so there the probe must answer present or denied (ACCOUNT_OK) and absent stops the script
+      (NEW_MANAGEMENT_ACCOUNT). The SIT check does not probe; it refuses a management account. The existing check is unchanged.
   - file: terraform/organization/sittings/terraform_setup.sh
     action: Modify
-    purpose: Reads SIT's live id from the member list and passes it to the plan; an unreadable list stops the script.
+    purpose: >-
+      Reads SIT's live id from the member list, before Terraform is installed, and passes it to the plan; an unreadable list
+      (ACCOUNTS_UNREADABLE) or two members named SIT (SIT_NOT_UNIQUE) stops the script.
+  - file: terraform/organization/sittings/preplan.sh
+    action: Modify
+    purpose: Calls the member-list reading before Terraform is installed.
   - file: terraform/organization/sittings/apply.sh
     action: Modify
-    purpose: Reads back which OU SIT is in.
+    purpose: Calls the member-list reading first, and reads back which OU SIT is in.
   - file: terraform/organization/sittings/sit_way_in.sh
     action: Create
     purpose: Run in SIT through its existing role; creates the new operator role, with an explicit Deny of cloudtrail:StopLogging and cloudtrail:DeleteTrail, and changes nothing on the existing one.
@@ -72,12 +80,18 @@ scope:
   - file: tests/checks/iam_tf/test_organization_sittings.py
     action: Modify
     purpose: Every new script stops in each wrong account before any write, and the order rules hold.
+  - file: tests/checks/iam_tf/_organization_admin_grant.py
+    action: Create
+    purpose: The admin-lane predicates move here from test_organization_admin_grant.py, which is at 496 of 500 lines of code; node ids, red cases and assertion texts stay in that file. In the prototype neither file reaches 310 lines.
   - file: tests/checks/iam_tf/test_organization_admin_grant.py
     action: Modify
     purpose: Pins the two new grants and the new role's trust exactly.
   - file: tests/checks/iam_tf/test_organization_baseline.py
     action: Modify
-    purpose: rec-7725's acceptance node; SIT is imported by its live id or absent, never created.
+    purpose: >-
+      rec-7725's acceptance node; SIT is imported by its live id or absent, never created. The red case 'account created
+      without an import' keeps its id and assertion and now drops the conditional count, since 'count = 0' is gone; a new
+      red case drops the import's id.
   - file: terraform/organization/CLAUDE.md
     action: Modify
     purpose: The sitting order for a member's move, and the list of acts run outside Terraform (approved wording).
@@ -112,12 +126,13 @@ acceptance_criteria:
   - >-
     "Covers: the three account checks, run by every script in terraform/organization/sittings/, a list the tests
     compare with the folder: a wrong or empty typed number, no Organization, the wrong role, a management account
-    where a member is expected and the reverse, and a present, absent, refused or unreadable PlatformAdmin probe. Not
-    covered: a wrong member account whose own number is typed and which holds a role of the same name (none exists
-    today); a new management number mistyped the same way twice in VP 7, which VP 8 catches; console acts; and PROD's
-    invitation, which rec-5065 adds."
+    where a member is expected and the reverse. The PlatformAdmin probe: the new management check passes on absent
+    only; the check for the first Organization passes on present or denied and stops on absent or unreadable; the SIT
+    check does not probe. Not covered: a wrong member account whose own number is typed and which holds a role of the
+    same name (none exists today); a new management number mistyped the same way twice in VP 7, which VP 8 catches;
+    console acts; and PROD's invitation, which rec-5065 adds."
   - "The new way in works before the invitation is sent (VP 8) and again after the move, before the old one is deleted (VP 14)."
-  - "AccountAdmin admits only org-admin-operator of the new management account with MFA, and may not stop or delete a trail (VP 2)."
+  - "AccountAdmin admits only org-admin-operator of the new management account with MFA, and may not stop or delete a trail; test_way_in_makes_a_role_only_the_new_operator_may_enter asserts both (VP 2)."
   - "SIT is a member of the new Organization, in its sit OU under FullAWSAccess and the baseline, by an import that creates and replaces nothing, and a second plan shows no change (VP 12, VP 13)."
   - "OrganizationAccountAccessRole no longer exists in SIT (VP 14)."
   - "OrganizationAdmin gains exactly the invite and cancel verbs; the operator user gains sts:AssumeRole on role AccountAdmin only (VP 3, VP 5)."
@@ -146,12 +161,14 @@ verification_plan:
     phase: pre-deploy
     action: >-
       The new scripts: each stops in every wrong account before any write, does exactly its own writes in the right
-      one, and keeps the order way in, move, old way closed. The three new grant cases turn red on a wider grant.
+      one, and keeps the order way in, move, old way closed; a doubtful member list stops the plan. The three new
+      grant cases turn red on a wider grant.
     command: >-
       bin/venv-python -m pytest tests/checks/iam_tf/test_organization_sittings.py::test_sit_scripts_stop_outside_sit
       tests/checks/iam_tf/test_organization_sittings.py::test_release_stops_outside_the_first_organization
       tests/checks/iam_tf/test_organization_sittings.py::test_way_in_makes_a_role_only_the_new_operator_may_enter
       tests/checks/iam_tf/test_organization_sittings.py::test_way_in_refuses_a_doubtful_number
+      tests/checks/iam_tf/test_organization_sittings.py::test_a_doubtful_member_list_stops_the_plan
       tests/checks/iam_tf/test_organization_sittings.py::test_check_names_who_manages_sit
       tests/checks/iam_tf/test_organization_sittings.py::test_accept_takes_only_the_trusted_senders_invitation
       tests/checks/iam_tf/test_organization_sittings.py::test_accept_asks_for_the_code_and_can_ask_for_a_new_one
@@ -230,10 +247,10 @@ verification_plan:
       || { echo CLONE_FAILED; exit 1; }; echo 'Runs terraform -chdir=terraform/organization plan -lock=false; go on
       only after caller-arn check: ADMIN_CHAIN_OK'; bash "$D/repo/terraform/organization/sittings/preplan.sh" )
     expected: >-
-      caller-arn check: ADMIN_CHAIN_OK; ACCOUNT_OK; ROOT_MFA 1; ROOT_KEYS 0; ORG_ACCOUNTS 1; BUCKET_OWNED;
-      TFVARS_VERSION; SIT_MEMBERS 0; ROOT_TREE; COUNT 1 update aws_iam_group_policy and COUNT 1 update
-      aws_iam_role_policy and no other COUNT line; PLAN_DIGEST; PLAN_EXIT 2; FILTERS OK; HEAD equal to the PR head.
-      The operator sends the printed lines; the build posts them on the PR.
+      caller-arn check: ADMIN_CHAIN_OK; ACCOUNT_OK; ROOT_MFA 1; ROOT_KEYS 0; ORG_ACCOUNTS 1; BUCKET_OWNED; SIT_MEMBERS
+      0; TFVARS_VERSION; ROOT_TREE; COUNT 1 update aws_iam_group_policy and COUNT 1 update aws_iam_role_policy and no
+      other COUNT line; PLAN_DIGEST; PLAN_EXIT 2; FILTERS OK; HEAD equal to the PR head. The operator sends the
+      printed lines; the build posts them on the PR.
     fix_if: >-
       ADMIN_CHAIN_ABSENT: switch role and reopen CloudShell. WRONG_ACCOUNT: check the account and type its number
       again. Any other COUNT line, a delete or a replace: stop and report. MISMATCH or a *_FAILED line: the operator
@@ -284,9 +301,10 @@ verification_plan:
       ADMIN_CHAIN_OK; ACCOUNT_OK; WAY_IN_MADE; OLD_WAY present; M. No account number prints.
     fix_if: >-
       The console refuses the role switch: stop and report; nothing has changed, and the plan's assumption about
-      user/platform-breakglass is wrong. NEW_NUMBER_REJECTED: nothing was written; paste again. WAY_IN_FAILED: paste
-      again, since the script repeats safely; twice, stop and report. CloudShell does not open: check that the region
-      is the project's.
+      user/platform-breakglass is wrong. The way left is SIT's root sign-in through its mailbox; sit_way_in.sh refuses
+      root, so that needs a plan amendment. NEW_NUMBER_REJECTED: nothing was written; paste again. WAY_IN_FAILED:
+      paste again, since the script repeats safely; twice, stop and report. CloudShell does not open: check that the
+      region is the project's.
     hermetic: false
     graduation: not-applicable
     after_merge: true
@@ -486,15 +504,20 @@ test_obligations:
     test_selector: "tests/checks/iam_tf/test_organization_sittings.py::test_way_in_makes_a_role_only_the_new_operator_may_enter"
     red_green_expectation: red before (absent), green after
   - source: terraform/organization/sittings/account_check.sh
-    behavior: Each of the three account checks stops in every other account and prints no number.
+    behavior: Each of the three account checks stops in every other account and prints no number; the first Organization's check passes with PlatformAdmin present or denied.
     verification_step: 2
-    test_selector: "tests/checks/iam_tf/test_organization_sittings.py::test_sit_scripts_stop_outside_sit"
+    test_selector: "tests/checks/iam_tf/test_organization_sittings.py::test_release_moves_sit_and_no_policy"
     red_green_expectation: red before (absent), green after
   - source: terraform/organization/sittings/terraform_setup.sh
-    behavior: It passes SIT's live id to every plan.
-    verification_step: 1
-    test_selector: "tests/checks/iam_tf/test_organization_baseline.py::test_sit_membership_is_imported_into_the_new_organization"
-    red_green_expectation: red before (absent), green after; its live half is VP 5 and VP 12
+    behavior: An unreadable member list, or two members named SIT, stops the plan; VP 1's node pins that the live id is passed on.
+    verification_step: 2
+    test_selector: "tests/checks/iam_tf/test_organization_sittings.py::test_a_doubtful_member_list_stops_the_plan"
+    red_green_expectation: red before (absent), green after
+  - source: terraform/organization/sittings/preplan.sh
+    behavior: It reads the member list before it installs Terraform, and stops when the list is doubtful.
+    verification_step: 2
+    test_selector: "tests/checks/iam_tf/test_organization_sittings.py::test_a_doubtful_member_list_stops_the_plan"
+    red_green_expectation: red before (absent), green after
   - source: terraform/organization/sittings/apply.sh
     behavior: Nothing is applied outside the new management account; the added read-back prints SIT's OU.
     verification_step: 3
@@ -567,12 +590,13 @@ constraints:
   - "Order is fixed: VP 5, merge, VP 6, 7, 8; then, from 2027-01-06 13:37Z and after the export, VP 9 to 14 in one sitting of about 45 minutes. VP 14 is last. One admin apply at a time; rec-7918's root sitting does not fall between VP 5 and VP 6 or between VP 12 and VP 13, because it changes the tfvars version."
   - "Nothing under terraform/personal or terraform/bootstrap changes."
   - "No assertion is loosened (Decision 235). Test node ids and the text of existing assertions stay as they are; the user-policy and closed-Sid rules gain one entry each."
-  - "Gated words change by exactly the sidecar's blocks with one {{DATE}}; the build never edits the sidecar. deploy-paths.yaml stays under 51,792 bytes, and the folder CLAUDE.md's budget follows its size down."
+  - "Gated words change by exactly the sidecar's blocks with one {{DATE}}; the build never edits the sidecar. Measured with the sidecar's words in place: folder CLAUDE.md 3,426 bytes against a budget of 3,436; deploy-paths.yaml 51,716 against a cap of 51,792."
 context:
-  - "Prototype: the whole code half was built and tested on 2026-12-31 (246 tests in the organization files; the fast tier's only finding was fixed since): /mnt/project-files/sit-move/PROTOTYPE.diff, for the build to start from. Not run: terraform validate and plan (no provider egress), shellcheck, any AWS call."
+  - "Prototype: the whole code half was built and tested on 2026-12-31 (254 tests in the organization files, the size check of every file; the fast tier's only finding was fixed since): /mnt/project-files/sit-move/PROTOTYPE.diff, for the build to start from. Not run: terraform validate and plan (no provider egress), shellcheck, any AWS call."
   - "Operator sign-off 2026-12-31 12:37Z on the card in the project thread: the new full-admin role, the two invitation permissions, and deleting the old role last. AWS's guide deletes it before the move; the operator saw that difference. Blind advice: /mnt/project-files/sit-move/ADVICE.md."
+  - "Start state for VP 5, proven: rec-7724's root is applied and live in the new management account (its VP 8 passed 2026-12-31 11:20Z; proof PR 4155, 364f585d), so only the two grants are left to change."
   - "AWS facts, read 2026-12-31 in AWS's account migration and Organizations guides: seven-day rule; an invitation lasts 15 days; a passcode is asked for only sometimes, lasts 15 minutes and has three resends; the arriving account lands at the Organization's root; passing a code when none is asked for fails."
-  - "UNPROVEN until its step: user/platform-breakglass may switch into OrganizationAccountAccessRole (VP 7; the read-only probe is the console switch itself, which changes nothing); org-admin-operator's wildcard grant and the role's trust meet (VP 8); CloudShell's AWS CLI knows the passcode option (VP 11 checks before it asks); the provider reads close_on_deletion as a change on import (VP 12)."
+  - "UNPROVEN until its step: user/platform-breakglass may switch into OrganizationAccountAccessRole (VP 7; the console switch is itself the probe. It is not rehearsed before the merge, because a refusal then leaves only VP 6's two grants, unused, and nothing moved); org-admin-operator's wildcard grant and the role's trust meet (VP 8); CloudShell's AWS CLI knows the passcode option (VP 11 checks before it asks); the provider reads close_on_deletion as a change on import (VP 12)."
   - "rec-7723 and rec-7726: the first Organization's Terraform at db1aa0ec would plan a second SIT account after the move, so SIT leaves that state first; both recs say so (read back 2026-12-31)."
   - "SIT gets no trail of its own: the baseline refuses it in either Organization. AccountAdmin role switches raise no alarm in the new account (the filter names OrganizationAdmin). rec-5027 and rec-5059 settle SIT's detection."
   - "AccountAdmin is declared in no Terraform root until rec-5027's SIT bootstrap adopts or narrows it (Decision 283)."
@@ -606,6 +630,23 @@ gate_rounds:
   - {gate: decision-scout, round: 5, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:f99535bafb2240e81303b22d9671af0f8b0ac356d8617e322f866a25f82aaf58"}  # pragma: allowlist secret
   - {gate: wording-check, round: 1, verdict: PASS, digest: b45f1f7a1c13b3cff72b1814bdfbec1398b3e78598544ac78023ce02439535df, base: caad59e64ca0d0cac4ead37862bd88f4fe53fcf5, selection: complete}  # pragma: allowlist secret
   - {gate: wording-check, round: 2, verdict: PASS, digest: ffd64f1f75b364c3ca379312de816d028bbfb05b4b7510ad1e3678518a139c5e, base: caad59e64ca0d0cac4ead37862bd88f4fe53fcf5, selection: complete}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 8
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/164022870213
+    findings:
+      - {id: "12n:scope[file=tests/checks/iam_tf/test_organization_admin_grant.py]", severity: blocking, origin: mechanical, anchor: "scope[file=tests/checks/iam_tf/test_organization_admin_grant.py]", subject: "the scope row for the split was missing; tests/checks/iam_tf/_organization_admin_grant.py now takes the predicates, node ids stay", disposition: fixed}
+      - {id: "5c:scope[file=terraform/organization/sittings/account_check.sh]", severity: blocking, origin: judgement, anchor: "scope[file=terraform/organization/sittings/account_check.sh]", subject: "the probe's outcome is stated for each of the three checks and tested with the role present", disposition: fixed}
+      - {id: "5d:tests/checks/iam_tf/test_organization_baseline.py", severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "the red case's new mutation is named in the scope row", disposition: fixed}
+      - {id: "5d:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "the criterion names the node that asserts the trail Deny", disposition: fixed}
+      - {id: "5d:scope[file=terraform/organization/sittings/terraform_setup.sh]", severity: nit, origin: judgement, anchor: "scope[file=terraform/organization/sittings/terraform_setup.sh]", subject: "the list is read before Terraform is installed, and a new node covers the stop", disposition: fixed}
+      - {id: "12n:scope[file=terraform/organization/CLAUDE.md]", severity: nit, origin: judgement, anchor: "scope[file=terraform/organization/CLAUDE.md]", subject: "measured at 3,426 bytes; execution step 4 measures again and stops over the budget", disposition: fixed}
+      - {id: "12n:scope[file=docs/contracts/deploy-paths.yaml]", severity: nit, origin: judgement, anchor: "scope[file=docs/contracts/deploy-paths.yaml]", subject: "measured at 51,716 bytes; execution step 4 measures again and stops over the cap", disposition: fixed}
+      - {id: "12l:phase", severity: nit, origin: judgement, anchor: "phase", subject: "the phase leads with rec-7725 and cites T2.57 as context", disposition: fixed}
+      - {id: "9:context", severity: nit, origin: judgement, anchor: "verification_plan[5]", subject: "the context cites the proof that rec-7724's root is applied", disposition: fixed}
+      - {id: "10:verification_plan[7]", severity: nit, origin: judgement, anchor: "verification_plan[7]", subject: "the fallback is stated, and why no rehearsal is asked before the merge", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -617,7 +658,7 @@ execution_steps:
   - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan. Check which overlapping plans have landed (context, Overlap)."
   - "Tests first: apply the prototype's tests/ half, seen red on main's root. Post: VP 1 and VP 2 fail on absent scripts and rules."
   - "The .tf files, the policy templates and sittings/ from the prototype, read line by line against the scope rows. Post: VP 1 to VP 3 pass, cmp excepted."
-  - "The sidecar's blocks with the build day as {{DATE}}; the prose budget row; the decisions index through its own generator. Post: VP 3 and VP 4 pass."
+  - "The sidecar's blocks with the build day as {{DATE}}. Then wc -c terraform/organization/CLAUDE.md docs/contracts/deploy-paths.yaml: set the prose budget row to CLAUDE.md's exact size; CLAUDE.md over 3,436 or deploy-paths.yaml over 51,792 means main moved, so stop and report, raise nothing. The decisions index through its own generator. Post: VP 3 and VP 4 pass."
   - "Commit; push; PR; CI green and the code_reviewer check's PROCEED on the final head; the operator's GitHub review where CODEOWNERS asks for it."
   - "Post VP 5 to the operator with the full head sha. Record the returned lines on the PR. A new head re-runs VP 5."
   - "Merge with scripts.session.merge_pr on the coordinator's word for DECISIONS.md, with no Resolves trailer (the plan is proof-gated). In the same sitting post VP 6 with M and VP 5's three values, then VP 7 and VP 8. Record each in a PR comment naming M."
