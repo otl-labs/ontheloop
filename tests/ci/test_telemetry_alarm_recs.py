@@ -19,7 +19,7 @@ from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 from scripts.paths import use_project
 from tests.checks.iam_tf._ci_platform_role_iam import _hcl_statement_blocks, _parse_hcl_statement
 from tests.fixtures.portal_gate import assert_portal_gate_clean
-from tests.fixtures.project_root import make_fixture_project
+from tests.fixtures.project_root import make_fixture_project, with_own_roles
 from tests.fixtures.source_registry import write_registry
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -230,7 +230,7 @@ def test_a_filed_rec_passes_the_portal_gate() -> None:
 
 
 def test_the_source_check_reads_the_recorder(tmp_path: Path) -> None:
-    root = make_fixture_project(tmp_path)
+    root = with_own_roles(make_fixture_project(tmp_path))
     copy = root / mod.MODULE_FILE
     copy.parent.mkdir(parents=True)
     copy.write_text((ROOT / mod.MODULE_FILE).read_text(encoding="utf-8"), encoding="utf-8")
