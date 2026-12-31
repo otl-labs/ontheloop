@@ -48,7 +48,7 @@ def _imports(rel: str) -> set[str]:
         if isinstance(node, ast.Import):
             names |= {alias.name for alias in node.names}
         elif isinstance(node, ast.ImportFrom):
-            assert not node.level, f"{rel} holds a relative import, which this reader does not follow"
+            assert not node.level and node.module, f"{rel} holds a relative import, which this reader does not follow"
             names |= {node.module} | {f"{node.module}.{alias.name}" for alias in node.names}
     return names
 
