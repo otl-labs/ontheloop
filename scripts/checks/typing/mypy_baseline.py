@@ -74,8 +74,8 @@ def _parse_error_counts(stdout: str, governed: tuple[str, ...]) -> dict[str, int
     return counts
 
 
-def _run_mypy(failed: list[str]) -> Optional[dict[str, int]]:
-    """Run mypy over every declared source root and parse its stdout into {path: count}.
+def mypy_stdout(failed: list[str], only: Optional[list[str]] = None, tree: Optional[Path] = None) -> Optional[str]:
+    """Run mypy over every declared source root, or over the project-relative files in `only`, and return its stdout.
 
     Invoked as [sys.executable, "-m", "mypy", ...] -- never a bare "mypy" executable -- so a
     missing mypy surfaces as a normal non-zero run with no terminator (the guard below fires)
@@ -84,31 +84,33 @@ def _run_mypy(failed: list[str]) -> Optional[dict[str, int]]:
     cwd=_common.ROOT so the relative root paths on argv resolve and mypy discovers the
     pyproject.toml [tool.mypy] block from the repo root. Undeclared roots fail before mypy runs.
 
+    With `only`, --follow-imports=silent keeps the report to the named files; mypy still reads what they import. `tree`
+    is another copy of the project to run in.
+
     PROOF-OF-EXECUTION GUARD, mandatory and load-bearing (Decision 55 fail-loud): requires a
     recognizable terminator line in stdout -- either "Found N errors in M files" or "Success:
     no issues found". When NEITHER is present (mypy absent, crashed, misinvoked, or a future
     output-format change), this appends a distinct, loudly-worded failure to `failed` and
-    returns None -- never a silently-empty {} that would make every baseline comparison
-    vacuously pass. A genuinely clean run ("Success: no issues found") is a real, distinct
-    result and returns {} (every file measures zero errors) -- that is NOT the same outcome as
-    None, and callers must not conflate the two.
+    returns None -- never an empty text that would make every baseline comparison vacuously pass.
     """
-    declared = declared_source_roots(_common.ROOT)
+    root = tree or _common.ROOT
+    declared = declared_source_roots(root)
     if declared.state != "declared":
         failed.append(f"mypy: {declared.reason}")
         return None
+    targets = [r.directory for r in declared.roots] if only is None else ["--follow-imports=silent", *only]
     result = _common.run(
-        [_common.PYTHON, "-m", "mypy", *(r.directory for r in declared.roots)],
-        env=import_env(_common.ROOT, declared.roots, "MYPYPATH"),
+        [_common.PYTHON, "-m", "mypy", *targets],
+        env=import_env(root, declared.roots, "MYPYPATH"),
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
-        cwd=_common.ROOT,
+        cwd=root,
     )
     stdout = result.stdout or ""
     if _FOUND_ERRORS_RE.search(stdout) or _SUCCESS_RE.search(stdout):
-        return _parse_error_counts(stdout, prefixes(declared.roots))
+        return stdout
 
     failed.append(
         "mypy proof-of-execution guard: stdout carried neither 'Found N errors in M files' nor "
@@ -116,6 +118,14 @@ def _run_mypy(failed: list[str]) -> Optional[dict[str, int]]:
         "format has drifted. Treating this as a failed run, not as zero errors everywhere."
     )
     return None
+
+
+def _run_mypy(failed: list[str]) -> Optional[dict[str, int]]:
+    """The whole tree's {path: error count}. A clean run is {}; None means the run failed and is not the same."""
+    stdout = mypy_stdout(failed)
+    if stdout is None:
+        return None
+    return _parse_error_counts(stdout, prefixes(declared_source_roots(_common.ROOT).roots))
 
 
 _SPEC = _marker_guard.RegistrySpec(
