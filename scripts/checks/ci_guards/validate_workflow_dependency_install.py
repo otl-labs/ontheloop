@@ -82,6 +82,7 @@ _TOOL_FLAG_RE = re.compile(r"--(?:allowed|disallowed)Tools\s+(\"[^\"]*\"|'[^']*'
 _INSTALL_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("pip install -r requirements*.txt", re.compile(r"pip\s+install\s+-r\s+requirements\S*\.txt")),
     ("pip install <pkgs>", re.compile(r"pip\s+install\s+(?!-r\b)\S")),
+    ("install_python.py <set>", recorded_versions.INSTALLED_RE),
     ("python -m venv + .venv/bin/pip install", re.compile(r"\.venv/bin/pip\s+install")),
 )
 
@@ -274,6 +275,7 @@ def check_workflow_dependency_installs() -> tuple[list[str], int]:
 def check_recorded_versions() -> tuple[list[str], int]:
     """(violations, pip installs read) over the same root the workflow scan reads."""
     found, installs = recorded_versions.unrecorded_installs(Path(_common.ROOT))
+    found += recorded_versions.unchecked_installs(Path(_common.ROOT))
     return [_UNRECORDED_TEMPLATE.format(gap=gap) for gap in found], installs
 
 

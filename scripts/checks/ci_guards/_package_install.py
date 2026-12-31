@@ -30,6 +30,7 @@ from scripts import dependency_graph
 from scripts.checks import _common
 from scripts.checks.ci_guards import _workflow_shell_bodies
 from scripts.checks.deps.package_install import PACKAGE
+from scripts.ci.recorded_versions import INSTALLED_RE
 from scripts.paths import current
 
 # Packages the split of rec-5593 moves next (rec-6817, rec-6818, rec-6819). Each move deletes its own entry: from then on
@@ -73,9 +74,11 @@ _LAUNCHER = "scripts.personas.run"
 _ACTION_RE = re.compile(r"^\./(?P<tree>[^\s]*/)?(?P<action>\.github/actions/[\w-]+)$")
 
 
+_CREATES_VENV_RE = re.compile(r"""--venv\s+["']?\.venv(?=["'\s;&|)]|$)""")
+
 _MISSING = (
     "runs {module}, which imports the ontheloop package, and the job does not install it for that interpreter. "
-    f"Add `-e {PACKAGE}` to the job's pip install."
+    f"Install a set with scripts/ci/install_python.py, or add `-e {PACKAGE}` to the job's install."
 )
 _ELSEWHERE = (
     "runs {module} of another checkout ({place}), which imports the ontheloop package, and gets none from that checkout. "
@@ -294,7 +297,7 @@ def _any_unread(text: str, root: Path, blank: Callable[[str], str]) -> bool:
 
 def _job_gaps(steps: list[Any], root: Path, blank: Callable[[str], str]) -> Iterator[tuple[str, str]]:
     bodies = [replace(body, text=_WORKSPACE_RE.sub("$GITHUB_WORKSPACE", blank(body.text))) for body in _bodies(steps, root)]
-    has_venv = any("-m venv .venv" in body.text for body in bodies)
+    has_venv = any("-m venv .venv" in body.text or _CREATES_VENV_RE.search(body.text) for body in bodies)
     installs: list[tuple[bool, frozenset[str], str]] = []
     for body in bodies:
         clauses = _clauses(body.condition)
@@ -305,6 +308,15 @@ def _job_gaps(steps: list[Any], root: Path, blank: Callable[[str], str]) -> Iter
                 _at(_directory(body.text, match.start(), body.place), match["tree"] or ""),
             )
             for match in _INSTALL_RE.finditer(body.text)
+        ]
+        here += [
+            (
+                match.start(),
+                bool(match["venv"]),
+                _at(_directory(body.text, match.start(), body.place), match["tree"] or ""),
+            )
+            for match in INSTALLED_RE.finditer(body.text)
+            if (match["venv"] or ".venv").strip("\"'") == ".venv"
         ]
         for need in _needs(body.text, body.place, root, blank):
             venv = need.venv and has_venv
