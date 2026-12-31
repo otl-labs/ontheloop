@@ -1,0 +1,123 @@
+schema_version: 7
+slug: sit-joins-new-organization
+intent: >-
+  The empty SIT account becomes a member of the new Organization, under its baseline policy, with an operator way in that
+  is proven from the new management account before the move, at the move and after it (rec-7725). Everything built in SIT
+  later starts from there (rec-5027).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-sit-joins-new-organization.yaml
+phase: >-
+  T2.57 (SIT tier stood up), rec-7725. No exit criterion closes.
+closes_criteria: []
+amends: []
+introduces: []
+cites: [dec:252, dec:256]
+scope:
+  - file: terraform/organization/accounts.tf
+    action: Modify
+    purpose: >-
+      The SIT account is declared, and adopted by import, exactly when the sitting script passes its live id, read from the
+      Organization's own member list; with no id the count stays 0, so no apply creates an account.
+  - file: terraform/organization/variables.tf
+    action: Modify
+    purpose: sit_account_id, empty by default, passed live by the sitting scripts and never committed.
+  - file: terraform/organization/policies/organization_admin.json.tftpl
+    action: Modify
+    purpose: One new Sid with organizations:InviteAccountToOrganization and organizations:CancelHandshake; rec-5065 needs the same two.
+  - file: terraform/organization/policies/assume_organization_admin.json.tftpl
+    action: Modify
+    purpose: >-
+      The operator user may also assume role agent-platform-org-operator in a member account. The account part is a wildcard,
+      because a member's number is never committed; the role's own trust decides who enters.
+  - file: terraform/organization/policies/member_operator_trust.json.tftpl
+    action: Create
+    purpose: The trust of SIT's new operator role - the new management account's principal, only as user org-admin-operator, only with MFA.
+  - file: terraform/organization/sittings/account_check.sh
+    action: Modify
+    purpose: Two more account checks beside the existing one - the first Organization's account, and the SIT account - each stopping before any write.
+  - file: terraform/organization/sittings/terraform_setup.sh
+    action: Modify
+    purpose: Reads SIT's live id from the member list and passes it to the plan; an unreadable list stops the script.
+  - file: terraform/organization/sittings/apply.sh
+    action: Modify
+    purpose: Reads back SIT's OU and the policies on it.
+  - file: terraform/organization/sittings/sit_way_in.sh
+    action: Create
+    purpose: Run in SIT through its existing role; creates the new operator role and changes nothing on the existing one.
+  - file: terraform/organization/sittings/sit_check.sh
+    action: Create
+    purpose: Read-only proof, run in SIT through the new role, that the way in works; run before the move and after it.
+  - file: terraform/organization/sittings/sit_invite.sh
+    action: Create
+    purpose: Run in the new management account; sends, shows or cancels the one invitation to SIT.
+  - file: terraform/organization/sittings/sit_release.sh
+    action: Create
+    purpose: Run in the first Organization's account; moves SIT from the sit OU to the root, where only FullAWSAccess applies, or back again. The baseline and its attachment stay as applied.
+  - file: terraform/organization/sittings/sit_accept.sh
+    action: Create
+    purpose: Run in SIT through the new role; accepts only an invitation from the new management account and takes a passcode when AWS asks for one.
+  - file: terraform/organization/sittings/sit_close_old_way.sh
+    action: Create
+    purpose: Run in SIT through the new role, last; deletes OrganizationAccountAccessRole, which trusts the first Organization's account.
+  - file: tests/checks/iam_tf/_organization_sittings.py
+    action: Modify
+    purpose: The stub account world covers the three kinds of account.
+  - file: tests/checks/iam_tf/test_organization_sittings.py
+    action: Modify
+    purpose: Every new script stops in each wrong account before any write, and the order rules hold.
+  - file: tests/checks/iam_tf/test_organization_admin_grant.py
+    action: Modify
+    purpose: Pins the two new grants and the new role's trust exactly.
+  - file: tests/checks/iam_tf/test_organization_baseline.py
+    action: Modify
+    purpose: rec-7725's acceptance node; SIT is imported by its live id or absent, never created.
+  - file: terraform/organization/CLAUDE.md
+    action: Modify
+    purpose: The sitting order for a member's move, and the list of acts run outside Terraform (approved wording).
+  - file: terraform/organization/AGENTS.md
+    action: Modify
+    purpose: The same text as CLAUDE.md.
+  - file: docs/DECISIONS.md
+    action: Modify
+    purpose: >-
+      A dated Update on Decision 252 holding the lasting rule only - an account changes Organization only while a way in that
+      does not depend on the old Organization is proven - and moving the list of acts outside Terraform to the folder's
+      procedure (approved wording).
+  - file: docs/contracts/deploy-paths.yaml
+    action: Modify
+    purpose: organization_provisioning names the folder's procedure as the home of that list; a new amendment_log entry says so (approved wording).
+  - file: docs/contracts/account-credential-inventory.yaml
+    action: Modify
+    purpose: AWS-15 names SIT's new Organization and its operator role, with an evidence row and a new amendment_log entry.
+bundled_recommendations: [rec-7725]
+followon_recs: []
+infrastructure_dependencies:
+  - "terraform/organization is admin-only: the operator applies it from CloudShell in the new management account. AWS's seven-day rule allows the move from 2027-01-06 13:37Z. The billing export is saved first."
+acceptance_criteria:
+  - No script in terraform/organization/sittings/ writes in an account other than the one it names.
+  - The new way into SIT works before the invitation is sent, and again before the old one is removed.
+  - SIT is a member of the new Organization, in its sit OU, under FullAWSAccess and the baseline, and a second plan shows no change.
+  - OrganizationAccountAccessRole no longer exists in SIT.
+  - No Terraform runs in the first Organization's account.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-7725's acceptance node.
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/iam_tf/test_organization_baseline.py::test_sit_membership_is_imported_into_the_new_organization -q
+    expected: exit 0; red before, because the node is absent on main.
+    fix_if: SIT could be created rather than imported.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: Draft for project alignment; the disposition is set when the plan is written.
+constraints:
+  - Nothing under terraform/personal or terraform/bootstrap changes.
+  - No account number, address or billing figure enters the repository.
+context:
+  - "Draft for project alignment (rec-7725). SIT gets no trail of its own; the baseline refuses it in either Organization, and rec-5027 and rec-5059 settle its detection."
+  - "Kept as they are: graduated shards organization-baseline and organization-sittings-account-check."
+  - "red_overlap 2026-12-31: clear, no reds."
+execution_steps:
+  - Written after the operator's sign-off.
