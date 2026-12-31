@@ -15,8 +15,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-import yaml
-
+from scripts.llm import tier_selection
 from scripts.paths import role_rel
 
 PROBE = ".github/workflows/persona-verdict-egress-probe.yml"
@@ -90,13 +89,13 @@ def sequence_problems(root: Path) -> list[str]:
 
 
 def role_hosts(root: Path, data: dict[str, Any]) -> tuple[dict[str, str], list[str]]:
-    """Role -> provider host for each committed tier, read from inference-provider.yaml; no two roles share a host."""
+    """Role -> provider host for each committed tier, read through scripts.llm.tier_selection; no two roles share a host."""
     try:
-        doc = yaml.safe_load((root / INFERENCE_PROVIDER).read_text(encoding="utf-8"))
+        doc = tier_selection.load(root)[0]
         tiers = doc["tier_model"]["tiers"]
         models = doc["model_id_formats"]["litellm_tier_models"]
-    except (OSError, yaml.YAMLError, KeyError, TypeError) as exc:
-        return {}, [f"{INFERENCE_PROVIDER} does not give the tier models: {type(exc).__name__}"]
+    except (tier_selection.TierSelectionError, KeyError, TypeError) as exc:
+        return {}, [f"{INFERENCE_PROVIDER} does not give the tier models: {type(exc).__name__}: {exc}"]
     hosts: dict[str, str] = {}
     out: list[str] = []
     for tier in tiers:
