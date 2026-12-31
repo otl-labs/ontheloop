@@ -87,12 +87,15 @@ resource "github_repository_ruleset" "main_protection" {
 
     # The live rule also serves dismissal_restriction (disabled) and
     # require_extra_approval_for_unattributed_changes (true), organisation-repository keys that
-    # provider 6.12.1 does not model. An import or a no-op plan leaves them alone, but any update of
-    # this ruleset sends only the modelled keys and can reset both to the API defaults: do not
-    # change this ruleset until a provider release models them (rec-4624; T4.21 c10 needs the
-    # dismissal restriction managed here).
+    # the locked provider does not model: an update of this ruleset sends only the modelled keys and can
+    # reset both. Until a release models them, change this ruleset only when the operator accepts the
+    # update, and after it read both back against their rows in
+    # config/change_surface/github/settings_coverage.yaml (rec-4624; T4.21 c10 needs the dismissal
+    # restriction managed here).
+    # dismiss_stale_reviews_on_push = true (Decision 323 clause 2, rec-7651): the code owner approves
+    # a pull request's diff, and a later push that changes the diff ends that approval.
     pull_request {
-      dismiss_stale_reviews_on_push     = false
+      dismiss_stale_reviews_on_push     = true
       require_code_owner_review         = true
       require_last_push_approval        = false
       required_approving_review_count   = 0

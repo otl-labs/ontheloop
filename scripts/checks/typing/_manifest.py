@@ -20,4 +20,9 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.typing.mypy_baseline",
         full_segment="full_after_unit_tests",
     ),
+    Entry(
+        name="validate_mypy_changed",
+        module="scripts.checks.typing.validate_mypy_changed",
+        pre=True,
+    ),
 )

@@ -10,6 +10,8 @@ import pytest
 import scripts.contract_rule_census as census
 from scripts.contract_rules import DeclaredRule
 from scripts.data_quality_models import CheckResult, RunResult
+from scripts.paths import use_project
+from tests.fixtures.project_root import make_fixture_project
 
 _EXEMPT = {"class": "cross_row", "reason": "r", "owner": "rec-1"}
 
@@ -139,11 +141,18 @@ def test_writer_shape_leg_reported_not_compiled(monkeypatch: pytest.MonkeyPatch)
 
 
 def test_census_tables_are_the_contract_backed_generic_tables():
-    from scripts.contract_rules import CONTRACTS_DIR
+    from scripts.paths import contracts_dir as project_contracts_dir
     from src.common.ducklake_control_tables import is_control_table
     from src.common.ducklake_scd2_schema import table_write_boundary
 
+    CONTRACTS_DIR = project_contracts_dir()
     got = census.census_tables()
     assert all((CONTRACTS_DIR / f"{t}.yaml").is_file() for t in got)
     assert all(table_write_boundary(t) is None and not is_control_table(t) for t in got)
     assert {"ops_recommendations", "ops_decisions"} <= set(got)
+
+
+def test_census_tables_are_the_releases_in_a_project_that_holds_no_contract(tmp_path):
+    here = census.census_tables()
+    with use_project(make_fixture_project(tmp_path)):
+        assert census.census_tables() == here

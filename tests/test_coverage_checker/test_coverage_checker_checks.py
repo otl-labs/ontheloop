@@ -309,3 +309,18 @@ def test_coverage_reports_owning_target_and_module(tmp_path: Path, capsys) -> No
     assert "scripts/checks/validation_result.py -> tests/checks/test_validation_result.py" in output
     # rec-943: --cov targets the file's PARENT DIRECTORY, not a dotted module path.
     assert "--cov=scripts/checks" in output
+
+
+def test_a_coverage_refusal_prints_the_rules_why(capsys: pytest.CaptureFixture[str]) -> None:
+    sources = [ROOT / "scripts" / "checks" / "validation_result.py", ROOT / "scripts" / "test_coverage_checker.py"]
+
+    def measure(pct: float):
+        return patch("test_coverage_checker._measure_and_check", return_value=({str(s.resolve()): pct for s in sources}, []))
+
+    with measure(100.0):
+        assert checker.check_per_file_coverage(sources) == []
+    assert checker.COVERAGE_WHY not in capsys.readouterr().out
+
+    with measure(0.0):
+        assert len(checker.check_per_file_coverage(sources)) == 2
+    assert capsys.readouterr().out.count(checker.COVERAGE_WHY) == 1
