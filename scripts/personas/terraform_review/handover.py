@@ -19,8 +19,6 @@ import urllib.request
 import zipfile
 from typing import Any
 
-import yaml
-
 from scripts.llm import tier_selection
 from scripts.personas import execute, resolve_pr, route
 from scripts.personas.terraform_review import builder
@@ -31,7 +29,6 @@ BINDING = {"pr", "head_sha", "plan_sha256", "digest_sha256"}
 HEX64 = re.compile(r"[0-9a-f]{64}")
 ROOT = "terraform/personal/"
 BODY_CAP = 4 * 1024 * 1024
-PROVIDER = execute.ROOT / "docs/contracts/inference-provider.yaml"
 JOB_ROLE = "warm_fetched_escape_hatch"
 
 
@@ -125,7 +122,7 @@ def prepare(resolution: dict[str, Any], run: dict[str, Any], repo: str, token: s
         if artifact is None:
             return doc
         doc["routes"] = [builder.PERSONA]
-        if tier_selection.first_role(builder.PERSONA, yaml.safe_load(PROVIDER.read_text(encoding="utf-8"))) != JOB_ROLE:
+        if tier_selection.first_role(builder.PERSONA, tier_selection.load(execute.ROOT)[0]) != JOB_ROLE:
             raise Refused("the reviewer's first role is not the one run-fallback runs")
         if not resolution["allowlisted"]:
             return doc
