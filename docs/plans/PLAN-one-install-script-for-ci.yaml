@@ -118,7 +118,7 @@ scope:
     purpose: "test_a_pin_with_hashes_is_read: a hashed pin at the floor's version passes, one below it is refused."
   - file: tests/checks/ci_guards/test_validate_rec_autoclose_trailer_gate.py
     action: Modify
-    purpose: "test_evaluator_job_fails_when_it_gains_a_secret_reference finds the install step by its place, not by the pip line's text, and asserts that it found one."
+    purpose: "test_evaluator_job_fails_when_it_gains_a_secret_reference finds the install step by its place, not by the pip line's text, and asserts that it found one. Its text replacement would stop matching without a word once rec-7597 changes the line; it changes here because the test budget has no room there."
   - file: tests/checks/ci_guards/test_persona_verdict_installs.py
     action: Modify
     purpose: "test_the_override_and_the_control_job_take_the_one_line_the_versions_call_for: in either state one line passes, and the other line, or the right one with a package added, is refused in both workflows."
@@ -136,7 +136,7 @@ scope:
     purpose: "The set full passes, another set is refused, the pip lines still pass (test_runtime_lock_reads_pip_lines_too, new), a main-validate that leaves out the dev file is still refused, now in the set's wording (test_fails_when_main_validate_compiled_install_is_missing), and the cases on the cache key go."
   - file: tests/verify_ci_workflow/test_ci_rca_and_canary.py
     action: Modify
-    purpose: "The canary fixture installs with the set full and has no cache step."
+    purpose: "The canary fixture installs with the set full and has no cache step, so that the canary guard is shown to pass the shape rec-7597 brings."
   - file: tests/verify_ci_workflow/test_ci_topology_guards.py
     action: Modify
     purpose: "The main-validate fixture takes the shape the live job gets with rec-7597: it installs with the set full and has no cache step. No guard this file runs reads that line, so its tests pass either way."
@@ -155,7 +155,11 @@ acceptance_criteria:
     other commands on a line, in the workflows, the local composite actions and scripts/ci shell scripts; a missing set, an unknown one, one held in
     a variable, an option other than --venv, and --venv written with = or after the set are named. Not covered: a script path held in a variable; and
     a call from Python code or from a shell script outside scripts/ci (all rec-7628)."
-  - Every reader of the compiled files reads them with and without hashes.
+  - >-
+    "Covers: the readers of the compiled files that a hash line would break, each read with and without hashes: install_python.py,
+    recorded_versions.py, import_governance.py, sync/ducklake_version.py, validate_ducklake_version_lockstep.py, fast_tier_env.py and the tests
+    of ulid and pytz. Not covered: _pytest_diff._parse_requirement_dist_names, whose one reader of requirements-dev.txt only asks which names are absent, so
+    a name made of a hash line changes nothing."
   - No workflow and no action changes, and every install line there passes each guard as before.
   - Once both compiled files record hashes, a pip install in a workflow, an action or a scripts/ci shell script that does not ask for them is named.
   - The two persona guards accept exactly one install line each at any time, as today, and the compiled files alone decide which. The other line, and the right one with anything added, is refused.
@@ -210,7 +214,7 @@ verification_plan:
     graduation_waiver_reason: The full tier's scripts.validate runs these test files on main, so a graduated record would run them twice.
   - step: 3
     phase: pre-deploy
-    action: Every set installs from the package index into an empty virtual environment, from a checkout other than the current folder. About a minute.
+    action: Every set installs from the package index into an empty virtual environment, from a checkout other than the current folder. It runs plain python3 -I, not bin/venv-python, because the workflows do, before any package is installed. About a minute.
     command: |-
       set -e; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; mkdir -p "$T/r/packages"
       git init -q "$T/r"; cp --parents scripts/ci/install_python.py scripts/checks/deps/package_install.py "$T/r/"; cp requirements*.txt "$T/r/"; cp -r packages/ontheloop-py "$T/r/packages/"
@@ -228,16 +232,16 @@ verification_plan:
     graduation_waiver_reason: It needs the package index; steps 1 and 2 hold the commands it runs.
   - step: 4
     phase: pre-deploy
-    action: The same script with hashed files, as rec-7597 will add them, installs the full set and refuses a changed hash. About a minute.
+    action: The same script with hashed files, as rec-7597 will add them, installs the full set and refuses a changed hash. Plain python3 -I as in step 3. The compile holds setuptools at the one version packages/ontheloop-py/pyproject.toml builds with, because the build may use only what requirements-dev.txt records; tried with another version, the install is refused. About a minute.
     command: |-
       set -e; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; V="$PWD/.venv/bin"; mkdir -p "$T/r/packages"
       git init -q "$T/r"; cp --parents scripts/ci/install_python.py scripts/checks/deps/package_install.py "$T/r/"; cp requirements*.txt requirements*.in "$T/r/"; cp -r packages/ontheloop-py "$T/r/packages/"; cd "$T/r"
-      for f in requirements requirements-dev; do "$V/pip-compile" -q --generate-hashes --allow-unsafe --strip-extras --output-file=$f.txt $f.in 2> /dev/null; done
+      P=$(grep -oE "setuptools==[0-9.]+" packages/ontheloop-py/pyproject.toml); for f in requirements requirements-dev; do "$V/pip-compile" -q --generate-hashes --allow-unsafe --strip-extras -P "$P" --output-file=$f.txt $f.in 2> /dev/null; done
       python3 -I scripts/ci/install_python.py --venv "$T/v" full > "$T/log" 2>&1 || { tail -5 "$T/log"; exit 1; }; echo "hashes held: installed"
       sed -i '/^pydantic==/,/^[a-z]/ s/sha256:....../sha256:000000/' requirements.txt requirements-dev.txt
       if python3 -I scripts/ci/install_python.py --venv "$T/w" light > "$T/log" 2>&1; then echo "wrong hash accepted"; exit 1; fi; grep -m1 -oi "hash mismatch" "$T/log"
     expected: exit 0; it prints that the hashed set installed and then "Hash mismatch", uv 0.14.0's own words for the refusal (seen on the prototype).
-    fix_if: the wrong hash is accepted, or the hashed set does not install; correct the flags in the script. The refusal is worded otherwise, then a newer uv is recorded; read the log and correct the grep
+    fix_if: the wrong hash is accepted, or the hashed set does not install; correct the flags in the script (uv 0.14.0 has them all, as this shows, `uv pip install --help | grep -E 'require-hashes|require-build-hashes|build-constraints|only-binary'`). The refusal is worded otherwise, then a newer uv is recorded; read the log and correct the grep
     hermetic: false
     expected_literals: []
     graduation: waive
@@ -255,7 +259,7 @@ verification_plan:
     hermetic: false
     expected_literals: []
     graduation: waive
-    graduation_waiver_reason: The first two checks run on every pull request and the third in every full tier; the last measures this change's two new files once, as the build does for a new script outside the mapped folders.
+    graduation_waiver_reason: The first two checks run on every pull request and the third in every full tier; the last needs the first build of the script only, since its tests run in every full tier.
 test_obligations:
   - source: scripts/ci/install_python.py
     behavior: a set installs its files and names at recorded versions, with the hash flags when the files carry hashes
@@ -353,15 +357,15 @@ context:
   - "uv ships as a wheel on the package index and bin/sync-deps.sh already prefers it. With --require-hashes uv takes only name==version, so the script turns requirements-fast.txt's ranges into recorded versions."
   - "The script loads the package's path and extras from scripts/checks/deps/package_install.py once it knows its checkout (main puts that on sys.path; a root climbed from __file__ is refused by validate_file_location_roots). test_it_runs_before_anything_is_installed runs it with no site-packages."
   - "Decision-scout round 1 (draft of a smaller scope): FLAGS_FOUND, CITE dec:181, dec:235, dec:292, dec:301. WARN on Decision 292 cl.4 folded: the sets with a requirements file name [aws,github]. NOTE on Decision 301: see round 3. Round 2 (this scope but for the persona guards): FLAGS_FOUND, same CITE; its NOTE on Decision 235, that both persona guards would have accepted a second line, is answered by the design: they hold one line at a time. Round 3 (this scope): FLAGS_FOUND, same CITE; NOTE on Decision 301 cl.4 folded, the copy of the package's path and extras is gone; NOTE on Decision 181 cl.2 folded, rec-7628 owns the uncovered forms. Decisions triaged: 281 of 281; roadmap items intersected: 3, CONFLICT: 0, RELATED: 3; Serves: NS.4 2/5 -- one named list of install sets replaces repeated install lines that agents must keep in step."
-  - "Every reader changes here and the workflow lines in rec-7597, because one pull request with both is predicted at 456-1746 s of tests against an allowance of 1110 s. Breadth declared: this scope is breadth_waived, 274-1044 s predicted of 1044 s; the prototype's full local gate took 646 s of tests, and pull requests of that breadth took 461-572 s on the runner on 2026-12-31. No form stays accepted by accident: when rec-7597 adds the hashes, unchecked_installs refuses every pip line that does not check them."
+  - "Every reader changes here and the workflow lines in rec-7597, because one pull request with both is predicted at 456-1746 s of tests against an allowance of 1110 s. Breadth declared: this scope is breadth_waived, 279-1064 s predicted of 1064 s; the prototype's full local gate took 646 s of tests, and pull requests of that breadth took 461-572 s on the runner on 2026-12-31. No form stays accepted by accident: when rec-7597 adds the hashes, unchecked_installs refuses every pip line that does not check them."
   - "Weakening, for the build's dispositions: the operator chose on 2026-12-31 14:05Z (project thread, decision card 'Remove CI's pip download cache once uv does the installs?', option 'Remove steps and check') to drop the four cache steps and the assertion that asks for them. The assertion goes here, the steps with rec-7597. validate_weakening_candidates lists six tests on the prototype. By that choice: test_rejects_missing_main_validate_compiled_contract (now test_rejects_a_main_validate_that_installs_another_set), test_fails_when_main_validate_compiled_install_is_missing and test_runtime_lock_ignores_fast_path_install. As strict in the new form: test_pip_fallback_path, test_the_package_is_installed_last_from_its_own_checkout and test_pytz_is_a_direct_requirement_not_a_transitive_survivor, which read copies without hashes or skip hash lines."
   - "The comment in config/lambda/ducklake/version.yaml that spells the old pip-compile command stays: the file is packaged in the Lambdas, so an edit would deploy them. docs/runbooks/ducklake-catalog-operations.md changes with rec-7597."
-  - "Neighbours, whichever builds second takes main in: pull request 4184 (PLAN-provider-choices-in-project-settings: _manifest.py, test_validate_persona_verdict_egress.py), pull request 4187 (PLAN-gate-code-loads-listed-files: validate_persona_verdict_chain.py), pull request 2585 (Dependabot, duckdb in requirements.txt), and the unbuilt PLAN-ci-rca-taxonomy-split and PLAN-persona-host-onto-resolver (_manifest.py). Read 2026-12-31."
-  - "Room, measured on the prototype in SLOC of 500: validate_persona_verdict_chain.py 483, test_validate_persona_verdict_chain.py 498, test_validate_persona_verdict_egress.py 492, test_import_governance.py 491. All fit; the execution steps name the relief if main has grown. No budget is raised. tests/test_sync_ducklake_version.py kept."
+  - "Neighbours, whichever builds second takes main in: pull request 4187 (PLAN-gate-code-loads-listed-files: validate_persona_verdict_chain.py), pull request 2585 (Dependabot, duckdb in requirements.txt), and the unbuilt PLAN-ci-rca-taxonomy-split and PLAN-persona-host-onto-resolver (_manifest.py). Read 2026-12-31."
+  - "Room, measured on the prototype in SLOC of 500: validate_persona_verdict_chain.py 483, test_validate_persona_verdict_chain.py 498, test_validate_persona_verdict_egress.py 489, test_import_governance.py 491 (on main 8054eaf3). All fit; the execution steps name the relief if main has grown. No budget is raised. tests/test_sync_ducklake_version.py kept."
   - "Kept graduated records, whose nodes all pass on the prototype: ci-installs-take-recorded-versions, every-pull-request-checks-install-versions, ghas-probe-dependency-install, dependabot-config-guard-is-pre-tier-on-config-edits, requirements-lines-are-packages, sandbox-runner-test-deps-guard, ci-rca-authority-anchor, ci-rca-bounded-retrieval-envelope, ci-rca-fetch-classification-guard-rejects-log-body-grep, ci-rca-filter-guard-full-required-set, fast-tier-dependency-parity-declared, fast-tier-env-child-env, fast-tier-env-install-matches-ci, fast-tier-env-reexec-decision, fast-tier-installs-python-ulid, fast-tier-parity-guard-selected-by-requirements-diff, full-ci-runtime-lock-parity, full-tier-checkout-depth-rule, lockfile-sync-commented-absurd-bump-fails, lockfile-sync-hash-without-whitespace-not-comment, lockfile-sync-live-declarations-all-parsed, lockfile-sync-unparseable-declaration-fails, mcp-declaration-caps-next-major, mcp-declaration-test-has-no-pinned-1x-literal, mcp-lock-major-compatibility, persona-verdict-chain-shape, persona-verdict-fallback-run-guards, persona-verdict-wake-shape, reviewer-installs-check-hashes, ducklake-lockstep-reports-requirements-exception, ducklake-lockstep-reports-unreadable-surface, ducklake-version-lockstep-exact-pin, persona-run-staging-egress, persona-verdict-fixture-run-guards, rec-autoclose-merge-leg-refusal-end-to-end, rec-autoclose-trailer-gate-read-oserror, trailer-acceptance-evaluator-job-is-credential-free, trailer-junit-job-credential-free-and-same-run, trailer-range-ci-yml-shape."
   - "Tests that read one workflow's own install line stay as they are here, since no workflow changes, and learn the call with rec-7597: test_persona_dispatch_gate.py, test_notice_digest.py, test_persona_image_publish.py, and the workflow tests of approved-text approval, backlog health, the feedback loop, telemetry (arrival, golden replay, verification, content deploy) and the security detectors."
-  - "Prototype: /mnt/project-files/hash-checked-installs/PROTOTYPE-1-script.diff (outside the repository), on 97f19c7b. Steps 1 to 5 pass on it."
-  - "red_overlap: verdict clear, reds [] (2026-12-31 15:12Z)."
+  - "Prototype: /mnt/project-files/hash-checked-installs/PROTOTYPE-1-script.diff (outside the repository), on main 8054eaf3. Steps 1 to 5 pass on it."
+  - "red_overlap (2026-12-31 16:55Z): blocked by rec-7988 and rec-8005, deferred under Decision 226's note on owned reds. rec-7988 is repaired on main by pull request 4210 and rec-8005 by the open pull request 4215; neither touches a file of this scope."
   - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:10d176520645a41619510f0ddb1a18ecdb0e331019a2f93187b0bdecc08944f2'}
@@ -422,6 +426,19 @@ gate_rounds:
       - {id: "5d:verification_plan[step=4].command", severity: nit, origin: judgement, anchor: "verification_plan[step=4].command", subject: "if step 4 fails because a setuptools newer than the one packages/ontheloop-py/pyproject.toml requires is out, add -P setuptools==<that version> to its pip-compile command (tried: it holds the version)", disposition: build-note}
       - {id: "5d:test_obligations[scripts/checks/ci_guards/validate_sandbox_runner_test_deps.py]", severity: nit, origin: judgement, anchor: "test_obligations[scripts/checks/ci_guards/validate_sandbox_runner_test_deps.py]", subject: "parametrize the test with sets that hold the test packages, which pass, and sets that do not, which are flagged, as the prototype does", disposition: build-note}
       - {id: "5d:verification_plan[step=2].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[step=2].graduation_waiver_reason", subject: "the reason says a graduated record would run the files twice", disposition: applied-wording}
+  - gate: plan-critique
+    round: 5
+    verdict: REVISE
+    blocking: 2
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/164108201283
+    findings:
+      - {id: "5c:verification_plan[step=4].command", severity: blocking, origin: judgement, anchor: "verification_plan[step=4].command", subject: "step 4's compile holds setuptools at the version pyproject.toml requires (-P); run on the prototype on main 8054eaf3, and with another version the install is refused as the finding says", disposition: fixed}
+      - {id: "5d:execution_steps[2]", severity: blocking, origin: mechanical, anchor: "execution_steps[2]", subject: "the relief moves the pytz test, which no step, obligation or record names and which covers no line of the module; a node that a step or an obligation names never moves", disposition: fixed}
+      - {id: "8:scope[tests/checks/ci_guards/test_validate_rec_autoclose_trailer_gate.py]", severity: nit, origin: judgement, anchor: "scope[tests/checks/ci_guards/test_validate_rec_autoclose_trailer_gate.py]", subject: "the trailer-gate and canary rows say why they change here; the topology row said it already", disposition: fixed}
+      - {id: "11:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "the criterion lists the readers and names the one left out with its reason", disposition: fixed}
+      - {id: "5d:verification_plan[step=3].command", severity: nit, origin: judgement, anchor: "verification_plan[step=3].command", subject: "the flags were read from uv 0.14.0's own help and run on the prototype; step 4's fix_if gives the command", disposition: fixed}
+      - {id: "6:verification_plan[step=3].command", severity: nit, origin: judgement, anchor: "verification_plan[step=3].command", subject: "steps 3 and 4 say why they run plain python3 -I", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -431,7 +448,7 @@ pre_implementation_checklist:
 execution_steps:
   - uv in requirements-dev.in, then `pip-compile --strip-extras --output-file=requirements-dev.txt requirements-dev.in`; the diff adds uv and the header's command alone. Then the same header fix in requirements.txt.
   - The script and its tests, then the guards and readers with their tests, then the graduation shard of step 1.
-  - "Size relief, once main is taken in and before the tests: count the four files the Room line names. One that would pass 500 is relieved inside this scope, never by a budget: persona test cases move to tests/checks/ci_guards/test_persona_verdict_installs.py (109), test_pins_with_hashes_are_read to tests/ci/test_recorded_versions.py (281), and what validate_persona_verdict_chain.py gains to validate_persona_verdict_egress.py (469). A node that a kept graduated record names never moves, and a case moves only if its module's own test file covers every line without it: run step 5 after each move and undo the move if a module falls below 100%. On the prototype import_governance.py gains no line, so its hash case is free to move; code that moves takes its cases to the receiving module's own test file."
+  - "Size relief, once main is taken in and before the tests: count the four files the Room line names. One that would pass 500 is relieved inside this scope, never by a budget: persona test cases move to tests/checks/ci_guards/test_persona_verdict_installs.py (109), test_pytz_is_a_direct_requirement_not_a_transitive_survivor, 22 lines that read two live files and cover no line of import_governance.py, to tests/ci/test_recorded_versions.py (281), and what validate_persona_verdict_chain.py gains to validate_persona_verdict_egress.py (469). A node that a kept graduated record, a verification step or a test obligation names never moves, and a case moves only if its module's own test file covers every line without it: run step 5 after each move and undo the move if a module falls below 100%. Code that moves takes its cases to the receiving module's own test file."
   - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
   - Merge per git-ops.yaml with the Resolves trailer for rec-7952; read it back as closed. Tell the coordinator the merge SHA, rec-7597's build waits for it.
   - 'Report: what was implemented, verification results'
