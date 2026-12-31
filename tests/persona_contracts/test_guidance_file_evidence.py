@@ -29,7 +29,8 @@ CASES = [
 
 
 def _git(root: Path, *args: str) -> None:
-    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=root, check=True, capture_output=True)
+    config = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", *config, *args], cwd=root, check=True, capture_output=True)
 
 
 def _declare(c: dict[str, Any]) -> None:
