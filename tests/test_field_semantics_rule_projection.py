@@ -281,7 +281,7 @@ def test_json_object_projects_its_params() -> None:
 
 
 def test_an_exemptions_owner_comes_from_the_active_project(tmp_path: Path) -> None:
-    columns = {rule.column: {} for rule in declared_rules("ops_recommendations")}
+    columns: dict[str, dict[str, Any]] = {rule.column: {} for rule in declared_rules("ops_recommendations")}
     here = projection.project_row_rules("ops_recommendations", columns)
     with use_project(make_fixture_project(tmp_path)):
         there = projection.project_row_rules("ops_recommendations", columns)
