@@ -1,0 +1,149 @@
+schema_version: 7
+slug: sit-data-before-prod-joins
+intent: >-
+  The copy of PROD's data can go into SIT before PROD joins the Organization, so batches are tested on real data months
+  sooner, while promotion with no operator approval still waits for PROD to join (rec-7976, T2.57 and T2.58, NS.9).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-sit-data-before-prod-joins.yaml
+phase: >-
+  T2.58 (Promotion train) and T2.57 (SIT tier stood up): rec-7976 changes the order between them; it closes no criterion.
+closes_criteria: []
+cites: [dec:202, dec:246, dec:252, dec:253, dec:257, dec:330]
+amends: [dec:202, dec:252]
+introduces: []
+scope:
+  - file: docs/DECISIONS.md
+    action: Modify
+    purpose: >-
+      Sidecar blocks decision-252-update and decision-202-note, word for word: a dated Update at the end of Decision 252 and
+      one at the end of Decision 202.
+  - file: docs/ROADMAP-PLATFORM.yaml
+    action: Modify
+    purpose: >-
+      Sidecar blocks roadmap-promotion-start-edge and roadmap-promotion-c3: T2.58 may start while T2.57 is in progress, and
+      its c3 waits for T2.57 c10, c12 and c13. No status changes.
+  - file: tests/platform_roadmap_state/test_sit_before_prod_joins.py
+    action: Create
+    purpose: >-
+      test_only_promotion_waits_for_prod_to_join (rec-7976's acceptance) reads the live roadmap;
+      test_the_two_trails_overlap_only_while_prod_joins reads the two Decision notes.
+    new_imports: [scripts.roadmap.platform_roadmap, tests.fixtures.decision_entry, tests.fixtures.platform_roadmap_state]
+bundled_recommendations: [rec-7976]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Two dated Decision notes, two roadmap edits and one test file; nothing takes items from a source and acts on each.
+infrastructure_dependencies:
+  - >-
+    LAMBDA-DEPLOY DEFERRED (Decision 79): compute_affected_artifacts returns data-pipeline for docs/ROADMAP-PLATFORM.yaml, a
+    packaged asset. The edit is roadmap wording and changes no packaged code, so no build, deploy or smoke test is owed; the
+    asset refreshes on that artifact's next governed deploy.
+acceptance_criteria:
+  - >-
+    Decision 252 ends with a dated Update that lets PROD's data into SIT once SIT's own guards are in force, holds
+    promotion with no approval until PROD has joined, and allows both trails to record PROD only from the day it joins
+    until its detector is proven on the organisation trail; Decision 202 ends with a dated note that says the same of its
+    reversal condition (a).
+  - >-
+    On the live roadmap, with T2.57 in progress, T2.58 is no longer blocked by it; with T2.57 not started it is. T2.58
+    still depends on T2.57, so it can't be complete first, and its c3 names T2.57 c10, c12 and c13.
+  - The committed words equal the approved sidecar (approved_text verify exits 0).
+  - No other file, status, criterion or test changes.
+  - >-
+    "Covers: the two notes, T2.58's start edge and its c3. Not covered: whether SIT's guards are in force when data is
+    copied (rec-5029's checklist, with rec-7975 for the trail), and whether the overlap ends (rec-5059), which those
+    recommendations build and prove."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The committed governed text is exactly the approved text.
+    command: bin/venv-python -m scripts.roadmap.approved_text verify --slug sit-data-before-prod-joins
+    expected: Exit 0.
+    fix_if: A difference is reported; restore the approved words. A need for other words is a plan defect.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Duplicates validate_merge_step's approved-text binding, which runs in the PR fast tier.
+  - step: 2
+    phase: pre-deploy
+    action: The new order holds on the live roadmap and in both Decision notes; the first test is rec-7976's acceptance.
+    command: bin/venv-python -m pytest tests/platform_roadmap_state/test_sit_before_prod_joins.py -q --no-cov
+    expected: Exit 0, 2 passed. On main the file does not exist, so pytest exits 4.
+    fix_if: The start edge, c3 or a note does not carry the new order.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The full tier's test suite runs this file on every run; a saved check would repeat it.
+  - step: 3
+    phase: pre-deploy
+    action: The test files that read Decisions, the roadmap and its start edges.
+    command: >-
+      bin/venv-python -m pytest tests/platform_roadmap_state tests/checks/decisions tests/decisions tests/checks/roadmap
+      tests/test_platform_roadmap.py tests/roadmap/test_release_boundary_pull_forward.py -q --no-cov -n 4
+    expected: Exit 0.
+    fix_if: An entry-form rule or a pinned phrase fails; fix the placement, never the test.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole test files that every full run executes; a saved check would repeat them.
+  - step: 4
+    phase: pre-deploy
+    action: Nothing outside the scope changed.
+    command: |-
+      set -e; git fetch -q origin main
+      extra=$(git diff --name-only origin/main...HEAD | grep -vxE 'docs/DECISIONS\.md|docs/decisions-index\.json|docs/ROADMAP-PLATFORM\.yaml|tests/platform_roadmap_state/test_sit_before_prod_joins\.py|docs/plans/PLAN-sit-data-before-prod-joins\.yaml|\.secrets\.baseline' || true)
+      if [ -n "$extra" ]; then echo "outside scope: $extra"; exit 1; fi
+      git diff --name-only origin/main...HEAD | grep -qx 'docs/DECISIONS\.md'
+      echo scope-ok
+    expected: Exit 0 and the last line prints.
+    fix_if: A file outside scope changed; the plan's own implementation_declared line is expected.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time sweep of this diff against origin/main; step 2 holds the durable claim.
+test_obligations:
+  - source: docs/DECISIONS.md
+    behavior: >-
+      Decision 252's Update and Decision 202's note allow both trails only from the day PROD joins until its detector is proven, and
+      name no PROD membership among SIT's own guards
+    verification_step: 2
+    test_selector: tests/platform_roadmap_state/test_sit_before_prod_joins.py::test_the_two_trails_overlap_only_while_prod_joins
+    red_green_expectation: red before (the file is absent, exit 4), green after
+  - source: docs/ROADMAP-PLATFORM.yaml
+    behavior: T2.58 can start while T2.57 is in progress, still depends on it, and c3 names T2.57 c10, c12 and c13
+    verification_step: 2
+    test_selector: tests/platform_roadmap_state/test_sit_before_prod_joins.py::test_only_promotion_waits_for_prod_to_join
+    red_green_expectation: red before (the file is absent, exit 4), green after
+constraints:
+  - The words of docs/DECISIONS.md and the roadmap are the approved sidecar's; a build that needs other words stops and reports a plan defect (Decision 246).
+  - Wording and one test file only. No Terraform, workflow, script or AWS change.
+  - No size budget is raised, seeded or marked (Decision 128).
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator approval: on 2026-12-31 the operator chose, on a decision card in the planning thread, to copy data into SIT first and let promotion wait until PROD has joined. The card said the edit is this plan and asks for one wording approval on GitHub."
+  - "Merge order: DECISIONS.md merges go PR 4184, PR 4203 (rec-7725, which adds an Update at the same place in Decision 252), rec-7811's build, then this one. The sidecar anchors on the next Decision's heading, which none of them edits, so the words apply before or after PR 4203; its Update then stands above ours."
+  - "The recommendations already carry the order: rec-5033 depends on rec-5059 and rec-5066; rec-5029 depends on rec-7975 (the organisation trail covers SIT) and no longer waits for PROD to join."
+  - "UNPROVEN: what the overlap costs. AWS bills a second copy of an account's management events; rec-5059's plan measures PROD's volume first. The overlap ends when the detector is proven."
+  - "Decision 257's condition org-trail-lands speaks of the trail replacing this account's detector; that day moves with PROD's joining and its text needs no edit."
+  - "red_overlap 2026-12-31: blocked on rec-7988, a Critical red on main about the size of file-router.yaml, through derived tests only. Deferred: its repair compacts that file, which no scope row here touches."
+  - "Tried on a throwaway copy of main 65ecfd26e with the four blocks applied: step 2 gives 2 passed, step 3's test files pass, and a note on Decision 202 that begins 'Amended by Decision 252' fails test_sit_and_rds_decisions_and_notes, which allows one such note; so the block is an Update."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - The approved-text run for this slug is approved
+  - The coordinator has given this build its turn on docs/DECISIONS.md
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - >-
+    Write tests/platform_roadmap_state/test_sit_before_prod_joins.py and see both tests fail. The first loads the live
+    roadmap as test_start_edges.py does: T2.58 depends on T2.57 and its one start edge is (T2.57, in_progress); on a deep
+    copy with T2.58 not_started, T2.58 is blocked while T2.57 is not_started and eligible while it is in_progress; c3's
+    text ends with the sentence naming c10, c12 and c13, and T2.57 has those three criteria for rec-5059, rec-5065 and
+    rec-5066. The second reads Decisions 252 and 202 through tests/fixtures/decision_entry.py and finds exactly one paragraph
+    in each that holds "no standing duplicate"; 252's also holds "PROD being a member of the Organization is not one of them"
+    and "starts only once PROD has joined".
+  - Apply the sidecar's four blocks word for word, filling the date placeholders (Decision 217 cl.5).
+  - Regenerate docs/decisions-index.json with scripts.decisions_index --write in the same commit.
+  - Execute Verification Plan -- run each step; loop until pass
+  - "Report: what was implemented, verification results"
+rollback: Revert the merge; the order returns to the whole of T2.57 before T2.58, and rec-5029, rec-5033, rec-5059 and rec-7975 need their dependencies set back.
