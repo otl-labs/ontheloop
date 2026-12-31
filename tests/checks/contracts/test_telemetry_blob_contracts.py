@@ -8,6 +8,7 @@ from typing import Any
 
 import yaml
 
+from scripts.checks.contracts import _port_registry
 from scripts.platform_roadmap_state import load as load_roadmap
 from src.common.ducklake_telemetry_blobstore import BLOB_COMMIT_MAX_AGE_DAYS
 from tests.fixtures.contract_comments import comment_above
@@ -99,7 +100,7 @@ def test_commit_age_matches_the_contract() -> None:
 
 
 def test_ports_content_blobs_row() -> None:
-    ports = load("docs/contracts/ports.yaml")
+    ports = _port_registry.load()
     row = next(p for p in ports["ports"] if p["id"] == "content_blobs")
     assert (
         row["required_verbs"] == ["grant_put", "verify", "get_blob", "put_blob", "read_staged"]

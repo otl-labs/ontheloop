@@ -21,7 +21,13 @@ import yaml
 
 from scripts.checks import _common, registry
 from scripts.checks.hygiene import validate_declaring_coverage as vdc
-from scripts.checks.hygiene._declaring_coverage import UNDECIDABLE_REASONS, CheckCoverage, measure_check
+from scripts.checks.hygiene._declaring_coverage import (
+    UNDECIDABLE_REASONS,
+    CheckCoverage,
+    measure_check,
+    measure_source,
+    resolve_declaration_names,
+)
 from scripts.checks.hygiene.validate_declaring_coverage import (
     fleet_line,
     measure_fleet,
@@ -102,6 +108,28 @@ def _rows_from_sources(tmp_path: Path, sources: dict[str, str]) -> list[CheckCov
 def _write_contract(path: Path, grammar: object) -> Path:
     path.write_text(yaml.safe_dump({_KEY: {"fleet_line_grammar": grammar}}), encoding="utf-8")
     return path
+
+
+class TestPackageHome:
+    """A check may take its declarations from the package engine that scripts.checks.registry hands on."""
+
+    def test_the_three_import_forms_bind_the_package_names(self) -> None:
+        source = (
+            "import ontheloop.checks\n"
+            "from ontheloop import checks as engine, cli\n"
+            "from ontheloop.checks import Entry, examined, register as listed\n"
+        )
+        names = resolve_declaration_names(ast.parse(source))
+        assert names.module_aliases == frozenset({"ontheloop.checks", "engine"})
+        assert (names.direct_names, names.register_names) == (frozenset({"examined"}), frozenset({"listed"}))
+
+    def test_a_check_that_registers_with_the_package_is_measured(self) -> None:
+        source = (
+            "from ontheloop.checks import examined, register\n\n\n"
+            '@register("probe")\ndef probe(failed):\n    if failed:\n        return\n    examined(1)\n'
+        )
+        row = measure_source(source, "probe")
+        assert (row.success_exits, row.declared, row.undeclared, row.undecidable_reason) == (2, 1, 1, None)
 
 
 class TestReportOnly:

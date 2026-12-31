@@ -71,7 +71,7 @@ def _run(root: Path) -> list[str]:
 def _examined() -> int:
     from scripts.checks import registry
 
-    declaration = registry._CURRENT_DECLARATION
+    declaration = registry.pop_declaration()
     return declaration.count if declaration and declaration.kind == "examined" else 0
 
 

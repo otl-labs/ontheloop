@@ -16,24 +16,14 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts.checks._scaffolding import _TRANSIENT_INIT_SIGNATURES
+from scripts.checks._terraform import _TRANSIENT_INIT_SIGNATURES
 from scripts.ops_portal.acceptance_lint import lint_acceptance_command
+from tests.fixtures.workflow_filings import step_filings
 
 WORKFLOWS_DIR = Path(".github/workflows")
 DRIFT_WORKFLOW = WORKFLOWS_DIR / "terraform-drift.yml"
 APPLY_SANDBOX_WORKFLOW = WORKFLOWS_DIR / "terraform-apply-sandbox.yml"
 INIT_RETRY_ACTION = Path(".github/actions/terraform-init-retry/action.yml")
-
-_PORTAL_PATTERN = re.compile(r"scripts\.ops_data_portal|\.venv/bin/python\s+-m\s+scripts\.ops_data_portal")
-_ACCEPTANCE_DOUBLE = re.compile(r'--acceptance\s+"([^"]+)"')
-_ACCEPTANCE_SINGLE = re.compile(r"--acceptance\s+'([^']+)'")
-
-
-def _extract_acceptance_values(run_block: str) -> list[str]:
-    """Return all --acceptance values from a run block that also invokes ops_data_portal."""
-    if not _PORTAL_PATTERN.search(run_block):
-        return []
-    return _ACCEPTANCE_DOUBLE.findall(run_block) + _ACCEPTANCE_SINGLE.findall(run_block)
 
 
 def _collect_acceptance_values() -> list[tuple[str, str]]:
@@ -57,7 +47,7 @@ def _collect_acceptance_values() -> list[tuple[str, str]]:
                 run = step.get("run", "")
                 if not isinstance(run, str):
                     continue
-                for val in _extract_acceptance_values(run):
+                for _source, val in step_filings(run):
                     results.append((wf_path.name, val))
     return results
 
@@ -199,7 +189,7 @@ def test_drift_workflow_escalation_files_drift_run_url_rec() -> None:
     branch = content[start:end]
     assert "file_rec" in branch
     assert "${RUN_URL}" in branch
-    assert "status.: .green" in branch
+    assert "file_rec green " in branch
     assert "--skip-on-prior-red" in content
     assert content.index("--skip-on-prior-red") < content.index('case "$ACTION" in')
 

@@ -1,9 +1,9 @@
-"""The post verb: one completed check run per route on the resolved head SHA, from whatever result files exist.
+"""The work-out verb: one check body per route on the resolved head SHA, from whatever result files exist.
 
 Conclusion mapping (audit Q4): NO_FLAGS, FLAGS_FOUND and PROCEED are success; BLOCK and REVISE are failure; a failure
 value, a missing, unparseable or schema-invalid result, a timed-out run or an author off the allowlist is failure.
 Never neutral, skipped or action_required. The check name is persona-verdict/<route id>, never a gated persona's name
-for a probe route (Decision 264). A POST that still fails after retries is a shell fault (non-zero exit).
+for a probe route (Decision 264). verdict_poster posts the bodies in the next step.
 """
 
 from __future__ import annotations
@@ -11,20 +11,28 @@ from __future__ import annotations
 import json
 import os
 import re
-import time
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import jsonschema
 
 from scripts.persona_contracts import findings
-from scripts.personas import app_token, execute, findings_record, gate_check, override, plan_critic_carry, rescout, resolve_pr
+from scripts.personas import (
+    execute,
+    findings_record,
+    gate_check,
+    override,
+    plan_critic_carry,
+    rescout,
+    shown_text,
+    verdict_inputs,
+    verdict_poster,
+)
 
+BINDING_PREFIX = verdict_inputs.BINDING_PREFIX
 SUCCESS_VERDICTS = frozenset({"NO_FLAGS", "FLAGS_FOUND", "PROCEED"})
 FAILURE_VERDICTS = frozenset({"BLOCK", "REVISE"})
-TEXT_LIMIT = 60000
-RETRIES = 3
+TEXT_LIMIT = verdict_poster.TEXT_LIMIT
 TITLE_CHARS = 200
 
 
@@ -49,7 +57,8 @@ def judge(root: Path, route_id: str, result: Any, allowlisted: bool) -> tuple[st
     if not isinstance(result, dict) or result.get("route") != route_id:
         return "failure", "no result", "The run produced no usable result for this route."
     if result.get("failure"):
-        return "failure", f"failed: {result['failure']}", f"The route failed before a verdict: {result['failure']}."
+        failure = _failure_id(result["failure"])
+        return "failure", f"failed: {failure}", f"The route failed before a verdict: {failure}."
     if result.get("timed_out"):
         return "failure", "timed out", "The persona run exceeded its time budget."
     if result.get("exit_code") != 0:
@@ -67,48 +76,17 @@ def judge(root: Path, route_id: str, result: Any, allowlisted: bool) -> tuple[st
     except (ValueError, jsonschema.ValidationError):
         return "failure", "output failed its schema", "The persona output does not match its output schema."
     if failed:
-        failure = str(out["failure"])
-        return "failure", f"failed: {failure}", str(out.get("detail") or failure)[:TEXT_LIMIT]
+        failure = _failure_id(out.get("failure"))
+        detail = shown_text.span(str(out.get("detail") or ""))
+        said = f"The reviewer stopped before a verdict: {failure}."
+        return "failure", f"failed: {failure}", f"{said} Its explanation: {detail}" if detail else said
     verdict = str(out.get("verdict"))
+    said = f"Verdict: {verdict}." + (f" {shown_text.span(str(out['reason']))}" if out.get("reason") else "")
     if verdict in SUCCESS_VERDICTS:
-        return "success", f"verdict {verdict}", f"Verdict: {verdict}."
+        return "success", f"verdict {verdict}", said
     if verdict in FAILURE_VERDICTS:
-        return "failure", f"verdict {verdict}", f"Verdict: {verdict}."
+        return "failure", f"verdict {verdict}", said
     return "failure", "unknown verdict", "The verdict is not in the conclusion mapping."
-
-
-def post_check(
-    repo: str,
-    token: str | None,
-    head_sha: str,
-    name: str,
-    conclusion: str,
-    title: str,
-    summary: str,
-    sleep: Callable[[float], None] = time.sleep,
-    text: str | None = None,
-) -> dict[str, Any]:
-    body: dict[str, Any] = {
-        "name": name,
-        "head_sha": head_sha,
-        "status": "completed",
-        "conclusion": conclusion,
-        "output": {"title": title[:200], "summary": summary[:TEXT_LIMIT]},
-    }
-    if text is not None:
-        body["output"]["text"] = text[:TEXT_LIMIT]
-    status = 0
-    for attempt in range(RETRIES):
-        status, raw = resolve_pr.request("POST", f"/repos/{repo}/check-runs", token, body)
-        if status == 201:
-            try:
-                created = json.loads(raw)
-            except (TypeError, ValueError):
-                created = None
-            return created if isinstance(created, dict) else {}
-        if attempt < RETRIES - 1:
-            sleep(2.0 * (attempt + 1))
-    raise RuntimeError(f"check-run POST for {name} failed with {status}")
 
 
 def _escape(value: str) -> str:
@@ -319,12 +297,12 @@ def _override_form(
     who = approved["approver"]
     title = f"{verdict} dispositioned by {who}" if verdict == "FLAGS_FOUND" else f"{verdict} overridden by {who}"
     summary = (
-        f"Original verdict: {verdict}. Covered ids: {', '.join(ids)}. Approver: {who}. "
+        f"Original verdict: {verdict}. Covered ids: {shown_text.span(', '.join(ids))}. Approver: {who}. "
         f"Approved at: {approved['approved_at']}. Override run: {approved['url']}."
     )
     marker = {"run_id": approved["run_id"], "approver": who, "approved_at": approved["approved_at"]}
     kept = rescout.input_line(source if source is not None else record)
-    mark = override.OVERRIDE_PREFIX + json.dumps(marker, sort_keys=True) + " -->"
+    mark = override.OVERRIDE_PREFIX + shown_text.machine_json(marker, sort_keys=True) + " -->"
     found = findings_record.line_of(source if source is not None else record)
     text = record.split("\n", 1)[0] + "\n" + (kept + "\n" if kept else "") + (found + "\n" if found else "") + mark
     return title, summary, text
@@ -352,7 +330,8 @@ def plan_override(resolution: dict[str, Any], repo: str, read_token: str | None)
 
 
 def _body(name: str, head_sha: str, conclusion: str, title: str, summary: str, text: str | None) -> dict[str, Any]:
-    return {"name": name, "head_sha": head_sha, "conclusion": conclusion, "title": title, "summary": summary, "text": text}
+    shown = shown_text.block(text, TEXT_LIMIT)
+    return {"name": name, "head_sha": head_sha, "conclusion": conclusion, "title": title, "summary": summary, "text": shown}
 
 
 def _carried_body(
@@ -414,7 +393,9 @@ def fallback_routes(work: Path, routes: list[str]) -> set[str]:
     return outage or set(routes)
 
 
-def _fallback_marker(fallback: Any, route_id: str, fallback_set: set[str]) -> str:
+def _fallback_marker(fallback: Any, route_id: str, fallback_set: set[str], trusted_plan: bool) -> str:
+    if trusted_plan:
+        return ""
     if fallback is not None:
         return FALLBACK_MARK
     return FALLBACK_NO_RESULT if route_id in fallback_set else ""
@@ -425,12 +406,19 @@ def _blocked_bodies(resolution: dict[str, Any], routes_doc: dict[str, Any]) -> l
     return [b for b in bodies if b is not None]
 
 
+def _usable(root: Path, work: Path, routes_doc: dict[str, Any], route_id: str, result: Any) -> Any:
+    """The result, or None for a returned verdict whose hand-over could not be read again."""
+    if verdict_inputs.refused(work, routes_doc, route_id) and success_output(root, route_id, result) is not None:
+        return None
+    return result
+
+
 def plan_all(root: Path, work: Path, repo: str, read_token: str | None) -> list[dict[str, Any]]:
     """Every check body, built with GH_TOKEN reads only; never touches the App role or key."""
     resolution = _read(work / "prepared" / "resolution.json")
     routes_doc = _read(work / "prepared" / "routes.json")
     if not isinstance(resolution, dict) or not isinstance(routes_doc, dict):
-        raise RuntimeError("the prepared artifact is missing: no resolution to post against")
+        raise RuntimeError("no inputs were worked out: no resolution to post against")
     if not resolution.get("resolved"):
         return []
     if resolution.get("override"):
@@ -441,7 +429,8 @@ def plan_all(root: Path, work: Path, repo: str, read_token: str | None) -> list[
     for route_id in routes_doc.get("routes", []):
         fallback = _read(work / "results-fallback" / f"{route_id}.json")
         result = fallback if fallback is not None else _read(work / "results" / f"{route_id}.json")
-        marker = _fallback_marker(fallback, route_id, fallback_set)
+        marker = _fallback_marker(fallback, route_id, fallback_set, bool(routes_doc.get("trusted_plan")))
+        result = _usable(root, work, routes_doc, route_id, result)
         allowlisted = bool(resolution.get("allowlisted"))
         conclusion, title, summary = judge(root, route_id, result, allowlisted)
         text: str | None = None
@@ -454,6 +443,7 @@ def plan_all(root: Path, work: Path, repo: str, read_token: str | None) -> list[
             head, run_id = resolution["head_sha"], os.environ.get("GITHUB_RUN_ID", "0")
             line = plan_critic_carry.input_line(root, work, routes_doc, route_id, head, fresh, run_id)
             text = rescout.with_input(text, line) if line else text
+            text = verdict_inputs.with_binding(root, work, route_id, routes_doc.get("binding"), text)
         if allowlisted and route_id in findings.LISTS:
             outcome = outcome_of(root, route_id, result)
             line = findings_line(root, route_id, result, resolution["head_sha"], outcome)
@@ -489,43 +479,24 @@ def plan_all(root: Path, work: Path, repo: str, read_token: str | None) -> list[
     return bodies + _blocked_bodies(resolution, routes_doc)
 
 
-def post_all(
-    root: Path, work: Path, repo: str, read_token: str | None, sleep: Callable[[float], None] = time.sleep
-) -> list[str]:
+def to_post(root: Path, work: Path, repo: str, read_token: str | None) -> dict[str, Any]:
+    """Everything the posting step needs: the check bodies, the gate's last, and the App whose checks they are."""
     bodies = plan_all(root, work, repo, read_token)
     gate = gate_check.planned(work, repo, read_token, bodies)
     if gate is not None:
         bodies = [*bodies, gate]
-    if not bodies:
-        return []
-    expected = override.app_id()
-    posted: list[str] = []
-    with app_token.session(repo) as token:
-        for body in bodies:
-            created = post_check(
-                repo,
-                token,
-                body["head_sha"],
-                body["name"],
-                body["conclusion"],
-                body["title"],
-                body["summary"],
-                sleep,
-                body["text"],
-            )
-            if not posted and (created.get("app") or {}).get("id") != expected:
-                raise RuntimeError("the created check run is not from the verdict App")
-            posted.append(body["name"])
-    return posted
+    return {"app_id": override.app_id() if bodies else None, "bodies": bodies}
 
 
 def main(argv: list[str]) -> int:
+    """Work out what to post, with GH_TOKEN reads only, and leave it for the posting step."""
     try:
-        posted = post_all(execute.ROOT, Path.cwd(), os.environ["GITHUB_REPOSITORY"], os.environ.get("GH_TOKEN"))
-    except app_token.AppTokenError:
-        return 1
+        repo, read_token = os.environ["GITHUB_REPOSITORY"], os.environ.get("GH_TOKEN")
+        verdict_inputs.work_out(execute.ROOT, repo, read_token)
+        doc = to_post(execute.ROOT, Path.cwd(), repo, read_token)
+        verdict_poster.TO_POST.write_text(json.dumps(doc), encoding="utf-8")
     except Exception as exc:  # noqa: BLE001 - reported by class only
         print(f"PERSONA-VERDICT FAIL {type(exc).__name__}", flush=True)
         return 1
-    print(f"PERSONA-VERDICT posted={len(posted)}")
+    print(f"PERSONA-VERDICT to-post={len(doc['bodies'])}")
     return 0

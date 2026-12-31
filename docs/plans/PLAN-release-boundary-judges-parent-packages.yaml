@@ -1,0 +1,185 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: release-boundary-judges-parent-packages
+intent: >-
+  The release import boundary judges every package that loading a shipped module runs, not only the module an import names,
+  so a release holds no shipped file that needs a repository_only package __init__.py to load (rec-6895).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+implementation_declared: true
+plan_path: docs/plans/PLAN-release-boundary-judges-parent-packages.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6895 (Low, ws-release-prep), a review finding on PR 3479. No tier_item is
+  targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:181, dec:55]
+scope:
+  - file: scripts/checks/contracts/release_import_boundary.py
+    action: Modify
+    purpose: >-
+      read_side also judges the packages above each module a shipped file imports and above the shipped file itself. When the
+      imported module is not repository_only, the edge names the nearest package above it whose __init__.py has a repository_only
+      bucket row and holds a statement besides a docstring. Two helpers (_above, _runs_code) and the docstring's rule; the
+      comparison against the diff base, the payment rule, the messages and the registration stay as they are.
+  - file: tests/checks/contracts/test_release_import_boundary.py
+    action: Modify
+    purpose: >-
+      Adds five nodes on the file's own Repo fixture: rec-6895's acceptance node test_a_repository_only_parent_package_is_an_edge
+      (four import forms inside the roots and one package outside them), edges at the base pass while a new one fails, a package
+      that runs nothing is no edge until it gains a statement, a new shipped module under such a package fails, and an unreadable
+      __init__.py fails the check. No existing node or fixture line changes.
+bundled_recommendations: [rec-6895]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "A shipped file that newly imports a module under a package whose __init__.py is repository_only and holds a statement fails the check, and the failure names the importer and that package."
+  - "Such an import already at the diff base passes, and a second importer of the same package fails; no list of accepted imports is committed."
+  - "A new shipped module placed under such a package fails the check with no import of its own."
+  - "The live tree passes with the same 139 edges it has on main, and every node the test file holds on main passes unchanged."
+  - "Covers: for each module a shipped file imports (import a.b.c, from a.b import c, from a.b.c import NAME, at module level or inside a function) and for the shipped file itself, every package above it that has an __init__.py in the tree - dotted packages of the import-linter roots, and __init__.py files in the folders above a file outside the roots. Not covered: an __init__.py that holds no statement besides a docstring, which is judged from the change that gives it one; a package whose __init__.py has a split or candidate row (rec-5820, rec-5815); a module loaded by a string (rec-6720); a package installed outside the tree. For a file outside the roots every __init__.py in a folder above it is judged, one that the import's name does not pass through included."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-6895's acceptance - a repository_only package above an imported module is an edge.
+    command: >-
+      bin/venv-python -m pytest tests/checks/contracts/test_release_import_boundary.py::test_a_repository_only_parent_package_is_an_edge -q
+    expected: exit 0; red before (the node is absent on main, and against main's check its five cases report no failure)
+    fix_if: a case fails; fix read_side, never the expected importer or package
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: release-boundary-judges-parent-packages
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Edges at the base pass and a new one fails; a package that runs nothing is no edge until it gains a statement; a new shipped
+      module under a repository_only package fails; an unreadable __init__.py fails the check.
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/contracts/test_release_import_boundary.py::test_parent_package_edges_at_the_base_pass_and_a_new_one_fails
+      tests/checks/contracts/test_release_import_boundary.py::test_a_parent_package_that_runs_nothing_is_no_edge_until_it_gains_a_statement
+      tests/checks/contracts/test_release_import_boundary.py::test_a_new_shipped_module_under_a_repository_only_package_is_an_edge
+      tests/checks/contracts/test_release_import_boundary.py::test_an_unreadable_parent_package_fails -q
+    expected: exit 0; red before (the nodes are absent on main, and against main's check each of them fails)
+    fix_if: a node fails; fix read_side, never the expected failures
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: release-boundary-parent-package-rules
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      The whole test file passes with every line of the check run by it, and the import contracts hold. hermetic: false because
+      the step re-runs a whole test file this plan changes.
+    command: >-
+      bin/venv-python -m scripts.import_governance --check-contracts &&
+      bin/venv-python -m pytest tests/checks/contracts/test_release_import_boundary.py -q -n 4
+      --cov=scripts.checks.contracts.release_import_boundary --cov-fail-under=100
+    expected: exit 0; 67 nodes pass, the 57 that main holds among them
+    fix_if: an existing node fails; fix the check, never an existing assertion
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: the full tier runs this file and the coverage check on every merge, and steps 1 and 2 guard the new rules
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      The live tree passes the check against its diff base. hermetic: false because the step reads the diff base.
+    command: >-
+      bin/venv-python -c "from scripts.checks.contracts import release_import_boundary as r; f = []; r.validate_release_import_boundary(f); raise SystemExit(bool(f))"
+    expected: exit 0; the summary line reads the same count at the head and at the base
+    fix_if: a failure names a package; a package __init__.py that runs code is repository_only above a shipped module - report it, do not widen the rule
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: moment claim; the registered check itself runs on every PR and every merge
+  - step: 5
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and the merge of origin/main and before the handoff (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun what failed, then the full tier
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: scripts/checks/contracts/release_import_boundary.py
+    behavior: an import under a repository_only package whose __init__.py runs code is an edge that names the package
+    verification_step: 1
+    test_selector: tests/checks/contracts/test_release_import_boundary.py::test_a_repository_only_parent_package_is_an_edge
+    red_green_expectation: red before (main's check reports nothing for the five cases), green after
+  - source: scripts/checks/contracts/release_import_boundary.py
+    behavior: a parent-package edge at the diff base passes and a second importer fails
+    verification_step: 2
+    test_selector: tests/checks/contracts/test_release_import_boundary.py::test_parent_package_edges_at_the_base_pass_and_a_new_one_fails
+    red_green_expectation: red before (main holds no such edge and reports no failure), green after
+  - source: scripts/checks/contracts/release_import_boundary.py
+    behavior: a package __init__.py with no statement is no edge, and every importer fails once it gains one
+    verification_step: 2
+    test_selector: tests/checks/contracts/test_release_import_boundary.py::test_a_parent_package_that_runs_nothing_is_no_edge_until_it_gains_a_statement
+    red_green_expectation: red before (main reports nothing when the statement is added), green after
+  - source: scripts/checks/contracts/release_import_boundary.py
+    behavior: a new shipped module under a repository_only package that runs code fails, inside the roots and outside them
+    verification_step: 2
+    test_selector: tests/checks/contracts/test_release_import_boundary.py::test_a_new_shipped_module_under_a_repository_only_package_is_an_edge
+    red_green_expectation: red before (main reports no failure), green after
+  - source: scripts/checks/contracts/release_import_boundary.py
+    behavior: a repository_only __init__.py that cannot be parsed fails the check instead of being passed over
+    verification_step: 2
+    test_selector: tests/checks/contracts/test_release_import_boundary.py::test_an_unreadable_parent_package_fails
+    red_green_expectation: red before (main never reads the file and passes), green after
+constraints:
+  - "No existing node, fixture line or assertion of the test file changes; the 57 nodes on main pass as they are."
+  - "No import that fails on main passes afterwards: an edge main reports is still reported under the same importer and target."
+  - "No list of accepted imports is added. The edges already there stay read from the diff base, as the check does today."
+  - "No new check module, no manifest entry and no row in docs/contracts/release-classification.yaml."
+  - "No rescue agents or workaround loops (Decision 55)."
+context:
+  - "rec-6895: head review of PR 3479. The rec offered two ends (judge the packages, or name the case with an owner); this plan judges them."
+  - "Operator's yes: project chat 2026-12-29 16:05Z (have the release import check cover parent packages too, accepting today's cases)."
+  - "Today's cases on main f6dc8e85: two repository_only packages lie above shipped modules, scripts and scripts.preflight. scripts/__init__.py is empty and scripts/preflight/__init__.py holds a docstring only, so neither runs anything and the live tree keeps its 139 edges, 0 added. Nothing on today's tree needs accepting."
+  - "Why a statement is required: counting those two packages regardless adds 479 edges to the live tree (380 through imports, 99 more for modules under them), and each later shipped module under scripts/ would add one and fail. The rule instead counts all of them from the change that gives such an __init__.py a statement."
+  - "The edge names the nearest such package only when the imported module is not repository_only itself, so no import yields two failures and an edge main reports keeps its target."
+  - "The accept mechanism is the check's own: edges are read from the diff base under the same code, so a case present at the base is accepted and nothing is listed."
+  - "Scratch build on main f6dc8e85: 67 nodes pass (57 on main and 10 new cases); the 10 fail against main's check; the check's coverage from its test file is 100%; scripts.import_governance --check-contracts exits 0; the live check takes 4 s. Its diff is a reference outside the repository: /mnt/project-files/closing-gaps/rec-6895/PROTOTYPE.diff. The full tier was not run on it."
+  - "Breadth: selection_budget reads breadth_waived (238 test files of 1712, test half 202 to 768 s against a 768 s allowance); declared here."
+  - "Graduated shard whose test file this plan extends, kept and unedited: release-import-boundary-never-grows."
+  - "red_overlap on 3aae2eaa: blocked on rec-7630 (rule slo_breached, no shared file). This line is the logged deferral of /plan Step 8 (red-main-recovery.yaml): rec-7630 is a known failure this plan neither causes nor repairs, tracked by rec-7548."
+  - "Decision 187 cl.1's shape (each commit judged under its own table) is the check's and does not change."
+  - "Design consult (blind) on the two forks, what counts as a package that runs something and whether packages above the shipped file are judged: /mnt/project-files/closing-gaps/rec-6895/advisor-brief/ADVICE.md (outside the repository). Its answer is this plan's. The two scope files are unchanged between f6dc8e85 and 3aae2eaa."
+  - "Same files: PLAN-bad-base-archive-is-reported, PLAN-split-outside-roots-is-paid and PLAN-sdk-boundary-reports-what-did-not-run edited these two files and are built and on main (PRs 3735, 3979, 3753); this plan is measured on them, and plan_obligations lists no unbuilt plan on either file."
+  - "Decision-scout round 1 on e7c5610a: NO_FLAGS. CITE 181. Decisions triaged: 271 of 271. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.7 2/5."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:45d18450e55e2d49b74534358ef4a3c627a10cfd0f7647c1362caf73098dd808"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162850669075"
+    findings:
+      - {id: "5d:intent", severity: nit, origin: judgement, anchor: "intent", subject: "An __init__.py with no statement besides a docstring is outside the rule by design (acceptance_criteria[4]); do not widen the rule to it.", disposition: build-note}
+      - {id: "5d:context[2]", severity: nit, origin: judgement, anchor: "context[2]", subject: "Record step 4's printed head and base edge counts in the report; if they are not 139 and 139, report it and do not widen the rule.", disposition: build-note}
+      - {id: "5b:context", severity: nit, origin: judgement, anchor: "context", subject: "a context line says the three plans on the same files are built and on main", disposition: applied-wording}
+      - {id: "12n:scope[1]", severity: nit, origin: judgement, anchor: "scope[1].purpose", subject: "Measure the test file after the change (about 456 of 500 SLOC on the scratch build); if it does not fit, stop and report, never a raise.", disposition: build-note}
+      - {id: "5d:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "Any statement besides a docstring counts, __all__ or a __future__ import included; pin that with one case in the new node.", disposition: build-note}
+      - {id: "6:context[9]", severity: nit, origin: judgement, anchor: "context[9]", subject: "the deferral line names Step 8's logged deferral", disposition: applied-wording}
+      - {id: "10:context[7]", severity: nit, origin: judgement, anchor: "context[7]", subject: "Read selection_budget's test half at build time and record it; if it is at the ceiling, run step 3's coverage command alone first.", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - Only the plan-cited decision sections read
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan."
+  - "tests/checks/contracts/test_release_import_boundary.py -- write the five nodes and see VP 1 and VP 2 fail against main's check while the 57 existing nodes pass."
+  - "scripts/checks/contracts/release_import_boundary.py -- add _above and _runs_code, judge the packages in read_side inside its try block so an unreadable __init__.py is a BoundaryError, and state the rule in the docstring. Run VP 1 to 4."
+  - "Break step (Decision 181): try import forms and package layouts the Covers criterion names, and report any that passes unseen."
+  - "Graduate VP 1 and VP 2 as command_exit_zero shards that carry their full command."
+  - "CLOSURE (implement skill Commit Flows; git-ops.yaml): implementation_declared: true in the build PR, full gate and the code_reviewer check's PROCEED on the final head, then scripts.session.merge_pr with Resolves: rec-6895 in the squash body."
+  - "Report: what was implemented and the verification results."
+rollback: Revert the build PR; the check judges only the imported module again.

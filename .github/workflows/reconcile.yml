@@ -23,7 +23,7 @@ name: reconcile
 # job's reviewer-approval check (scripts/ci/environment_reviewer_preflight.py) and the two wake delegates
 # (scripts.ci.apply_wake).
 #
-# Guard-PASS -> the apply-reconcile job below re-applies directly, behind the SAME
+# Guard-PASS -> the apply-reconcile job below re-applies after its tf-gated-apply approval, behind the SAME
 #               digest-fed subagent review gate as terraform-apply-sandbox.yml (T2.39): nothing
 #               auto-applies without an explicit PROCEED token (plan constraint).
 # Guard-BLOCK (out-of-budget IAM / trust / destroy) -> routed through THIS workflow's OWN
@@ -47,10 +47,8 @@ name: reconcile
 #
 # THE COMPLETE TERMINAL ROUTE SET out of a saved-plan guard-BLOCK, post-rec-2847 (Decision 158 --
 # there is no fourth):
-#   (i)   fresh guard-PASS  -> digest-fed subagent review, then `apply_fresh` AUTO-APPLIES here,
-#         with that review as the ONLY gate and NO tf-gated-apply Environment approval. This cell
-#         was structurally impossible pre-fix; the narrowing of the Environment control's reach is
-#         deliberate, human-adjudicated and recorded in Decision 158 -- not a side effect.
+#   (i)   fresh guard-PASS  -> digest-fed subagent review, then the same hand-off as (ii). Nothing made fresh is
+#         applied before the approver has seen its names (Decision 329, which ends Decision 158's unattended cell).
 #   (ii)  fresh guard-ROUTE (out-of-budget IAM / trust / destroy residual) -> the fresh plan.bin is
 #         handed to gated-apply-reconcile below as one object under tfplan/dispatch/ in the private
 #         bucket (RECONCILE_FRESH_PLAN_ARTIFACT) with its sha256 passed as a job output and verified
@@ -142,7 +140,7 @@ jobs:
       - name: Install reconcile_target's runtime deps
         # This runner has no .venv (CC-web-only convention); install the minimal import-time deps
         # scripts/ci/reconcile_target.py and its src.common.ducklake_reader_client chain need directly.
-        run: pip install boto3 requests -e packages/ontheloop-py
+        run: pip install boto3 requests -c requirements.txt -e packages/ontheloop-py
 
       - name: Resolve reconcile target (optional rec-id OPEN validation + convergence record read)
         id: target
@@ -185,6 +183,7 @@ jobs:
     if: needs.resolve-target.result == 'success' && needs.resolve-target.outputs.actionable == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    environment: tf-gated-apply
     outputs:
       routed: ${{ steps.resolved.outputs.routed }}
       # fresh_plan_pending: 'true' iff the DEP-10 stale fallthrough's fresh re-plan was itself
@@ -199,6 +198,7 @@ jobs:
     permissions:
       id-token: write
       contents: read
+      actions: read         # the approvals check reads this run's approvals
       pull-requests: write  # best-effort wake comment on the red commit's originating PR
     env:
       TF_VAR_aws_profile: ""
@@ -236,6 +236,14 @@ jobs:
         with:
           path: .dispatch-tooling
 
+      - name: Check the reviewer approval for tf-gated-apply
+        # Fail closed (rec-4979): runs before any credential, so a refusal cannot reach AWS.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWER_LOGINS: ${{ vars.TF_GITHUB_GATED_APPLY_REVIEWER_LOGINS }}
+        working-directory: .dispatch-tooling
+        run: python3 -I scripts/ci/environment_reviewer_preflight.py approvals --environment tf-gated-apply
+
       - name: Configure AWS credentials (OIDC -- apply role, main only)
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
@@ -264,7 +272,7 @@ jobs:
         # DIFFERENT commit) the record in between. Never overwrites anything itself -- read-only.
         run: |
           set -euo pipefail
-          pip install boto3 requests -e packages/ontheloop-py
+          pip install boto3 requests -c requirements.txt -e packages/ontheloop-py
           OUT=$(python3 -m scripts.ci.reconcile_target --profile "")
           echo "$OUT"
           CURRENT_SHA=$(printf '%s\n' "$OUT" | sed -n 's/^commit_sha=//p')
@@ -485,26 +493,18 @@ jobs:
           working-directory: ${{ env.WORKDIR }}
           context-description: "a Reconcile fresh re-plan after the saved plan went stale (STALE_PLAN_FRESH_REPLAN) for a previously red sandbox commit (${{ env.RED_SHA }})"
 
-      - name: Terraform apply (fresh re-plan, guard-PASS)
-        id: apply_fresh
-        # ROUTE (i) of Decision 158's complete terminal set: when the FRESH guard PASSes, this step
-        # auto-applies inside apply-reconcile with the subagent review above as the ONLY gate and NO
-        # tf-gated-apply Environment approval. Pre-rec-2847 this cell was structurally unreachable
-        # for a saved-plan guard-BLOCK episode. The narrowing of the Environment control's reach is
-        # deliberate and human-adjudicated -- do NOT re-narrow it by adding a fresh_reason conjunct
-        # here without also widening the uploader gate below, or a fresh guard-PASS episode strands
-        # with no artifact and the gated job falls back to the STALE saved plan (Decision 158,
-        # reversal conditions: it is a TWO-SITE change).
-        if: success() && steps.route.outputs.needs_fresh_plan == 'true' && steps.guard_fresh.outputs.routed != 'true'
-        working-directory: ${{ env.WORKDIR }}
-        run: bash "$GITHUB_WORKSPACE/.dispatch-tooling/scripts/ci/neon_api_key.sh" run -- terraform apply -input=false -lock-timeout=120s plan.bin
+      - name: Show the plan to the approver
+        # Names only, and refused when a value slips through. The approval of gated-apply-reconcile follows this summary.
+        id: show_plan
+        if: success() && steps.route.outputs.needs_fresh_plan == 'true'
+        run: bash .dispatch-tooling/scripts/ci/show_plan_names.sh "$WORKDIR" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Emit fresh plan.bin sha256 (RECONCILE_FRESH_PLAN_ARTIFACT sha256 job-output EMIT)
         # CARRY-1: the byte-integrity gate that crosses the job boundary to gated-apply-reconcile
         # must be independently checkable, not merely "an artifact exists" -- this job output is
         # verified again on download below (VERIFY, symmetric with this EMIT).
         id: upload_fresh_plan_sha256
-        if: success() && steps.route.outputs.needs_fresh_plan == 'true' && steps.guard_fresh.outputs.routed == 'true'
+        if: success() && steps.route.outputs.needs_fresh_plan == 'true'
         run: echo "sha256=$(sha256sum ${{ env.WORKDIR }}/plan.bin | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Store fresh plan.bin for the approved job (RECONCILE_FRESH_PLAN_ARTIFACT)
@@ -514,7 +514,7 @@ jobs:
         # episode completes in this SAME dispatch after one Environment approval, instead of
         # stranding. Inline, because the root checkout is the red commit.
         id: store_fresh_plan
-        if: success() && steps.route.outputs.needs_fresh_plan == 'true' && steps.guard_fresh.outputs.routed == 'true'
+        if: success() && steps.route.outputs.needs_fresh_plan == 'true'
         env:
           KEY: tfplan/dispatch/reconcile/${{ github.run_id }}-${{ github.run_attempt }}.bin
         run: aws s3api put-object --bucket "$CONVERGENCE_BUCKET" --key "$KEY" --body "$WORKDIR/plan.bin" --if-none-match '*' >/dev/null && echo "key=$KEY" >> "$GITHUB_OUTPUT"
@@ -544,8 +544,8 @@ jobs:
               echo "review_outcome=" >> "$GITHUB_OUTPUT"
               echo "review_step_outcome=${{ steps.review_fresh.outcome }}" >> "$GITHUB_OUTPUT"
             else
-              echo "routed=false" >> "$GITHUB_OUTPUT"
-              echo "apply_outcome=${{ steps.apply_fresh.outcome }}" >> "$GITHUB_OUTPUT"
+              echo "routed=${{ steps.store_fresh_plan.outcome == 'success' }}" >> "$GITHUB_OUTPUT"
+              echo "apply_outcome=skipped" >> "$GITHUB_OUTPUT"
               echo "review_outcome=${{ steps.review_fresh.outputs.outcome }}" >> "$GITHUB_OUTPUT"
               echo "review_step_outcome=${{ steps.review_fresh.outcome }}" >> "$GITHUB_OUTPUT"
             fi
@@ -569,11 +569,9 @@ jobs:
         # non-success (guard internal error / an explicit REVISE / apply failure). Consumes the
         # RESOLVED triple above so the saved-plan and fresh-replan paths share one write.
         #
-        # Decision 154 / rec-2862: pre-apply-failure is computed INLINE from steps.apply /
-        # steps.apply_fresh directly -- NEVER via steps.resolved (that aggregator is defined AFTER
-        # both apply steps, which would contradict the subset rule). BOTH apply steps (apply AND
-        # apply_fresh -- this job's DEP-10 stale-fallthrough can run either or both) must report
-        # 'skipped' AND one of {artifact_sha, tfvars, tf_init, build_ducklake, fetch_plan} must
+        # Decision 154 / rec-2862: pre-apply-failure is computed INLINE from steps.apply directly --
+        # NEVER via steps.resolved (that aggregator is defined AFTER it, which would contradict the
+        # subset rule). The apply step must report 'skipped' AND one of {artifact_sha, tfvars, tf_init, build_ducklake, fetch_plan} must
         # report 'failure'. guard/review/replan/guard_fresh/review_fresh are deliberately EXCLUDED
         # -- they must keep latching red.
         if: always()
@@ -589,7 +587,7 @@ jobs:
           plan-sha-mode: unchecked
           working-directory: ${{ env.WORKDIR }}
           pre-apply-failure: >-
-            ${{ steps.apply.outcome == 'skipped' && steps.apply_fresh.outcome == 'skipped' && (steps.artifact_sha.outcome == 'failure' || steps.tfvars.outcome == 'failure' || steps.tf_init.outcome == 'failure' || steps.build_ducklake.outcome == 'failure' || steps.fetch_plan.outcome == 'failure') }}
+            ${{ steps.apply.outcome == 'skipped' && (steps.artifact_sha.outcome == 'failure' || steps.tfvars.outcome == 'failure' || steps.tf_init.outcome == 'failure' || steps.build_ducklake.outcome == 'failure' || steps.fetch_plan.outcome == 'failure') }}
           failed-step: >-
             ${{ steps.artifact_sha.outcome == 'failure' && 'artifact_sha' || (steps.tfvars.outcome == 'failure' && 'tfvars' || (steps.tf_init.outcome == 'failure' && 'tf_init' || (steps.build_ducklake.outcome == 'failure' && 'build_ducklake' || (steps.fetch_plan.outcome == 'failure' && 'fetch_plan' || '')))) }}
 
@@ -857,7 +855,6 @@ jobs:
       - name: Install dependencies
         run: |
           python -m venv .venv
-          .venv/bin/pip install --quiet --upgrade pip
           .venv/bin/pip install -r requirements.txt -e "packages/ontheloop-py[aws,github]"
 
       - name: File reconcile_starved rec (Decision 55 anti-masking observability)
@@ -875,6 +872,7 @@ jobs:
           sys.path.insert(0, os.environ.get("GITHUB_WORKSPACE", str(Path.cwd())))
 
           from scripts.ops_data_portal import file_rec
+          from scripts.ops_portal.acceptance_lint import registered_probe
 
           red_sha = os.environ.get("RED_SHA", "unknown")
           repo = os.environ.get("GITHUB_REPOSITORY", "unknown")
@@ -904,10 +902,7 @@ jobs:
               # parentheses -- makes file_rec RAISE and this job file nothing on precisely the
               # starved episode it exists to record. Verified offline by
               # TestReconcileStarvedFilingJobShape::test_acceptance_passes_the_live_portal_linter.
-              "acceptance": (
-                  "aws s3 cp s3://agent-platform-data-lake/convergence/personal/sandbox.json - "
-                  "--profile agent_platform | grep -q green"
-              ),
+              "acceptance": f"{registered_probe('reconcile_starved', '--assert-record')} green",
           }
           rec_id = file_rec(fields)
           print(f"file-reconcile-starved-rec: filed {rec_id}")

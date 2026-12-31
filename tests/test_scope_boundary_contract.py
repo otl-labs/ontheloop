@@ -22,6 +22,7 @@ import yaml
 from scripts.checks.verification import validate_scope_boundary as _check_module
 from scripts.decisions_md import iter_decision_sections
 from scripts.roadmap.plan_document import WeakeningDisposition
+from tests.fixtures.contract_comments import comment_above
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CONTRACT_PATH = REPO_ROOT / "docs" / "contracts" / "implement-scope-boundary.yaml"
@@ -39,6 +40,10 @@ _STOP_DISPOSITION = (
 
 def _load_contract() -> dict[str, Any]:
     return yaml.safe_load(CONTRACT_PATH.read_text(encoding="utf-8"))
+
+
+def _comment(*keys: str) -> str:
+    return comment_above(CONTRACT_PATH.read_text(encoding="utf-8"), *keys)
 
 
 def _decision_block(number: int) -> str:
@@ -122,7 +127,7 @@ class TestContractShape:
 
     def test_sanction_row_eligibility_excludes_hand_written_test_files(self) -> None:
         """AC 3/AC 9: sanction_row_eligibility is a TOP-LEVEL key naming hand-written test files
-        ineligible for a sanction row, citing the rec-3357 residual as the reason and rec-3586's
+        ineligible for a sanction row, its comment naming the rec-3357 residual as the reason and rec-3586's
         narrowing as the consequence -- and the rule holds executably: no sanction_rows entry may
         derive a tests/** path."""
         doc = _load_contract()
@@ -132,8 +137,9 @@ class TestContractShape:
         )
         ineligible = eligibility["ineligible"]
         assert "hand-written test files" in ineligible.lower() or "hand-written test" in ineligible
-        assert "rec-3357" in ineligible
-        assert "rec-3586" in ineligible
+        owners = _comment("sanction_row_eligibility", "ineligible")
+        assert "rec-3357" in owners
+        assert "rec-3586" in owners
 
         for name, row in doc["sanction_rows"].items():
             template = row.get("sanctions", {}).get("path_template", "")
@@ -169,7 +175,7 @@ class TestContractShape:
         row = doc["sanction_rows"]["roadmap_liveness_baseline_shrink"]
         assert row["trigger"]["kind"] == "scope_contains_file"
         assert row["trigger"]["file"] == "docs/ROADMAP-PLATFORM.yaml"
-        assert row["sanctions"]["path_template"] == "config/roadmap_liveness_baseline.yaml"
+        assert row["sanctions"]["path_template"] == "ontheloop/roadmap/liveness_baseline.yaml"
         assert row.get("prohibited_field_edits") == []
 
         entries = [e for e in doc["amendment_log"] if e.get("date") == "2026-09-08"]
@@ -184,12 +190,12 @@ class TestContractShape:
     def test_secrets_baseline_retired_from_unmodelled_companions(self) -> None:
         """PLAN-secrets-baseline-sanction-row: .secrets.baseline is no longer an unmodelled
         companion -- it is now the secrets_baseline_regeneration sanction row's own subject --
-        while config/composite_action_body_baseline.yaml remains unmodelled (still below the
+        while ontheloop/checks/composite_action_body_baseline.yaml remains unmodelled (still below the
         evidence bar for its own trigger rule)."""
         doc = _load_contract()
         companions = {row["path"] for row in doc["unmodelled_companions"]}
         assert ".secrets.baseline" not in companions
-        assert "config/composite_action_body_baseline.yaml" in companions
+        assert "ontheloop/checks/composite_action_body_baseline.yaml" in companions
         row = doc["sanction_rows"]["secrets_baseline_regeneration"]
         assert row["trigger"]["kind"] == "scope_file_in_secrets_baseline"
         assert row["sanctions"]["path_template"] == ".secrets.baseline"
@@ -356,10 +362,9 @@ class TestWeakeningSurfacingContract:
         assert literal_values == contract_keys
 
     def test_ineligible_cites_rec_4413_and_still_rec_3357(self) -> None:
-        doc = _load_contract()
-        ineligible = doc["sanction_row_eligibility"]["ineligible"]
-        assert "rec-4413" in ineligible
-        assert "rec-3357" in ineligible
+        owners = _comment("sanction_row_eligibility", "ineligible")
+        assert "rec-4413" in owners
+        assert "rec-3357" in owners
 
     def test_exactly_one_amendment_log_entry_names_this_plan(self) -> None:
         doc = _load_contract()
@@ -383,9 +388,10 @@ class TestPlanDefectLoop:
         escalation = _load_contract()["deviation_trigger"]["escalation"]
         assert "standing direction" in escalation
         assert (
-            "a fix to gated text (docs/contracts/approval-routing.yaml) or any loosened assertion "
+            "a fix to gated text (the project's approval routing) or any loosened assertion "
             "still needs the human's own approval" in escalation
         )
+        assert "docs/contracts/approval-routing.yaml" in _comment("deviation_trigger", "escalation")
         assert "nothing is loosened to obtain green" in escalation
 
     def test_amendment_procedure_names_the_prohibited_field_edits_case_and_commit_subject(self) -> None:
@@ -395,8 +401,10 @@ class TestPlanDefectLoop:
 
     def test_hand_written_test_clause_records_the_two_plan_time_declarations(self) -> None:
         ineligible = _load_contract()["sanction_row_eligibility"]["ineligible"]
-        assert "tests/test_session_preflight_decomposition.py's frozen_report_key set" in ineligible
-        assert "config/structural_size_budgets.yaml" in ineligible
+        owners = _comment("sanction_row_eligibility", "ineligible")
+        assert "tests/test_session_preflight_decomposition.py's frozen_report_key set" in owners
+        assert "a test's hand-written freeze of a report's keys" in ineligible
+        assert "ontheloop/checks/structural_size_budgets.yaml" in ineligible
         assert "declared at plan time, never sanctioned" in ineligible
 
     def test_one_amendment_log_entry_names_this_plan(self) -> None:

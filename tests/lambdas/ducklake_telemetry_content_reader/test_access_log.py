@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pytest
 
+import src.lambdas.ducklake_telemetry_content_reader.handler as h
+from src.common import ducklake_runtime as rt
 from src.lambdas.ducklake_telemetry_content_reader import access_log
+from src.telemetry.identity import _assemble_ulid
 
 pytestmark = pytest.mark.unit
 
@@ -21,7 +25,8 @@ def caller_event(body: dict[str, Any] | str, role: str = "PlatformDev") -> dict[
     }
 
 
-_FIELDS = {"event", "role", "verb", "status", "session_id", "rows", "masked_bytes", "mask_counts", "request_id"}
+_FIELDS = {"event", "role", "verb", "status", "session_id", "day_from", "day_to", "rows", "masked_bytes", "mask_counts"}
+_FIELDS |= {"request_id", "session_ids"}
 
 
 def _line(capsys: pytest.CaptureFixture[str]) -> dict:
@@ -82,7 +87,42 @@ def test_mixed_absent_and_malformed_shapes_are_unknown(capsys: pytest.CaptureFix
         assert _line(capsys)["role"] == "unknown"
 
 
+def test_window_read_logs_its_days_and_no_session(capsys: pytest.CaptureFixture[str]) -> None:
+    access_log.write(
+        caller_event({}), "transcript_window_search_masked", 200, 2, 9, {}, "req-2", None, "2026-12-18", "2026-12-20"
+    )
+    line = _line(capsys)
+    assert set(line) == _FIELDS and line["session_id"] is None
+    assert (line["day_from"], line["day_to"]) == ("2026-12-18", "2026-12-20")
+    access_log.write(caller_event({}), "transcript_row_masked", 200, 1, 1, {}, None, "01ARZ3NDEKTSV4RRFFQ69G5FAV")
+    line = _line(capsys)
+    assert line["day_from"] is None and line["day_to"] is None
+
+
 def test_write_never_raises(capsys: pytest.CaptureFixture[str]) -> None:
     access_log.write({}, "v", 200, 0, 0, {"x": object()}, None, None)  # type: ignore[dict-item]
     line = _line(capsys)
     assert line["role"] == "unknown" and line["event"] == "telemetry_content_read"
+
+
+def test_last_rows_read_logs_every_session_asked_for(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("TELEMETRY_META_SCHEMA", rt.TELEMETRY_PROD_META_SCHEMA)
+    monkeypatch.setenv("TELEMETRY_DATA_PATH", rt.TELEMETRY_PROD_DATA_PATH)
+
+    def asked(age_days: int) -> list[str]:
+        started = int((datetime.now(timezone.utc) - timedelta(days=age_days)).timestamp() * 1000)
+        return [_assemble_ulid(started, n.to_bytes(10, "big")) for n in (1, 2)]
+
+    for age, expected in ((1, 200), (120, 404)):
+        ids = asked(age)
+        unknown: dict[str, Any] = {"event_id": None, "stored": False, "conflicted_grain_keys": []}
+        rows = [{"session_id": i, **unknown} for i in ids]
+        monkeypatch.setattr(h, "_reads", lambda *a, _rows=rows: lambda query: _rows)
+        payload = {"action": "named_read", "verb": "transcript_last_rows_masked", "params": {"session_ids": ids}}
+        capsys.readouterr()
+        response = h.handler(caller_event(payload), None)
+        (line,) = [json.loads(ln) for ln in capsys.readouterr().out.splitlines() if '"telemetry_content_read"' in ln]
+        assert response["statusCode"] == line["status"] == expected
+        assert set(line) == _FIELDS and line["session_ids"] == ids and line["session_id"] is None

@@ -126,7 +126,7 @@ def _check_fetch_depth() -> None:
     """A dated correction on Decision 159 clause 1 (amends/subsumes it; mints no new Decision
     number, D177 post-lock dialect): every full-tier job -- the jobs
     _full_tier_jobs() derives, canary included -- must check out full history (fetch-depth: 0),
-    so history-dependent tests (e.g. the fast-tier corpus harness) never starve on a bounded
+    so history-dependent tests (e.g. the ones that run session preflight) never starve on a bounded
     depth. This rule subsumes the retired main-validate == 2 pin outright.
 
     pr-validate is NOT a full-tier job (it runs --pre only) -- Decision 181: that leg is

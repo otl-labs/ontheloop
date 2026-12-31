@@ -10,8 +10,8 @@ from unittest.mock import MagicMock
 import boto3
 import pytest
 
-from scripts.aws_profile import admin_profile_names
-from scripts.checks import _budget_recs, _common, _scaffolding
+from scripts.aws_profile import AdminProfileRefused, admin_profile_names
+from scripts.checks import _budget_recs, _common, _data_quality
 from scripts.checks.decisions import standards_census
 from scripts.checks.deps import affected_tests
 from scripts.ops.drain_glue_orphan import __main__ as drain
@@ -74,7 +74,7 @@ def _budget(monkeypatch: pytest.MonkeyPatch) -> list[str | None]:
 
 def _scaffold(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[str | None]:
     seen = _recording_session(monkeypatch)
-    _scaffolding._ensure_fresh_dq_body([], tmp_path / "absent.json")
+    _data_quality._ensure_fresh_dq_body([], tmp_path / "absent.json")
     return seen
 
 
@@ -159,3 +159,55 @@ def test_drain_glue_orphan_keeps_a_named_profile_under_environment_credentials(
     monkeypatch.setenv("AWS_CONFIG_FILE", str(project / "absent"))
     assert _drain(monkeypatch, "--profile", "named") == (0, ["named"])
     assert _drain(monkeypatch, "--profile", admin_profile_names()[0]) == (1, [])
+
+
+def _discovery_sessions(monkeypatch: pytest.MonkeyPatch, lookup: Any) -> list[str | None]:
+    seen: list[str | None] = []
+
+    def session(profile_name: str | None = None, **_: Any) -> Any:
+        seen.append(profile_name)
+        return MagicMock(client=MagicMock(side_effect=_Stop))
+
+    monkeypatch.setattr(boto3, "Session", session)
+    monkeypatch.setenv("OTL_OPS_VERBS_TRANSPORT", "function_url")
+    monkeypatch.delenv("DUCKLAKE_READER_URL", raising=False)
+    monkeypatch.delenv("DUCKLAKE_WRITER_URL", raising=False)
+    monkeypatch.setattr("subprocess.run", MagicMock(return_value=MagicMock(returncode=1, stdout="")))
+    with pytest.raises(RuntimeError, match="cannot reach"):
+        lookup()
+    return seen
+
+
+_DISCOVERY_CASES = [(None, None, "from_setting"), (None, "ambient", "ambient"), ("explicit", "ambient", "explicit")]
+
+
+@pytest.mark.parametrize(("named", "ambient", "expected"), _DISCOVERY_CASES)
+def test_reader_discovery_uses_the_setting_when_no_profile_is_given(
+    named: str | None, ambient: str | None, expected: str, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if ambient:
+        monkeypatch.setenv("AWS_PROFILE", ambient)
+    reader = ducklake_reader_client.DuckLakeReader(profile=named)
+    assert _discovery_sessions(monkeypatch, reader._reader_url) == [expected, expected]
+
+
+@pytest.mark.parametrize(("named", "ambient", "expected"), _DISCOVERY_CASES)
+def test_writer_discovery_uses_the_setting_when_no_profile_is_given(
+    named: str | None, ambient: str | None, expected: str, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if ambient:
+        monkeypatch.setenv("AWS_PROFILE", ambient)
+    assert _discovery_sessions(monkeypatch, lambda: writer_transport._resolve_writer_url(named)) == [expected, expected]
+
+
+@pytest.mark.parametrize("seam", ["reader", "writer"])
+def test_discovery_refuses_an_admin_name_from_the_setting(seam: str, project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (project / "ontheloop" / "project.yaml").write_text(
+        f"schema_version: 1\nclouds: {{aws: {{profile: {admin_profile_names()[0]}}}}}\n", encoding="utf-8"
+    )
+    lookups = {
+        "reader": ducklake_reader_client.DuckLakeReader()._reader_url,
+        "writer": writer_transport._resolve_writer_url,
+    }
+    with pytest.raises(AdminProfileRefused):
+        _discovery_sessions(monkeypatch, lookups[seam])

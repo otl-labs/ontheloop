@@ -1,9 +1,11 @@
-"""Ports contract check (Decisions 211 and 212): schema and cross-reference rules for docs/contracts/ports.yaml
-and, through _structural_assumptions, docs/contracts/structural-assumptions.yaml.
+"""Ports contract check (Decisions 211 and 212): schema and cross-reference rules for docs/contracts/ports.yaml, joined by
+_port_registry with the project's build status of each port, and, through _structural_assumptions, for
+docs/contracts/structural-assumptions.yaml.
 
 The contract is the sole port registry: ports with required verbs, adapters and tiers, a credential-free
 oracle or a recorded oracle gap, a conformance-suite pointer, cross-port coupling findings and the
-repository-structure assumptions otl init must not make. Rules enforced here:
+repository-structure assumptions otl init must not make. The build status file (role port_build_status) holds adapter and
+oracle status, suites and coupling findings; a missing or misfitting file fails. Rules enforced here:
 
 (a) coupling findings name only declared ports; (b) every owning_item resolves (tier item, optionally
 <item>:<criterion>; rec-NNNN by format; dec-NNN against the Decision corpus); (c) implemented adapter
@@ -24,11 +26,12 @@ import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 from scripts.checks import registry
+from scripts.checks.contracts import _port_registry
 from scripts.checks.contracts._structural_assumptions import check_structural_assumptions
 from scripts.decisions.ids import decision_number, load_id_grammar
 from scripts.paths import contract_rel, current, role_rel
 
-_CONTRACT_BASENAME = "ports.yaml"
+_CONTRACT_BASENAME = _port_registry.CONTRACT
 _CHECK_LABEL = "Ports contract"
 _SNAKE = r"^[a-z][a-z0-9_]*$"
 _DOC_KEYS = frozenset({"adapter_tiers", "adapter_status"})
@@ -307,11 +310,11 @@ def validate_ports_contract(failed: list[str], root: Path | None = None) -> None
     base = root if root is not None else current().project_root
     path = base / contract_rel(_CONTRACT_BASENAME)
     try:
-        body = PortsBody.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+        body = PortsBody.model_validate(_port_registry.load(base))
         findings = _rule_findings(body, base)
     except (OSError, yaml.YAMLError, ValidationError, KeyError, TypeError, ValueError) as exc:
         failed.append(_CHECK_LABEL)
-        print(f"  FAIL: {path}: {exc}")
+        print(f"  FAIL: {path} with {role_rel(_port_registry.ROLE)}: {exc}")
         registry.skipped(f"{_CONTRACT_BASENAME} not loadable")
         return
     if findings:

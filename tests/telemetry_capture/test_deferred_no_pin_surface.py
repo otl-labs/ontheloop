@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from scripts.checks.contracts import _port_registry
 from scripts.telemetry_capture import __main__ as cli
 from scripts.telemetry_capture import capture_warning as cw
 from scripts.telemetry_capture import state as capture_state
@@ -145,8 +146,9 @@ def test_capture_warning_imports_only_the_stdlib(tmp_path: Path) -> None:
 
 
 def test_warning_json_matches_hook_canary_shape(tmp_path: Path) -> None:
-    canary = (ROOT / ".claude" / "hooks" / "hook_canary.sh").read_text(encoding="utf-8")
-    printed = json.loads(canary.split("'")[3])
+    canary = [sys.executable, str(ROOT / ".claude" / "hooks" / "hook_canary.py")]
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(ROOT)}
+    printed = json.loads(subprocess.run(canary, env=env, capture_output=True, text=True, check=True).stdout)
     root = make_tree(tmp_path)
     stop_pass(root)
     stop_pass(root)
@@ -160,7 +162,7 @@ def shim_env(tmp_path: Path) -> dict[str, str]:
     runner.mkdir(exist_ok=True)
     (runner / "__init__.py").write_text("")
     (runner / "__main__.py").write_text("")
-    env = {**os.environ, **ON, "PYTHONPATH": str(tmp_path)}
+    env = {**os.environ, **ON, "PYTHONPATH": str(tmp_path), "CLAUDE_PROJECT_DIR": str(ROOT)}
     for name in ("OTL_TURN_CAPTURE", "GITHUB_ACTIONS"):
         env.pop(name, None)
     return env
@@ -233,7 +235,7 @@ def test_prompt_warning_record_is_not_a_witness() -> None:
 
 def test_sa02_states_the_deferral_warning_assumptions() -> None:
     contracts = ROOT / "docs" / "contracts"
-    text = " ".join((contracts / "ports.yaml").read_text(encoding="utf-8").split())
+    text = " ".join(str(_port_registry.load(ROOT)["coupling_findings"]).split())
     sibling = " ".join((contracts / "structural-assumptions.yaml").read_text(encoding="utf-8").split())
     sa02 = sibling[sibling.index("SA-02") :]
     assert "hookSpecificOutput.additionalContext" in sa02 and "version field" in sa02

@@ -12,7 +12,9 @@ import pytest
 import yaml
 
 from scripts.checks.misc import validate_capture_coverage as subject
+from scripts.personas import persona_index
 from tests.fixtures.declared_testpaths import declare_source_roots
+from tests.fixtures.source_registry import write_registry
 
 TODAY = dt.date(2026, 12, 7)
 REPO = Path(__file__).resolve().parents[3]
@@ -64,7 +66,7 @@ def _tree(root: Path, agents: dict[str, Any] | None = None, files: dict[str, str
         ]
     }
     _write(root, "docs/contracts/ports.yaml", yaml.safe_dump(ports))
-    _write(root, "config/agent/data_quality/source_registry.yaml", "entries:\n  - {canonical_id: ci_rca}\n")
+    write_registry(root, [{"canonical_id": "ci_rca"}])
     _write(root, "docs/contracts/executor-personas.yaml", "personas:\n  - {persona: plan_critic}\n")
     _write(root, "docs/contracts/project-configuration.yaml", "settings: []\n")
     _write(root, "docs/DECISIONS.md", "## Decision 238: t (Decided)\n\n```yaml\nstatus: Decided\n```\n")
@@ -241,12 +243,15 @@ def test_unknown_host_persona_host_agent_or_adapter_fails(tmp_path: Path) -> Non
         assert _any(problems, needle), needle
 
 
+def test_an_unreadable_source_registry_leaves_every_agent_unknown(tmp_path: Path) -> None:
+    root = _tree(tmp_path, files={"config/agents/source_registry.yaml": "entries: 3\n"})
+    assert any("ci_rca" in p for p in _problems(root))
+
+
 def test_persona_id_agent_refused(tmp_path: Path) -> None:
     files = {
         "docs/contracts/executor-personas.yaml": "personas:\n  - {persona: plan_critic, registry_key: plan-critique}\n",
-        "config/agent/data_quality/source_registry.yaml": (
-            "entries:\n  - {canonical_id: ci_rca}\n  - {canonical_id: plan-critique}\n"
-        ),
+        "ontheloop/agents/source_registry.yaml": ("entries:\n  - {canonical_id: ci_rca}\n  - {canonical_id: plan-critique}\n"),
     }
     bad = _tree(
         tmp_path / "bad", _doc(surfaces=BASE["surfaces"] + [_row(id="r2", agent="plan_critic", capture=PENDING)]), files
@@ -259,6 +264,14 @@ def test_persona_id_agent_refused(tmp_path: Path) -> None:
     assert [p for p in _problems(good) if "agent " in p] == []
     odd = _tree(tmp_path / "odd", _doc(surfaces=BASE["surfaces"] + [_row(id="r3", agent=["x"], capture=PENDING)]), files)
     assert _any(_problems(odd), "L1", "agent")
+
+
+def test_a_persona_of_the_projects_own_part_is_known_by_its_registry_key(tmp_path: Path) -> None:
+    surfaces = BASE["surfaces"] + [_row(id="r2", agent="terraform_plan_reviewer", capture=PENDING)]
+    files = {rel: (REPO / rel).read_text(encoding="utf-8") for rel in persona_index.rels()}
+    assert _any(
+        _problems(_tree(tmp_path, _doc(surfaces=surfaces), files)), "'terraform_plan_reviewer'", "'terraform-plan-review'"
+    )
 
 
 def test_ci_workflows_copy_disagreement_fails(tmp_path: Path) -> None:

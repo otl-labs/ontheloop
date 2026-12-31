@@ -34,28 +34,29 @@ You are a Lead Software Developer writing production-quality Python. Primary dev
 - ruff formatting; line length 127.
 - No emojis in code, scripts, or documentation. Use plain ASCII hyphens (`-`) instead of em dashes.
 - Default to no comments. Only add a comment when the *why* is non-obvious.
-- Use Bash syntax in scripts; never emit PowerShell unless explicitly asked.
 
 ## Shell invocations
 - Always invoke `bin/venv-python` instead of `python` or `python3`.
-- Each Bash tool invocation is independent -- do not rely on `source .venv/bin/activate` or `source .venv/Scripts/activate`; use `bin/venv-python` directly instead.
 - Session GitHub access is via the `github` MCP server (`mcp__github__*`), merges excepted. The gh CLI may ship with the cloud image; new session-side scripts, checks and VP commands still prefer MCP, and CI runner steps may use `gh`.
 
 ## Safety
 - Never `eval()` or `exec()`. Parse untrusted expressions with a restricted, purpose-built parser instead.
 - Never raise exceptions during module import. Defer validation to explicit calls.
 - Terraform never reads a build artifact (environment-taxonomy.yaml); `try()` file reads.
-- Terraform apply model: see `environment-taxonomy.yaml` (Axis A + Guard classification subsection), the sole SoT. Short form: sandbox auto-applies behind the deterministic guard (Decision 77); in-budget IAM inline-policy/attachment UPDATEs on managed boundary-carrying roles auto-apply (T2.25 / Decision 92 point 5); trust/destroy/out-of-budget IAM route to `tf-gated-apply`. Bootstrap: CI on one approval, protected set in CloudShell (Decision 257).
+- Terraform apply model: see `environment-taxonomy.yaml` (Axis A + Guard classification subsection), the sole SoT. Short form: every sandbox apply waits for the operator's `tf-gated-apply` approval (Decision 329); trust/destroy/out-of-budget IAM needs a second one there. Bootstrap: CI on one approval, protected set in CloudShell (Decision 257).
 - **Deployment model (Decision 283):** three agent intents, one trigger each -- infra = open a PR touching `terraform/**`, CI plans and applies; code = the governed code-deploy channel (Terraform not involved); red/drift = the heal verb `docs/contracts/deploy-paths.yaml`'s reconcile row selects. Agents never run terraform apply: in the human-gated break-glass admin tier (below/`terraform/CLAUDE.md`) an agent prepares the plan or block and the operator reviews and runs it (Decision 256 cl.3); operators may always invoke it directly. See `docs/contracts/deploy-paths.yaml` for the full intent -> trigger -> recovery index.
 - **Lambda deploy channel (Decision 125/126):** the DuckLake Lambdas' code is decoupled from `terraform/personal` infra apply as of #544 (see `environment-taxonomy.yaml` (conformance) and `docs/contracts/build-lambda.yaml`'s `deploy_channels`) and deploy through a governed code-deploy CD channel; `bin/venv-python -m scripts.build_lambda --ducklake-only --deploy` is break-glass-only, never the routine default. See `docs/contracts/deploy-paths.yaml` for the authoritative channel status. Heuristic: when a production action (e.g. a Lambda code deploy) is auto-denied or has no obvious in-session path, check `docs/contracts/deploy-paths.yaml` first, then grep `.github/workflows/` for a governed CD path before falling back to a local permission grant.
 - Windows subprocess: pass `encoding='utf-8', errors='replace'` with `text=True`. Use `sys.executable` - not the string `'python'` or `'pip'`.
 - Scope boundary (LOCATION touched-files + CONTENT never-weaken invariants, evaluator `validate_scope_boundary`) is `docs/contracts/implement-scope-boundary.yaml` (Decision 59); out-of-scope bugs become recommendations via `scripts/ops_data_portal.py`, not inline fixes.
 - Port code: record couplings in `docs/contracts/ports.yaml` and repo assumptions in `docs/contracts/structural-assumptions.yaml`.
+- **Workflows and text:** a new workflow never acts on the text of a pull request, issue or comment.
+- **Approvals:** code that reads a person's approval reads it through the `human_approval` port.
+- **Instructions:** instructions to agents live in AGENTS.md, CLAUDE.md, `.claude/`, `docs/contracts/` and `ontheloop/guidance/`, never among a folder's code or test files.
 
 ## SLOC governance -- decompose by default, don't raise (Decision 128, amends Decision 102)
-- The 500-SLOC-per-file limit (`config/sloc_budgets.yaml`, `validate_sloc_limits`) is load-bearing (rationale: Decision 128) -- a raise is never a frictionless edit.
+- The 500-SLOC-per-file limit (`ontheloop/checks/sloc_budgets.yaml`, `validate_sloc_limits`) is load-bearing (rationale: Decision 128) -- a raise is never a frictionless edit.
 - **When a change pushes a file past its budget (or past 500 for an unregistered file), decompose it** into a facade package (Decision 80/104/124 pattern: `__init__.py` facade re-exporting the full public surface, cohesive submodules each under budget) -- this is the default response, not a raise.
-- A budget raise is a deliberate, reviewable exception: the entry line in `config/sloc_budgets.yaml` must carry an inline `# raise-approved: dec-NNN <reason>` marker naming a real `## Decision NNN:` header that AUTHORIZES the entry (Decision 165) -- `validate_sloc_budget_raises` fails the PR on any unmarked increase, new >500-SLOC registration, or unauthorized marker; decreases and removals are always unrestricted.
+- A budget raise is a deliberate, reviewable exception: the file's entry line must carry an inline `# raise-approved: dec-NNN <reason>` marker naming a real `## Decision NNN:` header that AUTHORIZES the entry (Decision 165) -- `validate_sloc_budget_raises` fails the PR on any unmarked increase, new >500-SLOC registration, or unauthorized marker; decreases and removals are always unrestricted.
 - `--update-sloc-budgets` never auto-seeds a newly-oversized, unregistered file -- decompose it, or register it deliberately with the marker.
 
 ## Branching - never edit or commit on `main`
@@ -101,14 +102,14 @@ cl.1-2). Each skill's description has the rest.
 When a slash command instructs you to "apply" or "invoke" a skill, use the `Skill` tool - never `Read` a `SKILL.md`.
 
 ## Operational data governance - Single Portal Invariant
-All recommendation and decision writes go through `python -m scripts.ops_data_portal`. Never `Edit` or `Write` to `logs/.decisions-index.jsonl` directly -- `validate.py` will fail CI. Recommendations have no local cache (Decision 215): read them through the ducklake-reads named verbs. Recommendation IDs are allocated BY THE WRITER atomically with the insert (`file_ops`, Decision 84 I-2) -- never client-side; decision numbering authority is `DECISIONS.md` (callers supply `decision_id`). The local decisions JSONL is a read-only cache.
+All recommendation and decision writes go through `python -m scripts.ops_data_portal`. Never `Edit` or `Write` the decisions read cache (`.decisions-index.jsonl`) -- `validate.py` will fail CI. Recommendations have no local cache (Decision 215): read them through the ducklake-reads named verbs. Recommendation IDs are allocated BY THE WRITER atomically with the insert (`file_ops`, Decision 84 I-2) -- never client-side; decision numbering authority is `DECISIONS.md` (callers supply `decision_id`). The local decisions JSONL is a read-only cache.
 
 Agent surface is three functions: `file_rec`, `update_rec`, `sync`. Do not call `sync.ops` or any pull CLI directly. Agent sessions reach the reader/writer API routes via the `agent_platform` profile, signed by the proxy as user agent-platform-session (Decision 256); CI uses the Function URLs; no session assumes a role. If unreachable, check `bin/venv-python -m scripts.aws_identity caller-arn --profile agent_platform` (the session-start hook `.claude/hooks/session_start_aws.sh` reports it each session); a rotated key goes in the environment's network secret. A write that cannot complete FAILS LOUDLY at the call site -- there is no offline outbox (Decision 84 I-4); re-file after restoring connectivity.
 
 ## Warehouse-as-source-of-truth invariant
 This is an append-only lakehouse: the warehouse is the single source of truth for operational data, and local files are never upstream of it.
 - `ops_recommendations`, `ops_decisions`, `ops_priority_queue` live in DuckLake-on-Neon, the SOLE backend (Decision 84; no rollback flag). Reads use the closed `ducklake_reader` NAMED VERBS (no caller SQL); writes use `ducklake_writer`. `ops_decisions` rebuilds from `DECISIONS.md` via `ops_data_portal --backfill-decisions-md`.
-- A local file's only role is a read cache (`logs/.decisions-index.jsonl`, rebuilt from the reader; recs have none). **Hard rule: a read cache is never a write source** -- replaying `logs/` into the warehouse resurrects rows (Decision 84). Legitimate writes: (a) `file_rec` / `update_rec`, (b) ETL from a non-warehouse source of truth (`DECISIONS.md` -> `ops_decisions`); review any other warehouse writer for replay-from-cache.
+- A local file's only role is a read cache (the decisions read cache, rebuilt from the reader; recs have none). **Hard rule: a read cache is never a write source** -- replaying it into the warehouse resurrects rows (Decision 84). Legitimate writes: (a) `file_rec` / `update_rec`, (b) ETL from a non-warehouse source of truth (`DECISIONS.md` -> `ops_decisions`); review any other warehouse writer for replay-from-cache.
 - Stale local data: rebuild with `bin/venv-python -m scripts.sync.ops sync`; never replay the local file upstream.
 
 ## Data-modeling default
@@ -132,7 +133,7 @@ AGENTS.md keeps only the machine-enforced norms and one-line triggers below.
 | Tier | When | Command | Gate |
 |---|---|---|---|
 | Fast (`--pre`) | PR / edit loop | `bin/venv-python -m scripts.validate --pre` | Authoritative pre-merge gate when run by PR CI (Decision 73); advisory only when run outside CI |
-| Full | Pre-handoff (local) + post-merge on `main` | `bin/venv-python -m scripts.validate` | See `## Merge protocol` (post-merge disposition). |
+| Full | On GitHub, post-merge on `main` | `bin/venv-python -m scripts.validate` | See `## Merge protocol` (post-merge disposition). |
 
 The full tier outruns CC-web's 10-min foreground cap: from the top-level session (a subagent never gets the
 completion), run it and any long validate as a Bash `run_in_background: true`, `timeout: 7200000` task, never
@@ -147,10 +148,7 @@ fires, only its committer-email half (`%ce != noreply@anthropic.com`) is real. N
 ## Merge protocol
 - **Post-merge full-tier failure on `main`**: ci-rca files a `source=ci_rca` rec, `priority=critical` unless tests-only (High, fast lane); else `/plan` or a manual revert PR (forward-fix, never auto-revert; no inline workaround -- Decision 226, `red-main-recovery.yaml`).
 - **PR-branch `--pre` failure**: per `docs/contracts/ci-rca-lifecycle.yaml` trigger_scope, no rec is filed and nothing gates -- ci-rca watches `main` only; diagnose and fix on the branch (Git-ops step 6).
-- Manual confirmation: if `validate.py` appears to skip tests, run `pytest` directly to confirm.
 
 ## Instruction architecture
 The layered contract (Layer 1 universal rules through Layer 7 project guidance) is at
 `docs/contracts/instruction-architecture.yaml` -- see it for the full layer table.
-
-Scheduled agents are retired (Decision 302); T4.12 rebuilds them as a captured surface.

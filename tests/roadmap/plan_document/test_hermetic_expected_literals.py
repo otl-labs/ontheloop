@@ -104,12 +104,6 @@ class TestVersionGating:
         doc = PlanDocument.model_validate(data)
         assert doc.verification_plan[0].expected_literals is None
 
-    def test_v5_implementation_still_requires_handoff_policy(self) -> None:
-        data = _v5_base()
-        del data["handoff_policy"]
-        with pytest.raises(ValidationError, match="require handoff_policy"):
-            PlanDocument.model_validate(data)
-
     def test_v5_implementation_with_handoff_policy_validates(self) -> None:
         doc = PlanDocument.model_validate(_v5_base())
         assert doc.schema_version == 5

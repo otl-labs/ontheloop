@@ -55,6 +55,7 @@ class TestReadback:
         out = capsys.readouterr().out
         assert f"READBACK UNEXPECTED {sha} extra=['rec-1', 'rec-2']" in out
         assert "implementation_declared is false" in out and "never drop the trailer" in out
+        assert "('Before the first push' item 3)" in out
 
     def test_extra_rec_on_declared_plan_has_no_declare_remedy(self, tmp_path, monkeypatch, capsys):
         repo, sha = _merged(tmp_path, monkeypatch, message="feat\n\nResolves: rec-1, rec-2, rec-9\n")

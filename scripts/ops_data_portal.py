@@ -87,13 +87,13 @@ from scripts.ops_portal.ci_rca_schema import (  # noqa: F401
     assert_derived_priority,
 )
 from scripts.ops_portal.cli import main
+from scripts.ops_portal.closing_record_gate import assert_closure_basis
 from scripts.ops_portal.closure_gate import (  # noqa: F401
     ARTIFACT_KINDS,
     KIND_STRENGTH,
     WAIVER_CATEGORIES,
     AcceptanceVerdictRefused,
     ClosureArtifactRequired,
-    assert_closure_basis,
     assert_closure_obligation,
     closure_stamps_applicable,
     confirmed_track_stamp,
@@ -555,7 +555,14 @@ def update_rec(
     assert_closure_basis(existing, merged, rec_id, closing_sha, acceptance_verdict)
 
     # ops_recommendations always routes to DuckLake (Decision 81 cl.7 / T2.19).
-    _ducklake_write("ops_recommendations", merged, action="update_ops", profile=profile)
+    _ducklake_write(
+        "ops_recommendations",
+        merged,
+        action="update_ops",
+        profile=profile,
+        closure_record=acceptance_verdict,
+        closing_sha=closing_sha,
+    )
     logger.info("[PORTAL] Updated %s: %s", rec_id, list(updates.keys()))
     return True
 

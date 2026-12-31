@@ -14,6 +14,7 @@ TREE_NAMES = ("head", "main")
 _READ_TREE_KEYS = ("max_calls", "max_read_bytes", "max_search_results", "max_total_bytes")
 _BUDGET_KEYS = ("max_turns", "max_wall_clock_seconds", "max_revisions")
 _WRAP_UP_KEYS = ("notice_turns_left", "stop_tools_turns_left")
+_WHOLE_READS_KEYS = ("blob", "headings", "verdicts")
 
 
 class RunRefused(Exception):
@@ -39,6 +40,7 @@ class LoadedContract:
     trees: tuple[str, ...] = ()
     read_tree_budget: dict[str, int] | None = None
     wrap_up: tuple[int, int] | None = None
+    whole_reads: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = ()
 
 
 def _positive_int(value: Any) -> bool:
@@ -57,6 +59,43 @@ def wrap_up_problem(budget: dict[str, Any], max_turns: int) -> str | None:
         return "budget.wrap_up values must be positive integers"
     if not stop < notice < max_turns:
         return "budget.wrap_up needs stop_tools_turns_left < notice_turns_left < max_turns"
+    return None
+
+
+def _whole_reads_row_problem(row: Any, capabilities: list[Any], enum: list[Any]) -> str | None:
+    if not isinstance(row, dict) or set(row) != set(_WHOLE_READS_KEYS):
+        return "each budget.whole_reads row must be a mapping of exactly blob, headings and verdicts"
+    blob, headings, verdicts = row["blob"], row["headings"], row["verdicts"]
+    if not isinstance(blob, str) or f"read_input:{blob}" not in capabilities:
+        return f"budget.whole_reads blob {blob!r} is not named as read_input:<blob> in capabilities"
+    if not isinstance(headings, list) or not headings or not all(isinstance(h, str) and h for h in headings):
+        return f"budget.whole_reads headings of {blob} must be a non-empty list of non-empty strings"
+    if not isinstance(verdicts, list) or not verdicts or not all(isinstance(v, str) and v in enum for v in verdicts):
+        return f"budget.whole_reads verdicts of {blob} must be a non-empty list drawn from output_schema's verdict enum"
+    return None
+
+
+def whole_reads_problem(data: dict[str, Any]) -> str | None:
+    """None when budget carries no whole_reads key or a well-formed one; else the refusal (loader and check share it)."""
+    budget = data.get("budget")
+    if not isinstance(budget, dict) or "whole_reads" not in budget:
+        return None
+    rows = budget["whole_reads"]
+    if not isinstance(rows, list) or not rows:
+        return "budget.whole_reads must be a non-empty list"
+    capabilities = data.get("capabilities") or []
+    properties = (data.get("output_schema") or {}).get("properties") or {}
+    enum = (properties.get("verdict") or {}).get("enum") or []
+    for row in rows:
+        problem = _whole_reads_row_problem(row, capabilities, enum)
+        if problem is not None:
+            return problem
+    blobs = [row["blob"] for row in rows]
+    if len(blobs) != len(set(blobs)):
+        return "budget.whole_reads names a blob more than once"
+    failures = data.get("failure_outputs") or []
+    if "changes_unread" not in [row.get("id") for row in failures if isinstance(row, dict)]:
+        return "a contract with budget.whole_reads needs a changes_unread failure output"
     return None
 
 
@@ -165,6 +204,12 @@ def load(contract_path: Path) -> LoadedContract:
     wrap_up = (
         (budget["wrap_up"]["notice_turns_left"], budget["wrap_up"]["stop_tools_turns_left"]) if "wrap_up" in budget else None
     )
+    problem = whole_reads_problem(data)
+    if problem is not None:
+        raise RunRefused(problem)
+    whole_reads = tuple(
+        (row["blob"], tuple(row["headings"]), tuple(row["verdicts"])) for row in budget.get("whole_reads") or []
+    )
     rule = data.get("verdict_consistency")
     if rule is not None and _rule_malformed(rule):
         raise RunRefused("verdict_consistency is malformed")
@@ -186,4 +231,5 @@ def load(contract_path: Path) -> LoadedContract:
         trees=tuple(trees),
         read_tree_budget=read_tree_budget,
         wrap_up=wrap_up,
+        whole_reads=whole_reads,
     )

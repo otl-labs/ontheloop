@@ -123,6 +123,16 @@ def import_env(project_root: Path, roots: Iterable[SourceRoot], variable: str) -
     return env
 
 
+def tree_env(tree: Path) -> dict[str, str]:
+    """The environment for a command run in another checkout of the project: that checkout's own package folders come
+    first, because the shared .venv installs the packages of the checkout it was made in."""
+    roots = [r for r in declared_source_roots(tree).roots if r.base != "."]
+    env = dict(os.environ)
+    if roots:
+        env["PYTHONPATH"] = os.pathsep.join([*(str(tree / r.base) for r in roots), *filter(None, [env.get("PYTHONPATH")])])
+    return env
+
+
 def source_dirs(project_root: Path, skip: tuple[str, ...] = ()) -> tuple[str, ...]:
     return tuple(r.directory for r in require_source_roots(project_root) if r.directory not in skip)
 

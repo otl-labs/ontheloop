@@ -120,7 +120,7 @@ class TestDeclarationSlotAndRowAccumulatorLifecycle:
 class TestFailureDetailChannel:
     """failure_detail(items) (this plan, coverage-failure-attribution): a second declaration
     channel alongside examined()/skipped() -- set, popped-and-cleared, and reset by
-    outcome_scope() exactly like _CURRENT_DECLARATION."""
+    outcome_scope() exactly like the declaration slot."""
 
     def test_failure_detail_declared_and_popped(self) -> None:
         registry.pop_failure_detail()  # clear any stray slot from a prior test

@@ -52,8 +52,9 @@ _GRADUATION_DEPS = (
         "scripts/paths/contracts.py",
         "scripts/paths/at_ref.py",
         "scripts/checks/verification/_role_at_ref.py",
-        "docs/contracts/path-roles.yaml",
-        "docs/contracts/project-configuration.yaml",
+        "scripts/paths/files.yaml",
+        "scripts/paths/roles.yaml",
+        "ontheloop/paths/roles.yaml",
     )
     # registry.py imports every domain's _manifest.py (Decision 169) -- a synthetic tree missing
     # any one of them fails the whole import chain, not just that domain's checks.

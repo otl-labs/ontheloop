@@ -17,7 +17,7 @@ _BUDGETS_HEADER = (
 
 
 def _load_sloc_budgets() -> dict[str, int]:
-    """Load config/sloc_budgets.yaml; return {} if absent or empty."""
+    """Load ontheloop/checks/sloc_budgets.yaml; return {} if absent or empty."""
     import yaml as _yaml  # noqa: PLC0415
 
     budget_path = _common.ROOT / role_rel("sloc_budgets")
@@ -28,7 +28,7 @@ def _load_sloc_budgets() -> dict[str, int]:
 
 
 def _update_sloc_budgets() -> None:
-    """Regenerate config/sloc_budgets.yaml with a downward-only ratchet.
+    """Regenerate ontheloop/checks/sloc_budgets.yaml with a downward-only ratchet.
 
     - Lowers any registered budget whose file shrank (never below its current SLOC).
     - Drops registered files now at or under the SLOC limit, or deleted.
@@ -77,8 +77,10 @@ def _update_sloc_budgets() -> None:
 
 _DECOMPOSE_FIRST_TEXT = (
     "Decision 128: decompose into a facade package first (an __init__.py facade re-exporting the public surface, "
-    f"cohesive submodules each under budget), because the {SLOC_LIMIT}-SLOC limit keeps files readable by lower-tier models. "
-    "A raise is a deliberate hand edit of config/sloc_budgets.yaml carrying an inline `# raise-approved: dec-NNN "
+    f"cohesive submodules each under budget). Why: code files have at most {SLOC_LIMIT} lines of code, so agents can read any "
+    "of them whole and no system is needed to pick out the relevant parts. Reconsider once agents can do that by "
+    "themselves, and maintaining the limit becomes a disproportionate overhead. "
+    "A raise is a deliberate hand edit of ontheloop/checks/sloc_budgets.yaml carrying an inline `# raise-approved: dec-NNN "
     "<reason>` marker whose cited Decision authorises the entry (Decision 165; see docs/contracts/marker-grammar.yaml)."
 )
 
@@ -119,7 +121,7 @@ def validate_sloc_limits(failed: list[str]) -> None:
                 )
         else:
             errors.append(
-                f"{rel}: {sloc} SLOC exceeds limit {SLOC_LIMIT} and is not registered in config/sloc_budgets.yaml. "
+                f"{rel}: {sloc} SLOC exceeds limit {SLOC_LIMIT} and is not registered in ontheloop/checks/sloc_budgets.yaml. "
                 f"{_DECOMPOSE_FIRST_TEXT} "
                 f"A bare '# complexity-waiver: decision-43' no longer authorises unbounded SLOC."
             )

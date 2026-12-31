@@ -15,12 +15,15 @@ import pytest
 import yaml
 
 from scripts.checks import registry
+from scripts.checks.contracts import _port_registry
 from scripts.checks.contracts.validate_ports_contract import validate_ports_contract
 from scripts.decisions import ids
+from tests.fixtures import port_registry
 
 _REPO = Path(__file__).resolve().parents[3]
 _COPIED = (
     "docs/contracts/ports.yaml",
+    port_registry.STATUS_REL,
     "docs/contracts/structural-assumptions.yaml",
     "docs/contracts/inference-provider.yaml",
     "docs/contracts/import-boundary.yaml",
@@ -51,7 +54,7 @@ def root(tmp_path: Path) -> Path:
         if src.is_file():
             (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(src, tmp_path / rel)
-    data = yaml.safe_load((tmp_path / _PORTS).read_text(encoding="utf-8"))
+    data = _port_registry.load(tmp_path)
     for port in data["ports"]:
         for adapter in port["adapters"]:
             if adapter.get("location"):
@@ -67,6 +70,10 @@ def root(tmp_path: Path) -> Path:
 
 
 def _mutate(root: Path, fn: Callable[[dict[str, Any]], None], rel: str = _PORTS) -> None:
+    """Change one contract; the port registry is changed as its two files joined."""
+    if rel == _PORTS:
+        port_registry.change(root, fn)
+        return
     path = root / rel
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     fn(data)
@@ -88,7 +95,7 @@ def test_real_contract_passes() -> None:
     failed: list[str] = []
     validate_ports_contract(failed)
     assert failed == []
-    declaration = registry._CURRENT_DECLARATION
+    declaration = registry.pop_declaration()
     ports = yaml.safe_load((_REPO / _PORTS).read_text(encoding="utf-8"))["ports"]
     assert declaration is not None and declaration.count == sum(1 for _ in ports)
 

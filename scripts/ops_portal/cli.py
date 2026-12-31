@@ -35,7 +35,7 @@ from pydantic import ValidationError
 from scripts import contract_rules
 from scripts.ops_portal import rec_pause
 from scripts.ops_portal.closure_verdict import cli_close_basis
-from scripts.paths import contract
+from scripts.paths import contract_schema
 from scripts.telemetry_capture.status_line import emit_status
 
 # --update-rec fields that thread straight into the update_rec() payload. Keys are
@@ -104,7 +104,7 @@ def _build_parser() -> argparse.ArgumentParser:
     """Construct the argparse parser. Behaviour-preserving extraction from main()."""
     from scripts.ops_data_portal import _CI_RCA_BACK_VALIDATE_DEFAULT_SINCE  # noqa: PLC0415
 
-    rec_fields = contract_rules.load_yaml(contract("ops_recommendations.yaml"))["fields"]
+    rec_fields = contract_rules.load_yaml(contract_schema("ops_recommendations.yaml"))["fields"]
 
     def rec_choices(field: str) -> list[str]:
         return list(rec_fields[field]["dq_intent"]["accepted_values"]["values"])

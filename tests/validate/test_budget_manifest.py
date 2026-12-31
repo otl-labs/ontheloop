@@ -21,19 +21,20 @@ from __future__ import annotations
 import itertools
 import json
 import sys
+import time
 from contextlib import ExitStack
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from scripts.checks import _budget_recs, registry
+from scripts.checks import _budget_assertion, _budget_recs, registry
 from scripts.checks.deps import affected_tests as at
 from scripts.checks.deps import module_cost_table as mct
 from scripts.checks.deps import selection_budget as sb
 from tests.fixtures.subprocess_stubs import _pre_mock_run
 from tests.fixtures.validate_module import _validate
 
-_CEILING = _validate._FORCED_FULL_SUITE_CEILING_SECONDS
+_CEILING = _budget_assertion._FORCED_FULL_SUITE_CEILING_SECONDS
 
 # Decision 182 repair, not a relaxation: a run with every phase at 0.0 is one whose whole elapsed is
 # UNATTRIBUTED, which the unwaivable non-test arm now claims. Cases naming a TEST-half arm therefore
@@ -84,8 +85,8 @@ def _drive_pre(
         patch("scripts.checks._common.get_changed_files", return_value=[]),
         patch("scripts.checks._common.run", side_effect=_pre_mock_run),
         patch.object(registry, "pre_sequence", return_value=pre_sequence_stub(checks=())),
-        patch("validate._file_budget_breach_rec"),
-        patch("validate._file_budget_bypass_rec"),
+        patch("scripts.checks._budget_assertion._file_budget_breach_rec"),
+        patch("scripts.checks._budget_assertion._file_budget_bypass_rec"),
     ]
     if test_phase_s is None:
         contexts.append(patch("time.monotonic", side_effect=itertools.chain([0.0], itertools.repeat(elapsed))))
@@ -268,7 +269,7 @@ class TestBudgetBlockCarriesTheSplit:
             stub_manifest={"full_suite_forced": False},
             test_phase_s=60.0,
             n_selected=12,
-            extra_patches=(patch("validate.build_budget_record", spy),),
+            extra_patches=(patch("scripts.checks._budget_assertion.build_budget_record", spy),),
         )
         assert code == 0
 
@@ -317,8 +318,8 @@ class TestNewOutcomesFileNoRec:
             elapsed=400.0,
             test_phase_s=20.0,
             extra_patches=(
-                patch("validate._file_budget_breach_rec", breach),
-                patch("validate._file_budget_bypass_rec", bypass),
+                patch("scripts.checks._budget_assertion._file_budget_breach_rec", breach),
+                patch("scripts.checks._budget_assertion._file_budget_bypass_rec", bypass),
             ),
         )
         assert code == 1
@@ -338,8 +339,8 @@ class TestNewOutcomesFileNoRec:
             test_phase_s=sb.TEST_BASE_SECONDS + 40.0,
             n_selected=200,
             extra_patches=(
-                patch("validate._file_budget_breach_rec", breach),
-                patch("validate._file_budget_bypass_rec", bypass),
+                patch("scripts.checks._budget_assertion._file_budget_breach_rec", breach),
+                patch("scripts.checks._budget_assertion._file_budget_bypass_rec", bypass),
             ),
         )
         assert code == 0
@@ -351,6 +352,46 @@ class TestNewOutcomesFileNoRec:
 
     def test_rec_filing_outcomes_still_has_exactly_its_two_producers(self) -> None:
         assert _budget_recs._REC_FILING_OUTCOMES == ("breach", "bypass")
+
+
+class TestRunnerSpeedInTheBlock:
+    """rec-7765: the block carries the runner-speed reading whatever the outcome, and the gauge never moves the verdict."""
+
+    _READING = {"version": 1, "loop_ms": [1.0] * 5, "parse_ms": [2.0] * 5, "cpu_model": "m", "cpu_count": 4, "python": "3"}
+
+    def _gauge(self, reading: dict | None = _READING):
+        return patch("scripts.checks.deps.runner_speed.measure", return_value=reading)
+
+    def test_a_passing_run_records_the_reading(self, monkeypatch: pytest.MonkeyPatch, pre_sequence_stub) -> None:
+        assert _drive_pre(monkeypatch, pre_sequence_stub, elapsed=60.0, extra_patches=(self._gauge(),)) == 0
+        assert _budget_block()["runner_speed"] == self._READING
+
+    def test_a_non_test_breach_records_the_reading(self, monkeypatch: pytest.MonkeyPatch, pre_sequence_stub) -> None:
+        code = _drive_pre(monkeypatch, pre_sequence_stub, elapsed=400.0, test_phase_s=20.0, extra_patches=(self._gauge(),))
+        assert code == 1
+        budget = _budget_block()
+        assert budget["outcome"] == "non_test_breach"
+        assert budget["runner_speed"] == self._READING
+
+    def test_a_null_reading_is_written_as_null_and_changes_nothing(
+        self, monkeypatch: pytest.MonkeyPatch, pre_sequence_stub
+    ) -> None:
+        code = _drive_pre(monkeypatch, pre_sequence_stub, elapsed=60.0, extra_patches=(self._gauge(None),))
+        assert code == 0
+        budget = _budget_block()
+        assert budget["runner_speed"] is None
+        assert (budget["outcome"], budget["elapsed_s"]) == ("within_budget", 60.0)
+
+    def test_the_gauges_own_time_is_in_no_governed_time(self, monkeypatch: pytest.MonkeyPatch, pre_sequence_stub) -> None:
+        def _slow_gauge() -> None:
+            later = time.monotonic() + 500.0
+            time.monotonic.side_effect = itertools.repeat(later)
+
+        slow = patch("scripts.checks.deps.runner_speed.measure", side_effect=_slow_gauge)
+        assert _drive_pre(monkeypatch, pre_sequence_stub, elapsed=60.0, extra_patches=(slow,)) == 0
+        budget = _budget_block()
+        assert budget["runner_speed"] is None
+        assert (budget["outcome"], budget["elapsed_s"]) == ("within_budget", 60.0)
 
 
 class TestBudgetBlockWriteIsNeverLoadBearing:

@@ -12,7 +12,7 @@
 #
 # Declared subject is deliberately narrow and distinct from the sibling contracts this file must
 # never duplicate: `environment-taxonomy.yaml` (sole SoT for the apply-model / guard
-# classification -- what auto-applies vs what blocks) and `deploy-paths.yaml` (intent -> trigger
+# classification -- what the guard passes vs what it blocks) and `deploy-paths.yaml` (intent -> trigger
 # -> recovery wayfinding, including `admin_out_of_band.procedure`). This file carries the CD
 # workflows' internal wiring -- never their classification rules.
 contract:
@@ -31,6 +31,7 @@ contract:
     check: validate_terraform_personal_cd
 
 amendment_log:
+  - {date: "2026-12-30", semantic_break: false, change_class: correction, summary: "PLAN-applies-wait-for-approval (Decision 329)"}
   - {date: "2026-12-27", semantic_break: false, change_class: prose_improvement, summary: "PLAN-clear-role-and-agent-titles (rec-7435): github_ci_planner is written drift-check AWS role; no value changes."}
   - {date: "2026-12-26", semantic_break: true, change_class: correction, summary: "PLAN-drift-check-reads-plan (rec-4255, rec-4631): only acting drift turns the record red; unexpected_drift_alert added."}
   - {date: "2026-12-25", semantic_break: false, change_class: correction, summary: "PLAN-pull-request-package-prefix (rec-6662): a pull request's packages go to lambda-packages/pr/; only main's jobs write the keys an apply reads."}
@@ -81,11 +82,11 @@ sticky_and_observed: >-
   apply failure. See `convergence_anchor` below for the full mechanism.
 
 concurrency_tradeoff: >-
-  (correct-by-design) A gated-apply job pending human approval holds the
-  `terraform-apply-sandbox` concurrency group (`cancel-in-progress: false`), so later auto-applies
-  queue behind it. This is intentional: serialisation prevents the saved plan.bin from going
+  (correct-by-design) A job pending human approval holds the
+  `terraform-apply-sandbox` concurrency group (`cancel-in-progress: false`), so later applies
+  queue behind it. Every apply waits (Decision 329), and GitHub keeps only the newest run queued behind a waiting one. This is intentional: serialisation prevents the saved plan.bin from going
   stale during the pending window, and applies must serialise on shared tfstate regardless.
-  Expected cost is low (near-zero gated frequency). If an approval is abandoned, reject it in the
+  Approve one change before merging the next. If an approval is abandoned, reject it in the
   GitHub Actions UI to release the queue.
 
 speculative_plan_and_apply_the_saved_plan:
@@ -119,9 +120,9 @@ speculative_plan_and_apply_the_saved_plan:
   workflow_dispatch_path:
     name: "workflow_dispatch (unchanged except gating)"
     steps:
-      - "The Terraform plan step is now if: github.event_name == 'workflow_dispatch' -- dispatch is the only auto-apply path that re-plans."
+      - "The Terraform plan step is now if: github.event_name == 'workflow_dispatch' -- dispatch is the only path in this workflow that re-plans."
       - "Use dispatch for the acknowledge-and-retry unlatch (naming the red commit or rec-id) OR for out-of-band applies (e.g. rolling back a manual admin change)."
-      - "A guard-ROUTED dispatch now reaches gated-apply (SANDBOX_FRESH_PLAN_ARTIFACT hand-off); plan_sha stays null on the dispatch path (Decision 183)."
+      - "Every dispatch plan reaches gated-apply (SANDBOX_FRESH_PLAN_ARTIFACT hand-off, Decision 329), after its names are shown in the run summary; plan_sha stays null on the dispatch path (Decision 183)."
   stale_saved_plan: >-
     (fail-closed, Decision 55 / CD.35) Terraform's native staleness check errors if the saved
     plan.bin's state serial is stale. The apply step exits non-zero -> the always-run convergence
@@ -155,7 +156,7 @@ alarm_only_scheduled_drift_detection:
   cron_cadence: "17 * * * * (hourly, offset off the top of the hour)."
   exit_code_semantics:
     - "0 -- no planned change; the record is not turned red. Differences made outside Terraform still alert (unexpected_drift_alert)."
-    - "2 -- planned changes; the plan is classified, and only acting drift reaches drift_signal below."
+    - "2 -- planned changes; the plan is classified, and only acting drift reaches drift_signal below. A merged change records nothing while an apply run of main is unfinished (Decision 329)."
     - >-
       1 -- error; if stderr matches "Error acquiring the state lock" it is a lock-held skip (an
       in-flight apply holds the native S3 lock -> exit 0, no alarm, no rec, record untouched).
@@ -231,8 +232,8 @@ convergence_anchor:
     IAM-sensitive, and the CI apply role may not make it on this role: an admin split-apply,
     Decision 223 cl.4). BUT
     ConvergenceRecordWrite's aws:userid condition lives in that role's INLINE policy -- an
-    in-budget UPDATE on a boundary-carrying role AUTO-APPLIES (Decision 92 pt5 / T2.25), NOT the
-    human gate. Its real protection is the standing check
+    in-budget UPDATE on a boundary-carrying role passes the guard (T2.25), so NO second approval
+    asks about it. Its real protection is the standing check
     scripts/checks/iam_tf/validate_convergence_writer_isolation.py (validate --pre/full), which
     asserts the condition holds and no 2nd unconditioned Allow exists.
   red_record_refusal: >-
@@ -257,9 +258,8 @@ convergence_anchor:
     trail; the agent may dispatch via the GitHub MCP actions trigger AFTER the ci-rca rec is
     reviewed (Decision 55/72) -- nothing auto-remediates. Refusals-while-red dedupe to the one
     open red-record rec (ci-rca anchors on the record's commit). Serialisation is the existing
-    workflow concurrency group (cancel-in-progress: false). The routed case is no longer a dead
-    end (Decision 183): if the fresh plan the dispatch builds at main HEAD is guard-ROUTED
-    (IAM/trust/destroy diff), the same run's gated-apply job picks it up via
+    workflow concurrency group (cancel-in-progress: false). The fresh plan the dispatch builds at
+    main HEAD is routed whatever the guard says (Decisions 183 and 329): the same run's gated-apply job picks it up via
     SANDBOX_FRESH_PLAN_ARTIFACT and waits for the tf-gated-apply Environment approval, same as the
     routine push-path guard-BLOCK route -- see docs/contracts/environment-taxonomy.yaml
     axis_a.sandbox_gated_apply for the mechanism. plan_sha on the write-convergence-record call
@@ -272,7 +272,7 @@ convergence_write_mechanism:
   pre_apply_failure: >-
     write-convergence-record's pre-apply-failure input is computed inline at each of its four call sites (apply-sandbox,
     gated-apply, apply-reconcile, gated-apply-reconcile), never by a job-level aggregator. It is true only when every
-    apply step of the job was skipped (apply; in apply-reconcile both apply and apply_fresh) and a step from the closed
+    apply step of the job was skipped and a step from the closed
     allow-list {artifact_sha, tfvars, tf_init, build_ducklake, fetch_plan} failed; the writer then read-modify-writes
     status unchanged and verifies the write against the prior status. plan, replan, guard, guard_fresh, review and
     review_fresh are not in the list, so their step failures latch red: guard exit 1 (internal error), a plan or replan
@@ -285,7 +285,7 @@ convergence_write_mechanism:
   reviewed_bytes: >-
     The fetch route itself is environment-taxonomy.yaml conformance.ducklake_detail's (gated-apply and both reconcile.yml
     apply jobs fetch, never rebuild); this key holds what that route relies on. The fetched bytes were built by
-    main's push run or by the dispatch run whose fresh plan routed, and only main's jobs write them (rec-6662: a pull
+    main's push run or by the dispatch run that made the fresh plan, and only main's jobs write them (rec-6662: a pull
     request's upload goes to lambda-packages/pr/, which the push run compares its build with and nothing installs from); the push apply-sandbox
     job keeps mode assert as a same-inputs canary. reconcile.yml's root checkout is the red commit: Terraform and the
     ./.github/actions composites (materialise-tfvars, terraform-init-retry, fetch-saved-plan, deterministic-guard,
@@ -299,7 +299,8 @@ convergence_write_mechanism:
     difference, or a missing reference or record, fails closed as DUCKLAKE_ZIP_MISMATCH.
   anti_masking: >-
     On the sandbox paths ci-rca watches terraform-apply-sandbox.yml independently of the record (Decision 142), and a
-    marker that leaves an older green while a merged change stays unapplied trips stale_green_backlog at high severity.
+    marker that leaves an older green while a merged change stays unapplied trips stale_green_backlog at high severity
+    once no apply run waits or works (a wait of six hours is a stuck approval, also high).
     On the reconcile paths the record is already red, so an unchanged status stays red; the PR wake comment and the
     record wake the operator. The record step runs always, so most failures before it still write red or a marker; a
     failure at or before the credentials step leaves it unable to reach the record, so nothing is written, and on the

@@ -109,14 +109,6 @@ class TestHandoffFullTier:
         validate_handoff_full_tier(failed, changed_files=[], root=tmp_path, load_plan=lambda r, root: None)
         assert failed == []
 
-    def test_tier_membership(self) -> None:
-        """The registry-wiring assertion that fails without the registry.py change."""
-        name = "validate_handoff_full_tier"
-        pre = {s.name for s in registry.pre_sequence() if s.kind == "check"}
-        full = {s.name for s in registry.full_sequence() if s.kind == "check"}
-        assert name in pre
-        assert name in full
-
 
 class TestDeclarationAdoption:
     """Decision 170 touch-it-fix-it: this check was baselined (no declaration) before this

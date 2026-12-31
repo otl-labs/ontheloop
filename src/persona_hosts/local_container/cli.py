@@ -2,7 +2,7 @@
 
 Usage: main([...]), called by scripts.personas.local_run, the one command that runs a persona here and delivers its telemetry:
        --image REF --persona ID --input PATH --out DIR --project-ref REF --agent KEY [--key-variable V]
-       [--base-url-variable V] [--network N] [--timeout S] [--tree NAME=PATH]...
+       [--base-url-variable V] [--network N] [--timeout S] [--role ROLE] [--tree NAME=PATH]...
 Exit: the container's own exit code once DIR is written. 2: refused before the run (non-empty DIR, unreadable input,
 bad sidecar or variable arguments), nothing written. 3: the run could not complete (docker unreachable, timeout),
 nothing written. The CLI's exit 2 and 3 are told apart from a container's by whether DIR was written.
@@ -54,6 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--base-url-variable", default=None)
     parser.add_argument("--network", default="bridge")
     parser.add_argument("--timeout", type=int, default=3700)
+    parser.add_argument("--role", default=None)
     parser.add_argument("--tree", action="append", default=[], metavar="NAME=PATH")
     return parser
 
@@ -81,6 +82,7 @@ def main(argv: list[str] | None = None) -> int:
             timeout_s=args.timeout,
             project_ref=args.project_ref,
             agent=args.agent,
+            role=args.role,
             trees=trees or None,
         )
     except ValueError as exc:

@@ -1,0 +1,194 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: reviewer-comment-authors
+implementation_declared: true
+intent: >-
+  The code reviewer's input keeps a pull request comment only when its author is one the repository records: the authors whose pull requests
+  are already reviewed, and the workflow bot (rec-7471).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-reviewer-comment-authors.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7471 (Medium, ws-agents-in-github). No tier_item is claimed.
+closes_criteria: []
+cites: [dec:205, dec:309, dec:312]
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/resolve_pr.py
+    action: Modify
+    purpose: >-
+      New is_recorded_author holds is_allowlisted's rule (role admin or maintain, or the configured agent account by numeric id with a write
+      role) and tells a no from an unreadable answer: status 404 is False; any other status but 200, a body with no role, or an unreadable
+      agent row for a write-role author raises. is_allowlisted becomes that call with every error read as False, so its answers do not change.
+  - file: scripts/personas/review_context.py
+    action: Modify
+    purpose: >-
+      fetch passes the issue comments through _recorded, which keeps a comment whose author is_recorded_author accepts or whose author is the
+      Bot account wake.BOT_LOGIN names. Each author's role is read once; any other bot and a comment with no login are left out without a
+      read. One log line prints the counts kept and left out. A raised role read is input_incomplete through main's existing handler.
+    new_imports: [scripts.personas.wake]
+  - file: tests/personas/test_review_context.py
+    action: Modify
+    purpose: >-
+      The fake API answers role reads and its two default comments come from recorded authors, so the two tests that read them expect those
+      authors. New tests cover who is kept, one read per author, the log line, and an unreadable role.
+  - file: tests/personas/test_resolve_pr.py
+    action: Modify
+    purpose: A new test shows is_recorded_author raises where is_allowlisted says False, and that an unknown account raises in neither.
+bundled_recommendations: [rec-7471]
+followon_recs: [rec-7472, rec-7474, rec-7502]
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One read-only filter inside the prepare step of a review run; nothing is taken from a queue or stored.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A comment by an admin, a maintainer, the configured agent account or github-actions[bot] reaches prepared/review-context.json unchanged and in order.
+  - A comment by any other account, whatever its author_association, by another bot, or with no login does not, and the log line counts it.
+  - An author role that cannot be read gives input_incomplete and no review-context.json; an account GitHub does not know is left out instead.
+  - is_allowlisted returns what it returned before for every case its tests hold; no assertion on it changes.
+  - No file under docs/contracts/personas/ changes, so the persona image needs no re-pin.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-7471's acceptance, who is kept and who is not, and what an unreadable role does.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/personas/test_review_context.py::test_only_comments_from_recorded_authors_are_kept
+      tests/personas/test_review_context.py::test_unreadable_author_role_is_input_incomplete
+      tests/personas/test_review_context.py::test_fetch_writes_the_review_context
+    expected: exit 0; red before (the first two are not on main)
+    fix_if: an author is kept or dropped wrongly, then fix _recorded or is_recorded_author; never the case
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: reviewer-comments-from-recorded-authors
+  - step: 2
+    phase: pre-deploy
+    action: The role read tells a no from an unreadable answer, and is_allowlisted still answers as before.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/personas/test_resolve_pr.py::test_unreadable_role_raises_and_an_unknown_account_does_not
+      tests/personas/test_resolve_pr.py::test_allowlist_is_a_live_role_read_and_fails_closed
+      tests/personas/test_resolve_pr.py::test_agent_admission_needs_the_id_and_a_write_role
+      tests/personas/test_resolve_pr.py::test_configured_agent_login_author_is_allowlisted
+    expected: exit 0; red before (the first is not on main)
+    fix_if: is_allowlisted answers differently, then the split changed the rule; restore it
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: author-role-read-tells-no-from-unreadable
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Live and read-only, with the session's GitHub access. On three real pull requests every comment by a recorded account is kept, an
+      account that is no collaborator and an unknown one are not recorded, and nothing is posted. Under 30 seconds.
+    command: |-
+      bin/venv-python - <<'PY'
+      import os, sys
+      sys.path.insert(0, ".")
+      from scripts import repo_identity
+      from scripts.personas import resolve_pr, review_context
+      from scripts.personas.wake import BOT_LOGIN
+      repo, token = repo_identity.full_name(), os.environ["GH_TOKEN"]
+      for number in (3834, 3839, 3566):
+          posted = review_context._json_pages(f"/repos/{repo}/issues/{number}/comments", token)
+          recorded = [c for c in posted if c["user"]["login"] == BOT_LOGIN or c["user"]["id"] == resolve_pr.agent_user_id()]
+          kept = review_context._recorded(repo, posted, token)
+          print(number, len(posted), len(kept))
+          assert recorded and [c["id"] for c in kept] == [c["id"] for c in recorded], number
+      assert resolve_pr.is_recorded_author(repo, "octocat", token, 583231) is False
+      assert resolve_pr.is_recorded_author(repo, "zz-no-such-user-991827", token, 1) is False
+      print("live_reads_hold")
+      PY
+    expected: exit 0; the last line prints. A comment by an admin or maintainer on one of the three is kept too; count it into recorded if one appears.
+    fix_if: a recorded comment is missing, then the live user or role shape differs from the fake; follow the live shape
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, before the push; started from the top-level session, backgrounded with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0, and the validation result attests the current HEAD's tree
+    fix_if: any failure; re-run what failed while fixing, then the full tier once on the final tree
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
+test_obligations:
+  - source: scripts/personas/review_context.py
+    behavior: only recorded authors' comments are written, and an unreadable role writes none
+    verification_step: 1
+    test_selector: tests/personas/test_review_context.py::test_only_comments_from_recorded_authors_are_kept
+    red_green_expectation: red before (absent on main), green after
+  - source: scripts/personas/resolve_pr.py
+    behavior: an unreadable role raises, an unknown account is a no, and is_allowlisted reads both as False
+    verification_step: 2
+    test_selector: tests/personas/test_resolve_pr.py::test_unreadable_role_raises_and_an_unknown_account_does_not
+    red_green_expectation: red before (absent on main), green after
+weakening_dispositions:
+  # rec-7471: both tests change only the expected comment authors, to recorded ones.
+  - candidate: "[assertion-changed] tests/personas/test_review_context.py::test_context_keeps_each_author_login"
+    disposition: planned-change
+    cite: "acceptance_criteria[0]"
+  - candidate: "[assertion-changed] tests/personas/test_review_context.py::test_fetch_writes_the_review_context"
+    disposition: planned-change
+    cite: "acceptance_criteria[1]"
+constraints:
+  - The author rule keeps one home, resolve_pr.py; no second list of logins, roles or associations.
+  - No existing assertion on is_allowlisted, persona_dispatch_gate or change_evidence is removed or loosened (Decision 235).
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator: Benjamin chose this rule 2026-12-27 18:03Z and said to write the plan; widening it to write-access authors is rec-7474 (Low, later)."
+  - "The filter runs in persona-verdict.yml's prepare job from main's checkout, so it is live at merge."
+  - "MEASURED 2026-12-27: the newest 1,500 issue comments are github-actions[bot] 1,449 and the agent account 51, so today's change_evidence is unchanged."
+  - "PROBED 2026-12-27 with the session access: collaborators/<login>/permission answers 200 role read for an account that is no collaborator and 404 for an unknown one. is_allowlisted already makes this call in the same job with the same token, so no grant changes."
+  - "A failed read stops the run, not the comment: a same-head re-run repairs input_incomplete, but it cannot clear a REVISE caused by missing evidence (Decision 312). Each distinct author costs one role read."
+  - "Decision 205 cl.2 puts this filter in the shell, not in persona code or the contract; Decision 309 cl.1 defines the author rule reused here, and cl.3 has the dispatch gate reuse is_allowlisted, which therefore stays fail-closed. rec-7474 must not widen dispatch by widening the shared rule."
+  - "Decision-scout round 1 NO_FLAGS. CITE: 205, 309, 312. Decisions triaged: 266 of 266. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T4.32, T4.23). Serves: NS.9 3/5 -- the reviewer whose verdict gates a merge reads evidence only from recorded authors; no human approval moves."
+  - "red_overlap 2026-12-27 on 0b6dd624: clear, no reds."
+  - "Order: build after PR 3834 merges; it edits other functions of resolve_pr.py. rec-5874 (comments are read once per run) stays separate."
+  - "Kept shards: after-merge-review-rules-units, agent-login-author-allowlisted, persona-verdict-fixture-run-units, reviewer-input-reads-declared-source-roots; their tests keep their names and assertions."
+  - "PLAN-declared-folder-move-listing (unbuilt) also edits review_context.py and its test, in other functions; whichever builds second brings main in."
+  - "selection_budget: breadth_waived (predicted test half 97-370 s of a 370 s allowance); resolve_pr.py is imported widely."
+  - "Not included: the code-review skill's own wording. gates.code_reviewer.verdict_source reads actions, so the skill is the fallback; its file has no prose headroom."
+  - "Not included: more than 1,000 comments on one pull request is still input_incomplete (review_context.py MAX_PAGES)."
+  - "Prototype: /mnt/project-files/reviewer-comment-authors/prototype.patch on 0b6dd624; steps 1 to 3 held on it."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:255f25ab124baa13417baafeaddffda0f59fd3439ae5fcfa76cd6614f7da977b"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 10
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/161265900060"
+    findings:
+      - {id: "5d:verification_plan[3].command", severity: nit, origin: judgement, anchor: "verification_plan[3].command", subject: "_recorded(repo, comments, token) returns the kept raw comment rows unchanged and in order; fetch projects them to body, author_association and author_login afterwards, as the prototype does", disposition: build-note}
+      - {id: "5c:context[PROBED]", severity: nit, origin: judgement, anchor: "context[PROBED]", subject: "The prepare job's token was not probed for a non-collaborator; a 403 there gives input_incomplete, fail-closed as intended. Say in the PR body that step 3 does not prove that path", disposition: build-note}
+      - {id: "5d:context[Kept shards]", severity: nit, origin: judgement, anchor: "context[Kept shards]", subject: "The kept shards keep their names; test_context_keeps_each_author_login, which after-merge-review-rules-units runs, changes its expected authors under its planned-change disposition", disposition: build-note}
+      - {id: "5d:constraints[0]", severity: nit, origin: judgement, anchor: "constraints[0]", subject: "The recorded-author rule stays in resolve_pr.py; the workflow bot is the one login named beside it, imported from wake.BOT_LOGIN, never a second list", disposition: build-note}
+      - {id: "5d:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "Read it as no config/persona_image.yaml build.files or build.copy path changes; the full tier's image checks hold that", disposition: build-note}
+      - {id: "12c-1:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "The unreadable-role half is guarded by test_unreadable_author_role_is_input_incomplete, which step 1 runs", disposition: build-note}
+      - {id: "10:verification_plan[2].expected", severity: nit, origin: judgement, anchor: "verification_plan[2].expected", subject: "Also run tests/personas/test_resolve_pr.py::test_allowlist_reads_the_agent_row_under_the_named_root with step 2; is_recorded_author keeps the root keyword and the author_id=None fallback", disposition: build-note}
+      - {id: "10:verification_plan[3].expected", severity: nit, origin: judgement, anchor: "verification_plan[3].expected", subject: "If an admin or maintainer has commented on one of the three pull requests, build the expected set with is_recorded_author plus BOT_LOGIN instead of editing the count by hand", disposition: build-note}
+      - {id: "5d:context[MEASURED 2026-12-27]", severity: nit, origin: judgement, anchor: "context[MEASURED 2026-12-27]", subject: "Measured outside the repository; validate --pre lists the disposition candidates again from the build's own diff, and those count, not the plan's list", disposition: build-note}
+      - {id: "5d:execution_steps[3]", severity: nit, origin: judgement, anchor: "execution_steps[3]", subject: "Record the two dispositions in the build pull request; code review reads them there", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - scripts/personas/resolve_pr.py, is_recorded_author, with is_allowlisted calling it.
+  - scripts/personas/review_context.py, _recorded, the log line and the module docstring's "of recorded authors".
+  - tests/personas/test_review_context.py and test_resolve_pr.py, as the scope rows say.
+  - >-
+    Copy code review's two weakening_dispositions stubs into this plan as planned-change, citing rec-7471: test_context_keeps_each_author_login and
+    test_fetch_writes_the_review_context change only the expected comment authors (validate --pre on the prototype named exactly these two).
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7471; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit; the reviewer then reads every comment again.

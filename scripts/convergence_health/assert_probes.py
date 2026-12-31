@@ -10,7 +10,11 @@ import os
 import subprocess
 from typing import Any, Callable, Optional
 
-from scripts.convergence_health.approvals import _make_github_caller, find_stuck_gated_approvals
+from scripts.convergence_health.approvals import (
+    _make_github_caller,
+    find_stuck_gated_approvals,
+    find_unfinished_apply,
+)
 from scripts.convergence_health.assess import assess_health
 from scripts.convergence_health.code_drift import ducklake_stale_functions, prod_stale_functions
 from scripts.convergence_health.escalate import over_threshold
@@ -60,7 +64,12 @@ def main_assert_converged(
 
         stuck = find_stuck_gated_approvals(gh_caller=_caller)
         git_failures: list[str] = []
-        verdict = assess_health(record, stuck_approvals=stuck, git_runner=git_runner or _recording_git_runner(git_failures))
+        verdict = assess_health(
+            record,
+            stuck_approvals=stuck,
+            git_runner=git_runner or _recording_git_runner(git_failures),
+            unfinished_apply=lambda: find_unfinished_apply(gh_caller=_caller),
+        )
         if api_errors or git_failures:
             print(f"{_UNMEASURABLE}: {[str(e) for e in api_errors] + git_failures}")
             return 2
@@ -76,6 +85,34 @@ def main_assert_converged(
         return 1
     print("[convergence_health] assert_converged OK")
     return 0
+
+
+_RECORD_STATES: dict[str, Optional[str]] = {
+    "green": None,
+    "no-pending-gated": "pending_gated",
+    "no-pending-codification": "pending_codification",
+}
+
+
+def main_assert_record(state: Optional[str], *, s3_client: Any) -> int:
+    """`--assert-record <green|no-pending-gated|no-pending-codification>` read-only probe: 0 when the stored convergence
+    record is green and, for the no-pending states, carries no such marker; 1 when not; 2 for a missing or unknown state, no
+    record or a failed read. A red record never holds: an escalation removes the marker as it turns the record red."""
+    if state not in _RECORD_STATES:
+        print(f"{_UNMEASURABLE}: state {state!r} is not one of {sorted(_RECORD_STATES)}")
+        return 2
+    try:
+        record = read_convergence_record(s3_client)
+        if not isinstance(record, dict) or "status" not in record:
+            print(f"{_UNMEASURABLE}: no readable convergence record")
+            return 2
+    except Exception as exc:  # noqa: BLE001
+        print(f"{_UNMEASURABLE}: {type(exc).__name__}: {exc}")
+        return 2
+    marker = _RECORD_STATES[state]
+    held = record["status"] == "green" and not (marker and record.get(marker))
+    print(f"[convergence_health] assert_record {state}: {'OK' if held else 'NOT HELD'} (status={record['status']})")
+    return 0 if held else 1
 
 
 def main_assert_no_drift(

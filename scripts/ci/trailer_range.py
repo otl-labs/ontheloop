@@ -14,6 +14,7 @@ import os
 import sys
 from typing import Any, Callable, Optional
 
+from scripts.ci import batch_range
 from scripts.ci import last_green as lg
 from scripts.ci.deploy_gate import GateError, Git, GithubApi
 from scripts.ci_rca import range_context
@@ -33,20 +34,24 @@ def run_covers(api: Any, head: str) -> Optional[bool]:
 
 
 def range_merges(api: Any, git: Git, head: str, *, parse_trailer: Callable[[str], list[str]]) -> dict[str, Any]:
-    rng = range_context.compute_range(api, git, head, range_context.CI_SLUG, settled=True)
-    prev, status = rng["prev"], rng["range_status"]
+    rng = range_context.compute_range(
+        api, git, head, range_context.CI_SLUG, recorded_range=os.environ.get(batch_range.RECORD_ENV), settled=True
+    )
     merges: list[dict[str, Any]] = []
-    if status != "unresolved":
-        try:
-            for sha in [c for c in reversed(rng["commits"]) if c != head]:
-                if status == "widened" and lg.full_tier_state(api, sha, settled=True) == _STARTED:
-                    continue
-                ids = parse_trailer(git.out("log", "-1", "--format=%B", sha))
-                if ids:
-                    merges.append({"sha": sha, "ids": ids})
-        except GateError:
-            return {"prev": prev, "range_status": "unresolved", "merges": []}
-    return {"prev": prev, "range_status": status, "merges": merges}
+    try:
+        if rng["range_status"] == "recorded" and lg.full_tier_state(api, rng["prev"], settled=True) != _STARTED:
+            # a re-run since the record was written took the recorded prev's settled full tier away
+            rng = range_context.compute_range(api, git, head, range_context.CI_SLUG, settled=True)
+        walked = rng["commits"] if rng["range_status"] != "unresolved" else []
+        for sha in [c for c in reversed(walked) if c != head]:
+            if rng["range_status"] != "resolved" and lg.full_tier_state(api, sha, settled=True) == _STARTED:
+                continue
+            ids = parse_trailer(git.out("log", "-1", "--format=%B", sha))
+            if ids:
+                merges.append({"sha": sha, "ids": ids})
+    except GateError:
+        return {"prev": rng["prev"], "range_status": "unresolved", "merges": []}
+    return {"prev": rng["prev"], "range_status": rng["range_status"], "merges": merges}
 
 
 def extend_census(
@@ -97,7 +102,7 @@ def _announce(line: str) -> None:
             handle.write(line + "\n")
 
 
-def close_groups(census_doc: dict[str, Any], head: str) -> list[tuple[str, list[str]]]:
+def close_groups(census_doc: dict[str, Any], head: str, *, announce: bool = True) -> list[tuple[str, list[str]]]:
     ids = list(census_doc.get("ids") or [])
     entries = {e["rec_id"]: e for e in census_doc.get("entries") or [] if isinstance(e, dict) and e.get("rec_id")}
     covers = census_doc.get("covers", True)
@@ -106,6 +111,8 @@ def close_groups(census_doc: dict[str, Any], head: str) -> list[tuple[str, list[
         for rec_id in ids:
             if (entries.get(rec_id) or {}).get("route") == _ROUTE_JUNIT:
                 held.add(rec_id)
+                if not announce:
+                    continue
                 if covers is False:
                     why = f"run {head} did not run the full tier; its covering run binds it"
                     _announce(f"{DEFERRED_MARKER}: {rec_id} left OPEN -- {why}")

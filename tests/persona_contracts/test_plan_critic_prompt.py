@@ -52,3 +52,40 @@ def test_weakening_sentence_scoped_to_planned_change() -> None:
     assert "planned-change" in sentence
     assert "from the plan text alone" in span
     assert "before any read of main" not in span
+
+
+def test_prompt_does_not_require_handoff_policy() -> None:
+    """rec-7800: no push needs a local full run, so neither critic lane asks a plan to promise one."""
+    contract = _contract()
+    assert contract["contract_version"] >= 9
+    lanes = {"prompt": contract["prompt_template"], "skill": SKILL.read_text(encoding="utf-8").replace("`", "")}
+    for lane, raw in lanes.items():
+        text = _norm(raw)
+        assert "blocking handoff policy" not in text, lane
+        assert "CI-only handoff" not in text, lane
+        assert "a plan without a handoff_policy or a full-tier step is no finding" in text, lane
+        assert "invents a third validation tier, treats mapped coverage or readiness as authoritative" in text, lane
+        assert "counts a red, unfinished or unread full run on main as a pass" in text, lane
+
+
+def test_an_untraced_outside_tool_claim_never_blocks() -> None:
+    span = _step_5d()
+    rule = span[span.index("Outside tools, for a finding from any step.") :]
+    for phrase in (
+        "program, service or file format whose own code is not on main",
+        "A file on main that uses one (a workflow, script, hook, test or setting) is never one",
+        "one that would stand either way is about main and is graded as before",
+        "is blocking only when you quote a line on main, with its file, that shows the tool doing otherwise",
+        "or the output of a command you ran",
+        "Memory, of a manual included, is neither. Without one it is a nit",
+        'title begins "Outside tool, not traced:"',
+        "one command that would settle it",
+        "Two kinds stay blocking without one: an input form that a guard leaves unexamined (step 5c)",
+        "and a frame-challenge contradiction (step 12j)",
+        "A command's output that the plan records is a claim: you may reject it, saying why",
+        "It is never the output of a command you ran",
+    ):
+        assert phrase in rule, phrase
+    template = _norm(_contract()["prompt_template"])
+    assert "step 5c and step 12p findings stay blocking, save an outside-tool nit (step 5d)" in template
+    assert "5c and 12p stay blocking, bar 5d's tool nits" in _norm(SKILL.read_text(encoding="utf-8"))

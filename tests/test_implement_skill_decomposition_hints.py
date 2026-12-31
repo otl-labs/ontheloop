@@ -186,7 +186,7 @@ class TestBehaviouralInvariantsIntegrity:
         """The SKILL.md edit must not have corrupted the ## Behavioural Invariants
         YAML block that prompt_compliance.py checks."""
         invariants = parse_invariants(SKILL_PATH)
-        required_keys = {"preflight_run", "never_on_main", "review_as_scope", "auto_review_and_commit"}
+        required_keys = {"never_on_main", "review_as_scope"}
         missing = required_keys - set(invariants.keys())
         assert not missing, f"Missing invariant keys after SKILL.md edit: {missing}"
 

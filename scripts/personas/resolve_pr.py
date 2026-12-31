@@ -1,7 +1,7 @@
 """Resolve the pull request a verdict run judges, from GitHub-set workflow_run fields only (T4.2 c9 identity and allowlist).
 
-Never reads workflow_run.pull_requests[] or any trigger-run artifact. Also holds the one stdlib GitHub client the other
-verbs call through this module, so tests patch a single seam. Stdlib only.
+Never reads workflow_run.pull_requests[] or any trigger-run artifact. The other verbs call github_client's request through
+this module, so tests patch a single seam. Stdlib only.
 """
 
 from __future__ import annotations
@@ -9,35 +9,18 @@ from __future__ import annotations
 import json
 import os
 import re
-import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
 from typing import Any
 
-API = "https://api.github.com"
+from scripts.personas.github_client import API as API  # the other verbs read these through this module
+from scripts.personas.github_client import FAILED_READS as FAILED_READS
+from scripts.personas.github_client import OVERRIDE_WORKFLOW, request
+
 ALLOWED_ROLES = frozenset({"admin", "maintain"})
 AGENT_ROLES = frozenset({"write", "maintain", "admin"})
-OVERRIDE_WORKFLOW = ".github/workflows/persona-verdict-override.yml"
 RESOLUTION = Path("prepared") / "resolution.json"
 BODY_CAP = 64 * 1024
-
-
-def request(
-    method: str, url: str, token: str | None, body: Any = None, accept: str = "application/vnd.github+json"
-) -> tuple[int, bytes]:
-    data = json.dumps(body).encode("utf-8") if body is not None else None
-    headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "persona-verdict"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    if data is not None:
-        headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(url if url.startswith("https://") else API + url, data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310 - fixed https host
-            return resp.status, resp.read()
-    except urllib.error.HTTPError as exc:
-        return exc.code, exc.read()
 
 
 def get_json(path: str, token: str | None) -> Any:
@@ -84,27 +67,48 @@ def agent_user_id(root: Path | None = None) -> int | None:
     return value if isinstance(value, int) else None
 
 
+def is_recorded_author(
+    repo: str, login: str, token: str | None, author_id: int | None = 0, *, root: Path | None = None
+) -> bool:
+    """Admin or maintainer, or the configured agent account; author_id None takes the id from the permission response.
+
+    An account GitHub does not know (404) is a no. An answer that cannot be read raises, so a caller can tell the two apart.
+    """
+    # safe="[]" leaves every real login as it is and keeps any other text inside its own path segment.
+    segment = urllib.parse.quote(login, safe="[]")
+    status, raw = request("GET", f"/repos/{repo}/collaborators/{segment}/permission", token)
+    if status == 404:
+        return False
+    if status != 200:
+        raise RuntimeError(f"the author role read returned {status}")
+    body = json.loads(raw)
+    role = body.get("role_name")
+    if not isinstance(role, str) or not role:
+        raise RuntimeError("the author role read named no role")
+    if role in ALLOWED_ROLES:
+        return True
+    if role not in AGENT_ROLES:
+        return False
+    if author_id is None:
+        author_id = (body.get("user") or {}).get("id")
+    if not isinstance(author_id, int) or isinstance(author_id, bool) or author_id <= 0:
+        return False
+    agent_id = agent_user_id() if root is None else agent_user_id(root)
+    if agent_id is None:
+        raise RuntimeError("the configured agent account is unreadable")
+    return author_id == agent_id
+
+
 def is_allowlisted(repo: str, login: str, token: str | None, author_id: int | None = 0, *, root: Path | None = None) -> bool:
-    """Admin or maintainer, or the configured agent account; author_id None takes the id from the permission response."""
+    """is_recorded_author with every error read as no."""
     try:
-        status, raw = request("GET", f"/repos/{repo}/collaborators/{login}/permission", token)
-        if status != 200:
-            return False
-        body = json.loads(raw)
-        role = body.get("role_name")
-        if role in ALLOWED_ROLES:
-            return True
-        if author_id is None:
-            author_id = (body.get("user") or {}).get("id")
-        if role not in AGENT_ROLES or not isinstance(author_id, int) or isinstance(author_id, bool) or author_id <= 0:
-            return False
-        return author_id == (agent_user_id() if root is None else agent_user_id(root))
+        return is_recorded_author(repo, login, token, author_id, root=root)
     except Exception:  # noqa: BLE001 - any error is fail closed
         return False
 
 
-def resolve_override(run: dict[str, Any], repo: str, token: str | None) -> dict[str, Any]:
-    """An approved override run resolves to its PR (open, head unmoved, same repository) with no routes."""
+def resolve_override(run: dict[str, Any], repo: str, token: str | None, closed: bool = False) -> dict[str, Any]:
+    """An approved override run resolves to its PR (open unless closed is set, head unmoved, same repo) with no routes."""
     from scripts.personas import override  # noqa: PLC0415 - override imports this module
 
     head_sha = str(run.get("head_sha") or "")
@@ -122,7 +126,7 @@ def resolve_override(run: dict[str, Any], repo: str, token: str | None) -> dict[
     head = row.get("head") if isinstance(row, dict) else None
     if not (
         isinstance(head, dict)
-        and row.get("state") == "open"
+        and (closed or row.get("state") == "open")
         and head.get("sha") == proven["head_sha"]
         and (head.get("repo") or {}).get("full_name") == repo
     ):
@@ -147,21 +151,42 @@ def resolve_override(run: dict[str, Any], repo: str, token: str | None) -> dict[
     }
 
 
-def resolve(event: dict[str, Any], repo: str, token: str | None) -> dict[str, Any]:
+def trusted_plan_reviewer() -> Any:
+    """The module main's registry binds its one apply_verdict persona to: it names the run that starts it and routes it."""
+    from scripts.personas import execute, persona_index  # noqa: PLC0415 - keeps the module's import surface stdlib
+
+    workspace = os.environ.get("GITHUB_WORKSPACE")
+    root = Path(workspace) / "main" if workspace else execute.ROOT
+    names = persona_index.load(root).get("apply_verdict_personas") or []
+    bound = execute.load_bound(root, str(names[0])) if len(names) == 1 else None
+    if bound is None:
+        raise RuntimeError("the trusted plan run has no reviewer: the registry binds no module to its persona")
+    return bound
+
+
+def is_trusted_plan(run: dict[str, Any]) -> bool:
+    """The one pull_request_target run that may start a verdict: the workflow its reviewer names (Decision 317 cl.2)."""
+    return run.get("event") == "pull_request_target" and run.get("path") == trusted_plan_reviewer().UPSTREAM
+
+
+def resolve(event: dict[str, Any], repo: str, token: str | None, closed: bool = False) -> dict[str, Any]:
+    """The one pull request on the run's head: an open one, or when closed is set and none is open, a closed one."""
     run = event.get("workflow_run") if isinstance(event, dict) else None
     run = run if isinstance(run, dict) else {}
     head_sha = str(run.get("head_sha") or "")
     if run.get("event") == "workflow_dispatch" and run.get("path") == OVERRIDE_WORKFLOW:
-        return resolve_override(run, repo, token)
-    if run.get("event") != "pull_request":
-        return _unresolved(head_sha, "the trigger run was not a pull_request event")
+        return resolve_override(run, repo, token, closed)
+    if run.get("event") != "pull_request" and not is_trusted_plan(run):
+        return _unresolved(head_sha, "the trigger run was neither a pull_request event nor the trusted Terraform plan")
     head_repo = (run.get("head_repository") or {}).get("full_name")
     branch = run.get("head_branch")
     if not (head_sha and head_repo and branch):
         return _unresolved(head_sha, "the workflow_run lacks head fields")
     owner = str(head_repo).split("/")[0]
     rows = get_json(
-        f"/repos/{repo}/pulls?state=open&per_page=100&head={urllib.parse.quote(f'{owner}:{branch}', safe=':')}", token
+        f"/repos/{repo}/pulls?state={'all' if closed else 'open'}&per_page=100"
+        f"&head={urllib.parse.quote(f'{owner}:{branch}', safe=':')}",
+        token,
     )
     match = [
         r
@@ -170,8 +195,10 @@ def resolve(event: dict[str, Any], repo: str, token: str | None) -> dict[str, An
         and (r.get("head") or {}).get("sha") == head_sha
         and ((r.get("head") or {}).get("repo") or {}).get("full_name") == head_repo
     ]
+    if closed:
+        match = [r for r in match if r.get("state") == "open"] or match
     if len(match) != 1:
-        return _unresolved(head_sha, f"{len(match)} open pull requests match the head")
+        return _unresolved(head_sha, f"{len(match)} pull requests match the head")
     return _resolved_row(match[0], repo, head_sha, token)
 
 

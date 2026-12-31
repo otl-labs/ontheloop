@@ -1,7 +1,7 @@
 """Read-only multi-run read of telemetry_persona_findings for a UTC day window, over both lanes (rec-5742; Decision 199 cl.1).
 
-in_session: the existing telemetry read verbs (root sessions, session trees, the masked content reader), project_result over
-the persona run's final text. actions: the verdict App's check runs on the heads of the window's persona-verdict workflow
+in_session: the persona run listing and the masked content reader's last-rows verb, project_result over the persona run's
+final text. actions: the verdict App's check runs on the heads of the window's persona-verdict workflow
 runs, project_result over the findings line (scripts.personas.findings_record). Prints typed rows and gaps as JSON lines,
 never text; it writes nothing and imports no writer. Exit 0 on success, 1 on a typed error line.
 """
@@ -15,14 +15,19 @@ import os
 import re
 import subprocess
 import sys
+import time
 from collections.abc import Callable
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
+from functools import partial
+from hashlib import sha256
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from scripts.persona_contracts import ROOT, load_index
 from scripts.persona_contracts.findings import BLOCK_MARKER, LISTS, FindingRow, RunIdentity, project_result
+from scripts.persona_contracts.github_reads import each
 from scripts.personas import findings_record, resolve_pr
+from scripts.personas.run_listing import ListingIncomplete, runs_between
 from scripts.session import merge_checks
 
 DEFAULT_REPO = "otl-labs/ontheloop"
@@ -30,8 +35,10 @@ WORKFLOW = "persona-verdict.yml"
 TITLE = re.compile(r"^persona-verdict pull_request(?:_target)? ([0-9a-f]{40})$")
 PER_PAGE = 100
 MAX_PAGES = 50
-RESULT_CAP = 1000
 MAX_FETCH = 4
+CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # pragma: allowlist secret
+LAST_ROWS_SESSIONS = 50  # the most sessions one transcript_last_rows_masked call takes
+BUSY_WAITS_S = (5.0, 15.0, 45.0)
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 CHECK_PREFIX = "persona-verdict/"
 RESCOUT_TITLE = "re-scout required"
@@ -72,30 +79,109 @@ def decode_entry(text: str) -> str:
     return "\n".join(_strings(doc)) if isinstance(doc, (dict, list)) else text
 
 
-def _final_text(content: Any, tree_session: str, rows: list[dict[str, Any]]) -> tuple[str | None, str | None]:
-    """(decoded text, event_id) of the last agent row of the child session holding a result block, else the last read."""
-    from scripts.telemetry_content import fetch_row
+class FinalText(NamedTuple):
+    """One run's final answer: the decoded text, the event it came from, and whether the reader named conflicts."""
 
-    agent_rows = [r for r in rows if r.get("origin") == "agent" and r.get("purpose") in ("response", "tool_input")]
-    agent_rows.sort(key=lambda r: int(r.get("source_ordinal") or 0), reverse=True)
-    last: tuple[str | None, str | None] = (None, None)
-    for row in agent_rows[:MAX_FETCH]:
-        text, _env = fetch_row(content, tree_session, row["producer"], row["event_id"], int(row["parser_version"]))
-        last = (decode_entry(text), str(row["event_id"]))
-        if BLOCK_MARKER in last[0]:
-            return last
+    text: str | None
+    event_id: str | None
+    conflicted: bool
+
+
+def _busy_retried(call: Callable[[], Any]) -> Any:
+    """call(), waiting while the reader is busy. The reader client is reached through telemetry_content, and its busy
+    class is told by name: this grader imports only modules the executor boundary protects."""
+    from scripts import telemetry_content
+
+    for wait in (*BUSY_WAITS_S, None):
+        try:
+            return call()
+        except telemetry_content.ReaderInvokeError as exc:
+            if type(exc).__name__ != "ReaderBusyError":
+                raise
+            if wait is not None:
+                time.sleep(wait)
+    raise ReadError("reader_busy")
+
+
+def session_day(session_id: str) -> date:
+    """The UTC day of a session id's ULID time prefix (pinned to identity.decode_time_prefix by a test)."""
+    millis = 0
+    for char in session_id[:10].upper():
+        millis = millis * 32 + CROCKFORD.index(char)
+    return datetime.fromtimestamp(millis / 1000, UTC).date()
+
+
+def _final_of(content: Any, session: dict[str, Any]) -> FinalText:
+    """The newest served row holding a result block, else the oldest one looked at; an elided row is read whole first."""
+    from scripts.telemetry_content import HashMismatch, fetch_row
+
+    conflicted = bool(session["conflicts"])
+    last = FinalText(None, None, conflicted)
+    for row in reversed(session["rows"]):
+        text = row["text"] or ""
+        if row["elided_bytes"]:
+            read = partial(fetch_row, content, row["session_id"], row["producer"], row["event_id"], int(row["parser_version"]))
+            text, _env = _busy_retried(read)
+        elif row["text"] is not None and sha256(text.encode("utf-8")).hexdigest() != row["masked_sha256"]:
+            raise HashMismatch("masked_sha256 mismatch")
+        last = FinalText(decode_entry(text), str(row["event_id"]), conflicted)
+        if BLOCK_MARKER in str(last.text):
+            break
     return last
 
 
-def _served_model(tables: dict[str, list[dict[str, Any]]], child: str) -> str | None:
-    """The model of the child session's last model_call row (event_timestamp, then source_ordinal), else None."""
-    calls = [
-        r
-        for r in tables.get("telemetry_observations", [])
-        if r.get("observation_type") == "model_call" and str(r.get("session_id")) == child and r.get("model")
-    ]
-    calls.sort(key=lambda r: (str(r.get("event_timestamp") or ""), int(r.get("source_ordinal") or 0)))
-    return str(calls[-1]["model"]) if calls else None
+def _last_rows(content: Any, ids: list[str]) -> list[dict[str, Any]]:
+    """The verb's answers for *ids*; a call too large is halved and never sent again as it was (Decision 215 cl.6)."""
+    from scripts import telemetry_content
+
+    try:
+        (env,) = _busy_retried(
+            lambda: content.named("transcript_last_rows_masked", session_ids=ids, last_rows=MAX_FETCH),
+        )
+    except telemetry_content.ResponseTooLargeError:
+        if len(ids) == 1:
+            raise ReadError("too_large") from None
+        half = len(ids) // 2
+        return _last_rows(content, ids[:half]) + _last_rows(content, ids[half:])
+    return [env]
+
+
+def final_texts(content: Any, session_ids: list[str]) -> dict[str, FinalText]:
+    """Each asked run's final answer, one content call per 50 sessions of one UTC day (the id's time prefix)."""
+    days: dict[date, list[str]] = {}
+    for session_id in dict.fromkeys(session_ids):
+        days.setdefault(session_day(session_id), []).append(session_id)
+    out: dict[str, FinalText] = {}
+    for day in sorted(days):
+        pending = days[day]
+        while pending:
+            batch, pending = pending[:LAST_ROWS_SESSIONS], pending[LAST_ROWS_SESSIONS:]
+            unserved: list[str] = []
+            for env in _last_rows(content, batch):
+                if env["not_found"]:
+                    raise ReadError("session_not_found")
+                for session in env["sessions"]:
+                    out[session["session_id"]] = _final_of(content, session)
+                unserved += env["unserved"]
+            if any(i not in out and i not in unserved for i in batch):
+                raise ReadError("session_unanswered")
+            if not any(i in out for i in batch):
+                raise ReadError("no_progress")
+            pending = unserved + pending
+    return out
+
+
+def in_session_runs(named: Named, key: str, day: str) -> list[dict[str, Any]]:
+    """One persona's in-session runs of one UTC day, each agent_run_id once: one listing call per persona-day.
+
+    claude_code is the in-session producer: Actions runs are litellm ones.
+    """
+    listed = _busy_retried(lambda: named("persona_runs_window", persona=key, day_from=day, day_to=day))
+    runs: dict[str, dict[str, Any]] = {}
+    for row in listed:
+        if row["producer"] == "claude_code":
+            runs.setdefault(str(row["agent_run_id"]), row)
+    return list(runs.values())
 
 
 FINGERPRINT_LINE = re.compile(r"scout_input_fingerprint=(v[0-9]+:[0-9a-f]{64})")
@@ -118,49 +204,50 @@ def printed_subject(text: str | None) -> tuple[str, bool] | None:
     return (shas[-1], dirty[-1] == "true") if shas and dirty else None
 
 
-def read_in_session(named: Named, content: Any, day_from: str, day_to: str) -> list[FindingRow]:
-    return read_in_session_subjects(named, content, day_from, day_to)[0]
+def read_in_session(named: Named, content: Any, day_from: str, day_to: str, persona: str | None = None) -> list[FindingRow]:
+    return read_in_session_subjects(named, content, day_from, day_to, persona)[0]
 
 
 def read_in_session_subjects(
-    named: Named, content: Any, day_from: str, day_to: str
+    named: Named, content: Any, day_from: str, day_to: str, persona: str | None = None
 ) -> tuple[list[FindingRow], dict[str, str]]:
-    """The in-session rows plus {agent_run_id: the scout-input fingerprint printed in that run's final text}."""
-    from scripts.telemetry_verify import rows as tree_rows
+    """The in-session rows plus {agent_run_id: the scout-input fingerprint printed in that run's final text}.
 
-    keys = set(_registry_keys().values())
+    *persona* is one registry key; None reads every persona the relation covers.
+    """
+    keys = [persona] if persona else sorted(set(_registry_keys().values()))
+    listed: dict[str, dict[str, Any]] = {}
+    for day in _days(day_from, day_to):
+        for key in keys:
+            for row in in_session_runs(named, key, day):
+                listed.setdefault(str(row["agent_run_id"]), row)
+    texts = final_texts(content, [str(r["session_id"]) for r in listed.values() if r["transcript_row_count"]])
     out: list[FindingRow] = []
     subjects: dict[str, str] = {}
-    for day in _days(day_from, day_to):
-        for root in named("telemetry_root_sessions", day_from=day, day_to=day):
-            tables = tree_rows.decode_rows(tree_rows.read_tree(named, str(root["session_id"])))
-            seen: set[str] = set()
-            for agent in tables.get("telemetry_agents", []):
-                run = str(agent.get("agent_run_id"))
-                if agent.get("agent_type") not in keys or not agent.get("observation_id") or run in seen:
-                    continue
-                seen.add(run)
-                child = str(agent["session_id"])
-                transcripts = [t for t in tables.get("telemetry_transcripts", []) if str(t.get("session_id")) == child]
-                text, event_id = _final_text(content, child, transcripts)
-                identity = RunIdentity(
-                    str(agent["tenant_id"]),
-                    str(agent["project_id"]),
-                    run,
-                    str(agent["agent_type"]),
-                    agent.get("definition_sha256"),
-                    "in_session",
-                    run_ref=str(agent["entity_ref"]),
-                    served_model=_served_model(tables, child),
-                )
-                rows = project_result(identity, text=text, source_event_id=event_id)
-                subject = printed_subject(text)
-                if subject is not None:
-                    rows = [dataclasses.replace(r, subject_sha=subject[0], subject_dirty=subject[1]) for r in rows]
-                out += rows
-                printed = printed_fingerprint(text)
-                if printed is not None:
-                    subjects[run] = printed
+    conflicted = 0
+    for run, row in listed.items():
+        final = texts.get(str(row["session_id"]), FinalText(None, None, False))
+        conflicted += bool(row.get("derivation_conflicted") or final.conflicted)
+        identity = RunIdentity(
+            str(row["tenant_id"]),
+            str(row["project_id"]),
+            run,
+            str(row["persona"]),
+            row.get("definition_sha256"),
+            "in_session",
+            run_ref=str(row["entity_ref"]),
+            served_model=row.get("model") or None,
+        )
+        rows = project_result(identity, text=final.text, source_event_id=final.event_id)
+        subject = printed_subject(final.text)
+        if subject is not None:
+            rows = [dataclasses.replace(r, subject_sha=subject[0], subject_dirty=subject[1]) for r in rows]
+        out += rows
+        printed = printed_fingerprint(final.text)
+        if printed is not None:
+            subjects[run] = printed
+    if conflicted:
+        print(f"conflicted_runs={conflicted}", file=sys.stderr)
     return out, subjects
 
 
@@ -181,19 +268,26 @@ def verdict_app_id(root: Path = ROOT) -> int:
     return value
 
 
+def _page(get: Get, path: str, key: str) -> tuple[list[Any], Any]:
+    """One listing page: its rows and the listing's total_count."""
+    status, raw = get(path)
+    if status != 200:
+        raise ReadError("rate_limited" if status in (403, 429) else f"http_{status}")
+    try:
+        doc = json.loads(raw)
+        chunk, total = doc.get(key), doc.get("total_count")
+    except (ValueError, AttributeError):
+        raise ReadError("bad_shape") from None
+    if not isinstance(chunk, list):
+        raise ReadError("bad_shape")
+    return chunk, total
+
+
 def _paged(get: Get, path: str, key: str) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     sep = "&" if "?" in path else "?"
     for page in range(1, MAX_PAGES + 1):
-        status, raw = get(f"{path}{sep}per_page={PER_PAGE}&page={page}")
-        if status != 200:
-            raise ReadError("rate_limited" if status in (403, 429) else f"http_{status}")
-        try:
-            chunk = json.loads(raw).get(key)
-        except (ValueError, AttributeError):
-            raise ReadError("bad_shape") from None
-        if not isinstance(chunk, list):
-            raise ReadError("bad_shape")
+        chunk, _total = _page(get, f"{path}{sep}per_page={PER_PAGE}&page={page}", key)
         rows += [r for r in chunk if isinstance(r, dict)]
         if len(chunk) < PER_PAGE:
             return rows
@@ -270,50 +364,46 @@ def _head_result(
 
 def day_runs(get: Get, repo: str, day: str) -> list[dict[str, Any]]:
     """Every persona-verdict.yml run created on one UTC day; a listing that cannot be read whole is listing_not_complete."""
-    path = f"/repos/{repo}/actions/workflows/{WORKFLOW}/runs?created={day}"
-    rows: list[dict[str, Any]] = []
-    for page in range(1, MAX_PAGES + 1):
-        status, raw = get(f"{path}&per_page={PER_PAGE}&page={page}")
-        if status != 200:
-            raise ReadError("rate_limited" if status in (403, 429) else f"http_{status}")
-        try:
-            doc = json.loads(raw)
-            chunk, total = doc.get("workflow_runs"), doc.get("total_count")
-        except (ValueError, AttributeError):
-            raise ReadError("bad_shape") from None
-        if not isinstance(chunk, list):
-            raise ReadError("bad_shape")
-        rows += [r for r in chunk if isinstance(r, dict)]
-        if len(rows) >= RESULT_CAP or (isinstance(total, int) and total > RESULT_CAP):
-            raise ReadError("listing_not_complete")
-        if len(chunk) < PER_PAGE:
-            if isinstance(total, int) and total > len(rows):
-                raise ReadError("listing_not_complete")
-            return rows
-    raise ReadError("listing_not_complete")
+    start = datetime.fromisoformat(day).replace(tzinfo=UTC)
+    path = f"/repos/{repo}/actions/workflows/{WORKFLOW}/runs"
+    try:
+        return runs_between(lambda p: _page(get, p, "workflow_runs"), path, start, start + timedelta(days=1))
+    except ListingIncomplete:
+        raise ReadError("listing_not_complete") from None
+
+
+def listed_heads(get: Get, repo: str, day_from: str, day_to: str) -> dict[str, str]:
+    """head sha -> conclusion of the window's persona-verdict runs ('cancelled' only when every run of it was)."""
+    heads: dict[str, str] = {}
+    for day in _days(day_from, day_to):
+        for run in day_runs(get, repo, day):
+            match = TITLE.match(str(run.get("display_title")))
+            if match:
+                sha, conclusion = match.group(1), str(run.get("conclusion"))
+                heads[sha] = conclusion if heads.get(sha, "cancelled") == "cancelled" else heads[sha]
+    return heads
 
 
 def read_actions(
-    get: Get, repo: str, app_id: int, day_from: str, day_to: str
+    get: Get, repo: str, app_id: int, day_from: str, day_to: str, only: set[str] | None = None
 ) -> tuple[list[FindingRow], list[dict[str, str]]]:
+    """The verdict App's rows and gaps per listed head; *only* limits the heads whose checks are read."""
     registry = _registry_keys()
-    runs = [run for day in _days(day_from, day_to) for run in day_runs(get, repo, day)]
-    heads: dict[str, str] = {}
-    for run in runs:
-        match = TITLE.match(str(run.get("display_title")))
-        if match:
-            sha, conclusion = match.group(1), str(run.get("conclusion"))
-            heads[sha] = conclusion if heads.get(sha, "cancelled") == "cancelled" else heads[sha]
-    rows: list[FindingRow] = []
-    gaps: list[dict[str, str]] = []
-    for head, conclusion in sorted(heads.items()):
-        checks = [
+    listed = listed_heads(get, repo, day_from, day_to)
+    heads = sorted((h, c) for h, c in listed.items() if only is None or h in only)
+
+    def head_checks(head: str) -> list[dict[str, Any]]:
+        return [
             c
             for c in _paged(get, f"/repos/{repo}/commits/{head}/check-runs?filter=all", "check_runs")
             if (c.get("app") or {}).get("id") == app_id
             and str(c.get("name")).startswith(CHECK_PREFIX)
             and type(c.get("id")) is int
         ]
+
+    rows: list[FindingRow] = []
+    gaps: list[dict[str, str]] = []
+    for (head, conclusion), checks in zip(heads, each(head_checks, [h for h, _c in heads]), strict=True):
         if not checks and conclusion == "cancelled":
             gaps.append({"head_sha": head, "route": "", "reason": "cancelled"})
         head_rows, head_gaps = _head_result(registry, head, checks)

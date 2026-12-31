@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -103,6 +104,7 @@ def test_slice_declarations_equal_what_serve_slice_returns() -> None:
     (envelope,), _ = sl.serve_slice([row], {"max_row_bytes": 4096, "max_bytes": 32768}, None)
     declared = set(DECLARED_CONTENT_VERBS["transcript_slice_masked"])
     assert set(envelope) | set(envelope["rows"][0]) == declared
+    assert next(iter(envelope["rows"][0])) == "step"
     assert declared.isdisjoint({"content_uri", "content"})
 
 
@@ -115,3 +117,42 @@ def test_search_declarations_equal_what_serve_search_returns() -> None:
     declared = set(DECLARED_CONTENT_VERBS["transcript_search_masked"])
     assert set(envelope) | set(envelope["hits"][0]) == declared
     assert declared.isdisjoint({"content_uri", "content"})
+
+
+def test_window_search_declarations_equal_what_serve_window_search_returns() -> None:
+    from src.lambdas.ducklake_telemetry_content_reader import window_search
+
+    stamp = datetime(2026, 12, 20, tzinfo=timezone.utc)
+    row = {
+        "unsearched_objects": 0,
+        "conflicted_grain_keys": [],
+        "session_id": "S",
+        "producer": "claude_code",
+        "event_id": "E1",
+        "parser_version": 3,
+        "event_timestamp": stamp,
+        "source_ordinal": 0,
+        "purpose": "response",
+        "flagged": False,
+        "clean_matches": 1,
+        "content": "needle",
+    }
+    values = {"pattern": "needle", "fold": False, "max_sessions": 5, "snippet_bytes": 100}
+    values.update(part_from=stamp, part_to=stamp + timedelta(days=1))
+    (envelope,), _ = window_search.serve_window_search(lambda day: [row], values, lambda: 0.0)
+    declared = set(DECLARED_CONTENT_VERBS["transcript_window_search_masked"])
+    session = envelope["sessions"][0]
+    assert set(envelope) | set(session) | set(session["hits"][0]) == declared
+    assert declared.isdisjoint({"content_uri", "content"})
+
+
+def test_last_rows_declarations_equal_what_serve_last_rows_returns() -> None:
+    from src.lambdas.ducklake_telemetry_content_reader import last_rows
+
+    row = _stub_row(purpose="response", origin="agent", stored=True)
+    values = {"session_ids": ["s"], "last_rows": 4}
+    (envelope,), _ = last_rows.serve_last_rows([row], values, None)
+    declared = set(DECLARED_CONTENT_VERBS["transcript_last_rows_masked"])
+    session = envelope["sessions"][0]
+    assert set(envelope) | set(session) | set(session["rows"][0]) == declared
+    assert declared.isdisjoint({"content_uri", "content", "content_sha256", "step"})

@@ -1,0 +1,412 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: faster-persona-comparison
+intent: >-
+  The comparison that decides when a verdict persona can move to GitHub Actions stops reading every session of the days it
+  covers: it lists only the asked persona's runs, reads up to 50 runs' final answers with one call, and asks GitHub each
+  question once, so a read that now takes hours takes about ten minutes for four busy days, with the same result (rec-6636,
+  rec-6203).
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V3
+plan_path: docs/plans/PLAN-faster-persona-comparison.yaml
+phase: >-
+  T4.30 (decision_scout dual-run: the comparison its flip is judged by; closes no criterion). rec-6636 (Medium,
+  ws-agents-in-github), audit telemetry-read-write-3f83aead OPT-19; its waits rec-6537 and rec-6603 are closed, and it
+  builds on rec-7444's verb.
+closes_criteria: []
+cites: [dec:199, dec:200, dec:207, dec:215, dec:236, dec:239, dec:326]
+amends: []
+introduces: []
+scope:
+  - file: scripts/persona_contracts/findings_read.py
+    action: Modify
+    purpose: >-
+      read_in_session and read_in_session_subjects take an optional persona registry key (default every key of
+      _registry_keys()). For each key and each UTC day they call persona_runs_window once (one persona and one day per call,
+      the listing's own memory rule) and keep producer claude_code rows, each agent_run_id once. RunIdentity comes from the
+      listing row: entity_ref as run_ref, definition_sha256, model as served_model whenever the listing has one, closed or
+      not (claude_code writes the model of the child stream's first assistant record on the open and the close row,
+      src/turn_capture/sessions.py first_model; NULL only when the listing's model is NULL), tenant_id and project_id as the listing answers them (rec-7647). A row with
+      transcript_row_count 0 is projected with no text and no call. final_texts(content, session_ids) is the one public reader
+      of runs' final answers: the ids grouped by their UTC day (the id's time prefix), at most 50 a call of
+      transcript_last_rows_masked with last_rows MAX_FETCH, and the ids an answer lists as unserved go into the next call (each
+      call serves at least one, so it ends). Per session, the verb's rows (its _SLICE_ORDER, which replaces today's source_ordinal order; the same last agent row
+      63 of 63, measured for the last row only) reversed, the first holding BLOCK_MARKER wins, else the last one looked at. A served row with
+      omitted_reason has text None, read as empty text as fetch_row does today, so its run still reads block_absent. A row with nothing elided is checked against its masked_sha256, and an elided row that
+      the rule looks at is read whole with telemetry_content.fetch_row, so a cut answer is never read as no answer. An id in
+      not_found, or in no list at all, raises ReadError (the listing said it has rows). A busy reader is retried with waits, then ReadError reader_busy; it never
+      reads as an empty answer, and a 413 is never sent again as it was (Decision 215 cl.6): the call's ids are halved and each half asked, down to
+      one id, whose 413 is ReadError. Runs whose
+      listing row is derivation_conflicted or whose answer names conflicts are still read, and their count goes to stderr as one
+      line conflicted_runs=N, so no conflict is resolved silently (Decision 207). _final_text, _served_model and the tree import go. read_actions
+      takes an optional set of heads to read checks for (default every listed head) and reads them through github_reads.each.
+    new_imports: [scripts.persona_contracts.github_reads]
+  - file: scripts/persona_contracts/github_reads.py
+    action: Create
+    purpose: >-
+      read_once(get): the same GET callable, answering a repeated path from memory for one comparison (a non-200 answer is
+      never kept); the memory is locked and single-flight, so two workers asking one path make one request. each(fn, items, workers=4): results in input order from a small thread pool, the first error raised as is.
+      Four read-only GETs at a time stays under GitHub's published 900 points a minute. Standard library only.
+  - file: scripts/personas/dual_run/__main__.py
+    action: Modify
+    purpose: >-
+      window_facts wraps its GET in read_once, passes the asked persona's registry key to the in-session read, and reads the
+      per-head and per-PR calls through each. Each PR's changed files are read first; a PR whose kind pair_window skips
+      (confined_to_plans differs from the row's unit) gets no per-head CI-run call, no check-runs call and no enrichment, by
+      one shared predicate pair_window also uses. window_pr_numbers also returns the head-to-PR mapping it already reads, so
+      the heads of a skipped PR are known before read_actions and no commits read is added. _show_at's raw contents fallback
+      answers a repeated (rev, path) from one memory for the comparison too (a miss or a 404 included), since plan_pairing asks
+      a plan PR's last head twice. The window, lookback, read_through and every counted field stay as they are.
+  - file: scripts/personas/disposition/packets.py
+    action: Modify
+    purpose: >-
+      InSessionTexts lists runs with persona_runs_window, and _build takes findings_read.final_texts once over the listed
+      session ids (by day, 50 a call); text(run_ref) answers from that result and makes no call. Its own tree walk,
+      _final and _retrying_fetch_row go. _cached_in_session passes the persona through and names it in the day file, since a
+      day's rows are no longer every persona's. A run that stays unreadable fails the phase typed (a restart resumes from
+      the day files) instead of reading as no text, so the failures list and its skip-cache test go: a day file is written
+      only when the day's read returned. The fetch output keeps its fetch_failures key, always 0, for readers of the file.
+  - file: docs/contracts/telemetry_persona_findings.yaml
+    action: Modify
+    purpose: >-
+      tenant_id and project_id on in_session stay the run's telemetry_agents ids, now read from persona_runs_window
+      (rec-7647); only their derivation wording changes, no deferral. served_model on in_session is
+      persona_runs_window's model, which claude_code writes on the open and the close row as the model of the child
+      stream's first assistant record, NULL when the listing has none; the sentence that rules telemetry_agents.model out and the
+      derivation inputs are replaced, not added to. One changelog row, semantic_break true, no stored row to migrate.
+  - file: tests/persona_contracts/test_findings_read.py
+    action: Modify
+    purpose: The in-session fixture serves the listing and the last-rows verb; the nodes named in test_obligations; the existing in-session nodes keep their assertions, except
+      test_in_session_rows_carry_the_served_model_of_their_model_calls, rewritten to the listing's model, kept for an
+      unclosed run and NULL only when the listing has none (the live step 2 proves the values equal the old rule's).
+  - file: tests/persona_contracts/test_github_reads.py
+    action: Create
+    purpose: The nodes named in test_obligations.
+  - file: tests/personas/test_dual_run_reads.py
+    action: Create
+    purpose: The wrong-kind and read-once node (its own file, test_dual_run.py has 28 lines of headroom).
+  - file: tests/personas/test_dual_run.py
+    action: Modify
+    purpose: The in-session stub takes the persona argument.
+  - file: tests/personas/test_dual_run_plan.py
+    action: Modify
+    purpose: The in-session stub takes the persona argument. The nodes that leave tool._github_get real also stub the changed-files read, now made first in window_facts.
+  - file: tests/personas/test_dual_run_plan_critic.py
+    action: Modify
+    purpose: The in-session stubs take the persona argument. The nodes that leave tool._github_get real also stub the changed-files read, now made first in window_facts.
+  - file: tests/personas/test_dual_run_live_keys.py
+    action: Modify
+    purpose: The in-session stubs take the persona argument. The read_actions stub records only (day_from, day_to) and accepts the optional heads argument.
+  - file: tests/personas/test_disposition.py
+    action: Modify
+    purpose: InSessionTexts over the listing and the shared final-answer read; the day file is per persona; the _retrying_fetch_row node goes with the function. test_in_session_reads_are_cached_per_day_and_skip_failed_days follows with the per-persona file name, no failures list, a raised read writes no day file.
+bundled_recommendations: [rec-6636, rec-6203]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A read-only comparison and its helpers; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - One comparison lists each persona-day once, loads no session tree, and makes one content call per 50 runs of a day when no answer is cut or unserved.
+  - >-
+    Rows and printed subjects are equal to the previous read's on the same closed days, every field, with
+    served_model (now the listing's model) equal to the old rule's on these days as the live step proves; the verb's row order picks the same final row, and an omitted row still reads
+    block_absent.
+  - No GitHub path is requested twice in one comparison, and no per-head call is made for a pull request of the other kind.
+  - The comparison's JSON is equal to the previous tool's on one closed window.
+  - A busy reader or a cut answer never reads as a run with no answer.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The listing, the batched final answers, the read-once GitHub half and the shared disposition read.
+    command: >-
+      bin/venv-python -m pytest
+      tests/persona_contracts/test_findings_read.py::test_one_comparison_reads_each_run_with_at_most_one_call
+      tests/persona_contracts/test_findings_read.py::test_no_persona_reader_loads_a_session_tree
+      tests/persona_contracts/test_findings_read.py::test_only_the_asked_persona_is_listed_and_read
+      tests/persona_contracts/test_findings_read.py::test_an_unserved_run_or_elided_answer_is_read_whole
+      tests/persona_contracts/test_findings_read.py::test_a_busy_reader_fails_typed_and_never_reads_as_no_answer
+      tests/persona_contracts/test_findings_read.py::test_the_last_agent_row_with_a_result_wins_over_prompts_and_tool_results
+      tests/persona_contracts/test_github_reads.py::test_read_once_and_each_keep_answers_order_and_errors
+      tests/personas/test_dual_run_reads.py::test_no_github_path_is_read_twice_and_other_kind_prs_get_no_head_reads
+      tests/personas/test_disposition.py::test_in_session_texts_use_the_listing_and_the_shared_final_answer
+      tests/persona_contracts/test_findings_read.py::test_a_413_halves_the_ids_and_a_missing_or_conflicted_run_is_loud
+      tests/personas/test_dual_run_plan.py::test_window_facts_keys_scout_rounds_by_the_judged_commit
+      tests/personas/test_dual_run_plan_critic.py::test_plan_blob_heads_read_their_in_session_rows_by_head
+      tests/personas/test_dual_run_plan_critic.py::test_run_passes_rescout_heads_to_enrich -q
+    expected: exit 0 with every test passing; red before (the nodes and github_reads are absent).
+    fix_if: 50 runs of a day cost more than one call, a cut or unserved answer reads as none, or a wrong-kind pull request is still read per head
+    hermetic: true
+    expected_literals: [" passed"]
+    graduation: graduate
+    graduation_check_id: persona-comparison-one-call-per-run
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Live, the old and the new read of two closed days (one plan-heavy, one code-heavy), every persona, both lanes: the same
+      rows. Run in the background; the old read takes about 15 minutes a day.
+    command: |
+      git fetch -q origin main && d=$(mktemp -d) && git worktree add -q "$d/old" origin/main && r=$PWD && ok=1
+      read_day() { bin/venv-python -m scripts.persona_contracts.findings_read --day-from "$1" --day-to "$1"; }
+      for day in 2026-12-16 2026-12-20; do
+        read_day $day >"$d/new.$day" || ok=
+        (cd "$d/old" && OTL_VENV_PYTHON="$r/.venv/bin/python" read_day $day) >"$d/old.$day" || ok=
+        for s in new old; do jq -cS . "$d/$s.$day" | sort >"$d/$s.$day.s"; done
+        n=$(grep -c '"lane":"in_session"' "$d/new.$day.s"); test "$n" -ge 1 && diff "$d/old.$day.s" "$d/new.$day.s" && echo "SAME_ROWS $day $n" || ok=
+      done
+      git worktree remove --force "$d/old"; test -n "$ok"
+    expected: SAME_ROWS for both days, each with at least 1 in_session row, exit 0. origin/main must not hold the build yet.
+    fix_if: any differing row; the new read must match, never the comparison be loosened. A busy reader is a wait and a re-run.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A live one-off against the code this build replaces; step 1 carries the durable regression.
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Live, the whole tool: equal JSON from the old and the new tool on one closed window. Run in the background; the old
+      tool takes an hour or more.
+    command: |
+      git fetch -q origin main && d=$(mktemp -d) && git worktree add -q "$d/old" origin/main && r=$PWD
+      cmp_run() { bin/venv-python -m scripts.personas.dual_run --persona decision_scout --day-from "$1" --day-to "$2"; }
+      cmp_run 2026-12-16 2026-12-16 >"$d/new.json" && (cd "$d/old" && OTL_VENV_PYTHON="$r/.venv/bin/python" cmp_run 2026-12-16 2026-12-16) >"$d/old.json"; rc=$?
+      git worktree remove --force "$d/old"; test $rc = 0 || exit 1
+      diff <(jq -S 'del(.judge_tree_sha)' "$d/old.json") <(jq -S 'del(.judge_tree_sha)' "$d/new.json") && echo SAME_COMPARISON || exit 1
+    expected: SAME_COMPARISON, exit 0.
+    fix_if: >-
+      the JSON differs (find the read that changed; never exclude a field: judge_tree_sha is the one key left out, the
+      judge directory's tree, which no read here produces).
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A live one-off against the code this build replaces; step 1 carries the durable regression.
+  - step: 5
+    phase: pre-deploy
+    action: >-
+      Live, the new tool alone timed on four closed days, as two windows whose reads end before 2026-12-23 (that day has more
+      runs than GitHub lists, rec-7798). Run in the background, after step 3.
+    command: |
+      s=$SECONDS
+      for w in "2026-12-16 2026-12-18" "2026-12-14 2026-12-14"; do
+        bin/venv-python -m scripts.personas.dual_run --persona decision_scout --day-from "${w% *}" --day-to "${w#* }" |
+          jq -e '.prs | length > 0' || exit 1
+      done
+      echo "FOUR_DAYS_SECONDS $((SECONDS - s))"
+    expected: true twice, then FOUR_DAYS_SECONDS with the measured time, exit 0; the time goes in the PR body beside the run count.
+    fix_if: >-
+      a window prints no pull requests or an error, or the time is far above 15 s a content call plus 8 minutes: name the
+      slow half before changing anything.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A live one-off timing; step 1 carries the durable regression of the call counts.
+  - step: 4
+    phase: pre-deploy
+    action: The full tier passes on main's run that covers the merge (handoff_policy, Decision 325 cl.5); never run in the session.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: exit 0; the row reads expected until that run ends, then names its run id
+    fix_if: a failure on main; fix forward in a new pull request, never skip a check
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate, and step 1 carries the durable regression.
+test_obligations:
+  - source: scripts/persona_contracts/findings_read.py
+    behavior: a comparison lists each persona-day once, loads no tree and makes one content call per 50 runs of a day
+    verification_step: 1
+    test_selector: tests/persona_contracts/test_findings_read.py::test_one_comparison_reads_each_run_with_at_most_one_call
+    red_green_expectation: red before (node absent; the tree and up to four row calls), green after
+  - source: scripts/persona_contracts/findings_read.py
+    behavior: an unserved run is asked again and an elided row is read whole before the answer is judged
+    verification_step: 1
+    test_selector: tests/persona_contracts/test_findings_read.py::test_an_unserved_run_or_elided_answer_is_read_whole
+    red_green_expectation: red before (node absent), green after
+  - source: scripts/persona_contracts/findings_read.py
+    behavior: a reader that stays busy raises reader_busy and never yields a run with no answer
+    verification_step: 1
+    test_selector: tests/persona_contracts/test_findings_read.py::test_a_busy_reader_fails_typed_and_never_reads_as_no_answer
+    red_green_expectation: red before (node absent), green after
+  - source: scripts/persona_contracts/findings_read.py
+    behavior: >-
+      a 413 halves the call's ids down to one id's ReadError, an id in not_found or in no list raises ReadError, and
+      conflicted runs are counted on stderr
+    verification_step: 1
+    test_selector: tests/persona_contracts/test_findings_read.py::test_a_413_halves_the_ids_and_a_missing_or_conflicted_run_is_loud
+    red_green_expectation: red before (node absent), green after
+  - source: scripts/persona_contracts/github_reads.py
+    behavior: a repeated path is answered from memory, a failed one is asked again, results keep input order and errors surface
+    verification_step: 1
+    test_selector: tests/persona_contracts/test_github_reads.py::test_read_once_and_each_keep_answers_order_and_errors
+    red_green_expectation: red before (module absent), green after
+  - source: scripts/personas/dual_run/__main__.py
+    behavior: >-
+      no path is read twice, a plan PR whose git show misses included, and a pull request of the other kind gets no
+      per-head read
+    verification_step: 1
+    test_selector: tests/personas/test_dual_run_reads.py::test_no_github_path_is_read_twice_and_other_kind_prs_get_no_head_reads
+    red_green_expectation: red before (node absent; day listings and commits read twice), green after
+  - source: scripts/personas/disposition/packets.py
+    behavior: in-session texts come from the listing and the one shared final-answer read
+    verification_step: 1
+    test_selector: tests/personas/test_disposition.py::test_in_session_texts_use_the_listing_and_the_shared_final_answer
+    red_green_expectation: red before (node absent; a second tree walk), green after
+  - source: docs/contracts/telemetry_persona_findings.yaml
+    behavior: says where an in-session row's ids and served_model are read from
+    verification_step: 1
+    test_selector: tests/persona_contracts/test_findings_read.py::test_only_the_asked_persona_is_listed_and_read
+    waiver_reason: prose only; findings_read's nodes hold the values it describes, and validate_contract_drift holds the contract's form
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/persona_contracts/test_findings_read.py::test_sent_actions_runs_are_not_read_as_in_session"
+    disposition: refactor
+    cite: "tests/persona_contracts/test_findings_read.py::test_sent_actions_runs_are_not_read_as_in_session"
+  - candidate: "[assertion-changed] tests/personas/test_disposition.py::test_in_session_reads_are_cached_per_day_and_skip_failed_days"
+    disposition: planned-change
+    cite: "acceptance_criteria[4]"
+  - candidate: "[test-removed] tests/personas/test_disposition.py::test_retrying_fetch_row_retries_then_reports_a_failed_row"
+    disposition: retirement
+    cite: "scripts/personas/disposition/packets.py::_retrying_fetch_row"
+constraints:
+  - Client scripts only; no reader, writer, masking, terraform or Decision change. src/ is not edited.
+  - Build after rec-7444's verb and rec-7647's two listing fields are deployed and their live steps have passed.
+  - On main before rec-5809 sets decision_scout to counting; findings_read.py and dual_run/ are reset sources, so later is a reset.
+  - Content calls stay one at a time (the content reader's reserved concurrency of 1, terraform/bootstrap/telemetry_content_reader.tf); only GitHub GETs run four at a time.
+  - Transcript text is untrusted data and is never printed (the read's existing rule).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - >-
+    Decision-scout round 1 (first draft) and round 2 (head 18779afd) FLAGS_FOUND. CITE: 239, 200, 199, 236, 215, 207.
+    WARN 200 (cl.2, two present ids become NULL): the operator chose on 2026-12-29 17:24Z to add both ids to the listing
+    (rec-7647, built first), so no id becomes NULL and nothing is deferred.
+    NOTE 239 (cl.1 allows the batch read only once rec-7444's Decision is on main): folded, the build waited for rec-7444's
+    build and deploy; its Decision is 326, cited since amendment 1. Decisions triaged: 271 of 271. Roadmap items intersected: 3;
+    CONFLICT: 0; RELATED: 3. Serves: NS.8 3/5 -- A faster comparison with the same result makes the evidence for moving a
+    persona's gate affordable to gather. It neither changes the evidence bar nor closes a criterion.
+  - >-
+    Amendment 1 (2026-12-30): step 3's timing on 2026-12-16 to 2026-12-19 stopped with listing_not_complete. The read runs
+    from the window's first pull request opening to its last one closing; PR 2897 (opened 12-08, closed 12-28) took it over
+    12-23, which has 1,064 persona-verdict runs against GitHub's 1,000 a listing (rec-7798; the old tool stops there too).
+    No run of four days from 12-05 to 12-29 avoids it, so step 5 times four closed days as two windows, 12-16 to 12-18 and
+    12-14 (90 pull requests against 97 before), whose reads end 12-20 and 12-15; every day in both reads lists whole. Step 3
+    keeps the comparison unchanged, so a SAME_COMPARISON already printed on the build's code stands. Decision-scout round 3
+    FLAGS_FOUND, WARN 325 (step 4 read as a run in the session): reworded per its cl.5, command kept. CITE: 199, 200, 207,
+    215, 236, 239, 326. Decisions triaged: 277 of 277. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.8 3/5.
+  - "red_overlap 2026-12-30: blocked on rec-7630 only (slo_breached, no shared files). Deferred on the operator's yes of 2026-12-29 17:21Z: rec-7548 owns its fix and this plan touches none of it."
+  - "Measured 2026-12-27: a day has 79 to 480 root sessions at about 1.8 s a tree; persona_runs_window answers a persona-day in 1.3 to 6.3 s; a single-session content call takes 3 to 5.5 s, nearly all of it scanning the day's files."
+  - "Same runs, model, commit reference and definition on 2026-12-16 (30) and 2026-12-20 (33), and the last agent row is the same 63 of 63."
+  - "Estimate for four days of 90 to 140 scout runs each: about 12 content calls of 10 to 15 s (rec-7444's own estimate, proved by its live step), 1 to 2 min of listings and about 5 min of GitHub reads, so about 10 min."
+  - "Operator 2026-12-27 15:10Z: chose the batch read over raising the reader's concurrency; its verb is PLAN-transcript-last-rows-read (rec-7444), and this plan is the client half."
+  - "rec-6636's monitor half is not here: the day listing is 69 to 96 s of a 927 to 1,113 s run (runs 52068953451, 51910004421) and no verb says which days changed."
+  - "Consult 2026-12-27 (fable, blind): adopted the one shared final-answer read, following truncation and elision, purposes and origin filter, the no-marker rule, loud busy failure and leaving the monitor out. Adapted: the GitHub half stays here (same outcome, same files, same reset). Its advice against adding tenant_id and project_id to persona_runs_window is superseded by the operator's choice (rec-7647)."
+  - "GitHub advises serial requests; its hard limits are 100 at once and 900 points a minute. Four at 0.4 s each is about 600."
+  - >-
+    Graduated shards whose test files change, all kept as they are: code-reviewer-dual-run-units, decision-scout-dual-run-units,
+    dual-run-calibration-reads-units, dual-run-disposition-pass-units, dual-run-n-rule-inputs-units, dual-run-push-time-units,
+    dual-run-read-bounds-units, dual-run-title-head-keying-units, persona-findings-actions-lane-units, plan-critic-dual-run-units,
+    short-commit-id-matching-units, terraform-review-inputs.
+  - "rec-6638 (faster masking) touches no file here (its planner, 2026-12-27)."
+  - "Unbuilt plans on the same files, other lines: PLAN-persona-chain-onto-resolver (rec-5960: findings_read.py roots) PLAN-dual-run-repository-only (rec-5959: dual_run root), PLAN-scout-pairing-judged-head, PLAN-code-reviewer-calibration and PLAN-plan-critic-calibration; whichever builds second takes main in. PLAN-transcript-last-rows-read (rec-7444) is merged as e9b74616 and unbuilt."
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:2433aa171a5f0bb01cde9b7f8ca23f9c9e83796d44090277b2e65ce0d6b2dc23"  # pragma: allowlist secret
+  - gate: decision-scout
+    round: 2
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:7242529a52a8776bce42b94f10938bdef6f26e250469615962830cd0a79d6d8e"  # pragma: allowlist secret
+  - gate: decision-scout
+    round: 3
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:b44840ef79aceea91f74c644cb36ff7b1dfb9a4444bec543d6eeba93d833163c"  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 6
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162652087015"
+    findings:
+      - {id: "5d:scope[scripts/persona_contracts/findings_read.py].purpose", severity: blocking, origin: judgement, anchor: "scope[scripts/persona_contracts/findings_read.py].purpose", subject: "served_model was set NULL for unclosed runs although claude_code writes a served model on the open row; now the listing's model whenever it has one.", disposition: fixed}
+      - {id: "6:scope[docs/contracts/telemetry_persona_findings.yaml].purpose", severity: blocking, origin: judgement, anchor: "scope[docs/contracts/telemetry_persona_findings.yaml].purpose", subject: "Decision 200 cl.2 relaxed by a contract note without the operator's decision; the operator chose to add both ids to the listing (rec-7647), no deferral.", disposition: fixed}
+      - {id: "5d:scope[scripts/personas/disposition/packets.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/packets.py].purpose", subject: "InSessionTexts: _build takes the final_texts batch once; text(run_ref) answers from it.", disposition: fixed}
+      - {id: "5d:scope[tests/personas/test_dual_run_plan.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/personas/test_dual_run_plan.py].purpose", subject: "Three tests would reach the real GitHub GET once changed files are read first; both scope rows cover the stub and step 1 runs both files.", disposition: fixed}
+      - {id: "5d:verification_plan[2].command", severity: nit, origin: mechanical, anchor: "verification_plan[2].command", subject: "Step 2 now tests that each day has at least one in_session row.", disposition: fixed}
+      - {id: "5d:scope[scripts/persona_contracts/findings_read.py].purpose#2", severity: nit, origin: judgement, anchor: "scope[scripts/persona_contracts/findings_read.py].purpose", subject: "The scope row names the verb's row order and what an omitted row yields; criterion 2 names both.", disposition: fixed}
+      - {id: "10:verification_plan[1].fix_if", severity: nit, origin: judgement, anchor: "verification_plan[1].fix_if", subject: "A 413 halves the call's ids instead of failing the read.", disposition: fixed}
+      - {id: "5d:scope[scripts/persona_contracts/github_reads.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/persona_contracts/github_reads.py].purpose", subject: "read_once's memory is locked and single-flight under each()'s threads.", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 9
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162681518091"
+    findings:
+      - {id: "5d:scope[scripts/personas/dual_run/__main__.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/personas/dual_run/__main__.py].purpose", subject: "Pass read_actions every listed head except heads known to belong to a PR pair_window skips; keep backfilled heads outside the window that map to no PR.", disposition: build-note}
+      - {id: "5d:scope[scripts/persona_contracts/findings_read.py].purpose#2", severity: nit, origin: judgement, anchor: "scope[scripts/persona_contracts/findings_read.py].purpose", subject: "The 63 of 63 measure covers the last row only; the scope row says so.", disposition: applied-wording}
+      - {id: "5d:scope[scripts/persona_contracts/findings_read.py].purpose#3", severity: nit, origin: judgement, anchor: "scope[scripts/persona_contracts/findings_read.py].purpose", subject: "Producer claude_code stands for the old observation_id test only while Actions runs are litellm; name that premise in the node that pins it and revisit when a claude_cli backend lands.", disposition: build-note}
+      - {id: "5d:scope[scripts/persona_contracts/findings_read.py].purpose#4", severity: nit, origin: mechanical, anchor: "scope[scripts/persona_contracts/findings_read.py].purpose", subject: "The served row key is omitted_reason with text None, read as empty text.", disposition: applied-wording}
+      - {id: "5d:scope[tests/persona_contracts/test_findings_read.py].purpose", severity: nit, origin: mechanical, anchor: "scope[tests/persona_contracts/test_findings_read.py].purpose", subject: "test_sent_actions_runs_are_not_read_as_in_session has its own stub: rewrite it to a litellm listing row and keep its assertion.", disposition: build-note}
+      - {id: "5d:scope[tests/personas/test_disposition.py].purpose", severity: nit, origin: mechanical, anchor: "scope[tests/personas/test_disposition.py].purpose", subject: "test_in_session_reads_are_cached_per_day_and_skip_failed_days asserts the day file name and the wrapper's arguments: update both for the persona.", disposition: build-note}
+      - {id: "12c-1:verification_plan[1].command", severity: nit, origin: judgement, anchor: "verification_plan[1].command", subject: "Assert the 413 halving, the not_found ReadError and the conflicted_runs line in test_an_unserved_run_or_elided_answer_is_read_whole or one more node run by step 1.", disposition: build-note}
+      - {id: "12n:scope[scripts/personas/dual_run/__main__.py].purpose", severity: nit, origin: mechanical, anchor: "scope[scripts/personas/dual_run/__main__.py].purpose", subject: "dual_run/__main__.py has 62 SLOC of headroom: put the kind predicate and the heads set in github_reads.py if the file would pass 500.", disposition: build-note}
+      - {id: "11:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "Criterion 2 now says served_model equals the old rule's on these days, proved by the live step.", disposition: applied-wording}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 7
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162691953735"
+    findings:
+      - {id: "5d:acceptance_criteria[2]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[2]", subject: "_show_at's contents fallback bypassed read_once, so a plan PR's last head was asked twice; the row memoises it and the node covers a plan PR whose git show misses.", disposition: fixed}
+      - {id: "5d:scope[tests/personas/test_dual_run_live_keys.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/personas/test_dual_run_live_keys.py].purpose", subject: "The live-keys read_actions stub records only the two days and accepts the heads argument.", disposition: fixed}
+      - {id: "5d:scope[scripts/personas/disposition/packets.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/packets.py].purpose", subject: "The failures list and its skip-cache test go with _retrying_fetch_row; fetch_failures stays in the output at 0; the row and the test row say so.", disposition: fixed}
+      - {id: "5d:scope[scripts/persona_contracts/findings_read.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/persona_contracts/findings_read.py].purpose", subject: "A checklist line re-reads PERSONA_RUN_FIELDS and the last-rows answer on main and stops if either differs.", disposition: fixed}
+      - {id: "5d:verification_plan[3].command", severity: nit, origin: mechanical, anchor: "verification_plan[3].command", subject: "fix_if names judge_tree_sha as the one key left out and why.", disposition: fixed}
+      - {id: "5d:scope[scripts/personas/dual_run/__main__.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/personas/dual_run/__main__.py].purpose", subject: "window_pr_numbers returns the head-to-PR mapping it already reads, so skipped PRs' heads are known before read_actions.", disposition: fixed}
+      - {id: "12c-1:test_obligations", severity: nit, origin: judgement, anchor: "test_obligations", subject: "One obligation row and node for the 413 halving, the not_found ReadError and the conflicted_runs line; step 1 runs it.", disposition: fixed}
+      - {id: "9:phase", severity: nit, origin: judgement, anchor: "phase", subject: "The checklist records that rec-7444's Decision is cited by the build's commit, not by this plan's cites.", disposition: fixed}
+  - gate: plan-critique
+    round: 4
+    verdict: PROCEED
+    blocking: 0
+    nits: 8
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/162699766717"
+    findings:
+      - {id: "5d:scope[tests/personas/test_dual_run_plan.py].purpose", severity: nit, origin: mechanical, anchor: "scope[tests/personas/test_dual_run_plan.py].purpose", subject: "window_pr_numbers returns four values: update its stubs in test_dual_run.py, test_dual_run_plan.py and test_dual_run_plan_critic.py and the unpack in test_dual_run_live_keys.py.", disposition: build-note}
+      - {id: "5d:scope[tests/persona_contracts/test_findings_read.py].purpose", severity: nit, origin: mechanical, anchor: "scope[tests/persona_contracts/test_findings_read.py].purpose", subject: "test_sent_actions_runs_are_not_read_as_in_session has its own stub: rewrite it to a litellm listing row and keep its assertion.", disposition: build-note}
+      - {id: "5d:verification_plan[1].expected", severity: nit, origin: judgement, anchor: "verification_plan[1].expected", subject: "If the build runs after the content reader's 90 days have passed 2026-12-16 or 2026-12-20, use the newest closed days in steps 2 and 3 and say so in the PR body.", disposition: build-note}
+      - {id: "5d:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "Read once is per path string: carried_origin's unfiltered check-runs read stays a second request per carried head unless it is moved onto read_actions' path.", disposition: build-note}
+      - {id: "5d:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "served_model now means the first assistant model, which the count's reset reads; say so in the contract changelog row. Equal to the old rule on the proved days.", disposition: build-note}
+      - {id: "12n:scope[scripts/persona_contracts/findings_read.py].purpose", severity: nit, origin: mechanical, anchor: "scope[scripts/persona_contracts/findings_read.py].purpose", subject: "findings_read.py has 184 SLOC of headroom: if it would pass 500, move the row selection or the 413 and busy helper to a sibling module in the same PR.", disposition: build-note}
+      - {id: "5d:scope[scripts/personas/disposition/packets.py].purpose", severity: nit, origin: mechanical, anchor: "scope[scripts/personas/disposition/packets.py].purpose", subject: "fetch_failures is read nowhere in the repository; it is kept for compatibility only.", disposition: build-note}
+      - {id: "5d:scope[scripts/persona_contracts/findings_read.py].purpose#2", severity: nit, origin: judgement, anchor: "scope[scripts/persona_contracts/findings_read.py].purpose", subject: "With no persona asked, the read may pass persona all in one listing call a day and filter client-side, instead of one call per key.", disposition: build-note}
+  - gate: plan-critique
+    round: 5
+    verdict: PROCEED
+    blocking: 0
+    nits: 9
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/163421547981"
+    findings:
+      - {id: "5d:scope[scripts/personas/dual_run/__main__.py].purpose", severity: nit, origin: mechanical, anchor: "scope[scripts/personas/dual_run/__main__.py].purpose", subject: "Update the window_pr_numbers stubs and unpacks to four values in test_dual_run.py, test_dual_run_plan.py, test_dual_run_plan_critic.py and test_dual_run_live_keys.py.", disposition: build-note}
+      - {id: "5d:scope[scripts/personas/disposition/packets.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/personas/disposition/packets.py].purpose", subject: "The disposition pass may list a persona-day a second time to learn session ids; a cost, not a result. Pass the listed runs in when that is simple.", disposition: build-note}
+      - {id: "5d:scope[scripts/personas/dual_run/__main__.py].purpose#2", severity: nit, origin: judgement, anchor: "scope[scripts/personas/dual_run/__main__.py].purpose", subject: "Skip a head only when every PR the mapping names for it is a kind pair_window skips.", disposition: build-note}
+      - {id: "5d:verification_plan[2].command", severity: nit, origin: judgement, anchor: "verification_plan[2].command", subject: "If a day has left the content reader's 90-day window, use the newest closed days inside it whose reads avoid 2026-12-23 and say so in the PR body.", disposition: build-note}
+      - {id: "5d:scope[scripts/persona_contracts/findings_read.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/persona_contracts/findings_read.py].purpose", subject: "If served_model differs on a live run in step 2, stop and report to the planner; never loosen the comparison.", disposition: build-note}
+      - {id: "12n:scope[tests/persona_contracts/test_findings_read.py].purpose", severity: nit, origin: mechanical, anchor: "scope[tests/persona_contracts/test_findings_read.py].purpose", subject: "If test_findings_read.py would pass 500 SLOC, put nodes in the in-scope test_github_reads.py or test_dual_run_reads.py.", disposition: build-note}
+      - {id: "12n:scope[scripts/personas/dual_run/__main__.py].purpose", severity: nit, origin: mechanical, anchor: "scope[scripts/personas/dual_run/__main__.py].purpose", subject: "If dual_run/__main__.py would pass 500 SLOC, put the kind predicate and the heads set in github_reads.py.", disposition: build-note}
+      - {id: "10:context", severity: nit, origin: judgement, anchor: "context", subject: "rec-7444's verb is live since 2026-12-30 (steps 4 and 5 passed), so the context line calling it unbuilt is out of date; the checklist's stop stays first.", disposition: build-note}
+      - {id: "5d:verification_plan[4].action", severity: nit, origin: mechanical, anchor: "verification_plan[4].action", subject: "Decisions 325 and 55 stay outside cites, as the scout's CITE list has them; nothing to change in the build.", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - rec-7444 is built and deployed, its Decision is in docs/DECISIONS.md and its live step has passed; otherwise stop
+  - rec-7647 is built and deployed (persona_runs_window answers tenant_id and project_id); otherwise stop
+  - PERSONA_RUN_FIELDS and the last-rows answer (not_found, unserved, omitted_reason, masked_sha256, elided) read on main and equal to the scope rows; otherwise stop and report to the planner
+  - Decision 326 (rec-7444's) is cited by the build's commit and PR body
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - github_reads.py with its tests, then findings_read.py (listing, final_texts, read_actions) with its tests and the contract rows.
+  - dual_run/__main__.py and disposition/packets.py on the new reads; delete the replaced code and update the stubs.
+  - Execute the Verification Plan; steps 2, 3 and 5 in the background, one after the other, never beside another heavy reader job.
+  - 'Report: what was implemented, the measured time and run count, verification results'
+rollback: Revert the one PR; nothing is stored and no deploy is involved. After rec-5809 starts counting a revert resets the count.

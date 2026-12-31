@@ -22,9 +22,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-CLAUDE_DIR = Path(__file__).resolve().parents[1]
-SETTINGS = CLAUDE_DIR / "settings.json"
-HOOKS_FILE = CLAUDE_DIR / "hooks" / "hooks.json"
 MARKER_ENV = "ONTHELOOP_PROJECT_SETTINGS"
 LOCATOR = '"${CLAUDE_PLUGIN_ROOT}/hooks/locate_checkout.bash"'
 _SKIP = f'[ -n "${{{MARKER_ENV}:-}}" ] || '
@@ -43,9 +40,24 @@ _BROKEN = {
 }
 NOTICE_SESSION_START = _SKIP + f"bash {LOCATOR} --notice SessionStart </dev/null || :"
 NOTICE_PROMPT = _SKIP + f"bash {LOCATOR} --notice UserPromptSubmit </dev/null || printf '%s\\n' '{json.dumps(_BROKEN)}'"
-CHECK = "bin/venv-python .claude/hooks/plugin_hooks.py check"
+CHECK = '"$CLAUDE_PROJECT_DIR/bin/venv-python" "$CLAUDE_PROJECT_DIR/.claude/hooks/plugin_hooks.py" check'
 TAG = "[plugin_hooks]"
 _CONTROL = (";", "&", "|", "\n", "`", "$(")
+
+
+def _project_dir() -> Path | None:
+    value = os.environ.get("CLAUDE_PROJECT_DIR", "")
+    return Path(value) if value and os.path.isabs(value) else None
+
+
+def _settings_file(root: Path) -> Path:
+    claude = root / ".claude"
+    return claude / "settings.json"
+
+
+def _hooks_file(root: Path) -> Path:
+    claude = root / ".claude"
+    return claude / "hooks" / "hooks.json"
 
 
 def gated(command: str) -> str:
@@ -86,9 +98,12 @@ def check(plugin_root: str | None) -> tuple[str, str]:
     """(stdout, stderr) comparing the installed plugin's hooks with this checkout's render."""
     if not plugin_root:
         return "", f"{TAG} not running from the plugin"
+    root = _project_dir()
+    if root is None:
+        return "", f"{TAG} WARNING: not compared: CLAUDE_PROJECT_DIR is unset or not an absolute path"
     try:
         installed = json.loads((Path(plugin_root) / "hooks" / "hooks.json").read_text(encoding="utf-8")).get("hooks")
-        expected = render(json.loads(SETTINGS.read_text(encoding="utf-8")))["hooks"]
+        expected = render(json.loads(_settings_file(root).read_text(encoding="utf-8")))["hooks"]
     except (OSError, ValueError, KeyError, AttributeError, TypeError) as exc:
         return f"{TAG} WARNING: could not compare the plugin's hooks: {type(exc).__name__}: {exc}", f"{TAG} unreadable"
     missing, stale = len(_identities(expected) - _identities(installed)), len(_identities(installed) - _identities(expected))
@@ -104,8 +119,12 @@ def check(plugin_root: str | None) -> tuple[str, str]:
 
 def main(argv: list[str]) -> int:
     if argv[:1] == ["render"]:
-        rendered = render(json.loads(SETTINGS.read_text(encoding="utf-8")))
-        HOOKS_FILE.write_text(json.dumps(rendered, indent=2) + "\n", encoding="utf-8")
+        settings = _settings_file(Path.cwd())
+        if not settings.is_file():
+            sys.stderr.write(f"{TAG} render writes the tree it runs in; {settings} does not exist\n")
+            return 1
+        rendered = render(json.loads(settings.read_text(encoding="utf-8")))
+        _hooks_file(Path.cwd()).write_text(json.dumps(rendered, indent=2) + "\n", encoding="utf-8")
         return 0
     if argv[:1] != ["check"]:
         sys.stderr.write(f"{TAG} usage: plugin_hooks.py render|check\n")

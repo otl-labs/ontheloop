@@ -114,6 +114,19 @@ def test_a_tracked_file_outside_src_is_refused_in_the_sdist(tmp_path: Path, name
     assert f"the sdist holds {name}; only src/, pyproject.toml and LICENSE may" in found
 
 
+def test_a_deleted_package_file_stops_the_build_until_it_is_staged(tmp_path: Path) -> None:
+    root = _project(tmp_path / "repo", {"other.txt": ""})
+    name = distribution.SOURCE + "ontheloop/cli.py"
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    (root / "other.txt").unlink()
+    assert name in {distribution.SOURCE + p for p in distribution._tracked(root, distribution.SOURCE)}
+    (root / name).unlink()
+    with pytest.raises(distribution.BuildFailedError, match=f"not staged: {name};"):
+        distribution.build(tmp_path / "dist", root)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    assert name not in {distribution.SOURCE + p for p in distribution._tracked(root, distribution.SOURCE)}
+
+
 _DATA = distribution.SOURCE + "ontheloop/rules.yaml"
 _DEFAULT = {distribution.BUILD_ROOT: "core_engine"}
 

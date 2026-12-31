@@ -10,7 +10,9 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from scripts.checks import _common, _marker_guard
+import networkx as nx
+
+from scripts.checks import _common, _marker_guard, registry
 from scripts.checks._manifest_globs import Unresolvable, resolve, schema_glob_tuples
 from scripts.checks.deps import validate_pre_glob_closure as vpgc
 from scripts.checks.verification.validate_tier_demotion_markers import (
@@ -18,6 +20,8 @@ from scripts.checks.verification.validate_tier_demotion_markers import (
     _base_manifest_paths,
     _batched_base_reader,
     _head_manifest_paths,
+    _role_readings,
+    _role_tables,
     extract_tier_states,
 )
 
@@ -49,7 +53,11 @@ class TestPrunedEdgesRoster:
             if not key_live:
                 reports.append(f"key {key} unresolvable")
             for target in targets:
-                if vpgc._module_to_repo_path(target, root) is None or target not in view:
+                if "*" in target.split("."):
+                    with patch.object(vpgc, "_PRUNED_EDGES", {key: (target,)}):
+                        if not key_live or not any(vpgc._is_pruned(key, successor) for successor in view.successors(key)):
+                            reports.append(f"pattern {key} -> {target} matches no live edge")
+                elif vpgc._module_to_repo_path(target, root) is None or target not in view:
                     reports.append(f"target {target} unresolvable")
                 elif not key_live or not view.has_edge(key, target):
                     reports.append(f"edge {key} -> {target} not live")
@@ -99,10 +107,7 @@ class TestPrunedEdgesRoster:
         roster = vpgc._PRUNED_EDGES
         assert sorted(roster) == [self._COMMON, self._REGISTRY]
         assert roster[self._COMMON] == ("scripts.roadmap.plan_document",)
-        targets = roster[self._REGISTRY]
-        assert "scripts.checks._schema" in targets
-        assert len([t for t in targets if t.endswith("._manifest")]) == 16
-        assert len(targets) == 17
+        assert roster[self._REGISTRY] == ("scripts.checks._schema", "scripts.checks.*._manifest")
 
     def test_row_count_is_exactly_the_reviewed_two_and_within_the_cap(self) -> None:
         """An EXACT pin, never an inequality or a range: the cap records the reviewed wave ceiling
@@ -113,6 +118,10 @@ class TestPrunedEdgesRoster:
     def test_every_declared_edge_is_live_in_the_import_subgraph(self) -> None:
         assert vpgc._PRUNED_EDGES, "an emptied roster must not satisfy this assertion vacuously"
         assert self._dead_rows(vpgc._PRUNED_EDGES) == []
+
+    def test_the_detector_rejects_a_pattern_that_matches_no_edge(self) -> None:
+        reports = self._dead_rows({self._REGISTRY: ("scripts.checks.*._no_such_module",)})
+        assert reports == [f"pattern {self._REGISTRY} -> scripts.checks.*._no_such_module matches no live edge"]
 
     def test_the_detector_rejects_all_three_dead_row_shapes(self) -> None:
         """Negative control, green in BOTH states by construction: FOUR findings, not three -- a
@@ -163,6 +172,7 @@ class TestPrunedEdgesRoster:
 
 
 _REGISTRY_SEQUENCE_SYMBOLS = frozenset({"_ALL_ENTRIES", "pre_sequence", "full_sequence"})
+_REGISTRY = "scripts.checks.registry"
 _MANIFEST_PROBE_PATH = "scripts/checks/ci_guards/_manifest.py"
 _PLAN_DOCUMENT = "scripts.roadmap.plan_document"
 _PLAN_DOCUMENT_PROBE_PATH = "scripts/roadmap/plan_document.py"
@@ -197,23 +207,23 @@ class TestRowRationaleIsStructural:
         """The scripts.checks.registry row's own rationale: registry imports each manifest only
         to assemble _ALL_ENTRIES, so a check reaching registry in its closure needs no manifest
         glob UNLESS it actually reads registry._ALL_ENTRIES/pre_sequence/full_sequence itself --
-        in which case its behaviour genuinely depends on manifest content and the row's rationale
-        no longer covers it."""
+        in which case its behaviour genuinely depends on manifest content, every domain's, and the
+        row's rationale no longer covers it."""
         root = _common.ROOT
         view = vpgc._closure_view(root)
+        manifests = sorted(path.relative_to(root).as_posix() for path in root.glob("scripts/checks/*/_manifest.py"))
+        assert _MANIFEST_PROBE_PATH in manifests
         violations = []
         for entry in vpgc._gated_entries():
             closure = vpgc._closure_modules(view, entry.module)
-            if "scripts.checks.registry" not in closure:
+            if _REGISTRY not in closure:
                 continue
             module_path = vpgc._module_to_repo_path(entry.module, root)
             if module_path is None:
                 continue
             source = (root / module_path).read_text(encoding="utf-8")
-            if _references_registry_sequence_or_all_entries(source) and not _globs_cover(
-                entry.pre_globs, _MANIFEST_PROBE_PATH
-            ):
-                violations.append(entry.name)
+            if _references_registry_sequence_or_all_entries(source):
+                violations.extend(f"{entry.name}: {path}" for path in manifests if not _globs_cover(entry.pre_globs, path))
         assert violations == []
 
     def test_any_gated_check_calling_load_plan_globs_plan_document(self) -> None:
@@ -263,6 +273,36 @@ class TestRowRationaleIsStructural:
         assert _globs_cover(("scripts/checks/*/_manifest.py",), _MANIFEST_PROBE_PATH) is True
         assert _globs_cover(("scripts/dependency_graph.py",), _MANIFEST_PROBE_PATH) is False
         assert _globs_cover(None, _MANIFEST_PROBE_PATH) is False
+
+
+class TestRegistryRowIsARule:
+    """rec-6959: the registry row covers every domain manifest, one that does not exist yet included, and nothing more."""
+
+    def test_a_new_domains_manifest_is_pruned_and_a_lookalike_is_not(self) -> None:
+        view = nx.DiGraph([(_REGISTRY, "scripts.checks.brand_new._manifest"), (_REGISTRY, "scripts.checks._schema")])
+        lookalikes = {"scripts.checks._manifest", "scripts.checks.a.b._manifest", "scripts.checks.a._manifest_globs"}
+        view.add_edges_from((_REGISTRY, name) for name in lookalikes)
+        assert vpgc._closure_modules(view, _REGISTRY) == {_REGISTRY, *lookalikes}
+
+    def test_another_importer_of_a_manifest_keeps_the_edge(self) -> None:
+        view = nx.DiGraph([("scripts.checks.misc.reader", "scripts.checks.misc._manifest")])
+        assert "scripts.checks.misc._manifest" in vpgc._closure_modules(view, "scripts.checks.misc.reader")
+
+    def test_only_a_whole_star_segment_is_a_wildcard(self) -> None:
+        view = nx.DiGraph([(_REGISTRY, "scripts.checks._schema")])
+        for target in ("scripts.checks.???????", "scripts.checks._sch*", "scripts.checks.[_]schema"):
+            with patch.object(vpgc, "_PRUNED_EDGES", {_REGISTRY: (target,)}):
+                assert "scripts.checks._schema" in vpgc._closure_modules(view, _REGISTRY), target
+
+    def test_a_wider_pattern_reads_as_a_widening(self) -> None:
+        rule = '"scripts.checks.*._manifest"'
+        names = ", ".join(f'"scripts.checks.d{number}._manifest"' for number in range(40))
+        literal = "_PRUNED_EDGES: dict[str, tuple[str, ...]] = {{'a.b': ({},)}}\n"
+        weights = [
+            vpgc._pruned_edges_entries(literal.format(targets))["a.b"].value
+            for targets in (names, rule, f'{rule}, "c.d"', '"scripts.checks.*.*"')
+        ]
+        assert weights == sorted(set(weights))
 
 
 class TestPrunedEdgeMarkerGate:
@@ -428,8 +468,9 @@ class TestPaydownDirection:
         root = _common.ROOT
         all_paths = sorted(set(_head_manifest_paths(root)) | set(_base_manifest_paths(root)))
         schema_rel = "scripts/checks/_schema.py"
-        base_reader = _batched_base_reader(root, [*all_paths, schema_rel])
+        base_reader = _batched_base_reader(root, [*all_paths, schema_rel, *_role_tables()])
         assert base_reader is not None, "git cat-file --batch failed -- cannot measure the paydown direction bound"
+        base_glob, head_glob = map(registry.expander, _role_readings(root, base_reader))
         base_tuples = schema_glob_tuples(base_reader(schema_rel))
         head_tuples = schema_glob_tuples((root / schema_rel).read_text(encoding="utf-8"))
 
@@ -446,8 +487,12 @@ class TestPaydownDirection:
             if name == self._SELF_NAME:
                 continue
             base_state = base_states.get(name)
-            base_globs = resolve(cast(TierState, base_state.state).pre_globs, base_tuples) if base_state is not None else None
-            head_globs = resolve(cast(TierState, head_state.state).pre_globs, head_tuples)
+            base_globs = (
+                resolve(cast(TierState, base_state.state).pre_globs, base_tuples, base_glob)
+                if base_state is not None
+                else None
+            )
+            head_globs = resolve(cast(TierState, head_state.state).pre_globs, head_tuples, head_glob)
             assert not isinstance(base_globs, Unresolvable) and not isinstance(head_globs, Unresolvable), name
             gained = self._newly_gained(base_globs, head_globs, self._FORBIDDEN)
             if gained:

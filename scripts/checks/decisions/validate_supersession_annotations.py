@@ -14,7 +14,7 @@ hand-rolled header regex, so this stays in lockstep with the ETL and the R1 rati
   (a) Supersession forward-pointer (DPI-01): every "supersedes/amends Decision(s) N" cross-reference
       must leave the superseder's whole number on the victim's block ("Decision {superseder}" not
       followed by another digit), unless the edge is listed in
-      config/decision_supersession_waivers.yaml. A waiver naming no extracted edge is an orphan and
+      ontheloop/decisions/supersession_waivers.yaml. A waiver naming no extracted edge is an orphan and
       FAILs (delete it); a waived edge that later becomes annotated is a stale waiver and only WARNs.
   (b) Duplicate-number detection (DPI-06 part a): the same decision number heading twice within
       one file is a FAIL; the same number appearing in both DECISIONS.md and DECISIONS_ARCHIVE.md
@@ -43,6 +43,7 @@ from typing import Optional
 import yaml
 
 from scripts.checks import registry
+from scripts.checks._enforces import enforces
 from scripts.checks.decisions import consolidation
 from scripts.checks.decisions._baseline import decision_rels
 from scripts.decisions_md import _extract_title_relation_targets, _iter_decision_sections, extract_entry_envelope
@@ -226,6 +227,10 @@ def _check_warehouse_id_conformance(root: Path, issues: list[str]) -> bool:
 
 
 @registry.register("validate_supersession_annotations", owner="platform")
+@enforces(
+    "otl-278#c2",
+    why="A replaced or amended decision must say so where it is read, so add the forward pointer to the older entry.",
+)
 def validate_supersession_annotations(failed: list[str], root: Path | None = None) -> None:
     """Enforce the supersession-annotation, duplicate-number, and Warehouse-ID invariants.
 

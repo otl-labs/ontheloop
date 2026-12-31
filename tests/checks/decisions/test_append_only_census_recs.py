@@ -19,8 +19,10 @@ from scripts.backlog_health import census as bh_census
 from scripts.checks.decisions import append_only_census as census_mod
 from scripts.checks.decisions import append_only_census_recs as recs
 from scripts.ci_rca.taxonomy import load_taxonomy
+from scripts.ops_portal import source_registry
 from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 from scripts.ops_portal.closure_gate import AwaitingProofRefused
+from scripts.paths import role_rel
 
 _ROOT = Path(__file__).resolve().parents[3]
 M1 = "a" * 40
@@ -129,6 +131,9 @@ class TestFileOnFinding:
             assert _run(tmp_path, _result([_entry()]), rows=[_stored(_entry(), status=status)], portal=portal) == 0
             assert [v for v, _ in portal.calls] == ["file"]
 
+    def test_the_merge_rec_names_the_ledger_where_its_role_puts_it(self) -> None:
+        assert role_rel("decision_census") in recs._MERGE_DISPOSITION
+
     def test_replayed_and_no_longer_open_merge_is_closed(self, tmp_path: Path, capsys, monkeypatch) -> None:
         monkeypatch.setenv("GITHUB_RUN_ID", "55")
         monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
@@ -136,7 +141,7 @@ class TestFileOnFinding:
         assert _run(tmp_path, _result([], replayed=[M1]), rows=[_stored(_entry())], portal=portal) == 0
         verb, payload = portal.calls[0]
         assert verb == "update" and payload["status"] == "closed"
-        assert "decision_census.yaml" in payload["resolution"] and "actions/runs/55" in payload["resolution"]
+        assert "ontheloop/decisions/census.yaml" in payload["resolution"] and "actions/runs/55" in payload["resolution"]
         assert "closed merge=" in capsys.readouterr().out
 
     def test_close_without_a_run_id_has_no_run_url(self, tmp_path: Path, monkeypatch) -> None:
@@ -366,8 +371,8 @@ def _commit(repo: Path, live: str, subject: str, ledger: str | None = None) -> s
     (repo / "docs/DECISIONS.md").write_text(live, encoding="utf-8")
     (repo / "docs/DECISIONS_ARCHIVE.md").write_text("", encoding="utf-8")
     if ledger is not None:
-        (repo / "config/agent").mkdir(parents=True, exist_ok=True)
-        (repo / "config/agent/decision_census.yaml").write_text(ledger, encoding="utf-8")
+        (repo / "ontheloop/decisions").mkdir(parents=True, exist_ok=True)
+        (repo / "ontheloop/decisions/census.yaml").write_text(ledger, encoding="utf-8")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", subject)
     return _git(repo, "rev-parse", "HEAD")
@@ -444,8 +449,7 @@ class TestWorkflowJob:
 
 class TestRegistration:
     def test_decision_census_is_a_registered_source(self) -> None:
-        reg = yaml.safe_load((_ROOT / "config/agent/data_quality/source_registry.yaml").read_text(encoding="utf-8"))
-        ids = [r["canonical_id"] for r in reg["entries"]]
+        ids = [r["canonical_id"] for r in source_registry.load_entries(_ROOT)]
         assert "decision_census" in ids and len(ids) == len(set(ids))
 
     def test_taxonomy_rationale_names_its_own_recs(self) -> None:

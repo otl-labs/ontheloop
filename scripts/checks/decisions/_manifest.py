@@ -1,6 +1,6 @@
 """Entry literals for the decisions domain's registered checks (Decision 169, amends Decision 104).
 
-Bare string-literal module=/attr= pairs only -- see docs/contracts/check-manifest.yaml. Aggregated
+Bare string-literal name=/module= pairs only -- see docs/contracts/check-manifest.yaml. Aggregated
 by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 
 Every gated Entry's pre_globs must cover the check's whole transitive first-party import closure,
@@ -15,38 +15,34 @@ red before any gate is consulted.
 
 from __future__ import annotations
 
-from scripts.checks._schema import COMMON_GLOBS, Entry
+from scripts.checks._schema import COMMON_GLOBS, REGISTRY_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_decisions_size",
         module="scripts.checks.decisions.validate_decisions_size",
-        attr="validate_decisions_size",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_delegated_key_changes",
         module="scripts.checks.decisions.validate_delegated_key_changes",
-        attr="validate_delegated_key_changes",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_decisions_index_freshness",
         module="scripts.checks.decisions.validate_decisions_index_freshness",
-        attr="validate_decisions_index_freshness",
         pre=True,
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_decision_entry_conformance",
         module="scripts.checks.decisions.validate_decision_entry_conformance",
-        attr="validate_decision_entry_conformance",
         pre=True,
         pre_globs=(
-            "docs/DECISIONS.md",
-            "docs/DECISIONS_ARCHIVE.md",
+            "role:decisions",
+            "role:decisions_archive",
             "docs/contracts/decision-entry.yaml",
             "docs/contracts/decision-compaction.yaml",
             "docs/contracts/decision-kind.yaml",
@@ -55,18 +51,17 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/north_star_models.py",
             "scripts/checks/decisions/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_decision_append_only",
         module="scripts.checks.decisions.append_only_rule",
-        attr="validate_decision_append_only",
         pre=True,
         pre_globs=(
-            "docs/DECISIONS.md",
-            "docs/DECISIONS_ARCHIVE.md",
+            "role:decisions",
+            "role:decisions_archive",
             "scripts/decisions_md.py",
             "scripts/preflight/decision_conditions.py",
             "scripts/preflight/corpus_measures.py",
@@ -77,57 +72,73 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/roadmap/roadmap_archive.py",
             "scripts/checks/decisions/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
     ),
     Entry(
         name="validate_supersession_annotations",
         module="scripts.checks.decisions.validate_supersession_annotations",
-        attr="validate_supersession_annotations",
         # Promoted into --pre; this Entry is the authority.
         pre=True,
         pre_globs=(
             "scripts/checks/_decision_chain.py",
-            "docs/DECISIONS.md",
-            "docs/DECISIONS_ARCHIVE.md",
-            "config/decision_supersession_waivers.yaml",
+            "role:decisions",
+            "role:decisions_archive",
+            "role:decision_supersession_waivers",
             "scripts/decisions_md.py",
             "scripts/checks/decisions/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_decision_currency",
         module="scripts.checks.decisions.validate_decision_currency",
-        attr="validate_decision_currency",
         pre=True,
         pre_globs=(
-            "docs/DECISIONS.md",
-            "docs/DECISIONS_ARCHIVE.md",
-            "docs/decisions-index.json",
+            "role:decisions",
+            "role:decisions_archive",
+            "role:decisions_index",
             "docs/contracts/decision-entry.yaml",
             ".claude/skills/decision-scout/SKILL.md",
             "scripts/decisions_md.py",
             "scripts/checks/decisions/validate_decision_currency.py",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
     Entry(
         name="validate_decision_reads_through_fixture",
         module="scripts.checks.decisions.decision_reads_through_fixture",
-        attr="validate_decision_reads_through_fixture",
         pre=True,
         pre_globs=(
             "tests/*.py",
             "tests/**/*.py",
             "scripts/checks/decisions/decision_reads_through_fixture.py",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
+        full_segment="full_after_lint",
+    ),
+    Entry(
+        name="validate_tier_b_membership",
+        module="scripts.checks.decisions.validate_tier_b_membership",
+        pre=True,
+        full_segment="full_after_lint",
+    ),
+    Entry(
+        name="validate_decision_id_patterns",
+        module="scripts.checks.decisions.validate_tier_b_membership",
+        pre=True,
+        full_segment="full_after_lint",
+    ),
+    Entry(
+        name="validate_shipped_decision_citations",
+        module="scripts.checks.decisions.validate_shipped_decision_citations",
+        # No pre_globs: any file a release ships may be in the diff.
+        pre=True,
         full_segment="full_after_lint",
     ),
 )

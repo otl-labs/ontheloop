@@ -7,7 +7,6 @@ SHAs no longer resolve, with the map committed at the fixture's origin/main.
 from __future__ import annotations
 
 import ast
-import hashlib
 import json
 import os
 import subprocess
@@ -19,7 +18,6 @@ from typing import Any
 import pytest
 
 from scripts.checks.decisions import append_only_census as census_mod
-from scripts.checks.deps import fast_tier_harness as harness
 from scripts.checks.roadmap import _plan_sidecar_approval as plan_seam
 from scripts.checks.verification import validate_merge_step as merge_seam
 from scripts.ci import deploy_gate as dg
@@ -143,7 +141,7 @@ CENSUS_STEPS = (
 
 
 def _census(r: rr.Rewritten, tmp_path: Path, mp: pytest.MonkeyPatch) -> tuple[Any, Any]:
-    ledger = r.root / "config" / "agent" / "decision_census.yaml"
+    ledger = r.root / "ontheloop/decisions/census.yaml"
 
     def outcome(anchor: str, merge: str) -> Any:
         mp.setattr(census_mod, "ANCHOR", anchor)
@@ -235,17 +233,6 @@ def _golden_gates(r: rr.Rewritten, tmp_path: Path, mp: pytest.MonkeyPatch) -> tu
     return golden._git_unchanged(r.old[-1], ["src"]), golden._git_unchanged(r.new[-1], ["src"])
 
 
-def _fast_tier_harness(r: rr.Rewritten, tmp_path: Path, mp: pytest.MonkeyPatch) -> tuple[Any, Any]:
-    text = rr.git(r.root, "diff", "--name-status", "--no-renames", r.new[1], r.new[2]) + "\n"
-    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-    def outcome(parent: str, merge: str) -> Any:
-        case = harness.CorpusCase("c1", 1, parent, merge, digest, ("src/app.py",))
-        return harness.historical_diff(r.root, case)
-
-    return outcome(r.old[1], r.old[2]), outcome(r.new[1], r.new[2])
-
-
 CONSUMERS: dict[str, tuple[Callable[..., tuple[Any, Any]], tuple[rr.Step, ...]]] = {
     "last_green": (_last_green, rr.DEFAULT_STEPS),
     "deploy_gate_runs": (_deploy_gate_runs, rr.DEFAULT_STEPS),
@@ -259,7 +246,6 @@ CONSUMERS: dict[str, tuple[Callable[..., tuple[Any, Any]], tuple[rr.Step, ...]]]
     "convergence_record": (_convergence_record, rr.DEFAULT_STEPS),
     "ci_rca_lifecycle": (_ci_rca_lifecycle, rr.DEFAULT_STEPS),
     "golden_gates": (_golden_gates, rr.DEFAULT_STEPS),
-    "fast_tier_harness": (_fast_tier_harness, rr.DEFAULT_STEPS),
 }
 
 
@@ -412,7 +398,6 @@ def test_each_consumer_maps_a_map_error_to_its_own_failure_contract(
         lambda: lifecycle.classify_closed_head(
             repo.old[1], lifecycle.ChainRecord("r", "closed", repo.old[2], ""), str(repo.root)
         ),
-        lambda: harness.historical_diff(repo.root, harness.CorpusCase("c", 1, repo.old[1], repo.old[2], "", ())),
     ):
         with pytest.raises(cm.CommitMapError):
             call()

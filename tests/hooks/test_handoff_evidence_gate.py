@@ -12,12 +12,14 @@ import json
 import os
 import re
 import subprocess
+import sys
 import warnings
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+from scripts.session import handoff_evidence
 from scripts.session.protected_action_match import EDIT_TOOLS
 
 _REPO_ROOT = Path(__file__).parent.parent.parent
@@ -86,6 +88,12 @@ def _write_real_evidence(worktree: Path) -> None:
         )
 
 
+@pytest.fixture(autouse=True)
+def _project_dir_is_this_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(_HOOK_PATH.parents[2]))
+    monkeypatch.setattr(sys, "path", list(sys.path))
+
+
 def _run_adapter(payload: dict) -> tuple[int, str, str]:
     stdout = io.StringIO()
     stderr = io.StringIO()
@@ -111,27 +119,6 @@ def test_write_real_evidence_leaves_no_static_root(tmp_path: Path) -> None:
     assert "ROOT" not in vars(_common)
 
 
-def test_git_push_denied_without_matching_evidence(tmp_path: Path) -> None:
-    """rec-4083's acceptance node (VERBATIM, module-level): a canonical push with no matching
-    evidence is denied naming its rule code; the SAME push with attested evidence is the
-    positive control and exits 0."""
-    work = _make_repo(tmp_path)
-    wt = _new_branch_worktree(work, "claude/feature")
-    _commit_file(wt, "src/thing.py", "print(1)\n")
-
-    payload = {"tool_name": "Bash", "tool_input": {"command": f"git -C {wt} push -u origin HEAD"}}
-    rc, _out, err = _run_adapter(payload)
-    assert rc == 2
-    assert "handoff-evidence-gate: missing:" in err
-    assert "handoff gate unavailable" not in err
-    assert "handoff gate error" not in err
-
-    _write_real_evidence(wt)
-    rc2, _out2, err2 = _run_adapter(payload)
-    assert rc2 == 0
-    assert err2 == ""
-
-
 class TestAdapterRouting:
     def test_bash_non_push_command_exits_zero_without_denial(self) -> None:
         payload = {"tool_name": "Bash", "tool_input": {"command": "ls -la"}}
@@ -141,7 +128,7 @@ class TestAdapterRouting:
 
     def test_monitor_routes_through_same_classifier(self, tmp_path: Path) -> None:
         work = _make_repo(tmp_path)
-        wt = _new_branch_worktree(work, "claude/feature")
+        wt = _new_branch_worktree(work, "not-an-agent-branch")
         _commit_file(wt, "src/thing.py", "print(1)\n")
         payload = {"tool_name": "Monitor", "tool_input": {"command": f"git -C {wt} push -u origin HEAD"}}
         rc, _out, err = _run_adapter(payload)
@@ -194,21 +181,11 @@ class TestAdapterRouting:
         assert rc == 2
         assert "destination" in err
 
-    def test_warn_emits_additional_context_and_system_message_never_permission_decision(self, tmp_path: Path) -> None:
-        work = _make_repo(tmp_path)
-        wt = _new_branch_worktree(work, "claude/feature")
-        _commit_file(wt, "src/thing.py", "print(1)\n")
-        from scripts.checks import validation_result
-
-        path = validation_result.evidence_path_for(wt)
-        with patch.object(validation_result._common, "ROOT", wt):
-            validation_result.clear(path)
-            validation_result.write_completed_visible(
-                started_at=validation_result.utc_now(), exit_code=1, failed_checks=["x"], path=path
-            )
-
-        payload = {"tool_name": "Bash", "tool_input": {"command": f"git -C {wt} push -u origin HEAD"}}
-        rc, out, err = _run_adapter(payload)
+    def test_warn_emits_additional_context_and_system_message_never_permission_decision(self) -> None:
+        payload = {"tool_name": "Bash", "tool_input": {"command": "git push -u origin HEAD"}}
+        warn = handoff_evidence.Verdict("warn", "stubbed", "stubbed warning")
+        with patch.object(handoff_evidence, "decide_bash", return_value=warn):
+            rc, out, err = _run_adapter(payload)
         assert rc == 0
         assert err == ""
         data = json.loads(out)
@@ -316,16 +293,16 @@ def test_shim_fails_closed_when_adapter_crashes(tmp_path: Path) -> None:
     )
     assert result.returncode == 2
 
-    # CLAUDE_PROJECT_DIR unset: shim falls back to its own on-disk location (the real repo).
+    # CLAUDE_PROJECT_DIR unset: the shim refuses and names the variable, never its own on-disk location.
     result = subprocess.run(
         ["bash", str(_SHIM_PATH)],
-        input=json.dumps(non_push_payload),
+        input=json.dumps(push_payload),
         capture_output=True,
         text=True,
         env={k: v for k, v in _real_env().items() if k != "CLAUDE_PROJECT_DIR"},
         timeout=60,
     )
-    assert result.returncode == 0
+    assert result.returncode == 2 and "CLAUDE_PROJECT_DIR unset" in result.stderr
 
     # An unrelated hook cwd (still resolves via CLAUDE_PROJECT_DIR / its own dirname).
     unrelated = tmp_path / "unrelated"

@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import ast
 import base64
+import functools
 import hashlib
 import json
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
 from scripts.persona_contracts import ROOT, findings_read
-from scripts.personas import findings_record
+from scripts.personas import findings_record, run_listing
+from src.common.ducklake_reader_client import ReaderBusyError, ResponseTooLargeError
+from src.telemetry.identity import _assemble_ulid, decode_time_prefix
+from tests.personas.telemetry_send_fakes import github_runs
 
 APP = 55
 HEAD = "d" * 40
@@ -147,87 +152,107 @@ def _b64(text: str) -> dict[str, Any]:
     }
 
 
-def _in_session_fixture(final: str | None = None) -> tuple[Any, Any]:
-    block = "PERSONA_RESULT: " + json.dumps(
-        {"verdict": "PROCEED", "findings": [], "subject_sha": "1" * 40, "subject_dirty": False}
-    )
-    entry = json.dumps({"message": "Report\n" + block}) if final is None else final
-    agent = {
-        "event_kind": "close",
-        "agent_type": "code-review",
-        "observation_id": "o1",
-        "agent_run_id": "run-1",
+DAY = "2026-11-25"
+
+
+def _session(n: int, day: str = DAY) -> str:
+    """A session id whose time prefix is *day*."""
+    stamp = int(datetime.fromisoformat(f"{day}T12:00:00+00:00").timestamp() * 1000)
+    return _assemble_ulid(stamp, n.to_bytes(10, "big"))
+
+
+def _listed(n: int = 1, day: str = DAY, **over: Any) -> dict[str, Any]:
+    """One persona_runs_window row."""
+    base = {
+        "persona": "code-review",
+        "producer": "claude_code",
+        "model": None,
+        "agent_run_id": f"run-{n}",
+        "session_id": _session(n, day),
+        "entity_ref": f"toolu_{n}",
+        "definition_sha256": "a" * 64,
         "tenant_id": "t",
         "project_id": "p",
-        "session_id": "child",
-        "entity_ref": "toolu_1",
-        "definition_sha256": "a" * 64,
+        "transcript_row_count": 3,
+        "derivation_conflicted": False,
     }
-    trs = [
-        {
-            "session_id": "child",
-            "origin": "agent",
-            "purpose": "response",
-            "source_ordinal": 62,
-            "event_id": "e62",
-            "producer": "claude_code",
-            "parser_version": 11,
-        },
-        {
-            "session_id": "child",
-            "origin": "agent",
-            "purpose": "tool_input",
-            "source_ordinal": 63,
-            "event_id": "e63",
-            "producer": "claude_code",
-            "parser_version": 11,
-        },
-        {
-            "session_id": "other",
-            "origin": "agent",
-            "purpose": "response",
-            "source_ordinal": 99,
-            "event_id": "e99",
-            "producer": "claude_code",
-            "parser_version": 11,
-        },
-    ]
-    entries = [
-        {"table_name": "telemetry_agents", "row_json": json.dumps(agent), "total_rows": 5, "roots_in_tree": 1},
-        {
-            "table_name": "telemetry_agents",
-            "row_json": json.dumps({**agent, "event_kind": "open"}),
-            "total_rows": 5,
-            "roots_in_tree": 1,
-        },
-        {
-            "table_name": "telemetry_agents",
-            "row_json": json.dumps({**agent, "agent_run_id": "r2", "observation_id": None}),
-            "total_rows": 5,
-            "roots_in_tree": 1,
-        },
-        *[
-            {"table_name": "telemetry_transcripts", "row_json": json.dumps(t), "total_rows": 5, "roots_in_tree": 1}
-            for t in trs[:2]
-        ],
-    ]
-    texts = {"e62": "Fine (internal label). Report.", "e63": entry}
+    return base | over
 
-    class Named:
-        def __call__(self, verb: str, **params: Any) -> list[dict[str, Any]]:
-            if verb == "telemetry_root_sessions":
-                return [{"session_id": "root"}]
-            return entries if params["offset"] == 0 else []
 
-    class Content:
-        calls: list[dict[str, Any]] = []
+def _row(session: str, event_id: str, text: str | None, **over: Any) -> dict[str, Any]:
+    """One served row of transcript_last_rows_masked, in conversation order."""
+    base = {
+        "session_id": session,
+        "producer": "claude_code",
+        "event_id": event_id,
+        "parser_version": 11,
+        "purpose": "response",
+        "origin": "agent",
+        "omitted_reason": None,
+        "text": text,
+        "masked_sha256": None if text is None else hashlib.sha256(text.encode()).hexdigest(),
+        "elided_bytes": 0,
+    }
+    return base | over
 
-        def named(self, verb: str, **params: Any) -> list[dict[str, Any]]:
-            assert verb == "transcript_row_masked" and params["session_id"] == "child"
-            self.calls.append(params)
-            return [_b64(texts[params["event_id"]])]
 
-    return Named(), Content()
+class Named:
+    """The telemetry reader: only persona_runs_window is served."""
+
+    def __init__(self, *runs: dict[str, Any]) -> None:
+        self.runs, self.calls = list(runs), []
+
+    def __call__(self, verb: str, **params: Any) -> list[dict[str, Any]]:
+        assert verb == "persona_runs_window", verb
+        self.calls.append((params["persona"], params["day_from"], params["day_to"]))
+        day = params["day_from"]
+        return [
+            r
+            for r in self.runs
+            if r["persona"] == params["persona"] and findings_read.session_day(r["session_id"]).isoformat() == day
+        ]
+
+
+class Content:
+    """The content reader: last rows per session, at most *serve* sessions a call, whole rows for elided ones."""
+
+    def __init__(self, rows: dict[str, list[dict[str, Any]]], whole: dict[str, str] | None = None, serve: int = 50) -> None:
+        self.rows, self.whole, self.serve = rows, whole or {}, serve
+        self.calls: list[list[str]] = []
+        self.row_calls: list[str] = []
+
+    def named(self, verb: str, **params: Any) -> list[dict[str, Any]]:
+        if verb == "transcript_row_masked":
+            self.row_calls.append(params["event_id"])
+            data = self.whole[params["event_id"]].encode()
+            return [
+                {
+                    "data": base64.b64encode(data).decode(),
+                    "length": len(data),
+                    "storage": "inline",
+                    "masked_bytes": len(data),
+                    "masked_sha256": hashlib.sha256(data).hexdigest(),
+                }
+            ]
+        assert verb == "transcript_last_rows_masked" and params["last_rows"] == findings_read.MAX_FETCH
+        ids = params["session_ids"]
+        self.calls.append(list(ids))
+        served, rest = ids[: self.serve], ids[self.serve :]
+        sessions = [{"session_id": i, "rows": self.rows.get(i, []), "conflicts": []} for i in served]
+        return [{"sessions": sessions, "not_found": [], "unserved": rest}]
+
+
+def _block(**over: Any) -> str:
+    body = {"verdict": "PROCEED", "findings": [], "subject_sha": "1" * 40, "subject_dirty": False} | over
+    return "PERSONA_RESULT: " + json.dumps(body)
+
+
+def _in_session_fixture(final: str | None = None, **listed: Any) -> tuple[Named, Content]:
+    entry = json.dumps({"message": "Report\n" + _block()}) if final is None else final
+    run = _listed(1, **listed)
+    sid = run["session_id"]
+    rows = [_row(sid, "e62", "Fine (internal label). Report."), _row(sid, "e63", entry, purpose="tool_input")]
+    return Named(run), Content({sid: rows})
 
 
 def test_escaped_entry_is_decoded_and_no_text_is_printed(
@@ -300,23 +325,11 @@ def test_in_session_subject_lines_set_the_rows_judged_commit() -> None:
 
 
 def test_in_session_rows_carry_the_served_model_of_their_model_calls() -> None:
-    named, content = _in_session_fixture()
-
-    def call(session: str, model: str, ordinal: int) -> dict[str, Any]:
-        row = {"observation_type": "model_call", "session_id": session, "model": model, "source_ordinal": ordinal}
-        return {"table_name": "telemetry_observations", "row_json": json.dumps(row), "total_rows": 5, "roots_in_tree": 1}
-
-    base = named
-
-    def with_calls(verb: str, **params: Any) -> list[dict[str, Any]]:
-        rows = base(verb, **params)
-        if verb == "session_tree_rows" and params["offset"] == 0:
-            return [*rows, call("child", "model-a", 1), call("child", "model-b", 2), call("other", "model-x", 9)]
-        return rows
-
-    rows = findings_read.read_in_session(with_calls, content, "2026-11-25", "2026-11-25")
+    named, content = _in_session_fixture(model="model-b", closed_at=None)
+    rows = findings_read.read_in_session(named, content, DAY, DAY)
     assert [r.served_model for r in rows] == ["model-b"]
-    rows = findings_read.read_in_session(named, content, "2026-11-25", "2026-11-25")
+    named, content = _in_session_fixture()
+    rows = findings_read.read_in_session(named, content, DAY, DAY)
     assert [r.served_model for r in rows] == [None]
 
 
@@ -341,28 +354,9 @@ def test_a_head_with_one_completed_run_is_not_a_cancelled_gap() -> None:
 
 
 def test_sent_actions_runs_are_not_read_as_in_session() -> None:
-    key = sorted(findings_read._registry_keys().values())[0]
-    agent = {
-        "event_kind": "close",
-        "agent_type": key,
-        "observation_id": None,
-        "agent_run_id": None,
-        "tenant_id": "t",
-        "project_id": "p",
-        "session_id": "litellm:gha:9/1/run/1",
-        "entity_ref": "litellm:gha:9/1/run/1/run",
-        "host_run_ref": "gha:9/1/run/1",
-        "workflow_run_id": "9",
-    }
-    entries = [{"table_name": "telemetry_agents", "row_json": json.dumps(agent), "total_rows": 1, "roots_in_tree": 1}]
-
-    class Named:
-        def __call__(self, verb: str, **params: Any) -> list[dict[str, Any]]:
-            if verb == "telemetry_root_sessions":
-                return [{"session_id": "litellm:gha:9/1/run/1"}]
-            return entries if params["offset"] == 0 else []
-
-    assert findings_read.read_in_session(Named(), object(), "2026-11-25", "2026-11-25") == []
+    # Producer claude_code stands for in-session only while every Actions run is litellm; a claude_cli backend changes this.
+    run = _listed(1, producer="litellm", entity_ref="litellm:gha:9/1/run/1/run")
+    assert findings_read.read_in_session(Named(run), object(), DAY, DAY) == []
 
 
 def test_read_actions_lists_per_day_and_guards_total_count() -> None:
@@ -386,11 +380,24 @@ def test_read_actions_lists_per_day_and_guards_total_count() -> None:
 
     with pytest.raises(findings_read.ReadError, match="listing_not_complete"):
         findings_read.read_actions(served(150, 400), "o/r", APP, "2026-11-27", "2026-11-27")
-    cap = findings_read.RESULT_CAP
+    cap = run_listing.RESULT_CAP
     for total in (cap, None):
         with pytest.raises(findings_read.ReadError, match="listing_not_complete"):
             findings_read.day_runs(served(cap, total), "o/r", "2026-11-27")
     assert len(findings_read.day_runs(served(150, 150), "o/r", "2026-11-27")) == 150
+
+
+def test_a_day_over_the_listing_cap_is_read_whole() -> None:
+    noon = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
+    for total in (1000, 1064, 2300):
+        runs = [
+            _run(HEAD) | {"id": n, "created_at": (noon + timedelta(seconds=15 * n)).strftime("%Y-%m-%dT%H:%M:%SZ")}
+            for n in range(total)
+        ]
+        other_day = {"id": -1, "created_at": "2026-12-24T00:00:00Z"}
+        get = functools.partial(github_runs([*runs, _run(HEAD) | other_day]), "GET", token=None)
+        rows = findings_read.day_runs(get, "o/r", "2026-12-23")
+        assert [r["id"] for r in rows] == list(reversed(range(total)))
 
 
 def test_head_check_listing_reads_every_attempt() -> None:
@@ -411,3 +418,142 @@ def test_head_check_listing_reads_every_attempt() -> None:
         assert {r.run_ref for r in rows} == {first, second}
         assert gaps == [{"head_sha": OTHER, "route": "plan_critic", "reason": "rescout_required"}]
         assert all("filter=all" in p for p in github.paths if "/check-runs" in p)
+
+
+def test_one_comparison_reads_each_run_with_at_most_one_call() -> None:
+    runs = [_listed(n) for n in range(1, 61)] + [_listed(99, transcript_row_count=0)]
+    content = Content({r["session_id"]: [_row(r["session_id"], f"e{r['agent_run_id']}", _block())] for r in runs})
+    named = Named(*runs)
+    rows = findings_read.read_in_session(named, content, DAY, DAY, "code-review")
+    assert named.calls == [("code-review", DAY, DAY)]
+    assert [len(c) for c in content.calls] == [50, 10] and content.row_calls == []
+    assert len(rows) == 61 and [r.parse_status for r in rows if r.run_ref == "toolu_99"] == ["content_unavailable"]
+
+
+def test_no_persona_reader_loads_a_session_tree() -> None:
+    for source in (SRC, ROOT / "scripts" / "personas" / "disposition" / "packets.py"):
+        text = source.read_text(encoding="utf-8")
+        for verb in ("read_tree", "telemetry_root_sessions", "session_tree_rows", "telemetry_verify"):
+            assert verb not in text, (source.name, verb)
+    named, content = _in_session_fixture()
+    assert findings_read.read_in_session(named, content, DAY, DAY)
+    assert {c[0] for c in named.calls} == set(findings_read._registry_keys().values())
+    assert len(named.calls) == len({c[0] for c in named.calls})
+
+
+def test_only_the_asked_persona_is_listed_and_read() -> None:
+    mine = _listed(1, tenant_id="ten", project_id="proj", model="m")
+    other = _listed(2, persona="decision-scout")
+    content = Content({r["session_id"]: [_row(r["session_id"], "e1", _block())] for r in (mine, other)})
+    named = Named(mine, other, _listed(3, producer="litellm"), {**mine})
+    rows = findings_read.read_in_session(named, content, DAY, DAY, "code-review")
+    assert [(r.tenant_id, r.project_id, r.agent_run_id, r.served_model) for r in rows] == [("ten", "proj", "run-1", "m")]
+    assert content.calls == [[mine["session_id"]]] and named.calls == [("code-review", DAY, DAY)]
+
+
+def test_an_unserved_run_or_elided_answer_is_read_whole() -> None:
+    first, second = _listed(1), _listed(2)
+    whole = json.dumps({"message": "long\n" + _block(verdict="REVISE")})
+    content = Content(
+        {
+            first["session_id"]: [_row(first["session_id"], "e1", _block())],
+            second["session_id"]: [
+                _row(second["session_id"], "cut", "head ... tail", elided_bytes=10, masked_sha256="0" * 64)
+            ],
+        },
+        whole={"cut": whole},
+        serve=1,
+    )
+    rows = findings_read.read_in_session(Named(first, second), content, DAY, DAY, "code-review")
+    assert [r.verdict for r in rows] == ["PROCEED", "REVISE"]
+    assert content.calls == [[first["session_id"], second["session_id"]], [second["session_id"]]]
+    assert content.row_calls == ["cut"]
+
+
+def test_a_busy_reader_fails_typed_and_never_reads_as_no_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    waits: list[float] = []
+    monkeypatch.setattr(findings_read.time, "sleep", waits.append)
+
+    class Busy(Content):
+        def __init__(self, failures: int) -> None:
+            run = _listed(1)
+            super().__init__({run["session_id"]: [_row(run["session_id"], "e1", _block())]})
+            self.failures = failures
+
+        def named(self, verb: str, **params: Any) -> list[dict[str, Any]]:
+            if self.failures:
+                self.failures -= 1
+                raise ReaderBusyError("named_read", 429, "busy", None)
+            return super().named(verb, **params)
+
+    rows = findings_read.read_in_session(Named(_listed(1)), Busy(2), DAY, DAY, "code-review")
+    assert [r.verdict for r in rows] == ["PROCEED"] and waits == list(findings_read.BUSY_WAITS_S[:2])
+    with pytest.raises(findings_read.ReadError, match="reader_busy"):
+        findings_read.read_in_session(Named(_listed(1)), Busy(99), DAY, DAY, "code-review")
+
+
+def test_the_last_agent_row_with_a_result_wins_over_prompts_and_tool_results() -> None:
+    run = _listed(1)
+    sid = run["session_id"]
+
+    def read(*rows: dict[str, Any]) -> Any:
+        return findings_read.read_in_session(Named(run), Content({sid: list(rows)}), DAY, DAY, "code-review")[0]
+
+    got = read(_row(sid, "e1", _block(verdict="REVISE")), _row(sid, "e2", _block()), _row(sid, "e3", "bye"))
+    assert (got.source_event_id, got.verdict) == ("e2", "PROCEED")
+    got = read(_row(sid, "e1", "first"), _row(sid, "e2", "second"))
+    assert (got.source_event_id, got.run_outcome) == ("e1", "unreadable")
+    got = read(_row(sid, "e1", None, omitted_reason="too_large"))
+    assert (got.source_event_id, got.parse_status) == ("e1", "block_absent")
+    with pytest.raises(Exception, match="masked_sha256"):
+        read(_row(sid, "e1", "text", masked_sha256="0" * 64))
+
+
+def test_a_413_halves_the_ids_and_a_missing_or_conflicted_run_is_loud(capsys: pytest.CaptureFixture[str]) -> None:
+    runs = [_listed(n) for n in range(1, 4)]
+    rows_by = {r["session_id"]: [_row(r["session_id"], f"e{i}", _block())] for i, r in enumerate(runs)}
+
+    class Small(Content):
+        def named(self, verb: str, **params: Any) -> list[dict[str, Any]]:
+            if len(params["session_ids"]) > 1:
+                self.calls.append(params["session_ids"])
+                raise ResponseTooLargeError("named_read", "too large", None)
+            return super().named(verb, **params)
+
+    content = Small(rows_by)
+    assert len(findings_read.read_in_session(Named(*runs), content, DAY, DAY, "code-review")) == 3
+    assert [len(c) for c in content.calls] == [3, 1, 2, 1, 1]
+
+    class Refused(Content):
+        def named(self, verb: str, **params: Any) -> list[dict[str, Any]]:
+            raise ResponseTooLargeError("named_read", "too large", None)
+
+    with pytest.raises(findings_read.ReadError, match="too_large"):
+        findings_read.read_in_session(Named(runs[0]), Refused({}), DAY, DAY, "code-review")
+
+    class Gone(Content):
+        def named(self, verb: str, **params: Any) -> list[dict[str, Any]]:
+            return [{"sessions": [], "not_found": params["session_ids"], "unserved": []}]
+
+    class Silent(Content):
+        def named(self, verb: str, **params: Any) -> list[dict[str, Any]]:
+            return [{"sessions": [], "not_found": [], "unserved": []}]
+
+    class Stuck(Content):
+        def named(self, verb: str, **params: Any) -> list[dict[str, Any]]:
+            return [{"sessions": [], "not_found": [], "unserved": params["session_ids"]}]
+
+    for reader, code in ((Gone, "session_not_found"), (Silent, "session_unanswered"), (Stuck, "no_progress")):
+        with pytest.raises(findings_read.ReadError, match=code):
+            findings_read.read_in_session(Named(runs[0]), reader({}), DAY, DAY, "code-review")
+    capsys.readouterr()
+    conflicted = [_listed(1, derivation_conflicted=True), _listed(2)]
+    content = Content(rows_by)
+    findings_read.read_in_session(Named(*conflicted), content, DAY, DAY, "code-review")
+    assert capsys.readouterr().err == "conflicted_runs=1\n"
+
+
+def test_session_day_is_the_ids_time_prefix_as_identity_decodes_it() -> None:
+    for day in ("1970-01-01", "2026-11-25", "2099-12-31"):
+        sid = _session(5, day)
+        assert findings_read.session_day(sid) == decode_time_prefix(sid).date() == findings_read.session_day(sid.lower())

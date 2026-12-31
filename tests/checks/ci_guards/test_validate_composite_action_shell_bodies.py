@@ -30,7 +30,7 @@ def _make_repo(tmp_path: Path) -> None:
     (tmp_path / ".github" / "actions").mkdir(parents=True)
     (tmp_path / "tests").mkdir(parents=True)
     (tmp_path / "docs").mkdir(parents=True)
-    (tmp_path / "config").mkdir(parents=True)
+    (tmp_path / "ontheloop/checks").mkdir(parents=True)
 
 
 def _write_action(tmp_path: Path, name: str, manifest_text: str) -> Path:
@@ -259,7 +259,7 @@ class TestR1Rule:
         """
         _make_repo(tmp_path)
         known = self._write_known_violator(tmp_path, 40)
-        (tmp_path / "config" / "composite_action_body_baseline.yaml").write_text(
+        (tmp_path / "ontheloop/checks/composite_action_body_baseline.yaml").write_text(
             f'r1:\n  "{known}": 13\nr3: {{}}\n', encoding="utf-8"
         )
         with patch(f"{_MODULE}._common.ROOT", tmp_path):
@@ -271,7 +271,7 @@ class TestR1Rule:
         """Shrinking (or holding) a pinned violator is always allowed -- the ratchet is one-way."""
         _make_repo(tmp_path)
         known = self._write_known_violator(tmp_path, 5)
-        (tmp_path / "config" / "composite_action_body_baseline.yaml").write_text(
+        (tmp_path / "ontheloop/checks/composite_action_body_baseline.yaml").write_text(
             f'r1:\n  "{known}": 13\nr3: {{}}\n', encoding="utf-8"
         )
         with patch(f"{_MODULE}._common.ROOT", tmp_path):
@@ -284,7 +284,7 @@ class TestR1Rule:
         _make_repo(tmp_path)
         known = self._write_known_violator(tmp_path, 40)
         (tmp_path / "docs" / "DECISIONS.md").write_text("## Decision 162: Test (Decided)\n", encoding="utf-8")
-        (tmp_path / "config" / "composite_action_body_baseline.yaml").write_text(
+        (tmp_path / "ontheloop/checks/composite_action_body_baseline.yaml").write_text(
             f'r1:\n  "{known}": 13  # raise-approved: dec-162 please let this grow\nr3: {{}}\n',
             encoding="utf-8",
         )
@@ -298,7 +298,7 @@ class TestR1Rule:
         against its own frozen constant, so an extra entry is rejected even with no live violation.
         """
         _make_repo(tmp_path)
-        (tmp_path / "config" / "composite_action_body_baseline.yaml").write_text(
+        (tmp_path / "ontheloop/checks/composite_action_body_baseline.yaml").write_text(
             'r1:\n  ".github/actions/not-a-real-known-violator::step": 5\nr3: {}\n', encoding="utf-8"
         )
         with patch(f"{_MODULE}._common.ROOT", tmp_path):
@@ -370,7 +370,7 @@ class TestR3Rule:
     def test_baselined_matching_body_passes(self, tmp_path: Path) -> None:
         _make_repo(tmp_path)
         _write_r3_action(tmp_path, "r3-action", 5)
-        (tmp_path / "config" / "composite_action_body_baseline.yaml").write_text(
+        (tmp_path / "ontheloop/checks/composite_action_body_baseline.yaml").write_text(
             'r1: {}\nr3:\n  ".github/actions/r3-action::step1": 5\n', encoding="utf-8"
         )
         with patch(f"{_MODULE}._common.ROOT", tmp_path):
@@ -381,7 +381,7 @@ class TestR3Rule:
     def test_baselined_body_with_headroom_passes(self, tmp_path: Path) -> None:
         _make_repo(tmp_path)
         _write_r3_action(tmp_path, "r3-action", 5)
-        (tmp_path / "config" / "composite_action_body_baseline.yaml").write_text(
+        (tmp_path / "ontheloop/checks/composite_action_body_baseline.yaml").write_text(
             'r1: {}\nr3:\n  ".github/actions/r3-action::step1": 10\n', encoding="utf-8"
         )
         with patch(f"{_MODULE}._common.ROOT", tmp_path):
@@ -398,7 +398,7 @@ class TestBaselineRatchet:
     def test_growth_beyond_baseline_with_no_marker_fails(self, tmp_path: Path) -> None:
         _make_repo(tmp_path)
         _write_r3_action(tmp_path, "r3-action", 20)
-        (tmp_path / "config" / "composite_action_body_baseline.yaml").write_text(
+        (tmp_path / "ontheloop/checks/composite_action_body_baseline.yaml").write_text(
             'r1: {}\nr3:\n  ".github/actions/r3-action::step1": 10\n', encoding="utf-8"
         )
         with patch(f"{_MODULE}._common.ROOT", tmp_path):
@@ -409,7 +409,7 @@ class TestBaselineRatchet:
     def test_new_entry_with_no_baseline_row_fails(self, tmp_path: Path) -> None:
         _make_repo(tmp_path)
         _write_r3_action(tmp_path, "brand-new-action", 3)
-        (tmp_path / "config" / "composite_action_body_baseline.yaml").write_text("r1: {}\nr3: {}\n", encoding="utf-8")
+        (tmp_path / "ontheloop/checks/composite_action_body_baseline.yaml").write_text("r1: {}\nr3: {}\n", encoding="utf-8")
         with patch(f"{_MODULE}._common.ROOT", tmp_path):
             failed: list[str] = []
             validate_composite_action_shell_bodies(failed)
@@ -421,7 +421,7 @@ class TestBaselineRatchet:
         """
         _make_repo(tmp_path)
         _write_r3_action(tmp_path, "r3-action", 20)
-        (tmp_path / "config" / "composite_action_body_baseline.yaml").write_text(
+        (tmp_path / "ontheloop/checks/composite_action_body_baseline.yaml").write_text(
             'r1: {}\nr3:\n  ".github/actions/r3-action::step1": 10  # this is fine, trust me\n', encoding="utf-8"
         )
         with patch(f"{_MODULE}._common.ROOT", tmp_path):
@@ -440,7 +440,7 @@ class TestBaselineRatchet:
             "## Decision 162: Test decision (Decided)\n\n**Decision:** Authorizes .github/actions/r3-action.\n",
             encoding="utf-8",
         )
-        (tmp_path / "config" / "composite_action_body_baseline.yaml").write_text(
+        (tmp_path / "ontheloop/checks/composite_action_body_baseline.yaml").write_text(
             'r1: {}\nr3:\n  ".github/actions/r3-action::step1": 10  # raise-approved: dec-162\n', encoding="utf-8"
         )
         with patch(f"{_MODULE}._common.ROOT", tmp_path):
@@ -455,7 +455,7 @@ class TestBaselineRatchet:
             "## Decision 162: Test decision (Decided)\n\n**Decision:** Authorizes .github/actions/r3-action.\n",
             encoding="utf-8",
         )
-        (tmp_path / "config" / "composite_action_body_baseline.yaml").write_text(
+        (tmp_path / "ontheloop/checks/composite_action_body_baseline.yaml").write_text(
             "r1: {}\nr3:\n"
             '  ".github/actions/r3-action::step1": 10  '
             "# raise-approved: dec-162 deliberately larger for test coverage\n",
@@ -470,7 +470,7 @@ class TestBaselineRatchet:
         _make_repo(tmp_path)
         _write_r3_action(tmp_path, "r3-action", 20)
         (tmp_path / "docs" / "DECISIONS.md").write_text("## Decision 1: Unrelated (Decided)\n", encoding="utf-8")
-        (tmp_path / "config" / "composite_action_body_baseline.yaml").write_text(
+        (tmp_path / "ontheloop/checks/composite_action_body_baseline.yaml").write_text(
             'r1: {}\nr3:\n  ".github/actions/r3-action::step1": 10  # raise-approved: dec-999 nonexistent\n',
             encoding="utf-8",
         )
@@ -570,7 +570,7 @@ class TestKnownViolatorBaselineRegistration:
             "      shell: bash\n"
             '      run: |\n        echo "routed=true" >> "$GITHUB_OUTPUT"\n',
         )
-        (tmp_path / "config" / "composite_action_body_baseline.yaml").write_text("r1: {}\nr3: {}\n", encoding="utf-8")
+        (tmp_path / "ontheloop/checks/composite_action_body_baseline.yaml").write_text("r1: {}\nr3: {}\n", encoding="utf-8")
         with patch(f"{_MODULE}._common.ROOT", tmp_path):
             failed: list[str] = []
             validate_composite_action_shell_bodies(failed)

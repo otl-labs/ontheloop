@@ -17,7 +17,8 @@ from tests.fixtures.ducklake_maintenance_handler import _FULL_DSN, _response_bod
 
 pytestmark = pytest.mark.unit
 
-_BRANCH_HOST = "br-fake-abc.us-east-2.aws.neon.tech"
+_BRANCH_HOST = "br-fake-abc.eu.example.test"
+_OWNER_DSN = {**_FULL_DSN, "host": "ep-main.eu.example.test"}
 
 
 def _clone_catalog_branch_patches(*, schemata_rows=None, open_raises=None):
@@ -47,7 +48,7 @@ def _clone_catalog_branch_patches(*, schemata_rows=None, open_raises=None):
         open_patch = patch.object(h.rt, "open_connection", return_value=con_mock)
 
     return (
-        patch.object(h.rt, "fetch_dsn", return_value=_FULL_DSN),
+        patch.object(h.rt, "fetch_dsn", return_value=_OWNER_DSN),
         open_patch,
     )
 
@@ -68,7 +69,7 @@ def test_action_clone_catalog_happy_path():
     assert result["branch_host"] == _BRANCH_HOST
     call_kwargs = open_mock.call_args[1]
     assert call_kwargs["dsn"]["host"] == _BRANCH_HOST
-    assert call_kwargs["dsn"]["dbname"] == _FULL_DSN["dbname"]
+    assert call_kwargs["dsn"]["dbname"] == _OWNER_DSN["dbname"]
     assert call_kwargs["meta_schema"] == "ducklake_ops"
     assert call_kwargs["data_path"] == _PROD_DATA_PATH
 
@@ -80,28 +81,62 @@ def test_action_clone_catalog_branch_dsn_inherits_prod_credentials():
         h.action_clone_catalog({"action": "clone_catalog", "branch_host": _BRANCH_HOST, "data_path": _PROD_DATA_PATH}, None)
     call_dsn = open_mock.call_args[1]["dsn"]
     assert call_dsn["host"] == _BRANCH_HOST
-    assert call_dsn["dbname"] == _FULL_DSN["dbname"]
-    assert call_dsn["username"] == _FULL_DSN["username"]
-    assert call_dsn["password"] == _FULL_DSN["password"]  # pragma: allowlist secret -- fake fixture
+    assert call_dsn["dbname"] == _OWNER_DSN["dbname"]
+    assert call_dsn["username"] == _OWNER_DSN["username"]
+    assert call_dsn["password"] == _OWNER_DSN["password"]  # pragma: allowlist secret -- fake fixture
+    assert call_dsn["channel_binding"] == "require"
+
+
+@pytest.mark.parametrize(
+    "bad_host",
+    [
+        "br-fake-abc.eu.example.test:5432",
+        "br-fake-abc.eu.example.test.",
+        "BR-FAKE-ABC.eu.example.test",
+        "br-fake-abc.evilexample.test",
+        "evilexample.test",
+        "10.0.0.1",
+        42,
+    ],
+)
+def test_clone_catalog_refuses_a_host_outside_the_owner_domain_before_any_connection(bad_host):
+    p = _clone_catalog_branch_patches()
+    with p[0], p[1] as open_mock:
+        r = h.handler({"action": "clone_catalog", "branch_host": bad_host, "data_path": _PROD_DATA_PATH})
+    assert r["statusCode"] == 500
+    body = _response_body(r)
+    assert body["error_type"] == "catalog_dr"
+    assert "not a host of this project's database provider" in body["error"]
+    open_mock.assert_not_called()
+
+
+@pytest.mark.parametrize("missing", [None, ""])
+def test_clone_catalog_refuses_an_absent_host_before_any_connection(missing):
+    p = _clone_catalog_branch_patches()
+    with p[0] as dsn_mock, p[1] as open_mock:
+        r = h.handler({"action": "clone_catalog", "branch_host": missing, "data_path": _PROD_DATA_PATH})
+    assert r["statusCode"] == 500 and "branch_host is required" in _response_body(r)["error"]
+    dsn_mock.assert_not_called()
+    open_mock.assert_not_called()
 
 
 def test_action_clone_catalog_missing_branch_host_loud_fails():
     """Missing branch_host in event raises CatalogDrError (Decision 55 loud-fail)."""
-    with patch.object(h.rt, "fetch_dsn", return_value=_FULL_DSN):
+    with patch.object(h.rt, "fetch_dsn", return_value=_OWNER_DSN):
         with pytest.raises(h.catalog_dr.CatalogDrError, match="branch_host is required"):
             h.action_clone_catalog({"action": "clone_catalog", "data_path": _PROD_DATA_PATH}, None)
 
 
 def test_action_clone_catalog_missing_data_path_loud_fails():
     """Missing data_path in event raises CatalogDrError (Decision 55 loud-fail)."""
-    with patch.object(h.rt, "fetch_dsn", return_value=_FULL_DSN):
+    with patch.object(h.rt, "fetch_dsn", return_value=_OWNER_DSN):
         with pytest.raises(h.catalog_dr.CatalogDrError, match="data_path is required"):
             h.action_clone_catalog({"action": "clone_catalog", "branch_host": _BRANCH_HOST}, None)
 
 
 def test_action_clone_catalog_invalid_data_path_loud_fails():
     """Non-s3:// data_path raises CatalogDrError (Decision 55 loud-fail)."""
-    with patch.object(h.rt, "fetch_dsn", return_value=_FULL_DSN):
+    with patch.object(h.rt, "fetch_dsn", return_value=_OWNER_DSN):
         with pytest.raises(h.catalog_dr.CatalogDrError, match="data_path is required"):
             h.action_clone_catalog({"action": "clone_catalog", "branch_host": _BRANCH_HOST, "data_path": "/local/path"}, None)
 

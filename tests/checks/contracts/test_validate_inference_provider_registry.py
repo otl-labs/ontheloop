@@ -19,7 +19,8 @@ from scripts.checks.contracts.validate_inference_provider_registry import (
     validate_inference_provider_registry,
 )
 from scripts.llm import model_registry
-from scripts.paths import role_rel
+from scripts.ops_portal.source_registry import part_rels
+from scripts.personas import persona_index
 
 _CONTRACT_NAME = "inference-provider.yaml"
 
@@ -179,6 +180,7 @@ class TestPassLineOutput:
 
 _REAL_CONTRACTS = Path(__file__).resolve().parents[3] / "docs" / "contracts"
 _PROJECT_CONFIG_NAME = "project-configuration.yaml"
+_FILES = "scripts/paths/files.yaml"
 
 
 def _copy_real_contracts(target: Path) -> Path:
@@ -186,9 +188,11 @@ def _copy_real_contracts(target: Path) -> Path:
     contracts.mkdir(parents=True)
     for name in (_CONTRACT_NAME, _PROJECT_CONFIG_NAME, "executor-personas.yaml"):
         shutil.copy(_REAL_CONTRACTS / name, contracts / name)
-    registry_rel = role_rel("source_registry")
-    (target / registry_rel).parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy(_REAL_CONTRACTS.parents[1] / registry_rel, target / registry_rel)
+    for registry_rel in (*part_rels(), persona_index.rels()[1]):
+        (target / registry_rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(_REAL_CONTRACTS.parents[1] / registry_rel, target / registry_rel)
+    (target / _FILES).parent.mkdir(parents=True)
+    shutil.copy(_REAL_CONTRACTS.parents[1] / _FILES, target / _FILES)
     return contracts
 
 
@@ -329,6 +333,21 @@ class TestCapabilityClass:
         self._edit(contracts, _PROJECT_CONFIG_NAME, drop)
         assert any("implement_agent has no member row" in f for f in _run(contracts))
 
+    def test_persona_of_the_projects_own_part_needs_a_member_row(self, tmp_path: Path) -> None:
+        contracts = _copy_real_contracts(tmp_path)
+
+        def drop(c: dict) -> None:
+            members = _config_row(c, "project.capability_class.members")["defaults"]
+            del members["local"]["canary_persona"], members["cloud"]["canary_persona"]
+
+        self._edit(contracts, _PROJECT_CONFIG_NAME, drop)
+        self._edit(
+            contracts,
+            _CONTRACT_NAME,
+            lambda p: p["model_id_formats"]["litellm_persona_selection"]["personas"].remove("canary_persona"),
+        )
+        assert any("persona canary_persona has no member row" in f for f in _run(contracts))
+
     def test_rule_a_breach_fails_and_tier_leg_refusal_still_reports(self, tmp_path: Path) -> None:
         contracts = _copy_real_contracts(tmp_path)
 
@@ -342,9 +361,15 @@ class TestCapabilityClass:
         assert any("rule (a)" in f for f in failed)
         assert any("tier selection refused" in f for f in failed)
 
+    def test_contract_alone_with_no_personas_list_fails(self, tmp_path: Path) -> None:
+        contracts = _copy_real_contracts(tmp_path)
+        (tmp_path / persona_index.rels()[1]).unlink()
+        (contracts / "executor-personas.yaml").write_text("personas: 3\n", encoding="utf-8")
+        assert any("executor-personas.yaml has no personas list" in f for f in _run(contracts))
+
     @staticmethod
     def _project_file(tmp_path: Path, contracts: Path) -> Path:
-        target = tmp_path / _load(contracts / _PROJECT_CONFIG_NAME)["files"]["project_file"]
+        target = tmp_path / _load(tmp_path / _FILES)["files"]["project_file"]
         target.parent.mkdir(parents=True, exist_ok=True)
         return target
 
@@ -356,7 +381,7 @@ class TestCapabilityClass:
 
     def test_project_file_path_read_from_files_key(self, tmp_path: Path) -> None:
         contracts = _copy_real_contracts(tmp_path)
-        self._edit(contracts, _PROJECT_CONFIG_NAME, lambda c: c["files"].update(project_file="cfg/settings.yaml"))
+        self._edit(tmp_path, _FILES, lambda c: c["files"].update(project_file="cfg/settings.yaml"))
         (tmp_path / "cfg").mkdir()
         (tmp_path / "cfg" / "settings.yaml").write_text("project: {capability_class: {}}\n", encoding="utf-8")
         assert any("cfg/settings.yaml" in f and "current_home is null" in f for f in _run(contracts))
@@ -371,8 +396,8 @@ class TestCapabilityClass:
             else:
                 c["files"] = files
 
-        self._edit(contracts, _PROJECT_CONFIG_NAME, put)
-        assert any("has no files.project_file" in f for f in _run(contracts))
+        self._edit(tmp_path, _FILES, put)
+        assert any("files.project_file" in f and "missing or not a relative path" in f for f in _run(contracts))
 
     def test_unparseable_and_non_mapping_project_file_fail(self, tmp_path: Path) -> None:
         contracts = _copy_real_contracts(tmp_path)
@@ -480,7 +505,7 @@ class TestMemberKeysResolve:
 
     @staticmethod
     def _registry_path(contracts: Path) -> Path:
-        return contracts.parent.parent / role_rel("source_registry")
+        return contracts.parent.parent / part_rels()[0]
 
     def _register(self, contracts: Path, entry: dict) -> None:
         path = self._registry_path(contracts)
@@ -494,7 +519,7 @@ class TestMemberKeysResolve:
 
         failed = self._run(contracts)
 
-        assert any("member ghost-agent is neither a persona id nor a live id in source_registry.yaml" in f for f in failed)
+        assert any("member ghost-agent is neither a persona id nor a live id in the source registry" in f for f in failed)
 
     def test_legacy_member_key_fails(self, tmp_path: Path) -> None:
         contracts = _copy_real_contracts(tmp_path)

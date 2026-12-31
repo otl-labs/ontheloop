@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts.checks.contracts import _port_registry
 from src.common.ducklake_event_read_verbs import EVENT_READS
 from tests.fixtures.contract_comments import comment_above
 
@@ -241,7 +242,7 @@ def test_substrate_row_names_the_production_boundaries() -> None:
 
 
 def test_ports_pc01_names_the_telemetry_writer_edge() -> None:
-    ports = _load("ports")
+    ports = _port_registry.load()
     pc01 = next(f for f in ports["coupling_findings"] if f["id"] == "PC-01")
     text = " ".join(pc01["description"].split())
     assert "src/lambdas/ducklake_telemetry_writer/handler.py" in text and "Decision 213" in text

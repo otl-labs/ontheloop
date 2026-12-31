@@ -7,9 +7,9 @@ read_input, never a head-filled field), a verdict_consistency rule
 (required of a verdict or fixture persona by the index's required_for_verdict; ordered cases
 "verdict V when any element of array A [with field F in S]", then otherwise; checked against output_schema and the
 prose verdict_rule), a row's required registry_key (a
-registered, unique source_registry.yaml canonical_id equal to the contract's skill_tether.skill; the registry is read
+registered, unique source registry canonical_id equal to the contract's skill_tether.skill; the registry is read
 whenever the index has a row), and the leash's own paths being executor boundary paths. Imports jsonschema only through
-src.persona_backends.contract, lazily, for a contract carrying budget.wrap_up (fast tier otherwise).
+src.persona_backends.contract, lazily, for a contract carrying budget.wrap_up or whole_reads (fast tier otherwise).
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ import yaml
 from pydantic import ValidationError
 
 from scripts.checks import _common, registry
+from scripts.ops_portal import source_registry
 from scripts.paths import CONTRACTS_REL, contract_rel, current, role_rel
 from scripts.persona_contracts import guidance_evidence
 from scripts.persona_contracts.render import render, sha256_hex
@@ -53,6 +54,7 @@ _LEASH_PATHS = (
     _INDEX_REL,
     f"{CONTRACTS_REL}/personas/",
     "scripts/persona_contracts/",
+    "scripts/personas/persona_index.py",
     "scripts/checks/contracts/validate_persona_contracts.py",
     "scripts/checks/contracts/validate_persona_contract_binding.py",
 )
@@ -202,9 +204,9 @@ def _budget_failures(persona: str, budget: dict[str, Any], index: PersonaIndex, 
 
 
 def _registry_ids(root: Path) -> set[str] | None:
-    raw = _load_raw(root / role_rel("source_registry"))
-    entries = raw.get("entries") if raw else None
-    if not isinstance(entries, list):
+    try:
+        entries = source_registry.load_entries(root)
+    except ValueError:
         return None
     ids: set[str] = set()
     for entry in entries:
@@ -220,7 +222,7 @@ def _registry_key_failures(index: PersonaIndex, root: Path) -> list[str]:
         return []
     ids = _registry_ids(root)
     if ids is None:
-        return [f"{_LABEL}: {role_rel('source_registry')} is unreadable"]
+        return [f"{_LABEL}: the source registry is unreadable"]
     out = [
         f"{_LABEL}: {r.persona}: registry_key '{r.registry_key}' is not a registered canonical_id"
         for r in keyed
@@ -455,6 +457,11 @@ def _contract_failures(row: Any, index: PersonaIndex, root: Path) -> list[str]:
         for fid in index.failure_envelope.required_ids
         if fid not in ids
     ]
+    if isinstance(raw["budget"], dict) and "whole_reads" in raw["budget"]:
+        from src.persona_backends.contract import whole_reads_problem  # noqa: PLC0415 - lazy, as wrap_up_problem above
+
+        problem = whole_reads_problem(raw)
+        out += [f"{_LABEL}: {persona}: {problem}"] if problem is not None else []
     out += _rendered_failures(persona, row, raw, contract, index, root)
     out += _tether_failures(persona, contract, root)
     out += _verdict_rule_failures(persona, contract)
@@ -497,7 +504,7 @@ def _fixture_failures(index: PersonaIndex) -> list[str]:
 def _leash_failures(root: Path, index: PersonaIndex | None = None) -> list[str]:
     caps = _load_raw(root / role_rel("executor_capabilities")) or {}
     patterns = caps.get("boundary_patterns") or []
-    paths = list(_LEASH_PATHS)
+    paths = [*_LEASH_PATHS, role_rel("persona_index_instance")]
     if index is not None:
         paths.append(index.guidance_slot.home.split("<persona>")[0])
     return [

@@ -86,10 +86,9 @@ def test_v7_loads_with_findings_and_refuses_the_closed_shapes() -> None:
     assert PlanDocument.model_validate(_v7([rescope]))
 
 
-def test_v6_with_findings_fails_and_handoff_policy_required_at_v7() -> None:
+def test_v6_with_findings_fails_and_v7_needs_no_handoff_policy() -> None:
     with pytest.raises(ValidationError, match="findings requires schema_version 7"):
         PlanDocument.model_validate(_mutate(schema_version=6, handoff_policy=dict(_HANDOFF), gate_rounds=[_row(findings=[])]))
-    bad = _v7([_row(findings=[])])
-    bad.pop("handoff_policy")
-    with pytest.raises(ValidationError, match="require handoff_policy"):
-        PlanDocument.model_validate(bad)
+    bare = _v7([_row(findings=[])])
+    bare.pop("handoff_policy")
+    assert PlanDocument.model_validate(bare).handoff_policy is None

@@ -26,7 +26,6 @@ from botocore.exceptions import ClientError
 
 from scripts.aws_profile import resolve_aws_profile
 from scripts.llm import litellm_transport, tier_selection
-from scripts.paths import release_root, resolve
 from scripts.settings import load
 from scripts.settings.current_homes import current_home
 
@@ -66,7 +65,7 @@ def run(role: str, region: str | None = None, session: Any = None) -> int:
     """
     try:
         row = _row(role)
-        envelope_id = current_home(_ROW_PREFIX + role, resolve(release_root()))
+        envelope_id = current_home(_ROW_PREFIX + role)
         env_envelope = str(row["variable"])
     except Exception as exc:  # intentionally broad so a contract load failure prints a diagnostic and returns 1
         print(f"FAIL [{role}] contract load raised {type(exc).__name__}: {exc}", file=sys.stderr)

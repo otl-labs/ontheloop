@@ -30,6 +30,8 @@ contract:
     agent_surface: AGENTS.md
 
 amendment_log:
+  - {date: "2026-12-30", semantic_break: false, change_class: correction, summary: "PLAN-applies-wait-for-approval (Decision 329)"}
+  - {date: "2026-12-30", semantic_break: false, change_class: governance_note_add, summary: "PLAN-organization-in-its-own-account (rec-7724): organization_provisioning points at Decision 252's dated Updates."}
   - {date: "2026-12-17", semantic_break: false, change_class: prose_improvement, summary: "PLAN-ops-schema-prose-onto-roles (rec-6218): the sidecar is named by its path role."}
   - {date: "2026-12-16", semantic_break: false, change_class: prose_improvement, summary: "PLAN-destroy-scheduled-agent-lambdas (rec-6088): T2.43 file named."}
   - {date: "2026-12-07", semantic_break: false, change_class: prose_improvement, summary: "PLAN-retire-scheduled-agent-surfaces (Decision 302): the prod channel names only the workflow dispatcher."}
@@ -41,7 +43,7 @@ amendment_log:
   - {date: "2026-11-18", semantic_break: false, change_class: governance_note_add, summary: "PLAN-evaluator-coverage-live-surfaces (rec-5263): restore_rehearsal points to restore-rehearsal.yaml."}
   - {date: "2026-11-17", semantic_break: false, change_class: governance_note_add, summary: "PLAN-telemetry-content-deploy-channel (Decision 272): deploy_code.recovery names the content channel."}
   - {date: "2026-11-16", semantic_break: false, change_class: governance_note_add, summary: "PLAN-bootstrap-iam-analyzer-checks (Decision 257 Update): bootstrap_ci_apply names the preview's IAM Access Analyzer checks."}
-  - {date: "2026-11-14", semantic_break: false, change_class: governance_note_add, summary: "agent_session_identity Key step: create the access key with the description tag blank; a console description becomes a user tag terraform/bootstrap plans to remove, which ended the CI bootstrap apply CLOUDSHELL_REQUIRED (run 43599573654).", migration_story: "Operator-facing wording only; the stray tag was removed from CloudShell on 2026-11-14."}
+  - {date: "2026-11-14", semantic_break: false, change_class: governance_note_add, summary: "agent_session_identity Key step: create the access key with the description tag blank (Decision 256, run 43599573654)."}
   - {date: "2026-11-14", semantic_break: false, change_class: governance_note_add, summary: "PLAN-bootstrap-ci-gated-apply (Decision 257): admin_out_of_band gains bootstrap_ci_apply."}
   - {date: "2026-11-13", semantic_break: false, change_class: governance_note_add, summary: "PLAN-agent-proxy-signed-access (Decision 256): admin_out_of_band gains agent_session_identity."}
   - {date: "2026-11-07", semantic_break: false, change_class: governance_note_add, summary: "PLAN-protected-action-gate (rec-4518): pre_merge_live_plan's PRE-MERGE GATE clause no longer credits a standing operator authorisation."}
@@ -136,16 +138,15 @@ reconcile:
   description: "The apply pipeline is red or the convergence record is drifted."
   trigger: "One input-free Reconcile action (tier_item T2.37): reads the red commit from the convergence record and re-applies it. No operator-supplied SHA."
   actor_role: agent
-  blocks_ref: "environment-taxonomy.yaml (guard_classification determines whether Reconcile can auto-apply or must route to gated-apply)"
-  recovery: "If Reconcile itself cannot proceed (e.g. an out-of-budget IAM delta needs human approval), it routes to the existing gated-apply Environment; see admin_out_of_band for the human action."
+  blocks_ref: "environment-taxonomy.yaml (guard_classification decides which Reconcile plan needs a second approval)"
+  recovery: "Reconcile waits for the tf-gated-apply approval like every apply; see admin_out_of_band for the human action."
   status: "Landed (tier_item T2.37): .github/workflows/reconcile.yml."
   heal_verb_selection: >-
     Red commit's HCL still the desired state -> Reconcile (re-applies the reviewed plan.bin, or
     re-plans AT the red commit); the fix for the red failure merged AFTER the red commit -> the
     terraform-apply-sandbox workflow_dispatch acknowledge-and-retry dispatch
-    (acknowledge_red_commit=<red sha>, plans fresh at main HEAD; guard-PASS applies behind the
-    subagent review, guard-ROUTE waits for the tf-gated-apply approval in the same run). Either
-    way one dispatch, at most one approval, and EITHER verb is dispatched only AFTER the ci-rca rec
+    (acknowledge_red_commit=<red sha>, plans fresh at main HEAD). Either
+    way one dispatch, at most two approvals (Decision 329), and EITHER verb is dispatched only AFTER the ci-rca rec
     for the red failure has been reviewed (Decision 55/72 anti-masking -- nothing auto-remediates;
     this precondition moved here from terraform/CLAUDE.md's recovery row when that row shrank to a
     pointer).
@@ -156,13 +157,12 @@ reconcile:
     re-applies over it; red_cause=apply_failure means the prior apply's own failure (build,
     tfvars, init) is what needs fixing before dispatching. Read the named cause from evidence,
     never re-derive it by hand.
-    A red carrying stale_gated_approval (a routed gated change left unapproved past the 2.0h
-    bound) still derives red_cause=out_of_band_drift for dedup, but its heal is to approve or
-    reject the waiting tf-gated-apply run (an approval writes green); after a rejection, the
-    acknowledge-and-retry dispatch. A gated apply whose green write the drift guard refused (a
+    A red carrying stale_gated_approval (a routed gated change whose run ended with no
+    apply) still derives red_cause=out_of_band_drift for dedup, but its heal is the
+    acknowledge-and-retry dispatch, or a revert. A gated apply whose green write the drift guard refused (a
     drift red that arrived during the approval wait) leaves the record red: review that drift,
     then acknowledge-and-retry.
-    Navigation only (Decision 126/86 -- never apply-model content): what a guard-routed dispatch
+    Navigation only (Decision 126/86 -- never apply-model content): what a dispatch
     REACHES is stated solely in environment-taxonomy.yaml axis_a.sandbox_gated_apply (Decision
     183).
 
@@ -272,7 +272,7 @@ admin_out_of_band:
         - {id: green_deploy_run, actor: coordinator, command: "dispatch one deploy-ducklake-lambdas run", check: "MAINTENANCE_MERGE OK, MAINTENANCE_GC OK, MAINTENANCE_BREAKER OK, MAINTENANCE_HOT_MERGE OK and MAINTENANCE_CREATE_TELEMETRY OK, all five green"}
         - {id: release_hold_after_rollback, actor: coordinator, command: "release the deploy hold", check: "only after green_deploy_run; escalate the cause (53300 re-sizes forward, a privilege gap is owner-role-refused)"}
   organization_provisioning:
-    description: "Decision 252 cl.7's admin tier for terraform/organization: the operator runs the one-time seed as root, then every plan, apply and out-of-Terraform act as an agent-prepared AWS CloudShell block in the management account, as org-admin-operator switched to OrganizationAdmin (Decision 256 cl.3). Decision 252's Updates of 2026-11-20 and 2026-12-03 list the only out-of-Terraform acts."
+    description: "Decision 252 cl.7's admin tier for terraform/organization: the operator runs the one-time seed as root, then every plan, apply and out-of-Terraform act as an agent-prepared AWS CloudShell block in the management account, as org-admin-operator switched to OrganizationAdmin (Decision 256 cl.3). Decision 252's dated Updates list the only out-of-Terraform acts."
     procedure_ref: "terraform/organization/CLAUDE.md -- the seed block and the sitting order (navigation only)."
   github_settings_apply_provisioning:
     description: "Decision 248 cl.6's carve-out (amends Decision 126): terraform/bootstrap's github-settings-apply and github-settings-preview roles, their inline policies and the apply App entry's resource policy change only by a bootstrap apply an ADMIN-session agent runs on the operator's explicit direction after pre_merge_live_plan below; never self-directed. terraform/github itself is CI-applied by terraform-github-apply.yml behind one operator approval (environment-taxonomy.yaml axis_a.github); AWS CloudShell as user/platform-breakglass stays its break-glass lane (terraform/github/CLAUDE.md)."

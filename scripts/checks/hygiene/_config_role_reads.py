@@ -1,12 +1,13 @@
 """Literal reads of roled config files, the fourth counter of validate_file_location_roots (rec-6110; Decision 301 cl.5).
 
-A roled target is a docs/contracts/path-roles.yaml row at head that is a project role under config/, or an instance or
-release role (the tracked homes T4.40 moves config files to), at its repository-relative path; a directory row covers
-every path under it. Over the diff's changed .py pairs under _repo_paths.TREES (Lambda-packaged files left out), each
-module's count on both sides, both under head's role table, is (a) path and glob literals naming a roled target or a path
-under one and (b) folder-role joins: role() or role_rel() with a known literal name joined to string literals that land on
-a target holding its own role. A module whose head count exceeds its base count fails. Shrink-only against the base
-(the _zero_lock pattern, Decision 187 cl.1): no roster, no exemption list.
+A roled target is a row of the path role tables at head (scripts/paths/roles.yaml and the project's own,
+ontheloop/paths/roles.yaml) that is a project role under config/, or an instance or release role (the tracked homes
+T4.40 moves config files to), at its repository-relative path; a directory row covers every path under it. Over the
+diff's changed .py pairs under _repo_paths.TREES (Lambda-packaged files left out), each module's count on both sides,
+both under head's role table, is (a) path and glob literals naming a roled target or a path under one and (b)
+folder-role joins: role() or role_rel() with a known literal name joined to string literals that land on a target
+holding its own role. A module whose head count exceeds its base count fails. Shrink-only against the base (the
+_zero_lock pattern, Decision 187 cl.1): no roster, no exemption list.
 """
 
 from __future__ import annotations
@@ -14,13 +15,15 @@ from __future__ import annotations
 import ast
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 import yaml
 
 from scripts.checks.contracts import _path_roles, release_table
 from scripts.checks.hygiene import _repo_paths
 from scripts.paths import ProjectRootNotFound, resolve
-from scripts.paths.roles import ROLES_REL, PathRoleError, RoleTable, parse_roles
+from scripts.paths.at_ref import table_from, tree_reader
+from scripts.paths.roles import ROLES_REL, PathRoleError, RoleTable
 
 _LABEL = "config role reads"
 _COUNTED = ("project_root", "instance_root", "release_root")
@@ -48,7 +51,7 @@ class Loaded:
 def _rel_base(root: Path, table: RoleTable) -> dict[str, str]:
     base = {"release_root": "", "project_root": "", "instance_root": "", "runtime_root": ""}
     if any(table.roots[r.root] == "instance_root" for r in table.roles.values()):
-        paths = resolve(root, release_root=root)
+        paths = resolve(root)
         base["instance_root"] = _path_roles._rel(paths.instance_root, paths.project_root)
     return base
 
@@ -77,15 +80,14 @@ def _base_has(root: Path, base: str, rel: str) -> bool:
 
 def _load(root: Path, base: str | None) -> Loaded | str | None:
     """The head tables, a failure reason, or None when there is no role surface at head or at the base."""
-    roles_path = root / ROLES_REL
-    if not roles_path.is_file():
+    if not (root / ROLES_REL).is_file():
         if base is not None and _base_has(root, base, ROLES_REL):
             return f"{ROLES_REL} is present at {base} but absent at head"
         return None
     try:
-        table = parse_roles(roles_path.read_text(encoding="utf-8"), ROLES_REL)
+        table = cast(RoleTable, table_from(tree_reader(root), _path_roles.instance_rel(), "head"))
     except (OSError, PathRoleError) as exc:
-        return f"cannot read {ROLES_REL}: {exc}"
+        return f"cannot read the role tables: {exc}"
     if not (root / release_table.CONTRACT_REL).is_file():
         return f"{release_table.CONTRACT_REL} is absent at head"
     try:

@@ -13,16 +13,15 @@ scripts.verify_ci_workflow._check_recovery_workflow_topology shape this guard is
 
   (i)   gated-apply's `if` contains the routed signal and NO LONGER contains the push conjunct --
         the exact pre-fix shape this guard exists to reject.
-  (ii)  gated-apply still declares `environment: tf-gated-apply` (the sole authorization boundary,
-        Decision 92) and its `apply` step applies plan.bin verbatim; no step in the job re-plans
+  (ii)  both jobs declare `environment: tf-gated-apply` (the sole authorization boundary); gated-apply's
+        `apply` step applies plan.bin verbatim and no step in that job re-plans
         (Decision 77 no-TOCTOU -- a `terraform plan` smuggled into gated-apply would defeat the
         guard's inspection of the applied plan).
   (iii) apply-sandbox declares the four job outputs the hand-off depends on: fresh_plan_pending
         (derived from the EMIT step's outcome), fresh_plan_sha256, fresh_plan_key, and artifact_sha.
-  (iv)  the store step and the sha256 EMIT step are gated on BOTH a workflow_dispatch event and a
-        guard-routed verdict -- the fresh plan.bin must never be stored on a push (it already has a
-        saved plan) or on an un-routed dispatch (nothing to hand off) -- and the store is a
-        create-only write to this run attempt's own key.
+  (iv)  the store step and the sha256 EMIT step are gated on a workflow_dispatch event alone: every fresh plan
+        waits for its own approval, whatever the guard says, and a push never stores one (it already has a saved
+        plan). The store is a create-only write to this run attempt's own key.
   (v)   gated-apply's fetch step reads the emitted key; it and the sha256 VERIFY step are gated on fresh_plan_pending;
         fetch_plan is gated on ITS NEGATION plus push -- the two plan sources stay mutually
         exclusive and a saved plan.bin is never fetched on a dispatch.
@@ -61,6 +60,12 @@ _PREFIX = "dispatch-gated-apply-topology"
 _ROUTED_SIGNAL = "needs.apply-sandbox.outputs.routed == 'true'"
 _PUSH_CONJUNCT = "github.event_name == 'push'"
 _DISPATCH_EVENT = "github.event_name == 'workflow_dispatch'"
+# Compared whole, so a negated, grouped, reordered or widened spelling is refused, not read.
+_ON_DISPATCH = "success() && github.event_name == 'workflow_dispatch'"
+_APPLY_IF = (
+    "success() && github.event_name == 'push' && steps.guard.outputs.routed != 'true'"
+    " && steps.review.outputs.outcome == 'proceed'"
+)
 _FRESH_PLAN_PENDING = "needs.apply-sandbox.outputs.fresh_plan_pending == 'true'"
 _FRESH_PLAN_NOT_PENDING = "needs.apply-sandbox.outputs.fresh_plan_pending != 'true'"
 _ACK_INPUT = "acknowledge_red_commit"
@@ -68,6 +73,9 @@ _ARTIFACT_MARKER = "SANDBOX_FRESH_PLAN_ARTIFACT"
 _STORE_KEY = "tfplan/dispatch/sandbox/${{ github.run_id }}-${{ github.run_attempt }}.bin"
 _REVISE_DISJUNCT = (
     "github.event_name == 'push' && steps.review.outcome == 'success' && steps.review.outputs.outcome == 'revise'"
+)
+_ROUTED = (
+    f"${{{{ steps.guard.outputs.routed == 'true' || ({_REVISE_DISJUNCT}) || steps.store_fresh_plan.outcome == 'success' }}}}"
 )
 _REVIEW_ACTION = "./.github/actions/subagent-plan-review"
 _RECONCILE_PATH = ".github/workflows/reconcile.yml"
@@ -109,7 +117,15 @@ def _check_invariant_i(failed: list[str], gated_if: str) -> None:
     )
 
 
-def _check_invariant_ii(failed: list[str], gated_job: dict[str, Any], gated_steps: list[dict[str, Any]]) -> None:
+def _check_invariant_ii(
+    failed: list[str], apply_job: dict[str, Any], gated_job: dict[str, Any], gated_steps: list[dict[str, Any]]
+) -> None:
+    _report(
+        failed,
+        "(ii) apply-sandbox declares environment: tf-gated-apply",
+        apply_job.get("environment") == "tf-gated-apply",
+        repr(apply_job.get("environment")),
+    )
     _report(
         failed,
         "(ii) gated-apply declares environment: tf-gated-apply",
@@ -165,16 +181,16 @@ def _check_invariant_iv(failed: list[str], apply_sandbox_steps: list[dict[str, A
     emit_if = str(emit_step.get("if", "")) if emit_step else ""
     _report(
         failed,
-        "(iv) the sha256 EMIT step is gated on workflow_dispatch AND guard routed",
-        emit_step is not None and _DISPATCH_EVENT in emit_if and "steps.guard.outputs.routed == 'true'" in emit_if,
+        "(iv) the sha256 EMIT step runs on every workflow_dispatch",
+        emit_step is not None and _DISPATCH_EVENT in emit_if and "routed" not in emit_if,
         repr(emit_if),
     )
     store_step = _only_step(apply_sandbox_steps, "store_fresh_plan")
     store_if = str(store_step.get("if", ""))
     _report(
         failed,
-        "(iv) the store step is gated on workflow_dispatch AND guard routed",
-        _DISPATCH_EVENT in store_if and "steps.guard.outputs.routed == 'true'" in store_if,
+        "(iv) the store step runs on every workflow_dispatch",
+        _DISPATCH_EVENT in store_if and "routed" not in store_if,
         repr(store_if),
     )
     body, key = str(store_step.get("run", "")), (store_step.get("env") or {}).get("KEY")
@@ -278,12 +294,12 @@ def _check_invariants_ix_to_xii(failed: list[str], apply_sandbox: dict[str, Any]
         revise_routes == "${{ github.event_name == 'push' }}",
         repr(revise_routes),
     )
-    apply_if = str((_find_step(steps, "apply") or {}).get("if", ""))
+    applies = [(step.get("id"), step.get("if")) for step in steps if "terraform apply" in str(step.get("run", ""))]
     _report(
         failed,
-        "(x) apply-sandbox's apply step runs only on an explicit PROCEED",
-        "steps.review.outputs.outcome == 'proceed'" in apply_if,
-        repr(apply_if),
+        "(x) apply-sandbox's one apply step runs only on a push with an explicit PROCEED",
+        applies == [("apply", _APPLY_IF)],
+        repr(applies),
     )
     sites = {
         "job output routed": str((apply_sandbox.get("outputs") or {}).get("routed", "")),
@@ -293,13 +309,19 @@ def _check_invariants_ix_to_xii(failed: list[str], apply_sandbox: dict[str, Any]
         ),
     }
     bad = [name for name, text in sites.items() if _REVISE_DISJUNCT not in text or "steps.guard.outputs.routed" not in text]
-    _report(failed, "(xi) the routed signal carries the push REVISE disjunct at all three sites", not bad, f"{bad}")
-    handoff = [str((_find_step(steps, "upload_fresh_plan_sha256") or {}).get("if", ""))]
+    bad += [name for name in ("job output routed", "record_write routed input") if sites[name] != _ROUTED]
+    _report(
+        failed,
+        "(xi) the routed signal carries the push REVISE disjunct at all three sites and the stored fresh plan at two",
+        not bad,
+        f"{bad}",
+    )
+    handoff = [_only_step(steps, step_id).get("if") for step_id in ("upload_fresh_plan_sha256", "store_fresh_plan")]
     handoff += [str(s.get("if", "")) for s in steps if _ARTIFACT_MARKER in str(s.get("name", ""))]
     _report(
         failed,
-        "(xii) the dispatch fresh-plan hand-off steps do not depend on the review",
-        not any("steps.review" in text for text in handoff),
+        "(xii) the dispatch fresh-plan hand-off steps run on every dispatch and depend on nothing else, the review included",
+        all(text == _ON_DISPATCH for text in handoff),
         repr(handoff),
     )
 
@@ -350,7 +372,7 @@ def validate_dispatch_gated_apply_topology(failed: list[str]) -> None:
     gated_if = str(gated_apply.get("if", ""))
 
     _check_invariant_i(failed, gated_if)
-    _check_invariant_ii(failed, gated_apply, gated_steps)
+    _check_invariant_ii(failed, apply_sandbox, gated_apply, gated_steps)
     _check_invariant_iii(failed, apply_sandbox.get("outputs") or {})
     _check_invariant_iv(failed, apply_sandbox_steps)
     _check_invariant_v(failed, gated_steps)

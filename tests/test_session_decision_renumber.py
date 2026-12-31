@@ -105,14 +105,14 @@ class TestRenumber:
         _main_adds(repo, base, 3)
         files = {
             "docs/notes.md": "See Decision 3 and Decisions 3 and 1, plus dec-003 and dec-3.\n",
-            "config/sloc_budgets.yaml": "a.py: 10  # raise-approved: dec-3 reason\n",
+            "ontheloop/checks/sloc_budgets.yaml": "a.py: 10  # raise-approved: dec-3 reason\n",
         }
         _post_rebase(repo, base, [3], files)
         result = dr.renumber(repo, "origin/main", base)
         assert result.mapping == {3: 4}
         notes = (repo / "docs/notes.md").read_text(encoding="utf-8")
         assert notes == "See Decision 4 and Decisions 4 and 1, plus dec-004 and dec-4.\n"
-        assert "dec-4 reason" in (repo / "config/sloc_budgets.yaml").read_text(encoding="utf-8")
+        assert "dec-4 reason" in (repo / "ontheloop/checks/sloc_budgets.yaml").read_text(encoding="utf-8")
         live = (repo / "docs/DECISIONS.md").read_text(encoding="utf-8")
         assert "## Decision 4: Branch (Decided)" in live
         assert "**Warehouse ID:** dec-004" in live

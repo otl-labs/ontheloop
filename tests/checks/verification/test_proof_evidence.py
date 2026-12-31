@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import http.client
 import importlib
+import json
 import re
 from datetime import UTC, datetime
 from typing import Any
@@ -12,6 +14,8 @@ import yaml
 
 from scripts import repo_identity
 from scripts.checks.verification import proof_evidence as pe
+from scripts.paths import contract_rel
+from scripts.personas import resolve_pr
 from scripts.roadmap import approved_text_github as gh
 from scripts.roadmap import approved_text_provenance as prov
 from tests.fixtures import merge_step_repos as fx
@@ -26,6 +30,7 @@ RUN_URL = "https://github.com/otl-labs/ontheloop/actions/runs/11"
 JOB_URL = "https://github.com/otl-labs/ontheloop/actions/runs/11/job/22"
 CHECK_URL = "https://github.com/otl-labs/ontheloop/runs/33"
 COMMENT_URL = "https://github.com/otl-labs/ontheloop/pull/44#issuecomment-55"
+AUTHOR = "recorded-author"
 
 
 @pytest.fixture(autouse=True)
@@ -69,7 +74,7 @@ def _comment(**over: Any) -> dict[str, Any]:
     body = {
         "id": 55,
         "issue_url": f"https://api.github.com/repos/{_repo()}/issues/44",
-        "author_association": "COLLABORATOR",
+        "user": {"login": AUTHOR, "id": 7},
         "created_at": "2026-12-21T13:00:00Z",
         "body": f"Verified at {SHA[:7]}: output matched.",
     }
@@ -100,8 +105,12 @@ def _row(url: str, sha: str = SHA) -> dict[str, Any]:
     return {"step": 1, "result": "PASS", "sha": sha, "evidence_url": url, "at": "2026-12-22T10:00:00Z"}
 
 
-def _refusals(url: str, get, sha: str = SHA) -> list[str]:
-    return pe.refusals(_row(url, sha), MERGE_TIME, get, _shapes(), slug="demo")
+def _recorded(login: str, user_id: int) -> bool:
+    return login == AUTHOR
+
+
+def _refusals(url: str, get, sha: str = SHA, recorded: pe.Recorded = _recorded) -> list[str]:
+    return pe.refusals(_row(url, sha), MERGE_TIME, get, _shapes(), slug="demo", recorded=recorded)
 
 
 def test_a_pass_row_is_refused_unless_its_run_succeeded_at_its_sha():
@@ -141,8 +150,7 @@ def test_comment_refusals():
     key = f"repos/{_repo()}/issues/comments/55"
     cases = {
         "another PR": _comment(issue_url=f"https://api.github.com/repos/{_repo()}/issues/45"),
-        "NONE": _comment(author_association="NONE"),
-        "CONTRIBUTOR": _comment(author_association="CONTRIBUTOR"),
+        "is not a recorded author": _comment(user={"login": "stranger", "id": 8}),
         "before the implementation merge": _comment(created_at="2026-12-21T11:59:59Z"),
         "does not name the row sha": _comment(body="all good"),
     }
@@ -205,6 +213,7 @@ def test_contract_evidence_readback_covers_every_evidence_shape():
     for row in contract["evidence_url_shapes"]:
         assert row["name"] in pe.KIND_BY_SHAPE, row["name"]
         assert row["name"] in contract["evidence_readback"], row["name"]
+    assert "is_recorded_author" in contract["evidence_readback"]["pr_comment"]
     assert not [r for r in contract["residuals"] if r.get("owner") == "rec-5857"]
 
 
@@ -215,7 +224,9 @@ def test_structural_assumption_row_names_the_proof_evidence_reader():
     text = ours[0]["assumption"]
     for needle in (
         "head_sha",
-        "author_association",
+        "user.login",
+        "user.id",
+        "role_name",
         "created_at",
         "issue_url",
         "repository.full_name",
@@ -271,3 +282,69 @@ def test_probe_cli_reads_the_proof_file_and_exits_one_on_a_refusal(tmp_path, mon
 def test_main_parses_the_slug_and_returns_the_probe_status(monkeypatch):
     monkeypatch.setattr(pe, "_probe", lambda slug, root: 7 if slug == "x" else 0)
     assert pe.main(["--slug", "x"]) == 7
+
+
+def _role_reads(monkeypatch, roles: dict[str, str | int]) -> list[str]:
+    reads: list[str] = []
+
+    def request(method, url, token, body=None, accept=""):
+        login = url.split("/collaborators/")[1].split("/")[0]
+        reads.append(login)
+        role = roles.get(login, 404)
+        if isinstance(role, int):
+            return role, b"{}"
+        return 200, json.dumps({"role_name": role, "user": {"id": 1}}).encode()
+
+    monkeypatch.setattr(resolve_pr, "request", request)
+    return reads
+
+
+def test_comment_author_follows_the_recorded_author_rule(monkeypatch, capsys):
+    key = f"repos/{_repo()}/issues/comments/55"
+    monkeypatch.setattr(resolve_pr, "agent_user_id", lambda root=None: 7)
+    reads = _role_reads(monkeypatch, {"boss": "admin", "lead": "maintain", "bot7": "write", "writer": "write", "x": 500})
+
+    def read(user: Any, association: str = "OWNER") -> str:
+        body = _comment(user=user, author_association=association)
+        recorded = pe.default_recorded(fx.REAL_ROOT)
+        return " ".join(_refusals(COMMENT_URL, _all(**{key: body}), recorded=recorded))
+
+    for user in ({"login": "boss", "id": 1}, {"login": "lead", "id": 2}, {"login": "bot7", "id": 7}):
+        assert read(user, association="NONE") == "", user
+    for login, user_id in (("writer", 8), ("stranger", 9), ("github-actions[bot]", 41898282)):
+        assert f"{login!r} is not a recorded author" in read({"login": login, "id": user_id}), login
+    reads.clear()
+    for user in (None, {}, {"login": "", "id": 1}):
+        assert "no author login" in read(user), user
+    for user_id in (None, 0, -1, True, "7"):
+        assert "is not a recorded author" in read({"login": "boss", "id": user_id}), user_id
+    assert reads == []
+    for user in ("boss", {"login": 5, "id": 1}, {"login": "x", "id": 1}):
+        assert "unreadable" in read(user), user
+    for error in (RuntimeError("no role"), OSError("reset"), http.client.IncompleteRead(b"")):
+
+        def boom(login: str, user_id: int, error: Exception = error) -> bool:
+            raise error
+
+        assert "unreadable" in " ".join(_refusals(COMMENT_URL, _all(), recorded=boom))
+    capsys.readouterr()
+
+
+def test_agent_row_is_read_from_origin_main(tmp_path, monkeypatch):
+    repo = fx.make_repo(tmp_path)
+    rel = contract_rel("project-configuration.yaml")
+
+    def row(agent: int) -> str:
+        return yaml.safe_dump({"settings": [{"id": "gates.agent_user.id", "defaults": {"local": agent, "cloud": agent}}]})
+
+    fx.commit_file(repo, rel, row(7))
+    fx.push_main(repo)
+    fx.write(repo, rel, row(8))
+    _role_reads(monkeypatch, {"agent": "write", "boss": "admin"})
+    recorded = pe.default_recorded(repo)
+    assert recorded("agent", 7) is True
+    assert recorded("agent", 8) is False
+    fx.git(repo, "update-ref", "-d", "refs/remotes/origin/main")
+    assert recorded("boss", 1) is True
+    with pytest.raises(RuntimeError, match="agent account is unreadable"):
+        recorded("agent", 7)

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from fnmatch import fnmatch
 from pathlib import Path
 
 import pytest
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.checks.ci_guards import _manifest
 from scripts.checks.ci_guards import validate_persona_trigger_policy as v
 
 FIXTURES = Path(__file__).parent / "fixtures" / "persona_trigger_policy"
@@ -20,6 +22,7 @@ RED_EXPECT = {
     "trigger-repository_dispatch": "trigger 'repository_dispatch' is not allowed",
     "trigger-pull_request_target": "trigger 'pull_request_target' is not allowed",
     "trigger-issue_comment": "trigger 'issue_comment' is not allowed",
+    "claude-yml-not-exempt": "claude.yml: LLM workflow trigger 'issue_comment' is not allowed",
     "trigger-workflow_call": "trigger 'workflow_call' is not allowed",
     "dispatch-ungated": "lacks a top-level persona_gate",
     "gate-behind-or": "has a || or a status function",
@@ -108,6 +111,12 @@ def test_registered_check_passes_on_green(monkeypatch: pytest.MonkeyPatch, capsy
 
 def test_check_is_registered() -> None:
     assert "validate_persona_trigger_policy" in registry.all_checks()
+
+
+@pytest.mark.parametrize("rel", ["ontheloop/agents/personas.yaml", "scripts/personas/persona_index.py"])
+def test_a_change_to_either_reruns_the_check(rel: str) -> None:
+    globs = registry.entry_globs(next(e for e in _manifest.ENTRIES if e.name == "validate_persona_trigger_policy"))
+    assert any(fnmatch(rel, glob) for glob in globs or ())
 
 
 @pytest.mark.parametrize(
@@ -253,3 +262,48 @@ def test_the_problem_list_is_deduplicated(tmp_path: Path) -> None:
     assert len(problems) == len(set(problems))
     needle = "down.yml: upstream mid.yml does not qualify: mid.yml: upstream top.yml does not qualify"
     assert sum(p.startswith(needle) for p in problems) == 1
+
+
+TARGET_TERM = "github.event.workflow_run.event == 'pull_request_target'"
+EITHER = f"!cancelled() && ({TERM} || {TARGET_TERM})"
+TARGET = "  pull_request_target:"
+
+
+@pytest.mark.parametrize(
+    ("name", "on", "cond", "steps", "admitted"),
+    [
+        ("terraform-plan-trusted", TARGET, TERM, "", True),
+        ("terraform-plan-trusted", TARGET, EITHER, "", True),
+        ("terraform-plan-trusted", TARGET, "always()", "", False),
+        ("terraform-plan-trusted", TARGET, "github.event.workflow_run.event == 'push'", "", False),
+        ("terraform-plan-trusted", TARGET, f"!cancelled() && ({TERM} || {TARGET_TERM} || github.actor == 'x')", "", False),
+        ("terraform-plan-trusted", f"{TARGET}\n{DISPATCH}", EITHER, "", False),
+        ("terraform-plan-trusted", TARGET, EITHER, _llm(), False),
+        ("another-target", TARGET, EITHER, "", False),
+    ],
+    ids=[
+        "pr-term",
+        "either-term",
+        "no-term",
+        "push-term",
+        "wider-term",
+        "also-dispatched",
+        "runs-a-model",
+        "another-workflow",
+    ],
+)
+def test_the_trusted_plan_is_the_one_pull_request_target_upstream(
+    tmp_path: Path, name: str, on: str, cond: str, steps: str, admitted: bool
+) -> None:
+    down = _wf("Down", _runs("Mid"), _llm(), job_if=f"${{{{ {cond} }}}}")
+    files = {"down": down, name: _wf("Mid", on, steps or "      - run: echo\n")}
+    problems = [p for p in _problems(tmp_path, files) if p.startswith("down.yml")]
+    assert (problems == []) is admitted, problems
+
+
+@pytest.mark.parametrize("second", ["another-target", "zz-after-it"])
+def test_a_second_file_with_an_upstreams_name_is_refused(tmp_path: Path, second: str) -> None:
+    down = _wf("Down", _runs("Mid"), _llm(), job_if=f"${{{{ {EITHER} }}}}")
+    mid = _wf("Mid", TARGET, "      - run: echo\n")
+    problems = _problems(tmp_path, {"down": down, "terraform-plan-trusted": mid, second: mid})
+    assert any(p.startswith("down.yml") and f"{second}.yml" in p and "terraform-plan-trusted.yml" in p for p in problems)

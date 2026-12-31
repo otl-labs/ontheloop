@@ -11,14 +11,15 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 import yaml
 
 from scripts.decisions_md import extract_entry_envelope, iter_decision_sections
 from scripts.paths import PathRoleError, contract_rel, role_rel
-from scripts.paths.roles import ROLES_REL, parse_roles
+from scripts.paths.roles import table_from
+from scripts.paths.roots import files
 
 if TYPE_CHECKING:
     from scripts.checks._marker_guard import MarkerEntry, RegistrySpec, StateEntry
@@ -38,14 +39,19 @@ def registry_rel(spec: RegistrySpec) -> str:
 def base_role_rel(name: str, reader: Callable[[str], str | None]) -> str:
     """A role's path at the base, so a change that repoints the role cannot hide the file that pins it.
 
-    The base role table is read through reader. The head path answers when that table is unreadable, does not parse,
-    lacks the role or roots it outside the project; role_rel raises for release and runtime roles."""
+    The base's role tables are read through reader, or the one table a base from before they were split holds. The head
+    path answers when they are unreadable, do not parse, lack the role or root it outside the project and its instance
+    folder; role_rel raises for release and runtime roles."""
+    instance_rel = PurePosixPath(files().project_file).parent.as_posix()
     try:
-        table = parse_roles(reader(ROLES_REL) or "", f"base {ROLES_REL}")
+        table = table_from(lambda rel: reader(rel) or None, instance_rel, "base")
     except (PathRoleError, TypeError):
         return role_rel(name)
-    row = table.roles.get(name)
-    return row.path if row is not None and table.roots[row.root] == "project_root" else role_rel(name)
+    if table is None or (row := table.roles.get(name)) is None:
+        return role_rel(name)
+    # Not at_ref.rel_in_table: schedule-removal-tightening-free caps how many modules a marker check may load.
+    prefix = {"project_root": "", "instance_root": f"{instance_rel}/"}.get(table.roots[row.root])
+    return role_rel(name) if prefix is None else prefix + row.path
 
 
 def base_registry_rel(spec: RegistrySpec, reader: Callable[[str], str | None]) -> str:

@@ -1,7 +1,7 @@
 """Shape check for the verdict chain workflows (PLAN-persona-verdict-chain; T4.2 c8, c9 and c12; Decision 205 cl.2).
 
 Refuses an unsafe shape of .github/workflows/persona-verdict-trigger.yml (a secretless pull_request trigger),
-persona-verdict.yml (the workflow_run verdict workflow on main's definition, two upstreams, and the keyed jobs keyprep,
+persona-verdict.yml (the workflow_run verdict workflow on main's definition, four upstreams, and the keyed jobs keyprep,
 smoke and refusal whose pins live in _persona_verdict_keyed.py) or
 persona-verdict-override.yml (the operator-gated override, PLAN-persona-verdict-override): any widened trigger,
 permission, secret, Environment or OIDC grant, any unpinned action, any python step off the pinned argv, working directory
@@ -36,7 +36,7 @@ from scripts.checks.ci_guards._persona_verdict_keyed import (
     WHEELS,
     keyed_problems,
 )
-from scripts.checks.ci_guards._persona_verdict_post import FALLBACK_RESULTS, RUN_RESULTS, post_problems
+from scripts.checks.ci_guards._persona_verdict_post import CONDITION, FALLBACK_RESULTS, RUN_RESULTS, post_problems
 from scripts.checks.ci_guards._shared import is_sha_pinned
 
 TRIGGER = ".github/workflows/persona-verdict-trigger.yml"
@@ -47,19 +47,33 @@ PR_TYPES = ["opened", "ready_for_review", "reopened", "synchronize"]
 MKDIR = 'mkdir -p "$RUNNER_TEMP/work"'
 RUN_PREFIX = 'python3 -I "$GITHUB_WORKSPACE/main/scripts/personas/run.py" '
 VERBS = frozenset(
-    {"resolve", "route", "fetch", "review-context", "materialise", "post", "wake", "inference-smoke", "key-refusal"}
+    {
+        "resolve",
+        "route",
+        "fetch",
+        "review-context",
+        "materialise",
+        "work-out",
+        "post",
+        "wake",
+        "inference-smoke",
+        "key-refusal",
+    }
 )
 REGION_ACTION = "./.github/actions/aws-region"
 KEYED_ENVIRONMENTS = frozenset({"smoke", "run", "run-fallback", "post"})
 KEYED_ID_TOKEN = frozenset({"smoke", "refusal", "run", "run-fallback", "post"})
 SNAPSHOT = "${{ runner.temp }}/snapshot"
 WORKDIR = "${{ runner.temp }}/work"
-PIP_SETS = {"prepare": "pyyaml pydantic", "wake": "pyyaml"}
+HASHED_INSTALL = (
+    "pip install --require-hashes --no-deps --only-binary :all: "
+    '-r "$GITHUB_WORKSPACE/main/docker/persona/requirements-persona.txt"'
+)
 JOB_PERMISSIONS: dict[str, dict[str, str]] = {
     "prepare": {"contents": "read", "pull-requests": "read", "actions": "read", "checks": "read"},
     "run": {"contents": "read", "id-token": "write"},
     "run-fallback": {"contents": "read", "id-token": "write"},
-    "post": {"checks": "read", "contents": "read", "actions": "read", "id-token": "write"},
+    "post": {"checks": "read", "contents": "read", "pull-requests": "read", "actions": "read", "id-token": "write"},
     "wake": {"contents": "read", "actions": "read", "checks": "read", "pull-requests": "write"},
     "keyprep": {"contents": "read"},
     "smoke": {"contents": "read", "id-token": "write"},
@@ -80,12 +94,12 @@ ARTIFACT_DIRS = {
     "persona-verdict-wheels": "wheels",
 }
 RUN_CONDITION = CONDITIONS["run"]
-UPSTREAMS = ["persona-verdict-trigger", "persona-verdict-override", "CI"]
+UPSTREAMS = ["persona-verdict-trigger", "persona-verdict-override", "CI", "terraform-plan-trusted"]
 VERDICT_RUN_NAME = "persona-verdict ${{ github.event.workflow_run.event }} ${{ github.event.workflow_run.head_sha }}"
 VERDICT_GROUP = (
     "persona-verdict-${{ github.event.workflow_run.head_repository.full_name }}-"
     "${{ github.event.workflow_run.path }}-"
-    "${{ github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_branch || "
+    "${{ startsWith(github.event.workflow_run.event, 'pull_request') && github.event.workflow_run.head_branch || "
     "github.event.workflow_run.id }}"
 )
 OVERRIDE_RUN_NAME = (
@@ -112,7 +126,7 @@ OVERRIDE_PYTHON = frozenset(
     }
 )
 OVERRIDE_TOKEN_STEPS = frozenset({"reviewers-preflight", "approvals-preflight", "override-render"})
-POST_CONDITION = "!cancelled()"
+POST_CONDITION = CONDITION
 PYTHON_CMD = re.compile(r"(?:^|[\s;&|(`])(?:\S*/)?python[0-9.]*(?=$|[\s;&|)`])")
 TOKEN_REF = re.compile(
     r"github\s*(?:\.\s*token|\[\s*['\"]\s*token)|secrets\s*(?:\.\s*github_token|\[\s*['\"]\s*github_token)|"
@@ -272,10 +286,9 @@ def _job_problems(name: str, job: dict[str, Any]) -> list[str]:
         out.append(f"{VERDICT}: job {name} holds pull-requests: write")
     for step in steps:
         run = str(step.get("run", ""))
-        if "pip install" in run and name not in KEYED_JOBS and name != "post":
-            want = f'pip install {PIP_SETS[name]} -c "$GITHUB_WORKSPACE/main/requirements.txt"'
-            if run.strip() != want:
-                out.append(f"{VERDICT}: job {name} pip line is not exactly {want!r}")
+        if "pip" in run and name not in KEYED_JOBS and name != "post":
+            if run.strip() != HASHED_INSTALL:
+                out.append(f"{VERDICT}: job {name} pip line is not exactly {HASHED_INSTALL!r}")
     py = _python_steps(job)
     for step in py:
         out.extend(_python_step_problems(name, step))

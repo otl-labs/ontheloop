@@ -1,14 +1,15 @@
 """Plan scope registration-closure check (plan-obligation-closure).
 
 Thin @register(...) delegate over scripts.roadmap.plan_obligations -- that module owns the
-registration-closure engine and reads its obligation map from docs/contracts/plan-obligations.yaml
-at check time. Runs in --pre (gated on docs/plans/** changes) and the full tier's
-full_after_lint segment (scripts/checks/roadmap/_manifest.py).
+registration-closure engine and reads the project's rules from the file of path role
+plan_obligation_rows at check time; docs/contracts/plan-obligations.yaml holds their grammar. Runs
+in --pre (gated on docs/plans/** changes) and the full tier's full_after_lint segment
+(scripts/checks/roadmap/_manifest.py).
 
 Accounting (Decision 170): the grammar leg below runs UNCONDITIONALLY, before plan discovery, so
-this check always reads docs/contracts/plan-obligations.yaml -- there is no path on which the
-contract goes unexamined. Both reachable exits therefore declare examined(), never skipped(): an
-unreadable/malformed contract is a FINDING (validate_obligation_grammar reports it), not a
+this check always reads that contract and the rules -- there is no path on which either goes
+unexamined, a project without rules included. Both reachable exits therefore declare examined(),
+never skipped(): an unreadable/malformed contract or rules file is a FINDING (validate_obligation_grammar reports it), not a
 could-not-examine skip.
 """
 
@@ -23,8 +24,8 @@ from scripts.roadmap import plan_obligations
 @registry.register("validate_plan_scope_closure", owner="platform")
 def validate_plan_scope_closure(failed: list[str], plan_paths: list[Path] | None = None) -> None:
     """Flag a net-new, schema_version >= 4 IMPLEMENTATION plan whose scope omits a
-    mechanically-derivable companion registration (docs/contracts/plan-obligations.yaml), AND flag
-    a docs/contracts/plan-obligations.yaml body that violates its own five-guard grammar.
+    mechanically-derivable companion registration (path role plan_obligation_rows), AND flag rules
+    that violate the five-guard grammar of docs/contracts/plan-obligations.yaml.
 
     `plan_paths` overrides plan discovery and is accepted UNFILTERED -- absolute or relative,
     with no re-application of the net-new/schema-version/PLAN_PATH_RE diff-derivation gate -- so

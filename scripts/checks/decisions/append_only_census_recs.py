@@ -39,7 +39,7 @@ def _ledger_rel() -> str:
 
 _MERGE_DISPOSITION = (
     "Disposition: land a dated Update on each listed Decision naming the merge, plus one ledger row per decision in "
-    "config/agent/decision_census.yaml, in one PR. A Resolves trailer may close this rec, otherwise the census closes "
+    "ontheloop/decisions/census.yaml, in one PR. A Resolves trailer may close this rec, otherwise the census closes "
     "it on its next run once the merge is acknowledged. Never restore the old text (Decision 177)."
 )
 _LEDGER_DISPOSITION = (

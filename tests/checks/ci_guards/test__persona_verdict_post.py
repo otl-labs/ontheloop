@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,11 @@ def _post(doc: dict[str, Any]) -> dict[str, Any]:
 def _named(doc: dict[str, Any], name: str) -> dict[str, Any]:
     (found,) = [s for s in _post(doc)["steps"] if s.get("name") == name]
     return found
+
+
+def _prepared_download(doc: dict[str, Any]) -> dict[str, Any]:
+    (found,) = [s for s in doc["jobs"]["wake"]["steps"] if s.get("name") == "Download prepared inputs"]
+    return copy.deepcopy(found)
 
 
 def _move_after(doc: dict[str, Any], name: str, after: str) -> None:
@@ -69,6 +75,8 @@ RED = [
     ("condition", "condition is not", lambda d: _post(d).update({"if": "${{ always() }}"})),
     ("job-continue-on-error", "sets continue-on-error", lambda d: _post(d).update({"continue-on-error": True})),
     ("container", "sets container", lambda d: _post(d).update({"container": "x"})),
+    ("job-env", "sets env", lambda d: _post(d).update({"env": {"X": "y"}})),
+    ("job-defaults", "sets defaults", lambda d: _post(d).update({"defaults": {"run": {"shell": "sh"}}})),
     (
         "pip-from-an-index",
         "pip lines are not exactly",
@@ -112,8 +120,19 @@ RED = [
     (
         "download-of-another-artifact",
         "downloads",
-        lambda d: _named(d, "Download prepared inputs")["with"].update({"name": "persona-verdict-snapshot"}),
+        lambda d: _named(d, "Download verdict results")["with"].update({"name": "persona-verdict-snapshot"}),
     ),
+    (
+        "download-of-the-prepared-inputs",
+        "downloads",
+        lambda d: _post(d)["steps"].insert(8, _prepared_download(d)),
+    ),
+    (
+        "gh-token-in-the-posting-step",
+        "post step env",
+        lambda d: _named(d, "Post the check runs")["env"].update({"GH_TOKEN": "${{ github.token }}"}),
+    ),
+    ("no-pull-request-read", "permissions are not exactly", lambda d: _post(d)["permissions"].pop("pull-requests")),
     (
         "results-without-an-attempt",
         "downloads",
@@ -123,6 +142,21 @@ RED = [
         "results-of-posts-own-attempt",
         "downloads",
         lambda d: _named(d, "Download fallback verdict results")["with"].update({"name": k.RESULTS_FALLBACK}),
+    ),
+    (
+        "download-with-a-pattern",
+        "does not take exactly name and path",
+        lambda d: _named(d, "Download verdict results")["with"].update({"pattern": "persona-verdict-*"}),
+    ),
+    (
+        "download-with-an-artifact-id",
+        "does not take exactly name and path",
+        lambda d: _named(d, "Download verdict results")["with"].update({"artifact-ids": "1"}),
+    ),
+    (
+        "download-with-a-run-id",
+        "does not take exactly name and path",
+        lambda d: _named(d, "Download verdict results")["with"].update({"run-id": "1"}),
     ),
     (
         "continue-on-error-on-the-wheels-download",
@@ -219,6 +253,24 @@ def test_post_fallback_download_is_optional_and_ordered() -> None:
         "needs are not exactly" in m for m in _problems(lambda d: _post(d).update({"needs": ["prepare", "run", "keyprep"]}))
     )
     assert any(
-        "post step env" in m
-        for m in _problems(lambda d: _named(d, "Post the check runs")["env"].pop("PERSONA_FALLBACK_RESULT"))
+        "work-out step env" in m
+        for m in _problems(lambda d: _named(d, "Work out what to post")["env"].pop("PERSONA_FALLBACK_RESULT"))
     )
+
+
+@pytest.mark.parametrize(
+    ("job", "expect"),
+    [("keyprep", "job keyprep"), ("post", "post job condition"), ("wake", "wake job condition")],
+)
+def test_the_early_end_is_pinned(tmp_path: Path, job: str, expect: str) -> None:
+    for rel in (".github/workflows", v.EVIDENCE):
+        source, target = LIVE / rel, tmp_path / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(source, target) if source.is_dir() else shutil.copy(source, target)
+    doc = _doc()
+    term = f" && {k.NOT_EMPTY_RUN}"
+    assert term in doc["jobs"][job]["if"]
+    doc["jobs"][job]["if"] = doc["jobs"][job]["if"].replace(term, "")
+    (tmp_path / v.VERDICT).write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    problems, _ = v.check_tree(tmp_path)
+    assert any(expect in problem for problem in problems), problems

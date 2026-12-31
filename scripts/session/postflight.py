@@ -11,11 +11,9 @@ Modes:
     --push               Push, create PR, poll CI, auto-merge; output JSON
     --metrics            Run session/metrics.py + roadmap/plan_audit.py; return combined output
     --close              Pre-commit sanity and diff summary; output JSON
-    --log-housekeeping   Commit and push uncommitted JSONL log files
     --auto "message"     Full session close in one command: close -> evidence -> metrics ->
-                          commit -> rebase -> validate -> verify-head -> push -> portal sync
-                          (PLAN-handoff-validates-committed-tree: the full tier now runs on the
-                          committed, rebased, clean tree, so its evidence attests HEAD)
+                          commit -> rebase -> push -> portal sync. No full tier runs before the
+                          push: main's batched run is each merge's full run
 
 Usage:
     bin/venv-python -m scripts.session.postflight --validate
@@ -24,7 +22,6 @@ Usage:
     bin/venv-python -m scripts.session.postflight --push
     bin/venv-python -m scripts.session.postflight --metrics
     bin/venv-python -m scripts.session.postflight --close
-    bin/venv-python -m scripts.session.postflight --log-housekeeping
     bin/venv-python -m scripts.session.postflight --auto "feat: implement something" --steps-total 10 --steps-friction 2
 """
 
@@ -46,7 +43,6 @@ from scripts.postflight import _common, housekeeping, remote
 # (tests/CLAUDE.md -- ruff format silently drops symbols from a second block of the same module's
 # imports).
 from scripts.postflight._common import (  # noqa: F401
-    _PRUNE_SKIP_NAMES,
     CI_POLL_INTERVAL_SECONDS,
     CI_POLL_TIMEOUT_SECONDS,
     DEFAULT_MAX_AGE_DAYS,
@@ -62,7 +58,6 @@ from scripts.postflight.housekeeping import (  # noqa: F401
     _load_max_age_days,
     _stage_document_derived_tables,
     prune_telemetry_logs,
-    run_log_housekeeping,
     run_metrics,
 )
 from scripts.postflight.remote import run_push  # noqa: F401
@@ -167,8 +162,8 @@ def run_commit(message: str) -> int:
     """Run git add + commit with pre-commit retry up to MAX_COMMIT_RETRIES.
 
     A clean tree after `git add .` is a NO-OP SUCCESS (rc 0), not a failure: re-running --auto
-    after a red full tier or an evidence mismatch with no new edits must reach the full tier
-    again, not burn a commit_failed attempt on nothing to commit. This also makes the standalone
+    after a failed rebase or push with no new edits must reach the push again, not burn a
+    commit_failed attempt on nothing to commit. This also makes the standalone
     --commit idempotent.
     """
     for attempt in range(1, _common.MAX_COMMIT_RETRIES + 1):
@@ -257,26 +252,13 @@ def run_rebase() -> str:
     return "ok"
 
 
-def run_verify_head() -> int:
-    """Run `scripts.checks.validation_result --verify-head` through the same transport as
-    run_validate() (_common._run), print its output, and return its exit code -- 0 only when the
-    just-written full-tier evidence attests the current (committed, rebased) HEAD's tree."""
-    result = _common._run([_common.PYTHON, "-m", "scripts.checks.validation_result", "--verify-head"])
-    print(result.stdout)
-    if result.stderr:
-        print(result.stderr, file=sys.stderr)
-    return result.returncode
-
-
 def run_auto(commit_message: str, steps_total: int = 0, steps_friction: int = 0) -> int:
-    """Full session close: close -> evidence -> metrics -> commit -> rebase -> validate (full
-    tier) -> verify-head -> push -> portal sync (PLAN-handoff-validates-committed-tree).
+    """Full session close: close -> evidence -> metrics -> commit -> rebase -> push -> portal sync.
 
-    The full tier now runs on the COMMITTED, rebased, clean tree rather than before commit, so its
-    evidence can attest HEAD's tree (verify-head). Returns combined JSON status printed to stdout.
-    Stops at the first non-zero/non-"ok" outcome -- run_commit treats a clean tree as a no-op
-    success, so a re-run after a red full tier or an evidence mismatch with no new edits reaches
-    the full tier again instead of failing at commit.
+    No full tier runs before the push: PR CI's fast tier gates the pull request and main's batched
+    run is each merge's full run. Returns combined JSON status printed to stdout. Stops at the first
+    non-zero/non-"ok" outcome -- run_commit treats a clean tree as a no-op success, so a re-run with
+    no new edits reaches the push again instead of failing at commit.
 
     Output JSON fields::
 
@@ -286,11 +268,8 @@ def run_auto(commit_message: str, steps_total: int = 0, steps_friction: int = 0)
           "evidence": "PASS",
           "commit": "PASS" | "FAIL",
           "rebase": "ok" | "fetch_failed" | "rebase_failed",
-          "validate": "PASS" | "FAIL",
-          "verify_head": "PASS" | "FAIL",
           "status": "merged" | "sanity_failed" | "evidence_failed" | "commit_failed"
-                    | "fetch_failed" | "rebase_failed" | "validate_failed" | "evidence_mismatch"
-                    | "ci_failed" | "ci_timeout" | "push_failed" | "unknown",
+                    | "fetch_failed" | "rebase_failed" | "ci_failed" | "ci_timeout" | "push_failed" | "unknown",
           "pr_url": str,
           "error_summary": str
         }
@@ -358,25 +337,7 @@ def run_auto(commit_message: str, steps_total: int = 0, steps_friction: int = 0)
         print(json.dumps(results, indent=2))
         return 1
 
-    # 6. Validate -- the full tier, now on the committed, rebased, clean tree
-    print("[auto] Running --validate...", flush=True)
-    rc = run_validate()
-    results["validate"] = "PASS" if rc == 0 else "FAIL"
-    if rc != 0:
-        results["status"] = "validate_failed"
-        print(json.dumps(results, indent=2))
-        return rc
-
-    # 7. Verify-head -- the full tier's own evidence must attest this exact HEAD's tree
-    print("[auto] Running verify-head...", flush=True)
-    rc = run_verify_head()
-    results["verify_head"] = "PASS" if rc == 0 else "FAIL"
-    if rc != 0:
-        results["status"] = "evidence_mismatch"
-        print(json.dumps(results, indent=2))
-        return rc
-
-    # 8. Push
+    # 7. Push
     print("[auto] Running --push...", flush=True)
     buf3 = io.StringIO()
     with contextlib.redirect_stdout(buf3):
@@ -391,15 +352,10 @@ def run_auto(commit_message: str, steps_total: int = 0, steps_friction: int = 0)
     except (json.JSONDecodeError, ValueError):
         results["status"] = "push_failed" if rc != 0 else "unknown"
 
-    # (retired) The post-push log-housekeeping leg is gone (Decision 84 I-4): nothing under logs/
-    # is tracked, so it was already a no-op, and pushing it here would have committed a tree the
-    # full tier above never validated. housekeeping.run_log_housekeeping() and the standalone
-    # --log-housekeeping CLI stay for a caller that wants them directly.
-
     # 7b. (retired) The pending-outbox drain was removed with the outbox itself (Decision 84 I-4):
     # file_rec/file_decision now fail loudly at the call site instead of queueing.
 
-    # 9. Refresh the local read-cache from the DuckLake reader
+    # 8. Refresh the local read-cache from the DuckLake reader
     try:
         from scripts.ops_data_portal import sync as _portal_sync  # noqa: PLC0415
 
@@ -440,15 +396,9 @@ def main() -> int:
     group.add_argument("--evidence", metavar="JSON_FILE", help="Write and render structured implementation evidence")
     group.add_argument("--close", action="store_true", help="Pre-commit sanity and diff summary")
     group.add_argument(
-        "--log-housekeeping",
-        action="store_true",
-        dest="log_housekeeping",
-        help="Commit uncommitted JSONL logs",
-    )
-    group.add_argument(
         "--auto",
         metavar="MESSAGE",
-        help="Full session close: close->evidence->metrics->commit->rebase->validate->verify-head->push->portal sync",
+        help="Full session close: close->evidence->metrics->commit->rebase->push->portal sync",
     )
     parser.add_argument(
         "--steps-total",
@@ -481,8 +431,6 @@ def main() -> int:
         return run_evidence(args.evidence)
     if args.close:
         return run_close()
-    if args.log_housekeeping:
-        return housekeeping.run_log_housekeeping()
     if args.auto:
         return run_auto(args.auto, args.steps_total, args.steps_friction)
 

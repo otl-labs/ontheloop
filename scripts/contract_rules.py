@@ -11,14 +11,17 @@ under write_time_exemptions keyed by the rule's kind.
 
 from __future__ import annotations
 
+import copy
+from collections import OrderedDict
 from dataclasses import dataclass, field
+from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Any, Mapping
 
 import yaml
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-CONTRACTS_DIR = REPO_ROOT / "docs" / "contracts"
+from scripts.paths import contract_schema, role, role_rel, role_table
+
 REGISTRY_KEY_REF = ("source-lineage.yaml", "registry_key")
 
 _LEG_META_KEYS = frozenset({"exclude_before", "enforced", "note"})
@@ -38,12 +41,39 @@ class DeclaredRule:
 _SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
-def parse_yaml(text: str) -> Any:
-    """yaml.safe_load through libyaml when the build has it (the contract tree is parsed hundreds of times per run)."""
+PARSE_MEMORY_ON = True  # off only in tests that count loader constructions
+_PARSE_MEMORY_MAX = 8192  # one fast-tier run reads about 4,300 distinct documents
+# The values held here are never handed out, so no caller can change what a later caller receives.
+_parse_memory: OrderedDict[tuple[type, str], Any] = OrderedDict()
+
+
+def clear_parse_memory() -> None:
+    _parse_memory.clear()
+
+
+def _load(text: str) -> Any:
     return yaml.load(text, Loader=_SAFE_LOADER)  # noqa: S506 -- a safe loader, chosen for speed
 
 
-def load_yaml(path: Path) -> dict[str, Any]:
+def parse_yaml(text: str) -> Any:
+    """yaml.safe_load through libyaml when the build has it, parsing each distinct text once per process: the
+    contract and plan files are read hundreds of times per run. Every caller gets its own copy."""
+    if not PARSE_MEMORY_ON or type(text) is not str:
+        return _load(text)
+    key = (_SAFE_LOADER, text)
+    if key in _parse_memory:
+        kept = _parse_memory[key]
+    else:
+        kept = _parse_memory[key] = _load(text)
+        if len(_parse_memory) > _PARSE_MEMORY_MAX:
+            _parse_memory.popitem(last=False)
+    try:
+        return copy.deepcopy(kept)
+    except RecursionError:  # the loader accepts nesting deeper than a copy can walk
+        return _load(text)
+
+
+def load_yaml(path: Path | Traversable) -> dict[str, Any]:
     try:
         data = parse_yaml(path.read_text(encoding="utf-8"))
     except OSError as exc:
@@ -111,28 +141,50 @@ def layer_rules(table_id: str, name: str, inherited: dict[str, Any], local: dict
     return merged
 
 
-def registry_values(root: Path, target_doc: dict[str, Any]) -> list[str]:
+def registry_rels(target_doc: dict[str, Any]) -> list[str]:
+    """The registry files source-lineage names, in order: each registry_roles file, or the one `registry` path that a
+    merge-base tree from before the registry split carries."""
     allowed = target_doc.get("allowed_values") or {}
-    registry, key = allowed.get("registry"), allowed.get("key")
-    if not registry or not key:
-        raise ValueError("source-lineage allowed_values must name a registry and a key")
-    entries = load_yaml(root / registry).get("entries") or []
-    values = [entry[key] for entry in entries]
+    if allowed.get("registry"):
+        return [allowed["registry"]]
+    roles = {name: role_table()[name] for name in allowed.get("registry_roles") or []}
+    return [row.path if row.root == "release" else role_rel(name) for name, row in roles.items()]
+
+
+def registry_values(root: Path | None, target_doc: dict[str, Any]) -> list[str]:
+    """The registry's values, sorted, so which file or line a row stands on never changes the generated file.
+
+    Only the first file has to exist: a project can have no rows of its own. With no root each file is the one its role
+    names: the release's for the shipped part, the active project's for its own rows.
+    """
+    rels, key = registry_rels(target_doc), (target_doc.get("allowed_values") or {}).get("key")
+    if not rels or not key:
+        raise ValueError("source-lineage allowed_values must name its registry_roles and a key")
+    paths = (
+        [role(name) for name in target_doc["allowed_values"]["registry_roles"]] if root is None else [root / r for r in rels]
+    )
+    files = dict(zip(rels, paths, strict=True))
+    present = [rel for rel in rels if rel == rels[0] or files[rel].exists()]
+    values = [entry[key] for rel in present for entry in load_yaml(files[rel]).get("entries") or []]
     if not values or len(set(values)) != len(values):
-        raise ValueError(f"registry {registry} yields no values or duplicate {key} values")
-    return values
+        raise ValueError(f"registry {' and '.join(present)} yields no values or duplicate {key} values")
+    return sorted(values)
 
 
 def _resolved_value(spec: Any, name: str) -> Any:
     return getattr(spec, name) if hasattr(spec, name) else spec.get(name)
 
 
+def _contract_file(contracts_dir: Path | None, name: str) -> Path | Traversable:
+    return contract_schema(name) if contracts_dir is None else contracts_dir / name
+
+
 def read_intents(
     table_id: str,
     resolved_fields: dict[str, Any],
     *,
-    contracts_dir: Path,
-    repo_root: Path,
+    contracts_dir: Path | None,
+    repo_root: Path | None,
     registry_key_ref: tuple[str, str],
 ) -> dict[str, dict[str, Any]]:
     """Each field's row-rule dq_intent: the raw contract read again, with $ref targets layered under local blocks.
@@ -140,7 +192,7 @@ def read_intents(
     A contract that is not in the contracts directory (a test fixture, never a registered table) has no raw $ref
     targets to read, so its resolved view is used as is.
     """
-    path = contracts_dir / f"{table_id}.yaml"
+    path = _contract_file(contracts_dir, f"{table_id}.yaml")
     if not path.is_file():
         return {name: dict(_resolved_value(spec, "dq_intent") or {}) for name, spec in resolved_fields.items()}
     raw = load_yaml(path)
@@ -151,7 +203,7 @@ def read_intents(
             out[name] = dict(spec.get("dq_intent") or {})
             continue
         target_file, target_field = split_ref(ref)
-        target_doc = load_yaml(contracts_dir / target_file)
+        target_doc = load_yaml(_contract_file(contracts_dir, target_file))
         target_spec = (target_doc.get("fields") or {}).get(target_field)
         if target_spec is None:
             raise ValueError(f"{table_id}.{name}: $ref target {ref!r} not found")
@@ -192,14 +244,17 @@ def _normalise_leg(value: Any) -> tuple[dict[str, Any], str | None]:
 def declared_rules(
     table_id: str,
     *,
-    contracts_dir: Path = CONTRACTS_DIR,
-    repo_root: Path = REPO_ROOT,
+    contracts_dir: Path | None = None,
+    repo_root: Path | None = None,
     registry_key_ref: tuple[str, str] = REGISTRY_KEY_REF,
 ) -> tuple[DeclaredRule, ...]:
     """Every rule the contract declares, field by field in contract order. A declared rule is an enforced rule: not_null
-    is read by presence (the legacy `{enforced: false}` spelling declares none); every other leg is a rule."""
-    if not (contracts_dir / f"{table_id}.yaml").is_file():
-        raise ValueError(f"no contract for table {table_id!r} in {contracts_dir}")
+    is read by presence (the legacy `{enforced: false}` spelling declares none); every other leg is a rule.
+
+    With no contracts_dir the contract is the release's own: which rules a table has is schema, not project content."""
+    contract = _contract_file(contracts_dir, f"{table_id}.yaml")
+    if not contract.is_file():
+        raise ValueError(f"no contract for table {table_id!r} at {contract}")
     intents = read_intents(table_id, {}, contracts_dir=contracts_dir, repo_root=repo_root, registry_key_ref=registry_key_ref)
     rules: list[DeclaredRule] = []
     for column, intent in intents.items():

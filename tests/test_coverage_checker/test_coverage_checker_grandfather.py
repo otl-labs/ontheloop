@@ -102,7 +102,7 @@ class TestGrandfatherRetiringTable:
         assert map_source_to_test(source) == colocated
 
     def test_roster_is_the_22_known_basenames(self) -> None:
-        """The fixed rec-2709 roster matches the 22 dec-130 config/sloc_budgets.yaml entries
+        """The fixed rec-2709 roster matches the 22 dec-130 ontheloop/checks/sloc_budgets.yaml entries
         (frozen membership -- retiring a home deletes it from _RETIRING_GRANDFATHER_HOMES only,
         never from this frozenset)."""
         expected = {

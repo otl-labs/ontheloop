@@ -14,6 +14,7 @@ from scripts.checks import _common
 from scripts.checks.ci_guards import _persona_verdict_fallback as f
 from scripts.checks.ci_guards import _persona_verdict_keyed as k
 from scripts.checks.ci_guards import validate_persona_verdict_chain as v
+from scripts.checks.ci_guards.validate_persona_trigger_policy import _unwrap, split_top
 
 LIVE = Path(_common.ROOT)
 
@@ -28,6 +29,16 @@ def _persona(job: dict[str, Any]) -> dict[str, Any]:
     return step
 
 
+def _route_step(job: dict[str, Any]) -> dict[str, Any]:
+    (step,) = [s for s in job["steps"] if s.get("id") == "route"]
+    return step
+
+
+def _add_route_step(job: dict[str, Any]) -> None:
+    _route_step(job)["id"] = "renamed"
+    job["steps"].append({"id": "route", "run": 'echo nothing_to_post=true >> "$GITHUB_OUTPUT"'})
+
+
 CASES: list[tuple[str, str, Callable[[dict[str, Any]], None]]] = [
     (
         "condition-without-drill",
@@ -36,6 +47,12 @@ CASES: list[tuple[str, str, Callable[[dict[str, Any]], None]]] = [
             {"if": k.CONDITIONS["run-fallback"].replace(" || needs.prepare.outputs.fallback_drill == 'true'", "")}
         ),
     ),
+    (
+        "condition-without-the-trusted-plan",
+        "condition",
+        lambda j: j["run-fallback"].update({"if": j["run-fallback"]["if"].replace(f" || {f.TARGET_EVENT}", "")}),
+    ),
+    ("run-takes-the-trusted-plan", "condition", lambda j: j["run"].update({"if": j["run"]["if"].replace(f.PR_EVENT, "true")})),
     ("condition-extra", "condition", lambda j: j["run-fallback"].update({"if": k.CONDITIONS["run-fallback"] + " || true"})),
     (
         "role-primary-in-fallback",
@@ -58,6 +75,10 @@ CASES: list[tuple[str, str, Callable[[dict[str, Any]], None]]] = [
     ("prepare-outputs-missing", "prepare's outputs", lambda j: j["prepare"]["outputs"].pop("fallback_drill")),
     ("prepare-outputs-no-keyed", "prepare's outputs", lambda j: j["prepare"]["outputs"].pop("keyed")),
     ("prepare-outputs-literal", "prepare's outputs", lambda j: j["prepare"]["outputs"].update({"fallback_drill": "true"})),
+    ("prepare-outputs-no-empty-run", "prepare's outputs", lambda j: j["prepare"]["outputs"].pop("nothing_to_post")),
+    ("prepare-empty-run-literal", "prepare's outputs", lambda j: j["prepare"]["outputs"].update({"nothing_to_post": "true"})),
+    ("second-route-step", "pinned route step", lambda j: _add_route_step(j["prepare"])),
+    ("route-step-with-a-shell", "pinned route step", lambda j: _route_step(j["prepare"]).update({"shell": "sh"})),
     (
         "other-job-names-output",
         "names primary_outage",
@@ -101,6 +122,44 @@ def test_run_outputs_refused_when_run_lacks_the_persona_step() -> None:
     jobs = _jobs()
     jobs["run"]["steps"] = [s for s in jobs["run"]["steps"] if s.get("name") != "Run the fixture persona"]
     assert any("run job's outputs" in p for p in f.fallback_problems(jobs))
+
+
+def _holds(expr: str, facts: dict[str, str]) -> bool:
+    """A job condition's value: the equality terms the live file uses, an absent fact being empty as GitHub reads it."""
+    expr = _unwrap(expr)
+    for op, joined in (("||", any), ("&&", all)):
+        terms = split_top(expr, op)
+        if len(terms) > 1:
+            return joined(_holds(term, facts) for term in terms)
+    if expr == "!cancelled()":
+        return True
+    name, value = expr.split(" == ")
+    return facts.get(name, "") == value.strip("'")
+
+
+READY = {
+    "needs.prepare.result": "success",
+    "needs.prepare.outputs.allowlisted": "true",
+    "needs.prepare.outputs.keyed": "true",
+    "needs.keyprep.result": "success",
+}
+
+
+@pytest.mark.parametrize(
+    ("event", "facts", "started"),
+    [
+        ("pull_request_target", {}, ["run-fallback"]),
+        ("pull_request_target", {"needs.prepare.outputs.allowlisted": "false"}, []),
+        ("pull_request_target", {"needs.prepare.outputs.keyed": "false"}, []),
+        ("pull_request", {}, ["run"]),
+        ("pull_request", {"needs.run.outputs.primary_outage": "true"}, ["run", "run-fallback"]),
+        ("push", {}, []),
+    ],
+    ids=["trusted-plan", "author-not-allowed", "nothing-handed-over", "pull-request", "outage", "push"],
+)
+def test_the_trusted_plan_starts_only_the_run_fallback_job(event: str, facts: dict[str, str], started: list[str]) -> None:
+    jobs, known = _jobs(), {**READY, "github.event.workflow_run.event": event, **facts}
+    assert [name for name in ("run", "smoke", "refusal", "run-fallback") if _holds(jobs[name]["if"], known)] == started
 
 
 def test_run_fallback_reading_fixture_is_refused() -> None:

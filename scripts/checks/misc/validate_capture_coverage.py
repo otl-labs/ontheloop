@@ -15,6 +15,7 @@ from scripts.checks import _common, registry
 from scripts.checks._source_roots import source_dirs
 from scripts.checks.ci_guards import _persona_llm_signatures as sig
 from scripts.decisions_md import bold_status, iter_decision_sections
+from scripts.ops_portal import source_registry
 from scripts.paths import role_rel
 
 
@@ -31,12 +32,6 @@ def _image_path() -> Path:
 
 
 PORTS = Path("docs/contracts/ports.yaml")
-
-
-def _sources_path() -> Path:
-    return Path(role_rel("source_registry"))
-
-
 DECISIONS = Path("docs/DECISIONS.md")
 WORKFLOWS = Path(".github/workflows")
 REVIEW_HORIZON_DAYS = 120
@@ -90,14 +85,15 @@ def _adapter_ids(root: Path, port: str) -> set[str]:
 
 
 def _agent_ids(root: Path) -> set[str]:
-    src = _load(root, _sources_path())
-    ids = {e.get("canonical_id") for e in (src.get("entries") if isinstance(src, dict) else None) or [] if isinstance(e, dict)}
-    return {i for i in ids if isinstance(i, str)}
+    try:
+        live, legacy = source_registry.registry_ids(source_registry.load_entries(root))
+    except ValueError:
+        return set()
+    return live | legacy.keys()
 
 
 def _persona_registry_key(root: Path, value: str) -> str | None:
-    pers = _load(root, sig.PERSONA_INDEX)
-    for p in (pers.get("personas") if isinstance(pers, dict) else None) or []:
+    for p in sig.persona_rows(root):
         if isinstance(p, dict) and p.get("persona") == value and isinstance(p.get("registry_key"), str):
             return p["registry_key"]
     return None

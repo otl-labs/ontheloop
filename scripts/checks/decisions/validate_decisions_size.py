@@ -28,6 +28,8 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from scripts.checks import _common, registry
+from scripts.checks._enforces import enforces
+from scripts.checks._marker_guard_state_options import base_role_rel
 from scripts.checks.decisions import decisions_size_measure as measure
 from scripts.checks.decisions._baseline import (
     BaselineBodies,
@@ -197,7 +199,8 @@ def _measure_findings(
     base_contract = base_text_reader(root, measure.CONTRACT)
     if base_contract is not None:
         base_gov = measure.size_governance(base_contract)
-        base_rows = base_text_reader(root, exempt_rel)
+        base_rel = base_role_rel("decision_options_exemptions", lambda rel: base_text_reader(root, rel))
+        base_rows = base_text_reader(root, base_rel)
         approved = {p.stem for p in (root / role_rel("plans") / "approved").glob("*.yaml")}
         row_fails, row_warns = measure.exemption_findings(
             head_rows,
@@ -213,6 +216,14 @@ def _measure_findings(
 
 
 @registry.register("validate_decisions_size", owner="platform")
+@enforces(
+    "otl-167#c3",
+    "otl-276#c4",
+    "otl-276#c5",
+    "otl-276#c6",
+    why="A decision entry that outgrows the cap stops being read whole; move specification to a contract and "
+    "keep the ruling and its reason.",
+)
 def validate_decisions_size(
     failed: list[str],
     root=None,

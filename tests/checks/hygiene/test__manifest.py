@@ -9,6 +9,7 @@ import pytest
 
 from scripts.checks import registry
 from scripts.checks.hygiene import _manifest
+from scripts.paths import role_rel
 
 
 class TestHygieneManifest:
@@ -108,7 +109,11 @@ class TestPromotedGateClosures:
             "scripts/session/postflight.py",
         ),
         "validate_no_cross_test_imports": ("scripts/checks/_testpaths.py", "pyproject.toml"),
-        "validate_check_accounting": ("docs/contracts/path-roles.yaml",),
+        "validate_check_accounting": (
+            "docs/contracts/path-roles.yaml",
+            "scripts/paths/roles.yaml",
+            "ontheloop/paths/roles.yaml",
+        ),
     }
 
     @staticmethod
@@ -123,6 +128,10 @@ class TestPromotedGateClosures:
     )
     def test_a_diff_touching_only_this_closure_member_still_matches_the_gate(self, name: str, path: str) -> None:
         assert self._covered(name, path)
+
+    def test_the_accounting_gate_runs_on_its_own_baseline(self) -> None:
+        step = next(s for s in registry.pre_sequence() if s.name == "validate_check_accounting")
+        assert role_rel("check_accounting_baseline") in (step.pre_globs or ())
 
     @pytest.mark.parametrize("name", sorted(_CLOSURE_INPUTS))
     def test_an_unrelated_path_is_not_matched(self, name: str) -> None:

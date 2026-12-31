@@ -45,7 +45,7 @@ class TestGatedEntryInputClosures:
 
     @staticmethod
     def _globs(name: str) -> set[str]:
-        return set(next(e for e in _manifest.ENTRIES if e.name == name).pre_globs or ())
+        return set(registry.entry_globs(next(e for e in _manifest.ENTRIES if e.name == name)) or ())
 
     def test_reconcile_pending_gate_covers_its_generator_closure(self) -> None:
         """_ops_table_ids() runs scripts.schema_to_field_semantics.generate(), which resolves $refs
@@ -172,7 +172,7 @@ class TestClosureMembersAreCovered:
 
     @staticmethod
     def _covered(name: str, path: str) -> bool:
-        globs = next(e for e in _manifest.ENTRIES if e.name == name).pre_globs or ()
+        globs = registry.entry_globs(next(e for e in _manifest.ENTRIES if e.name == name)) or ()
         return any(fnmatch(path, glob) for glob in globs)
 
     @pytest.mark.parametrize(
