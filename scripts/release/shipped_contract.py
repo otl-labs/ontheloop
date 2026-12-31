@@ -101,15 +101,10 @@ MENTIONED = frozenset(
     ("glossary.yaml", path, "this repository")
     for path in ("terms.this_repository.written", "terms.this_repository.do_not_use_for", "anti_patterns.2")
 )
-# Pointers to a contract that does not ship in wording only an approval can change (rec-7288): (contract, path, target). One
+# The release classification's list of pointers to a contract that does not ship, in wording only an approval can change. One
 # that is no longer there is refused, so the list only shrinks.
-PENDING = frozenset(
-    {
-        ("decision-entry.yaml", "significance.routing.cd_state_flip", "candidate-decision-ratification.yaml"),
-        ("decision-kind.yaml", "semantics", "approval-routing.yaml"),
-        ("decision-kind.yaml", "semantics", "north-star.yaml"),
-    }
-)
+PENDING = "pending_pointers"
+_POINTER_KEYS = ("contract", "at", "target")
 # What reads as the adopter's own, or as nothing, in an adopter's repository. A Decision is not here: it has an otl form.
 _OWN_NAMES = (
     ("a recommendation", re.compile(r"\brec-\d+\b")),
@@ -132,29 +127,33 @@ _AT_ROOT = re.compile(r"(?<![\w./-])(?:\.|\$\w+|\$\{[^{}]*\}|\$\([^()]*\))/$")
 _CONTRACT_FILE = re.compile(rf"(?<![\w.$-])({re.escape(CONTRACTS_REL)}/)?((?:[\w-]+/)*[\w-]+\.(?:yaml|txt))(?![\w-])(?!\.\w)")
 _HISTORY_KEYS = frozenset(spec.rsplit(".", 1)[-1] for spec in HISTORY)
 _SHIPS = "release_schema_defaults"
+_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 class NotShippable(ValueError):
     """The contract has no shipped form as it stands."""
 
 
-def _plain(node: Any, above: tuple[int, ...] = ()) -> bool:
-    """Whether the walks below can follow the value: no set, no pair list, nothing that holds itself or nests past 50."""
-    if isinstance(node, set | tuple) or id(node) in above or len(above) > 50:
+def _plain(node: Any, depth: int = 0) -> bool:
+    """Whether the walks below can follow the value: no set, no pair list, nothing nested past 50."""
+    if isinstance(node, set | tuple) or depth > 50:
         return False
     items = node.values() if isinstance(node, dict) else node if isinstance(node, list) else ()
-    return all(_plain(value, (*above, id(node))) for value in items)
+    return all(_plain(value, depth + 1) for value in items)
 
 
 def _parse(name: str, text: str) -> dict[str, Any]:
     try:
-        data = contract_rules.parse_yaml(text)
+        aliased = any(isinstance(event, yaml.AliasEvent) for event in yaml.parse(text, Loader=_LOADER))
+        data = None if aliased else contract_rules.parse_yaml(text)
     except (yaml.YAMLError, ValueError) as exc:  # YAML reads 2026-13-45 as a date, and that is a plain ValueError
         raise NotShippable(f"{name}: {exc}") from exc
     except Exception as exc:  # a tag such as !!bool or !!int raises whatever its constructor trips on
         raise NotShippable(f"{name}: cannot be read as YAML ({exc!r})") from exc
+    if aliased:  # each walk below, and the shipped form itself, would hold every copy: a short chain never ends
+        raise NotShippable(f"{name}: repeats a value by a YAML alias; write the value out where it is used")
     if not _plain(data):
-        raise NotShippable(f"{name}: holds a set, a pair list or a value nested past 50 or inside itself")
+        raise NotShippable(f"{name}: holds a set, a pair list or a value nested past 50")
     if not isinstance(data, dict) or not isinstance(data.get("contract"), dict):
         raise NotShippable(f"{name}: no contract header, so not a contract")
     return data
@@ -293,6 +292,17 @@ def _contract_names(value: str, table: release_table.Table, active: ProjectPaths
     return out
 
 
+def _pending(name: str, table: release_table.Table) -> set[tuple[str, str]]:
+    """The contract's pending pointers as (path, target). A table without the list excuses nothing."""
+    listed = table.data.get(PENDING, [])
+    if not isinstance(listed, list) or not all(
+        isinstance(entry, dict) and set(entry) == set(_POINTER_KEYS) and all(isinstance(v, str) for v in entry.values())
+        for entry in listed
+    ):
+        raise NotShippable(f"{release_table.CONTRACT_REL}: {PENDING} must be a list of {{{', '.join(_POINTER_KEYS)}}}")
+    return {(entry["at"], entry["target"]) for entry in listed if entry["contract"] == name}
+
+
 def own_names(text: str, table: release_table.Table, paths: ProjectPaths | None = None, *, name: str = "") -> list[str]:
     """Each place a shipped form still names something only this repository has, code that does not ship included, and
     each date in a rule (audit_invariants). A date is found as 2026-10-09, not as 2026-10-9 or 2026/10/09. name is the
@@ -301,7 +311,7 @@ def own_names(text: str, table: release_table.Table, paths: ProjectPaths | None 
     names = (*_OWN_NAMES, ("a deployed resource", _deployed(active)))
     code = _code_pattern(active.project_root)
     out = []
-    pending = {(at, target) for contract_name, at, target in PENDING if contract_name == name}
+    pending = _pending(name, table)
     for path, raw in _strings(yaml.safe_load(text)):
         value = " ".join(raw.split())
         asked = [(what, pattern) for what, pattern in names if (name, path, what) not in MENTIONED]
@@ -313,7 +323,7 @@ def own_names(text: str, table: release_table.Table, paths: ProjectPaths | None 
         out += [f"{path} names a contract that does not ship ({n})" for n in targets if (path, n) not in pending]
         pending -= {(path, n) for n in targets}
         out += [f"{path} names a check that does not ship ({n})" for n in _WORD.findall(value) if _own_check(n, table)]
-    return out + [f"{at} is in PENDING and names no such contract any more ({target})" for at, target in sorted(pending)]
+    return out + [f"{at} is in {PENDING} and names no such contract any more ({target})" for at, target in sorted(pending)]
 
 
 def _cited(name: str, text: str, at: str, ids: re.Pattern[str], sample: str | None = None) -> str:

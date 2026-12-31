@@ -21,7 +21,7 @@ import pytest
 import yaml
 
 from scripts.checks import registry
-from scripts.checks.ci_guards import _manifest
+from scripts.checks.ci_guards import _manifest, _package_install
 from scripts.checks.ci_guards.validate_workflow_dependency_install import (
     _blank_shell_comments,
     _module_needs_third_party,
@@ -339,10 +339,17 @@ class TestAccountingDeclaration:
         assert "dependency-install guard: enforced over" not in out
 
 
-def test_a_job_that_imports_the_package_without_installing_it_fails(fixture_project: Path) -> None:  # noqa: F811
+def test_a_job_that_imports_the_package_without_installing_it_fails(
+    fixture_project: Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """rec-6815: the registered check itself refuses the job, and passes once the install names the package."""
-    run = _step("run", f"python -m {_NEEDS_INSTALL}")
+    run = _step("run", "python -m scripts.needs_package")
     _write_recorded_versions(fixture_project)
+    declare_source_roots(fixture_project)
+    (fixture_project / "scripts").mkdir()
+    (fixture_project / "scripts" / "needs_package.py").write_text("import ontheloop.paths\n", encoding="utf-8")
+    monkeypatch.setattr(_package_install, "_imports", _package_install._imports.__wrapped__)
     recorded = "pip install pyyaml -c requirements.txt"
     results = {}
     for install in (recorded, f"{recorded} -e packages/ontheloop-py"):

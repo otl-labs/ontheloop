@@ -5,7 +5,7 @@ from pathlib import Path
 
 def test_implement_skill_documents_executable_ordered_closure() -> None:
     skill = Path(".claude/skills/implement/SKILL.md").read_text(encoding="utf-8")
-    closure = skill[skill.index("### Run the full gate locally first") :]
+    closure = skill[skill.index("### Before the first push") :]
     commands = (
         "bin/venv-python -m scripts.session.github_readiness",
         "bin/venv-python -m scripts.test_coverage_checker --check-tests --check-coverage",
