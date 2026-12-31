@@ -10,6 +10,8 @@ import pytest
 from scripts.session import coordinator_copy as cc
 from tests.fixtures.project_root import project_file_rel
 
+ROOT = Path(__file__).resolve().parents[1]
+
 
 def _git(repo: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
@@ -166,3 +168,40 @@ def test_profiles_list_from_a_subdirectory(repo: Path, monkeypatch: pytest.Monke
     _commit(repo, "contract: one\n")
     monkeypatch.chdir(repo / "docs")
     assert set(cc.expected("main")) == {"coordinator.yaml", profile}
+
+
+def test_plugin_copies_the_working_tree_and_drops_an_orphan(repo: Path) -> None:
+    source = repo / cc.CONTRACT
+    source.write_bytes(b"contract: uncommitted\r\n")
+    (source.parent / "coordinator-harness-x.yaml").write_text("facts: one\n", encoding="utf-8")
+    shipped = repo / cc.PLUGIN_COPY
+    shipped.mkdir(parents=True)
+    (shipped / "coordinator-harness-gone.yaml").write_text("old\n", encoding="utf-8")
+    assert cc.main(["plugin"]) == 0
+    assert {p.name: p.read_bytes() for p in shipped.iterdir()} == {
+        "coordinator.yaml": b"contract: uncommitted\r\n",
+        "coordinator-harness-x.yaml": b"facts: one\n",
+    }
+
+
+@pytest.mark.parametrize("mode", ["write", "check"])
+def test_the_shared_store_modes_need_a_directory(repo: Path, mode: str) -> None:
+    with pytest.raises(SystemExit):
+        cc.main([mode])
+
+
+def test_plugin_mode_refuses_a_directory(repo: Path, tmp_path: Path) -> None:
+    with pytest.raises(SystemExit):
+        cc.main(["plugin", str(tmp_path / "shared")])
+    assert not (repo / cc.PLUGIN_COPY).exists()
+
+
+def test_the_plugin_carries_the_playbook_of_this_tree() -> None:
+    # The paths are spelled out so that an edit to either file selects this test on its pull request.
+    named = {ROOT / "docs/contracts/coordinator.yaml", ROOT / "docs/contracts/coordinator-harness-claude-projects.yaml"}
+    sources = {ROOT / cc.CONTRACT, *ROOT.glob(cc.PROFILE_GLOB)}
+    assert sources == named, "name a new profile here"
+    shipped = {p.name: p.read_bytes() for p in (ROOT / cc.PLUGIN_COPY).iterdir()}
+    assert shipped == {p.name: p.read_bytes() for p in sources}, (
+        "regenerate with: bin/venv-python -m scripts.session.coordinator_copy plugin"
+    )

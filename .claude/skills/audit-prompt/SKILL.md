@@ -5,6 +5,9 @@ description: "Use when: running the /audit workflow, composing an audit prompt f
 
 # Audit-Prompt Methodology
 
+Before anything else, read `ontheloop/guidance/skills/audit-prompt.md` if it exists. It adds to or focuses this method and
+never relaxes it. In your first reply, say whether you read it or it is absent.
+
 ## Intent
 
 This skill composes PROMPTS, not audits. The deliverable is `docs/audit-prompts/AUDIT-{slug}.md`:
@@ -37,7 +40,7 @@ Every generated prompt contains these sections, in this order. `M` = mandatory, 
 | 2 | CANDIDATE OBSERVATIONS vs VERDICTS | M | The epistemic contract, placed before anything it governs: the prompt hands FACTS and CANDIDATE hypotheses, never verdicts. Per-candidate adjudication enum, with its mapping to the output contract pinned: CONFIRMED-defect -> findings, classification novel; planned whose owning item's remedy is insufficient or unbuilt -> findings, classification planned-insufficient / planned-unbuilt; planned and fully covered by the owning item -> rejected_candidates; not-a-defect -> rejected_candidates (naming the compensating control). Include verbatim: "ASSUME NO CANDIDATE IS A REAL DEFECT UNTIL YOU TRACE IT" and "a run that merely confirms the candidates below has failed". |
 | 3 | READ FIRST / disambiguation traps | C | Every term that names two things, every plausible-but-wrong audit target discovered at recon. State what is in scope, what is context-only, and the misread each trap invites. Trigger: recon found at least one. |
 | 4 | SCOPE | M | Surfaces enumerated with their state (built vs designed-unbuilt); shared vocabulary and tier/term definitions; out-of-scope areas named in one line each; the trust-nothing clause: "obtain every file/line/size by reading the file -- trust no number quoted here; re-derive from the repo and record any non-resolving anchor in meta.stale_anchors". |
-| 5 | SETUP | M | Exact permitted setup commands plus a degraded path for each anticipated failure: never abort -- set a named meta flag, downgrade affected confidences, proceed. Always present: DEDUP DISCIPLINE (13) is mandatory and depends on generated caches. In this repo the canonical executor cache-gen command to pin is `bin/venv-python -m scripts.session.preflight --roadmap-detail full` (populates `ontheloop/.local/logs/.preflight-report.json`). Pin the degraded-dedup hatch verbatim, adapted: "IF cache-gen fails (creds/egress down): do NOT abort -- set meta.degraded_dedup=true, mark every roadmap_crossref confidence=HYPOTHESIS and dedup_hit_count=null, proceed." |
+| 5 | SETUP | M | Exact permitted setup commands plus a degraded path for each anticipated failure: never abort -- set a named meta flag, downgrade affected confidences, proceed. Always present: DEDUP DISCIPLINE (13) is mandatory and depends on generated caches. Pin the degraded-dedup hatch verbatim, adapted: "IF cache-gen fails (creds/egress down): do NOT abort -- set meta.degraded_dedup=true, mark every roadmap_crossref confidence=HYPOTHESIS and dedup_hit_count=null, proceed." |
 | 6 | NORTH STAR | M | The ideal-state bar as named principles the rubric references. Mark judgment-bearing principles explicitly non-absolutist ("this is a bar you judge each surface against"), so the executor argues rather than pattern-matches. |
 | 7 | THE QUESTIONS | M | Full text of Q1..Qn, each first-class with its own answer slot in the output. The composer pins each question's verdict enum at compose time and presents it at the scope gate; default when nothing better fits: sufficient / partial / insufficient. If a question rates the design against industry practice, it must embed an EXTERNAL CHECKLIST -- named external practices the composer enumerates at compose time (e.g. presubmit/postsubmit split, hermetic builds, mutation testing) -- assessed property-by-property in that question's answer; the maturity top tier references this checklist as its single source. The final question is always "questions the requester did not think to ask", seeded with compose-time candidates the executor must answer AND extend. |
 | 8 | RUBRIC | M | Dimensions VD1..VDn rated per surface. Pinned enum: strong / adequate / weak / absent / n/a. Derive dimensions at compose time from the North Star principles crossed with the question set: every question is served by at least one dimension, every dimension is referenced by at least one question or deep-dive. State that n/a is correct and costless where a dimension does not structurally apply -- never manufacture a rating or finding to fill a cell. |
@@ -96,10 +99,7 @@ Dossier contents:
 5. **Disambiguation traps** -- discovered two-things-one-name hazards and plausible wrong targets.
 6. **Dedup pointers** -- roadmap items / decisions / open recommendations that already own nearby
    territory, plus the deliberate-constraints do-not-flag list (with decision ids). Extract these
-   with targeted projections, never full-file reads of the large sources: a `bin/venv-python -c`
-   `yaml.safe_load` projection over `docs/ROADMAP-PLATFORM.yaml` (`candidate_decisions[]` +
-   `tier_items[]`), `rg` over `^## Decision` headers in `docs/DECISIONS.md`, and `rg` over
-   `logs/.recommendations-log.jsonl`.
+   with targeted projections, never full-file reads of the large sources.
 7. **Empirical-pass seeds** -- which artifact classes exist to sample, and sane bounds.
 8. **Open questions for the human** -- anything recon could not settle, for the scope gate.
 
@@ -207,15 +207,9 @@ The generated prompt instructs the executor, concretely:
    base IS the audited tree; use the sha in the deliverable filenames, branch name, and
    `meta.audited_commit`.
 2. `git switch -c audit/{slug}-<sha> origin/main` so the PR diff is only the two deliverable
-   files. This is a deliberate, documented exception to the AGENTS.md `claude/*` session-branch
-   rule: the executor session needs a clean two-file diff off the audited base. The CI
-   signal-green comment wake fires only on `claude/*` PRs -- irrelevant here, because the
-   executor ends its turn without merging; the human disposes of the PR.
-3. Note that repo-wide validation is advisory outside CI in this repo: a clean YAML parse of the
-   two deliverables is the real pre-push gate; an unrelated `validate --pre` failure is recorded
-   in `meta.contract_notes`, never fixed (write boundary).
-4. Commit with `user.name=Claude`, `user.email=noreply@anthropic.com`. `git push -u origin HEAD`.
-5. Open the PR via `mcp__github__create_pull_request` (base=main, ready for review, title
+   files.
+3. Commit with `user.name=Claude`, `user.email=noreply@anthropic.com`. `git push -u origin HEAD`.
+4. Open the PR via `mcp__github__create_pull_request` (base=main, ready for review, title
    `audit: <audit topic in plain words> (<scope surfaces>)`, body = the summary block in a
    yaml fence + a 2-3 sentence
    lede). Then END THE TURN -- do not poll, do not merge, do not subscribe.

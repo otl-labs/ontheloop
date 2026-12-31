@@ -10,10 +10,11 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-from scripts.paths import PathRoleError, ProjectRootNotFound, contract, role, role_rel
+from scripts.paths import PathRoleError, ProjectRootNotFound, contract, current, role, role_rel
 from scripts.release import shipped_contract
 from scripts.roadmap import plan_lint, plan_obligations
 from scripts.roadmap.plan_lint._rows import load_frozen, load_rows
+from scripts.session import coordinator_copy
 from tests.fixtures import plan_lint_fixtures as fx
 
 
@@ -105,8 +106,21 @@ def test_this_repositorys_rows_are_the_ones_it_has() -> None:
         "new_workflow_file",
         "new_path_without_release_row",
         "new_config_file_without_home",
+        "coordinator_playbook_copy",
     }
     assert [row["source"] for row in rows["frozen_companions"]] == ["scripts/session/preflight.py"]
+
+
+@pytest.mark.parametrize("action", ["Create", "Modify"])
+def test_a_plan_that_edits_a_playbook_source_lists_the_plugins_copy(tmp_path: Path, action: str) -> None:
+    copies = sorted((current().project_root / coordinator_copy.PLUGIN_COPY).iterdir())
+    assert "coordinator.yaml" in [copy.name for copy in copies]
+    for copy in copies:
+        source, listed = f"docs/contracts/{copy.name}", f"{coordinator_copy.PLUGIN_COPY}/{copy.name}"
+        alone = fx.write_yaml(tmp_path, "PLAN-a.yaml", fx.make_plan((source, action, "p")))
+        both = fx.write_yaml(tmp_path, "PLAN-b.yaml", fx.make_plan((source, action, "p"), (listed, action, "p")))
+        assert listed in " ".join(plan_obligations.evaluate_plan(alone))
+        assert listed not in " ".join(plan_obligations.evaluate_plan(both))
 
 
 def test_the_contract_states_every_guard_the_code_applies(tmp_path: Path) -> None:

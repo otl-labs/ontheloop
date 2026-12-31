@@ -12,8 +12,9 @@ composes, verifies, and merges the prompt.
 
 *Note: For the full methodology (prompt anatomy, BP1-BP14 checklist, recon dossier, output
 contract skeleton, zero-context verification gate), invoke your `audit-prompt` skill via the
-Skill tool. For canonical git-ops (branching, rebase, PR/CI/merge flow), see
-`docs/contracts/git-ops.yaml`.*
+Skill tool.*
+
+The skill's guidance (`ontheloop/guidance/skills/audit-prompt.md`, read as the skill says) applies to this command as well.
 
 ## Step 1: Preflight
 
@@ -40,7 +41,7 @@ the skill's anatomy row 5).
 git branch --show-current
 ```
 
-If the result is `main`, STOP. Work on the harness-assigned `claude/...` session branch.
+If the result is `main`, STOP. Work on the harness-assigned session branch.
 
 ## Step 3: Clarify the Request
 
@@ -104,8 +105,6 @@ git add docs/audit-prompts/AUDIT-{slug}.md
 git commit -m "audit({slug}): draft audit prompt"
 ```
 
-(The `audit({slug}):` prefix is registered in `docs/contracts/git-ops.yaml`'s commit-message conventions table.)
-
 ## Step 7: Zero-Context Prompt Verification Gate (MANDATORY)
 
 **DO NOT output the completion message until this gate passes.**
@@ -120,7 +119,7 @@ After 3 REVISE rounds, escalate to the human. Never proceed past an incomplete g
 ## Step 8: Merge the Prompt to Main
 
 Commit any remaining changes (`audit({slug}): approved audit prompt`; skip if empty), then use
-the event-driven flow from `docs/contracts/git-ops.yaml`:
+the event-driven flow:
 
 1. `git fetch origin main && git rebase origin/main` (STOP on conflict)
 2. `git push -u origin HEAD`
