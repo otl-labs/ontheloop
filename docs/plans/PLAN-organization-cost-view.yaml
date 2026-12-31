@@ -21,7 +21,7 @@ scope:
     action: Create
     purpose: >-
       The cost role, the operator group's right to switch to it, OrganizationAdmin's own small grant, the monthly budget
-      with three alert points, the anomaly monitor and its daily e-mail. Its header is the guidance a reader needs.
+      with three alert points, the anomaly monitor and its daily e-mail. Its header is the guidance a reader needs and, like the file, names no region (validate_project_region).
   - file: terraform/organization/policies/cost_reader.json.tftpl
     action: Create
     purpose: The role's exact read list - Cost Explorer, billing views, ready-made dashboards, budgets, bills and invoices; no write, payment-method or tax verb.
@@ -30,7 +30,7 @@ scope:
     purpose: The operator group's right to switch to that one role.
   - file: terraform/organization/policies/cost_view_admin.json.tftpl
     action: Create
-    purpose: What OrganizationAdmin needs to create and refresh the role, the budget and the anomaly alert; no IAM or anomaly delete and no trust change. AWS's one IAM action for creating, changing and deleting a budget is budgets:ModifyBudget, so the grant can delete that budget too.
+    purpose: What OrganizationAdmin needs to create and refresh the role, the budget and the anomaly alert; no IAM or anomaly delete and no trust change. AWS's one IAM action for creating, changing and deleting a budget is budgets:ModifyBudget, so the grant can delete that budget too. It holds the tag and refresh verbs default_tags needs, iam:TagRole and ListRoleTags, and TagResource and ListTagsForResource of budgets and ce.
   - file: terraform/organization/management_admin.tf
     action: Modify
     purpose: Its header comment says the user can only assume OrganizationAdmin; it names the cost role too. No resource changes.
@@ -39,7 +39,7 @@ scope:
     purpose: monthly_budget_usd, sensitive, no default, read from the tfvars parameter, so no figure is committed.
   - file: tests/checks/iam_tf/test_organization_cost_view.py
     action: Create
-    purpose: rec-7918's acceptance node, the role's way in, OrganizationAdmin's added grant and the alerts, each with red cases.
+    purpose: rec-7918's acceptance node, the role's way in, OrganizationAdmin's added grant, the exact list of the root's IAM resources and the alerts, each with red cases.
   - file: tests/checks/iam_tf/test_organization_admin_grant.py
     action: Modify
     purpose: >-
@@ -61,8 +61,11 @@ infrastructure_dependencies:
 acceptance_criteria:
   - "The cost role's only policy is an exact list of reads, it admits only user org-admin-operator with MFA, and the operator group gains nothing but the switch to it (VP 1, VP 2)."
   - >-
-    "Covers: a verb added to or dropped from the role's list, a wildcard, NotAction or NotResource, a second or managed
-    policy attached to the role in this root's .tf files, a changed trust, and a third group policy. Not covered: a
+    "Covers: a verb added to or dropped from the role's list, a wildcard, NotAction or NotResource, a changed trust, and any
+    IAM resource this root adds, drops or renames, since the tests pin the root's aws_iam_ resources as an exact list: so a
+    policy or an attachment of any type on the operator group, its user, the cost role or OrganizationAdmin
+    (aws_iam_group_policy_attachment, aws_iam_user_policy_attachment, aws_iam_policy_attachment, the _exclusive types, a third
+    inline policy), a managed_policy_arns or inline_policy argument, a module block and a .tf.json file. Not covered: a
     policy attached in the console, which the next plan of this root shows only for the inline policies it declares; a verb AWS
     later adds under ce:Get*, ce:List* or ce:Describe*."
   - "OrganizationAdmin gains exactly four Sids: it cannot delete the role or the anomaly alert or change the role's trust, budgets:ModifyBudget on the one budget also allows deleting that budget, and its inline policies stay under IAM's 10,240-character limit (VP 2). AWS has no IAM action budgets:DeleteBudget: its service authorization reference maps the API operation DeleteBudget to budgets:ModifyBudget (https://servicereference.us-east-1.amazonaws.com/v1/budgets/budgets.json, Operations entry DeleteBudget; https://docs.aws.amazon.com/service-authorization/latest/reference/list_awsbudgetservice.html, API operations table; both read 2026-12-31)."
@@ -94,7 +97,7 @@ verification_plan:
     hermetic: true
     expected_literals: []
     graduation: waive
-    graduation_waiver_reason: Step 1's record holds the read list and the trust; the fast tier runs the whole file on every change to this root.
+    graduation_waiver_reason: Step 1's record holds the read list and the trust; the fast tier's affected set runs the file on a PR that touches the root files it names, and main's full tier runs it whole.
   - step: 3
     phase: pre-deploy
     action: The organization test files whole, and provider-free formatting.
@@ -107,7 +110,7 @@ verification_plan:
     fix_if: A name-family or literal-id rule fails; rename the resource, never the rule.
     hermetic: false
     graduation: waive
-    graduation_waiver_reason: Whole-file runs of existing files; the fast tier runs them on every PR that touches this root, the terraform-validate job validates it, and main's full tier covers the merge.
+    graduation_waiver_reason: Whole-file runs of existing files; the fast tier's affected set runs them on a PR that touches the root files they name, the terraform-validate job validates it, and main's full tier covers the merge.
   - step: 4
     phase: pre-deploy
     action: The gated words equal the approved sidecar, the inventory passes its own check, and the fast tier passes.
@@ -141,7 +144,8 @@ verification_plan:
       (about 2027-01-05) and before SIT moves. This plan's planning thread posts it and records the printed lines on
       the plan PR; the build only reads them there, and in the usual order they are older than the build. The block reads
       AWS's own Cost Explorer (Decision 100): AWS's Cost and Usage Report could carry past months only after a new report, a
-      delivery grant and a support case answered before SIT moves. It writes four files to a dated folder of the private
+      delivery grant and a support case answered before SIT moves. The window is the current month and the 13 before it, all
+      that Cost Explorer holds (https://docs.aws.amazon.com/cost-management/latest/userguide/ce-what-is.html). It writes four files to a dated folder of the private
       data-lake bucket and prints counts, the first month with spend and whether the last full month is final, never a figure or an account
       number.
     command: |
@@ -304,7 +308,8 @@ verification_plan:
       as the cost role, with a row for each account that has joined, and that the payment page is refused.
     fix_if: >-
       The billing pages refuse the cost role: VP 7's IAM access switch is off. One page names a missing read: report the
-      action's name; adding it needs a PR and the operator's word. The payment page opens: stop and report a security
+      action's name; adding it needs a PR and the operator's word. BUDGET_ALERTS empty: the read was refused or found no
+      budget; stop, and report the last line of the sitting log (AWS's service reference authorizes that read with budgets:ViewBudget). The payment page opens: stop and report a security
       defect. Cost Explorer shows no data: AWS needs up to a day for the current month; look again the next day.
     hermetic: false
     graduation: not-applicable
@@ -418,9 +423,25 @@ gate_rounds:
       - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "Nothing to do: T2.57's open criteria belong to rec-5027 to rec-5066, so closes_criteria stays empty", disposition: build-note}
       - {id: "5d:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "Keep the prototype's admin_grant_problems sum: OrganizationAdmin's two rendered policies together stay under 10,240 characters", disposition: build-note}
       - {id: "5d:verification_plan[step=10]", severity: nit, origin: judgement, anchor: "verification_plan[step=10]", subject: "Keep the prototype's exact MonthlyBudget verb list, which holds budgets:ViewBudget, the read VP 10's count needs", disposition: build-note}
-      - {id: "12n:scope[6].purpose", severity: nit, origin: judgement, anchor: "scope[6].purpose", subject: "Measure test_organization_cost_view.py before committing (228 lines in the prototype); near 500 SLOC, stop for an amendment", disposition: build-note}
+      - {id: "12n:scope[6].purpose", severity: nit, origin: judgement, anchor: "scope[6].purpose", subject: "Measure test_organization_cost_view.py before committing (300 lines in the prototype); near 500 SLOC, stop for an amendment", disposition: build-note}
       - {id: "5c:verification_plan[step=6]", severity: nit, origin: judgement, anchor: "verification_plan[step=6]", subject: "Nothing to do at build: AccessDenied in VP 6 is a named stop that the planning thread handles", disposition: build-note}
       - {id: "12c-1:test_organization_admin_grant.py", severity: nit, origin: mechanical, anchor: "tests/checks/iam_tf/test_organization_admin_grant.py", subject: "Keep the red case's label 'second group policy' as it is; VP 3 runs the whole file", disposition: build-note}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 7
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/164041105889
+    category_consistency: []
+    findings:
+      - {id: "5c:acceptance_criteria[1]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[1]", subject: "attachments to the group, user or OrganizationAdmin passed unread; the root's IAM resources are now an exact list with red cases", disposition: fixed}
+      - {id: "5d:verification_plan[step=6]", severity: nit, origin: judgement, anchor: "verification_plan[step=6]", subject: "Cost Explorer holds the current month and the 13 before it; AWS's page is cited in the step", disposition: disputed}
+      - {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "the file names no region, comments included", disposition: fixed}
+      - {id: "5d:verification_plan[step=9]", severity: nit, origin: judgement, anchor: "verification_plan[step=9]", subject: "the grant's tag and refresh verbs are named on its scope row", disposition: fixed}
+      - {id: "5d:verification_plan[step=10]", severity: nit, origin: judgement, anchor: "verification_plan[step=10]", subject: "an empty BUDGET_ALERTS has its own fix_if branch", disposition: fixed}
+      - {id: "12o:verification_plan[step=2]", severity: nit, origin: judgement, anchor: "verification_plan[step=2]", subject: "both waivers say the fast tier runs its affected set", disposition: fixed}
+      - {id: "12c-1:test_organization_admin_grant.py", severity: nit, origin: judgement, anchor: "tests/checks/iam_tf/test_organization_admin_grant.py", subject: "execution_steps[2] records the weakening disposition", disposition: fixed}
+      - {id: "8:scope", severity: nit, origin: judgement, anchor: "scope", subject: "no split: the planning thread posts the export on its own date, whatever the build's state", disposition: disputed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -431,7 +452,7 @@ pre_implementation_checklist:
 execution_steps:
   - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan. Check whether rec-7725's build has merged (context, Order)."
   - "Measure test_organization_admin_grant.py with plan_obligations (496 of 500 SLOC on 2026-12-31; this plan adds no net line): at 500, first move group_problems and its red cases to test_organization_cost_view.py. Then tests first: the prototype's tests/ half, seen red on main's root. Post: VP 1 to VP 3 fail on the absent files and the group's second policy."
-  - "cost_view.tf, the three templates and the variable from the prototype, read line by line against the scope rows. Post: VP 1 to VP 3 pass."
+  - "cost_view.tf, the three templates and the variable from the prototype, read line by line against the scope rows. Record the group assertion in weakening_dispositions as planned-change, citing acceptance_criteria[0]. Post: VP 1 to VP 3 pass."
   - "The sidecar's block with the build day as {{DATE}}; the inventory rows with one compaction; the graduated record ontheloop/verification_registry/entries/organization-cost-reader.yaml (allowed outside scope by the graduated_registry_shard sanction); the decisions index through its own generator. Post: VP 4 passes."
   - "Commit; push; PR; CI green and the code_reviewer check's PROCEED on the final head; the operator's GitHub review (CODEOWNERS)."
   - "Read VP 6's lines on the plan PR; if they are absent, ask the planning thread. Post VP 7 to the operator with the account and user to sign in as, then VP 8. Record the returned lines on the PR. A new head re-runs VP 8."
