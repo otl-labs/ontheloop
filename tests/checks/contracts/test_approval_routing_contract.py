@@ -10,6 +10,7 @@ import yaml
 
 from scripts.paths.roles import role_rel
 from scripts.roadmap import approval_routing
+from tests.fixtures.contract_comments import comment_above
 
 ROOT = Path(__file__).resolve().parents[3]
 MAP_REL = "docs/contracts/approval-routing.yaml"
@@ -28,8 +29,10 @@ def _row_file(row: object) -> str | None:
 
 
 def test_kind_routes_wording_approvals() -> None:
-    semantics = yaml.safe_load(_text("docs/contracts/decision-kind.yaml"))["semantics"]
-    assert "approval-routing.yaml" in semantics
+    kind = _text("docs/contracts/decision-kind.yaml")
+    semantics = yaml.safe_load(kind)["semantics"]
+    assert "kind routes approvals through the project's approval routing" in semantics
+    assert "docs/contracts/approval-routing.yaml" in comment_above(kind, "semantics")
     assert "kind grants and gates nothing" not in semantics
     lane = _MAP["lane"]
     assert lane["rung"] == "sampled" and lane["rung"] in lane["rungs"]
