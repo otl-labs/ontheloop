@@ -78,9 +78,7 @@ def _judged(name: str, text: str, table: release_table.Table, own: list[str], pa
     ids = load_id_grammar()
     out = []
     for first, paragraph in _paragraphs(text):
-        said = _MODULE_CALL.sub(
-            lambda call: call[1] if shipped_contract._code_ships(call[1], table) else call[0], paragraph
-        )
+        said = _MODULE_CALL.sub(lambda call: call[1] if shipped_contract._code_ships(call[1], table) else call[0], paragraph)
         found = shipped_contract.own_names(yaml.safe_dump({first: said}), table, paths)
         out += [f"{name}:{entry}" for entry in found]
         out += [f"{name}:{first} names a file that does not ship ({path})" for path in _named_paths(said, own)]
@@ -91,9 +89,7 @@ def _judged(name: str, text: str, table: release_table.Table, own: list[str], pa
     return out
 
 
-def unshippable_prose(
-    table: release_table.Table, listed: Iterable[str], paths: ProjectPaths | None = None
-) -> list[str]:
+def unshippable_prose(table: release_table.Table, listed: Iterable[str], paths: ProjectPaths | None = None) -> list[str]:
     """Why each skill and command classified as shipping cannot, one line per place. Never skips a file it cannot read."""
     tracked = list(listed)
     judged = [path for path in tracked if path.startswith(PROSE_DIRS) and _ships(table, path)]
