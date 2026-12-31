@@ -39,7 +39,7 @@ from scripts.checks.verification._graduation_git import run_git as _run_git
 from scripts.checks.verification._role_at_ref import role_rel_at_ref
 from scripts.checks.verification.validate_verifier_hermeticity import _verifier_is_non_hermetic
 from scripts.contract_rules import parse_yaml
-from scripts.paths import role_rel
+from scripts.paths import current, role_rel
 from scripts.verification_checks import (
     CANONICAL_SLOTS,
     BaseCheck,
@@ -54,9 +54,6 @@ from scripts.verification_checks import (
     TestSelectorCheck,
     is_admitted,
 )
-
-ROOT = Path(__file__).resolve().parent.parent
-
 
 # ---------------------------------------------------------------------------
 # Registry loader: <verification_registry role>/entries/<check_id>.yaml (VF-01 re-grain)
@@ -73,6 +70,11 @@ ROOT = Path(__file__).resolve().parent.parent
 ENTRIES_DIRNAME = "entries"
 DEPRECATED_DIRNAME = "deprecated"
 LEGACY_FLAT_BASENAME = "registry.yaml"
+
+
+def _root(repo_root: str | Path | None) -> Path:
+    """The tree a caller names, or the active project."""
+    return Path(repo_root) if repo_root is not None else current().project_root
 
 
 def registry_dir_rel() -> Path:
@@ -102,7 +104,7 @@ if not TYPE_CHECKING:
 
 def shard_path_for(check_id: str, repo_root: str | Path | None = None) -> Path:
     """The on-disk path a graduated record for `check_id` lives (or would be written) at."""
-    root = Path(repo_root) if repo_root is not None else ROOT
+    root = _root(repo_root)
     return root / entries_rel() / f"{check_id}.yaml"
 
 
@@ -116,7 +118,7 @@ def load_entries(repo_root: str | Path | None = None) -> list[dict]:
     Raises GraduationError (fail-loud, Decision 55) on a malformed or non-mapping shard -- a
     silent skip would make a live record invisible to the differential gate without a trace.
     """
-    root = Path(repo_root) if repo_root is not None else ROOT
+    root = _root(repo_root)
     entries_dir = root / entries_rel()
     if not entries_dir.is_dir():
         return []
@@ -171,7 +173,7 @@ def entries_at_ref(ref: str, repo_root: str | Path | None = None) -> list[dict] 
     A caller distinguishes (iv) from a genuinely empty baseline via the None/list[dict] return
     type -- None means "could not determine", never "determined empty."
     """
-    root = Path(repo_root) if repo_root is not None else ROOT
+    root = _root(repo_root)
     if not _ref_resolves(ref, root):
         return None  # (iv)
 
@@ -297,12 +299,9 @@ def materialize_check(row: dict) -> BaseCheck:
 # ---------------------------------------------------------------------------
 
 
-# Allowlisted interpreter tokens the environment probe recognises, longest-first so a
-# whole-word match on "bin/venv-python" is found before "python" is ever attempted at the
-# same span -- see _probed_interpreter_tokens for why order alone isn't the whole story.
-_INTERPRETER_ALLOWLIST: tuple[str, ...] = ("bin/venv-python", "python3", "python", "bash", "sh")
-
-_INTERPRETER_TOKEN_RE = re.compile(r"\b(?:" + "|".join(re.escape(tok) for tok in _INTERPRETER_ALLOWLIST) + r")\b")
+# Interpreter tokens the environment probe recognises, longest first so a virtualenv wrapper, with the folder it is named
+# in, is found before the "python" at its end -- see _probed_interpreter_tokens for why order alone isn't the whole story.
+_INTERPRETER_TOKEN_RE = re.compile(r"\b(?:(?:[\w.-]+/)?venv-python|python3|python|bash|sh)\b")
 
 # Slots whose materialized check carries a `.command` list a subprocess actually execs.
 # test_selector always runs via sys.executable (verification_checks.py's TestSelectorCheck),
@@ -471,7 +470,7 @@ def run_differential(
     worktree_for: Callable[[str], Path] | None = None,
 ) -> DifferentialOutcome:
     """Kernel-entry differential (VF-06 c2): `base_ref` (default origin/main) must FAIL, HEAD/live must PASS."""
-    root = Path(repo_root) if repo_root is not None else ROOT
+    root = _root(repo_root)
     head_check = materialize_check_in_tree(row, root)
     live = head_check.run()
     if live.status != CheckStatus.PASS:
@@ -543,7 +542,7 @@ def run_verifier_differential(
     NON_HERMETIC_BY_CONSTRUCTION: cannot yield a reliable fail-on-revert -- returns an
     advisory skip (does not block; documented residue distinct from c2's strict refusal).
     """
-    root = Path(repo_root) if repo_root is not None else ROOT
+    root = _root(repo_root)
     abs_path = root / verifier_file
     try:
         source = abs_path.read_text(encoding="utf-8")
