@@ -1,0 +1,238 @@
+schema_version: 7
+slug: dependency-graph-ships
+intent: >-
+  The module that builds the import graph ships with the seven checks and tools that read it, so seven imports of code that would stay
+  behind are gone from what a release holds. With no root given it graphs the active project, not the folder it is installed in. Nothing
+  changes in this repository's own runs (rec-7893, the second group of rec-6718).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-dependency-graph-ships.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7893 (ws-release-prep), split from rec-6718. No tier_item is targeted and no exit
+  criterion closes.
+closes_criteria: []
+cites: [dec:211, dec:235, dec:282, dec:292, dec:301, dec:327, dec:80]
+amends: []
+introduces: []
+scope:
+  - file: config/release/classification_rows.yaml
+    action: Modify
+    purpose: One row, scripts/dependency_graph.py core_engine, in place of the default that keeps scripts/ here.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: One terse amendment_log row, first in the log. No rule and no other line changes.
+  - file: docs/contracts/structural-assumptions.yaml
+    action: Modify
+    purpose: >-
+      Row SA-34 states that the graph reads GitHub's fixed workflow folder .github/workflows, as SA-23 does for affected_channels, with a
+      terse amendment_log entry of its own.
+  - file: scripts/dependency_graph.py
+    action: Modify
+    purpose: >-
+      _REPO_ROOT and _EXPORT_PATH go. With no root the tree and the committed export are the active project's, asked of the resolver at the
+      call; check_export_freshness with a root reads the export of that root. The tests folder is named once, by the constant that is there.
+    new_imports: [scripts.paths]
+  - file: tests/test_dependency_graph_ships.py
+    action: Create
+    purpose: The rec's acceptance on the live tree, the paths the module names, and the default root in another project.
+  - file: tests/test_dependency_graph.py
+    action: Modify
+    purpose: >-
+      Two nodes patch the function that took the constant's place. The third writes its export into the root it passes, so it patches nothing.
+      The file has 497 of 500 counted lines and does not grow; step 3 measures it. If an edit needs a line, TestKnownUnsound moves to the new test file.
+  - file: tests/checks/deps/test_validate_dependency_graph_freshness.py
+    action: Modify
+    purpose: Five patches name the function that took the constant's place; no assertion changes.
+  - file: tests/checks/ci_guards/test_validate_workflow_dependency_install.py
+    action: Modify
+    purpose: >-
+      test_a_job_that_imports_the_package_without_installing_it_fails sets its workflow in a second project and judges it by this
+      repository's modules, which worked only while the graph ignored the active project. That project now declares its source roots
+      (declare_source_roots), without which the graph refuses it, and gets a module of its own under them that imports the package. The
+      guard's process-wide memory of the graph is set aside for the node, so it passes alone and in any order. Every assertion stays; no
+      new patch of a workflow root, which validate_file_location_roots counts.
+bundled_recommendations: [rec-7893]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A module changes what it is classed as and where it looks by default; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - scripts/dependency_graph.py is core_engine, and the release import boundary holds no edge into or out of it.
+  - The edges that go are the seven into it, and no edge is new.
+  - >-
+    The module climbs from its own file nowhere, and the repository-path counter (_repo_paths) finds no literal in it that a
+    structural-assumptions row does not excuse. The counter passes over a bare folder name and an untracked file, so tests and
+    docs/dependency-graph.json are no finding.
+  - In a project other than this one, build_graph, the export and its freshness check work on that project when no root is given.
+  - >-
+    A given tree is read as before: the merge base's tree gives the same nodes, edges, kinds and roots with the old module and the new one.
+    In this repository no node or edge goes, and the only new ones come from the files this build changes, such as the module's own import
+    of scripts.paths.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The rec's acceptance on the live tree, with the row, the paths the module names, and the default root in a second project.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/test_dependency_graph_ships.py::test_no_release_boundary_import_touches_the_dependency_graph
+      tests/test_dependency_graph_ships.py::test_the_shipped_module_finds_and_names_no_place_of_this_repository
+      tests/test_dependency_graph_ships.py::test_with_no_root_the_graph_and_its_export_are_the_active_projects
+    expected: exit 0; red before (no such tests; on main's tree all three fail).
+    fix_if: an edge is listed or a node of the checkout appears; free the import or ask the resolver at the call, never change the check
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: dependency-graph-ships
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Against the merge base, the edges that went are those into the module, none is new, and the graph of the merge base's own tree is the
+      same from both versions of the module. Run it on the committed build.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import json
+      import subprocess
+      import tempfile
+
+      from scripts.checks import _common
+      from scripts.checks.contracts import release_import_boundary as boundary
+
+      SHOW = """
+      import json, sys
+      from pathlib import Path
+      from scripts.dependency_graph import build_graph, to_export_dict
+      g = build_graph(Path(sys.argv[1]))
+      print(json.dumps([to_export_dict(g), sorted([u, v, d["kind"]] for u, v, d in g.edges(data=True))]))
+      """
+
+
+      def git(*args, **kw):
+          return subprocess.run(["git", *args], capture_output=True, check=True, **kw).stdout
+
+
+      base = git("merge-base", "HEAD", "origin/main", text=True, encoding="utf-8").strip()
+      now, before = boundary.read_side(_common.ROOT).edges, boundary._base_side(_common.ROOT, base).edges
+      assert not now - before, now - before
+      assert before - now == {edge for edge in before if edge[1] == "scripts.dependency_graph"} != set()
+      with tempfile.TemporaryDirectory() as tmp:
+          subprocess.run(["tar", "-x", "-C", tmp], input=git("archive", base), check=True)
+          python = _common.ROOT / "bin" / "venv-python"
+          old, new = (
+              json.loads(subprocess.run([python, "-c", SHOW, tmp], cwd=cwd, capture_output=True, text=True, check=True).stdout)
+              for cwd in (tmp, _common.ROOT)
+          )
+      assert old == new and len(new[1]) > 1000, (len(old[1]), len(new[1]))
+      print("only the edges into the graph module are gone; the graph is the same")
+      print(len(before), "edges before,", len(now), "now;", len(new[1]), "graph edges")
+      EOF
+    expected: exit 0 and the first line printed; red before (no edge has gone).
+    fix_if: an edge is new or the graphs differ; correct the module, never the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A claim about this branch's own diff; step 1 and the registered boundary check hold the result afterwards.
+  - step: 3
+    phase: pre-deploy
+    action: The node that mixed two projects passes alone; then the suites of the module, its readers and the three changed data files; then the checks that judge a shipping module's paths, the amendment logs and file sizes.
+    command: |-
+      set -e
+      bin/venv-python -m pytest -q tests/checks/ci_guards/test_validate_workflow_dependency_install.py::test_a_job_that_imports_the_package_without_installing_it_fails
+      bin/venv-python -m pytest -q tests/test_dependency_graph.py tests/test_dependency_graph_memo.py tests/test_dependency_graph_reachable_view.py tests/test_dependency_graph_ships.py tests/checks/deps tests/recs_related tests/test_ci_rca_coverage.py tests/checks/ci_guards/test_validate_workflow_dependency_install.py tests/checks/ci_guards/test_validate_sandbox_runner_test_deps.py tests/checks/ci_guards/test__package_install.py tests/checks/contracts/test_release_import_boundary.py tests/checks/contracts/test_validate_release_classification.py tests/checks/contracts/test_release_classification_headroom.py tests/checks/contracts/test_validate_ports_contract.py
+      bin/venv-python - <<'EOF'
+      from scripts.checks import registry
+
+      failed = []
+      for name in ("validate_file_location_roots", "validate_release_import_boundary", "validate_ports_contract", "validate_contract_drift", "validate_sloc_limits"):
+          registry.resolve(name)(failed)
+      assert not failed, failed
+      EOF
+    expected: every command exits 0
+    fix_if: a check or a test fails; correct the module, never the assertion or the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Suites and checks that every full tier already runs.
+test_obligations:
+  - source: config/release/classification_rows.yaml
+    behavior: the import graph ships, and no import crosses the release boundary at it
+    verification_step: 1
+    test_selector: tests/test_dependency_graph_ships.py::test_no_release_boundary_import_touches_the_dependency_graph
+    red_green_expectation: red before (seven imports into it), green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: the amendment log stays within its limits with the new row
+    verification_step: 3
+    test_selector: tests/checks/contracts/test_validate_release_classification.py
+    waiver_reason: One terse log row that changes no behaviour. The suite holds the logged leg and the live table, and validate_contract_drift in the same step holds the log's retention.
+  - source: docs/contracts/structural-assumptions.yaml
+    behavior: the workflow folder that the shipped module names is excused by a row, and by no change to the counter
+    verification_step: 1
+    test_selector: tests/test_dependency_graph_ships.py::test_the_shipped_module_finds_and_names_no_place_of_this_repository
+    red_green_expectation: red before (the module names tests and .github/workflows and climbs from its own file), green after
+  - source: scripts/dependency_graph.py
+    behavior: with no root the graph, the export and the freshness check are the active project's
+    verification_step: 1
+    test_selector: tests/test_dependency_graph_ships.py::test_with_no_root_the_graph_and_its_export_are_the_active_projects
+    red_green_expectation: red before (the checkout is graphed under any project), green after
+constraints:
+  - Nothing is loosened (Decision 235). The boundary check, the path counter and every present assertion stay as they are.
+  - release-classification.yaml gets one terse amendment row (Decisions 282 and 327); no rule, pin or budget changes.
+  - "The resolver's import name: scripts.paths today. If rec-7811 (PR 4091) is on main when this is built, take it from ontheloop.paths, because that plan refuses a new use of the old name."
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Why this group: after rec-7882 shipping code holds 113 imports into 69 modules that stay. repo_identity and dependency_graph are the largest targets, seven each; repo_identity needs an owner's review and is left for later. This one row makes it 106 into 68."
+  - "It brings no import of its own. extract_imports and _source_roots ship; lambda_manifest, read inside a try for the roots of the graph, is a candidate row that rec-5815 decides, and the graph already does without it when the import fails. If rec-5815 decides that lambda_manifest stays here, that decision has to take this import out or behind the package before the module moves; a note on rec-5815 says so. networkx is a stated dependency of affected_graph, which ships."
+  - "Why SA-34 and not a path role: GitHub reads workflows from that folder only, so an adopter cannot move it; the path counter's own remedy text sends such a location to a structural-assumptions row. The counter compares a diff with its base under the new table, so it would not ask for the row; step 1 does. The next free number is taken at build time."
+  - "Deferred, with Decision 211 cl.5 in view: that clause places a project's tracked dependency graph under ontheloop/, and docs/dependency-graph.json is today's path. It is kept so that nothing changes in this repository. No export is committed here and the module makes none by default, so no file has to move later. The adopter's layout, this file's place included, belongs to T4.24:c12, which is open."
+  - "Decision-scout round 1 (c87b0558): FLAGS_FOUND, one WARN on Decision 211 cl.5, answered by the line above. CITE dec:211, dec:235, dec:282, dec:292, dec:301, dec:327. Decisions triaged: 279 of 279. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.7 2/5 -- The module graphs the adopter's own project instead of its install folder, which supports attaching to a repository as it is. The gain is indirect: one module, with no change to this repository's runs."
+  - "The callers in shipping code already pass a root, so the default is used by the command line, the freshness check and three guards of GitHub workflows that stay here (_package_install, validate_workflow_dependency_install, validate_sandbox_runner_test_deps). Those guards already look modules up in the active project, so the graph now agrees with them. Of the 141 nodes in their three test files, each run alone on the prototype, one mixed two projects; it is in scope."
+  - "Prototype: /mnt/project-files/project-config/rec-7893/PROTOTYPE.diff (outside the repository; made on a7f39452). Steps 1 to 3 pass on it (step 3: 1479 passed) and so does validate --pre: 76 test modules, non-test half 157.4 s of 270 s, no weakening candidate. The build measures all of it again on its own branch."
+  - "Selection breadth: selection_budget says breadth_waived for this scope (76 test files, 88 to 334 s for the test half)."
+  - "Graduated shards whose test file this plan edits, kept and unedited: dependency-graph-import-failure-appends, dependency-graph-pass-summary-printed, every-pull-request-checks-install-versions, ghas-probe-dependency-install."
+  - "Same files, unbuilt or open: PR 4122 (rec-7290) and PR 2731 edit release-classification.yaml, 4122 also classification_rows.yaml; the plans of rec-7811 (PR 4091), rec-7810 (PR 4098) and rec-6332 (PR 4113) add rows there, and the first two in structural-assumptions.yaml. No line is shared but the top of a log. Any order works; whichever builds second takes main in and keeps both rows. PLAN-requirements-lines-read-whole (unbuilt) edits other nodes of test_validate_workflow_dependency_install.py."
+  - "Nothing deploys: no changed path is in a Lambda manifest's patterns."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:4e075de9baeccfbd23a2031ec75650489234fc6f977badbd56fe1a66e001a4c8"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/163742525727"
+    blocking: 2
+    nits: 5
+    category_consistency: []
+    findings:
+      - {id: "5d:scope[7].purpose", severity: blocking, origin: judgement, anchor: "scope[7].purpose", subject: "the described repair of the mixed node left out that the fixture project declares its source roots", disposition: fixed}
+      - {id: "11:acceptance_criteria[4]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[4]", subject: "the same edges as before is false here, because the module gains an import of its own", disposition: fixed}
+      - {id: "11:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "names no repository path is true only under the counter's rules", disposition: fixed}
+      - {id: "12n:scope[5].purpose", severity: nit, origin: judgement, anchor: "scope[5].purpose", subject: "the file near its size limit had no measurement step and no relief", disposition: fixed}
+      - {id: "12c-1:test_obligations[1].waiver_reason", severity: nit, origin: judgement, anchor: "test_obligations[1].waiver_reason", subject: "the waiver said that no code reads the amendment log", disposition: fixed}
+      - {id: "10:context[1]", severity: nit, origin: judgement, anchor: "context[1]", subject: "what follows if rec-5815 keeps lambda_manifest here was not said", disposition: fixed}
+      - {id: "5d:context[6]", severity: nit, origin: judgement, anchor: "context[6]", subject: "the prototype's counts can't be traced from the repository", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/163750781652"
+    blocking: 0
+    nits: 4
+    category_consistency: []
+    findings:
+      - {id: "12n:scope[5].purpose", severity: nit, origin: mechanical, anchor: "scope[5].purpose", subject: "on main the file has 498 counted lines of 500, so there is room for 2; the prototype's version has 497. Measure in step 3", disposition: build-note}
+      - {id: "5d:context[6]", severity: nit, origin: judgement, anchor: "context[6]", subject: "the prototype's figures are indicative; rely on this build's own run of step 3 and validate --pre", disposition: build-note}
+      - {id: "5d:verification_plan[1].expected", severity: nit, origin: judgement, anchor: "verification_plan[1].expected", subject: "the prototype counted 11230 edges. If the true count is under 1000, lower the floor and keep the equality", disposition: build-note}
+      - {id: "11:acceptance_criteria[5]", severity: nit, origin: judgement, anchor: "acceptance_criteria[5]", subject: "also compare this branch's graph with the merge base's: no node or edge may go; list the new ones in the PR body", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The new test file first; its three nodes fail.
+  - scripts/dependency_graph.py, the two test files that patched its constants and the one node that mixed two projects.
+  - The release row, SA-34 and the two amendment rows.
+  - The graduation shard.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7893; read it back as closed. rec-6718 stays open for the next groups.
+  - 'Report: what was implemented, verification results, and the counts step 2 prints'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.
