@@ -75,7 +75,9 @@ def _tree(tmp_path: Path, edit: Callable[[Docs], None] | None = None) -> Path:
     if edit:
         edit(docs)
     (tmp_path / "config").mkdir(parents=True, exist_ok=True)
-    for rel in (*provider_choices.FILES, ".github/workflows/persona-verdict.yml", "scripts/personas/keyed_sequence.py"):
+    versions = ("requirements.txt", "requirements-dev.txt")
+    copied = (".github/workflows/persona-verdict.yml", "scripts/personas/keyed_sequence.py", *versions)
+    for rel in (*provider_choices.FILES, *copied):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text((LIVE / rel).read_text(encoding="utf-8"), encoding="utf-8")
     reg = tmp_path / "terraform/personal/account_names.tf"

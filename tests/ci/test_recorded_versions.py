@@ -18,7 +18,7 @@ LOCAL = "-e packages/ontheloop-py"
 def root(tmp_path: Path) -> Path:
     files = {
         "requirements.txt": "# compiled\nboto3==1.2.3 \\\n    --hash=sha256:aa\npyyaml==6.0.5\n    # via -r requirements.in\n",
-        "requirements-dev.txt": "ruff==0.17.8\n",
+        "requirements-dev.txt": "ruff==0.17.8 --hash=sha256:cc\n",
         "requirements-fast.txt": "ruff==0.17.8\npyyaml>=6\npytest>=9\n",
         "docker/persona/requirements-persona.txt": "pydantic==2.0.0 --hash=sha256:bb\n",
         "packages/ontheloop-py/pyproject.toml": (
@@ -292,3 +292,49 @@ def test_the_reader_needs_no_packaging_library() -> None:
     done = subprocess.run([sys.executable, "-c", code], cwd=current().project_root, capture_output=True, text=True)
 
     assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize(
+    ("call", "named"),
+    [
+        ("python3 -I scripts/ci/install_python.py light", None),
+        ("python3 -I scripts/ci/install_python.py --venv .venv runtime && python3 -m scripts.x", None),
+        ('python3 -I "$GITHUB_WORKSPACE/tooling/scripts/ci/install_python.py" light && x', None),
+        ("python3 -I scripts/ci/install_python.py", "None is not a set"),
+        ("python3 -I scripts/ci/install_python.py lihgt", "lihgt is not a set"),
+        ('python3 -I scripts/ci/install_python.py "$SET"', '"$SET" is not a set'),
+        ("python3 -I scripts/ci/install_python.py --root x light", "--root is not a set"),
+        ("python3 -I scripts/ci/install_python.py --venv=.venv light", "--venv=.venv is not a set"),
+        ("python3 -I scripts/ci/install_python.py light --venv .venv", "--venv comes after the set"),
+    ],
+)
+def test_a_call_of_the_installer_names_a_set_it_knows(root: Path, call: str, named: str | None) -> None:
+    (root / "scripts/ci").mkdir(parents=True)
+    (root / "scripts/ci/x.sh").write_text(f"#!/bin/bash\n{call}\n", encoding="utf-8")
+
+    found, installs = guard.unrecorded_installs(root)
+
+    assert installs == 1
+    assert found == [] if named is None else [named in gap for gap in found] == [True]
+
+
+@pytest.mark.parametrize(
+    ("line", "named"),
+    [
+        ("pip install -r requirements.txt", True),
+        (f"pip install pyyaml -c requirements.txt {LOCAL}", True),
+        ("uv pip install -r requirements.txt", True),
+        ("pip install --no-deps -r requirements.txt  # --require-hashes", True),
+        ("pip install --require-hashes -r requirements.txt", False),
+        ("pip install requests", False),
+        ("python3 -I scripts/ci/install_python.py light", False),
+    ],
+)
+def test_an_install_without_a_hash_check_is_named_once_the_versions_carry_hashes(root: Path, line: str, named: bool) -> None:
+    """An install at an unrecorded version is named by the version rule alone, once."""
+    (root / "scripts/ci").mkdir(parents=True)
+    (root / "scripts/ci/x.sh").write_text(f"{line}\n", encoding="utf-8")
+
+    assert [gap.startswith("scripts/ci/x.sh: ") for gap in guard.unchecked_installs(root)] == [True] * named
+    (root / "requirements.txt").write_text("boto3==1.2.3\npyyaml==6.0.5\n", encoding="utf-8")
+    assert guard.unchecked_installs(root) == []

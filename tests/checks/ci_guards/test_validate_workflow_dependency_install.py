@@ -89,6 +89,19 @@ class TestInstallShapesAndPositions:
         assert violations == []
         assert examined == 1
 
+    def test_the_install_script_in_a_preceding_step(self, tmp_path: Path) -> None:
+        steps = _step("Install", "python3 -I scripts/ci/install_python.py light") + _step("Run", f"python -m {_NEEDS_INSTALL}")
+        _write_workflow(tmp_path, "w.yml", _workflow(steps))
+        assert _run(tmp_path) == ([], 1)
+
+    @pytest.mark.parametrize("call", ["uv", "lihgt", "$SET", "--venv=.venv light"])
+    def test_a_script_call_that_names_no_set_of_packages_is_no_install(self, tmp_path: Path, call: str) -> None:
+        steps = _step("Install", f"python3 -I scripts/ci/install_python.py {call}") + _step(
+            "Run", f"python -m {_NEEDS_INSTALL}"
+        )
+        _write_workflow(tmp_path, "w.yml", _workflow(steps))
+        assert len(_run(tmp_path)[0]) == 1
+
     def test_venv_shape_in_a_preceding_step(self, tmp_path: Path) -> None:
         steps = _step(
             "Activate venv",

@@ -38,6 +38,10 @@ ENTRIES: tuple[Entry, ...] = (
         pre=True,
         pre_globs=(
             ".github/workflows/persona-verdict*.yml",
+            "requirements.txt",
+            "role:requirements_dev",
+            "scripts/ci/install_python.py",
+            "scripts/checks/deps/package_install.py",
             "config/persona_verdict_egress.yaml",
             "scripts/checks/misc/validate_persona_verdict_egress.py",
             "scripts/checks/misc/_persona_verdict_container.py",

@@ -23,10 +23,6 @@ _REAL_RCA_IF = (
     "&& github.event.workflow_run.head_branch == github.event.repository.default_branch)"
 )
 
-_COMPILED_CACHE_KEY = (
-    "pip-${{ hashFiles('requirements.in', 'requirements-dev.in', 'requirements.txt', 'requirements-dev.txt') }}"
-)
-
 _RCA_YML = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci-rca.yml"
 _REQUIRED_WORKFLOWS = ["CI", "Main Canary", "terraform-apply-sandbox", "rec-autoclose", "deploy-ducklake-lambdas"]
 
@@ -161,11 +157,7 @@ _VALID_CANARY_DATA: dict[str, Any] = {
         "canary": {
             "runs-on": "ubuntu-latest",
             "steps": [
-                {
-                    "uses": "actions/cache@v6",
-                    "with": {"key": _COMPILED_CACHE_KEY},
-                },
-                {"run": "pip install -r requirements.txt\npip install -r requirements-dev.txt"},
+                {"run": "python3 -I scripts/ci/install_python.py full"},
                 {"run": "bin/venv-python -m scripts.validate"},
             ],
         }
