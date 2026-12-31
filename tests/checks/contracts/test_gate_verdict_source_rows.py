@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from scripts.checks.contracts import _port_registry
+from scripts.personas import persona_index
 from scripts.session import merge_checks as mc
 
 _REPO = Path(__file__).resolve().parents[3]
@@ -69,7 +70,7 @@ def test_switch_back_names_the_persona() -> None:
 
 
 def test_persona_classes_match_the_registry_and_the_rows() -> None:
-    registry = yaml.safe_load(_text("docs/contracts/executor-personas.yaml"))["personas"]
+    registry = persona_index.load(Path(__file__).resolve().parents[3])["personas"]
     verdict = {p["persona"] for p in registry if p["kind"] == "verdict"}
     assert set(mc.PERSONA_CLASSES) == verdict
     assert set(_real_sources()) == verdict
