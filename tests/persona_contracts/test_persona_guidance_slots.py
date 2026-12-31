@@ -309,7 +309,10 @@ def test_instruction_architecture_records_persona_layers() -> None:
     assert layers[6]["content_locations"] == ["docs/contracts/personas/*.yaml"]
     assert 7 in layers
     assert data["consumers"]["run_persona"]["consumes_layers"] == [6, 7]
-    assert copy.deepcopy(layers[7]["consumers"]) == ["run_persona"]
+    assert layers[7]["content_locations"] == ["ontheloop/guidance/skills/*.md"]
+    assert copy.deepcopy(layers[7]["consumers"]) == ["run_persona", "claude_code_interactive", "coordinated_worker"]
+    for reader in ("claude_code_interactive", "coordinated_worker"):
+        assert data["consumers"][reader]["consumes_layers"] == [1, 2, 3, 4, 7]
 
 
 def test_case_provider_reads_the_named_case_at_base_root(tmp_path: Path) -> None:
