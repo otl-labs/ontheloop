@@ -185,7 +185,7 @@ def test_folder_role_join_to_own_role_counts(tmp_path: Path, spelling: str) -> N
 
 
 REPLACED = {
-    "agents": "config/agents.yaml",
+    "agents": "ontheloop/agents/agents.yaml",
     "arrival": "config/telemetry/arrival.yaml",
     "arrival_declarations": "ontheloop/warehouse/arrival_declarations.yaml",
     "capture": "config/telemetry/capture.yaml",
