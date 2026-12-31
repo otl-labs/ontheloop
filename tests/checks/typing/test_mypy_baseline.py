@@ -82,6 +82,15 @@ def test_invocation_pins_name_the_declared_folders_literally(tmp_path: Path, mon
     assert called_kwargs["cwd"] == project
 
 
+def test_named_files_replace_the_source_roots_and_silence_their_imports() -> None:
+    stdout = "Success: no issues found in 1 source file\n"
+    with patch("scripts.checks._common.run", return_value=MagicMock(stdout=stdout)) as mock_run:
+        failed: list[str] = []
+        assert mypy_baseline.mypy_stdout(failed, ["scripts/a.py", "src/b.py"]) == stdout
+    assert failed == []
+    assert mock_run.call_args.args[0][1:] == ["-m", "mypy", "--follow-imports=silent", "scripts/a.py", "src/b.py"]
+
+
 class TestRunMypy:
     def test_found_errors_terminator_parses_and_invokes_correctly(self) -> None:
         stdout = "scripts/x.py:1: error: bad  [assignment]\nFound 1 error in 1 file (checked 1 source file)\n"
