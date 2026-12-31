@@ -1,0 +1,136 @@
+schema_version: 7
+slug: planner-tries-plan-commands
+intent: >-
+  A planner runs a new plan's one-time test commands once before the plan critic reads them, on a copy where the plan is
+  merged and nothing is built, so a command that checks the wrong thing is fixed by its author instead of costing critique
+  rounds.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-planner-tries-plan-commands.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7913 (ws-ci-reform), operator-directed 2026-12-31. No tier_item criterion is
+  claimed.
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+  - file: .claude/commands/plan.md
+    action: Modify
+    purpose: >-
+      Step 8 gains the paragraph and the code block quoted in acceptance_criteria[0], directly above the line that starts
+      "After writing, commit to the branch and push immediately". No existing line changes.
+  - file: tests/plans/test_plan_command_order.py
+    action: Modify
+    purpose: >-
+      Gains test_planner_tries_ungraduated_commands_before_the_critique_push. It asserts that the paragraph stands above Step
+      8's first push and holds the four phrases in acceptance_criteria[1]. It then takes the code block out of plan.md and runs
+      it with bash in a small git repository in tmp_path that has a base commit on main and a plan commit on a branch, and
+      asserts what acceptance_criteria[2] says about the clone. The module docstring gains one sentence. The existing test does
+      not change.
+bundled_recommendations: [rec-7913]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One instruction paragraph for planners and its test; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - |-
+    plan.md Step 8 holds exactly this, above "After writing, commit to the branch and push immediately":
+    **Try the plan's commands before the push.** Before a push that starts a critique round, commit the plan and run once each pre-deploy command you wrote that is new or changed since the last round and not `graduate` (CI replays those). Run them in a throwaway clone where the plan counts as merged and nothing is built; anywhere else a command that diffs against `origin/main` trips on the plan file and hides its own defect. From the repo root:
+    ```bash
+    export OTL_VENV_PYTHON="$PWD/.venv/bin/python" T="$(mktemp -d)"
+    git clone -q --shared . "$T" && cd "$T" && git remote set-url origin . && git branch -q -f main && git fetch -q origin main
+    ```
+    A command should fail there, and because the change is missing: a test that does not exist yet, or the old state it looks for. Fix a command that passes, unless its step says why it already passes, and one that fails for another reason, such as a typo, a wrong path or a tool that behaves differently. Skip one that starts `scripts.validate` or writes outside the clone. The run finds your own mistakes; to a reviewer its output is your claim, not proof.
+  - >-
+    The test pins four phrases of it: which commands are run ("each pre-deploy command you wrote that is new or changed since
+    the last round and not `graduate`"), "Fix a command that passes, unless its step says why it already passes", "Skip one that
+    starts `scripts.validate` or writes outside the clone" and "its output is your claim, not proof".
+  - The saved check draft-plan-pr-before-first-scout is kept unchanged; the test it names does not change.
+  - >-
+    Run from a branch one plan commit ahead of main, the code block leaves the shell in a clone that holds the plan file, where
+    git diff origin/main...HEAD names no file, also after a command in it fetches origin main; the first repository's main
+    branch has not moved.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The paragraph is in place, and its code block makes the clone that the text promises.
+    command: >-
+      bin/venv-python -m pytest -q --no-cov
+      tests/plans/test_plan_command_order.py::test_planner_tries_ungraduated_commands_before_the_critique_push
+    expected: exit 0. Red before - on main the test does not exist, so pytest exits 4; with the test written and plan.md unchanged it fails.
+    fix_if: the paragraph is missing or below the push, or origin/main in the clone is not the plan's commit
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The test runs in every fast tier whose diff touches plan.md and in every full run, so a registry entry would repeat it.
+  - step: 2
+    phase: pre-deploy
+    action: The code block, taken from plan.md, works in this repository, its Python environment included. Run it on the committed build.
+    command: |-
+      set -e
+      block="$(mktemp)"
+      awk '/^\*\*Try the plan.s commands before the push/{p=1} p&&f&&/^```$/{exit} p&&f{print} p&&/^```bash$/{f=1}' .claude/commands/plan.md > "$block"
+      test -s "$block"
+      . "$block"
+      git fetch -q origin main
+      test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+      bin/venv-python -m scripts.roadmap.plan_document docs/plans/PLAN-planner-tries-plan-commands.yaml
+      echo clone-ok
+    expected: exit 0 and the last line prints. Red before - on main the block is not there, so test -s stops it with exit 1.
+    fix_if: the clone's origin/main is not its HEAD, or bin/venv-python finds no interpreter in the clone
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: It needs a real .venv, which the fast tier's runner does not have; step 1 carries the lasting guard.
+  - step: 3
+    phase: pre-deploy
+    action: Every test file that names plan.md still passes.
+    command: bin/venv-python -m pytest -q --no-cov -n 4 $(git grep -l 'commands/plan\.md' -- 'tests/*.py')
+    expected: exit 0. Green before as well - it guards the phrases that other tests pin.
+    fix_if: a pinned phrase, an order or a size limit of plan.md broke
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole test files that the full tier already runs.
+  - step: 4
+    phase: pre-deploy
+    action: plan.md only gained lines. Run it on the committed build.
+    command: test "$(git diff --numstat "$(git merge-base HEAD origin/main)" HEAD -- .claude/commands/plan.md | cut -f1,2)" = "$(printf '7\t0')"
+    expected: exit 0. Red before - the diff is empty.
+    fix_if: an existing line of plan.md changed or went
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Moment claim about this pull request's own diff; step 1 carries the behaviour.
+test_obligations:
+  - source: .claude/commands/plan.md
+    behavior: the planner is told to try ungraduated commands before a critique push, with a code block that makes the right clone
+    verification_step: 1
+    test_selector: tests/plans/test_plan_command_order.py::test_planner_tries_ungraduated_commands_before_the_critique_push
+    red_green_expectation: red before the paragraph, once the test exists; green after
+constraints:
+  - No check, test or assertion is loosened or removed, and no CI job or workflow changes.
+  - plan.md's Step 6 is gated wording (approval-routing.yaml md_sections) and stays byte-identical; Step 8 is notice class.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator sign-off to plan, 2026-12-31: planner first, then the disputes consult (rec-7848) when a finding is still disputed; replaces rec-7846, declined the same day. rec-7914 holds the machine-recorded version that outside contributions need."
+  - "Evidence and measurements: rec-7913. On PR 4080 one search step passed with every old phrase present and cost three rounds; on the PR's own base the plan file failed that step's diff check and hid it."
+  - "Declared residual (Decision 181 cl.2): this is an instruction, so nothing fails when a planner skips it. A record in the plan would only be the planner's own claim."
+  - "The code block fetches from the clone itself, so a command that runs git fetch origin main keeps origin/main at the plan's commit. OTL_VENV_PYTHON is bin/venv-python's own override; without it a clone has no .venv and the call stops."
+  - "PR 4111 (rec-7849, unmerged plan) edits plan.md Step 9 and the planning skill. This plan edits Step 8 only and leaves the skill alone, so either may be built first."
+  - "Rehearsed on 1f25d817: 748 tests in the files that read plan.md pass, and the 8 saved checks that name it hold."
+  - "red_overlap on 1f25d817, 2026-12-31: verdict clear, no reds."
+  - "selection_budget: within_budget, 18 test files, test half 25-94 s of 180 s."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/plans/test_plan_command_order.py -- write the test and see it fail on the unchanged plan.md.
+  - .claude/commands/plan.md -- add the paragraph and code block of acceptance_criteria[0], word for word; see the test pass.
+  - Commit the build on the session branch first, since steps 2 and 4 read HEAD; do not push yet.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says; the squash body carries the Resolves trailer for rec-7913.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the merge; planners go back to reading their commands only.
