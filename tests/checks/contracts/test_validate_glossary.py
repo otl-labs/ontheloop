@@ -287,7 +287,7 @@ def _missing_decision(d: dict[str, Any]) -> None:
     d["contract"]["ratified_via"] = "Decision 9999 / PLAN-x"
 
 
-def _fifteenth_term(d: dict[str, Any]) -> None:
+def _unknown_term(d: dict[str, Any]) -> None:
     d["terms"]["extra_term"] = {"written": "extra", "reserved_meaning": "m", "do_not_use_for": "n"}
 
 
@@ -320,12 +320,16 @@ def _no_do_not_use_for(d: dict[str, Any]) -> None:
     del d["terms"]["core"]["do_not_use_for"]
 
 
+def _no_agent_title(d: dict[str, Any]) -> None:
+    del d["terms"]["plan_critic"]
+
+
 _DEFECTS: dict[str, Callable[[dict[str, Any]], None]] = {
     "extra_key": _extra_key,
     "wrong_subject": _wrong_subject,
     "wrong_check": _wrong_check,
     "missing_decision": _missing_decision,
-    "fifteenth_term": _fifteenth_term,
+    "unknown_term": _unknown_term,
     "duplicate_written": _duplicate_written,
     "no_say_instead": _no_say_instead,
     "no_identifiers_rule": _no_identifiers_rule,
@@ -333,6 +337,7 @@ _DEFECTS: dict[str, Callable[[dict[str, Any]], None]] = {
     "duplicate_phrase": _duplicate_phrase,
     "no_rows": _no_rows,
     "no_do_not_use_for": _no_do_not_use_for,
+    "no_agent_title": _no_agent_title,
 }
 
 

@@ -2,6 +2,99 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 337: The Claude Code token lives in one SSM /secret/ parameter that only the two CI roles main alone can become may read -- an accepted exception to the Actions-secret CI home, and an accepted residual against Decision 143 clause 1 (Decided)
+
+```yaml
+number: 337
+status: Decided
+decided_date: "2026-12-31"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 5 accepts that agent-mergeable workflows on main can reach a credential, an exception to Decision 143
+    cl.1 that only the operator may grant; undone, the token would again be a GitHub Actions secret.
+amends: []
+plan: claude-token-ci-role-read
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: a standing exception to Decision 224 cl.2 and a residual against Decision 143 cl.1; the inventory and
+    project-configuration.yaml (considered) record a home and an owner, never an exception or a residual, and no
+    clause of Decision 224, 237 or 263 changes, so amendment_forms does not fit.
+```
+
+**Status:** Decided
+**Date:** 2026-12-31
+**Warehouse ID:** dec-337 (per Decision 84 backfill)
+
+**Problem:** This repository's Claude Code token serves the claude -p lane that CI RCA and the Terraform plan reviewer
+keep until T4.26 (Decision 205 cl.4). It must be usable only by workflows on main (rec-5507), and Decision 224 cl.2
+homes a CI secret in a GitHub Actions secret.
+
+**Intent:** Only a workflow on main can use the Claude Code token, the token has one home, and every read of it is
+logged outside GitHub.
+
+**Decision:**
+1. **Home.** The token lives in the SSM SecureString /secret/agent-platform-claude-code-oauth-token, put by the
+   operator (Decision 237 cl.3). Once rec-5507 closes, no Actions or Environment secret holds it. This is an accepted
+   exception to Decision 224 cl.2, as Decision 263 cl.3 and Decision 273 cl.2 are. On The Loop's ci home for adopters
+   stays actions_secret.
+2. **Readers.** ssm:GetParameter on the parameter by literal ARN (Decision 237 cl.2) is granted to
+   agent-platform-github-ci-branch and, while an apply job runs the claude -p plan reviewer, to
+   agent-platform-github-ci-apply. Only a job on this repository's main can become either role: the branch role's
+   trust names the main ref, and the apply role's names the approval Environment alone, which admits main only
+   (Decision 277 cl.1 as its 2026-12-28 Update reads). No other role is granted the read. PlatformAdmin keeps its
+   /secret/ admin read (Decision 237 cl.2). SIT holds no copy of the token (Decision 252 cl.3).
+3. **Decision 263's Rationale.** It turned the branch role down as a reader of the model keys because that role then
+   ran agent branches; its trust has admitted main only since rec-4480. Decision 263 does not change.
+4. **Edge.** A workflow reads the parameter through one script, scripts/ci/claude_token.sh, which masks the value and
+   hands it to one child process (the Decision 263 cl.4 shape). No persona, adapter or library code reads it.
+   Decision 206 cl.2's rule that On The Loop code never reads a credential's value binds the user-owned run_persona
+   backend, which this lane is not (Decision 206 cl.8). ontheloop/settings/current_homes.yaml records the parameter
+   under ports.run_persona.claude_cli.credential as accepted, owning_item this entry; the registry row, and with it
+   an adopter's homes, does not change.
+5. **Accepted residual against Decision 143 cl.1.** The branch role is shared: every workflow on main that assumes
+   it can read the token, and workflow files are agent-mergeable. The operator accepted this on 2026-12-29 instead of
+   one role per workflow in the Decision 263 cl.2 shape. The token buys model use on the operator's subscription and
+   holds no access to the repository or to AWS.
+6. **Transition.** Until rec-5507 closes the token has two homes, the parameter and the repository's Actions secret.
+   The operator deletes the Actions secret when no workflow names it (rec-7650).
+7. **Coverage (Decision 181 cl.2).** Clause 2 in terraform/personal: tests/checks/iam_tf/test_claude_token_parameter.py
+   (the branch role is that root's one reader) and validate_secret_parameter_grants. Clause 4:
+   tests/test_ci_claude_token.py. Clause 4's record: validate_project_configuration. Residuals: the apply role's
+   grant, owner rec-7649; that no workflow names the Actions secret, and the token's row in
+   account-credential-inventory.yaml, owner rec-7650; clause 5, unsensed, and a merged grant of the read to
+   another role, which only a repository test that agents can edit refuses, owner rec-7668; PlatformAdmin's read. Decryption under the branch role is
+   proved by PLAN-claude-token-ci-role-read's reviewer smoke run on main and is unproven until then.
+
+**Options considered:** A secret in a GitHub Environment that admits main only: rejected, because a job naming an
+Environment presents that subject to AWS, so each job that signs in to AWS needs a trust edit, the token is saved
+by hand once per Environment, and GitHub records no read (Decision 263's Rationale). One role per workflow: clause 5.
+A boundary Deny as in Decision 273 cl.4: rejected, the token gates no merge (Decision 273 cl.6).
+
+```yaml reversal-conditions
+decision: 337
+review_by: 2027-06-23
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: claude-p-lane-retired
+    kind: manual
+    description: "T4.26 moves CI RCA and the plan reviewer off claude -p: delete the parameter and its grants."
+  - id: token-read-unexpected
+    kind: manual
+    description: "A workflow outside the claude -p lane reads the parameter: the operator replaces the token; re-decide clause 5."
+  - id: branch-role-trust-widens
+    kind: manual
+    description: "Either role's trust admits anything but this repository's main: re-decide clause 2."
+  - id: secret-scp
+    kind: manual
+    description: "Decision 252 cl.8's /secret/* SCP lands: name both roles in it."
+```
+
+**Related:** Decisions 143, 181, 205, 206, 224, 237, 252, 263, 273, 277; T4.26; rec-4480, rec-5507, rec-7648, rec-7649, rec-7650, rec-7668.
+
+---
+
 ## Decision 333: Each tier role's provider and model is a project setting -- the contract keeps the roles, the rules and the limits (amends Decisions 122, 173 and 317) (Decided)
 
 ```yaml
@@ -7418,6 +7511,8 @@ conditions:
 > **Amended by Decision 275 (2026-11-18):** a top-level amendment_log row may be compacted to a terse row naming its plan, rec or Decision (Decision 275 cl.4); that is the one rewrite of a record clause 4 allows, and the full wording stays in git history.
 
 > **Amended by Decision 269 (2026-11-16):** Clause 5's portal leg reports, never refuses: the rec portal runs glossary_lint on a rec title, context or verification and reports each finding while the write proceeds; the Coverage line's "the portal's glossary_lint rule" reads as that report plus rec-5239's scheduled re-run, an unenforced residual until it runs (Decision 269 cl.1).
+
+> **Update (2026-12-27):** clause 1's names gain five agents: planning agent, implementation agent, plan critic, decision scout and code reviewer. "Planner" alone means the planning agent. Clause 4 also covers two phrases in Decisions written before this Update, through two read_as rows: planner, where it names the AWS role github_ci_planner, reads as the drift-check AWS role, and plan reviewer reads as the Terraform reviewer. Later text uses the titles. No other clause changes (rec-7435). Coverage: the five names -- validate_glossary's term list; the AWS role's title in live Terraform and CI text -- tests/checks/contracts/test_glossary_agent_titles.py; the titles elsewhere -- unenforced residual, being judgement, owned by rec-4762.
 
 ---
 
