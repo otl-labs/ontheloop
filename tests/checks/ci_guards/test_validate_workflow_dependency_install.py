@@ -133,6 +133,14 @@ class TestInstallShapesAndPositions:
         assert examined == 1
 
 
+def test_the_failure_names_the_install_script(tmp_path: Path) -> None:
+    """rec-8057: the advice is an install every other check accepts, never a bare pip line."""
+    _write_workflow(tmp_path, "w.yml", _workflow(_step("Run probe", f"python -m {_NEEDS_INSTALL}")))
+    ((violation,), _) = _run(tmp_path)
+    assert "a set other than uv with `python3 -I scripts/ci/install_python.py [--venv .venv] SET`" in violation
+    assert "pip install" not in violation
+
+
 class TestRedCases:
     """Every red case calls check_workflow_dependency_installs() -- the real entrypoint."""
 

@@ -310,7 +310,7 @@ def test_the_reader_needs_no_packaging_library() -> None:
         ("python3 -I scripts/ci/install_python.py --venv ${{ runner.temp }}/v light", None),
         ("python3 -I scripts/ci/install_python.py --venv $(mktemp -d)/v \\\n light > log 2>&1", None),
         ("python3 -I scripts/ci/install_python.py light extra", "extra comes after the set"),
-        ("python3 -I scripts/ci/install_python.py", "None is not a set"),
+        ("python3 -I scripts/ci/install_python.py", "a call that names no set"),
         ("python3 -I scripts/ci/install_python.py lihgt", "lihgt is not a set"),
         ('python3 -I scripts/ci/install_python.py "$SET"', '"$SET" is not a set'),
         ("python3 -I scripts/ci/install_python.py --root x light", "--root is not a set"),
@@ -326,6 +326,7 @@ def test_a_call_of_the_installer_names_a_set_it_knows(root: Path, call: str, nam
 
     assert installs == 1
     assert found == [] if named is None else [named in gap for gap in found] == [True]
+    assert not any("None is not a set" in gap for gap in found)
 
 
 @pytest.mark.parametrize(
