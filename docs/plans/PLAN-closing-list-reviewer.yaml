@@ -78,17 +78,17 @@ scope:
     purpose: agent_type gains closing-list-review; the descriptions name the persona; amendment rows.
   - file: docs/contracts/project-configuration.yaml
     action: Modify
-    purpose: >-
-      gates rows verdict_source (in_session) and advisory_runs (enabled) for the persona, its capability-class entry and a
-      new amendment_log row; the empty exports lists go, which keeps the file under its line cap.
+    purpose: The persona's capability class (reason, like the plan critic) and a new amendment_log row; no gates row yet.
   - file: scripts/checks/contracts/validate_project_configuration.py
     action: Modify
-    purpose: >-
-      exports defaults to an empty list, so a row leaves it out when it has none. This loosens one required field: a row that
-      forgets its exports is no longer refused. The shape rule for exports that are named stays, and no row on main loses one.
-  - file: ontheloop/settings/current_homes.yaml
+    purpose: A persona in merge_checks.ROWLESS_PERSONAS needs no verdict_source row; every other verdict persona still does.
+    new_imports: [scripts.session.merge_checks]
+  - file: scripts/checks/contracts/_manifest.py
     action: Modify
-    purpose: The homes of the two new gates rows.
+    purpose: validate_project_configuration's pre_globs gain merge_checks.py and the three modules it loads.
+  - file: src/turn_capture/persona_identity.py
+    action: Modify
+    purpose: PERSONA_SKILLS gains the skill, as it holds every verdict persona's; no Lambda bundles this package.
   - file: scripts/persona_contracts/findings.py
     action: Modify
     purpose: LISTS row, the same review list as the other personas with findings.
@@ -171,7 +171,13 @@ scope:
     purpose: The new persona's strings and its report go through the same plain-text rule.
   - file: tests/test_session_merge_checks.py
     action: Modify
-    purpose: The stand-in settings gain the fourth row; one new case for a list's own change class.
+    purpose: New cases for a list's own change class and for a persona without a gates row.
+  - file: tests/checks/contracts/test_gate_config_assumption.py
+    action: Modify
+    purpose: The rows it expects are those of the personas that have one.
+  - file: tests/telemetry/test_definition_sha256_required.py
+    action: Modify
+    purpose: The list of persona keys that need a definition hash gains closing-list-review.
   - file: tests/checks/contracts/test_executor_personas_shipped.py
     action: Modify
     purpose: Every shipped persona's contract is a split row except this one, which ships whole.
@@ -189,7 +195,7 @@ infrastructure_dependencies: []
 acceptance_criteria:
   - "A rec whose closing test passes while a part of it is missing is answered needs_new_test and never close (step 1)."
   - "A rec is answered close only when the reviewer says close and code finds every quoted line on main, or, for a part whose subject is gone, every file that still names it is explained (step 1)."
-  - "A pull request that adds one list and nothing else starts this persona alone; its check shows an answer for each listed rec, and the merge gate awaits it (steps 1, 2 and 6)."
+  - "A pull request that adds one list and nothing else starts this persona alone; its check shows an answer for each listed rec, and the merge gate awaits it (steps 1, 2 and 8)."
   - "A list with a High rec, a rec that reads as security work, a value that may not be public, over 20 recs, a second changed file or a change to a list on main fails its pull request (step 1)."
   - "Covers: a quote of code or settings text on its line of main or within three lines, in files read as UTF-8, comments and docstrings blanked in Python and whole-line or trailing # comments in YAML, shell, TOML and Terraform. Not covered: block comments of other languages, a name built at run time, and whether a true quote really shows the part, which stays the reviewer's and the operator's judgement."
   - "Nothing in the change closes or edits a rec; ready prints commands only (step 1)."
@@ -226,7 +232,7 @@ verification_plan:
     action: The rest of the new tests, and what the persona must not break - the gate, the routes, the poster, the persona index, the settings and the release table.
     command: >-
       bin/venv-python -m pytest -n 4 tests/closing_list tests/checks/ops_governance tests/personas tests/persona_contracts
-      tests/test_session_merge_checks.py tests/checks/contracts tests/telemetry tests/release -q
+      tests/test_session_merge_checks.py tests/checks/contracts tests/telemetry tests/release tests/turn_capture tests/hooks -q
     expected: exit 0. Every folder but tests/closing_list exists on main and passes there, because it holds what must not break.
     fix_if: a closed list or a pinned phrase fails; add the persona where this plan names it, and report any other file to the planner
     hermetic: false
@@ -264,6 +270,60 @@ verification_plan:
     graduation: waive
     graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate.
   - step: 6
+    phase: post-deploy
+    action: >-
+      Decision 79 for the functions of the automatic channel that bundle the generated file, the writer among
+      them: the newest deploy-ducklake-lambdas.yml run whose smoke jobs are green deployed a commit that contains the
+      build, and the file at that commit holds closing-list-review. Reads run as the session's GitHub identity (actions
+      read). The build starts no deploy and never dispatches the channel.
+    command: |-
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-closing-list-reviewer.yaml) && test -n "$build" || exit 1
+      ok=
+      for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?status=success&per_page=100' --jq '.workflow_runs[].id'); do
+        jobs=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs?per_page=100" --jq '.jobs[] | select(.conclusion=="success") | .name + " " + (.id|tostring)')
+        echo "$jobs" | grep -q '^smoke ' && echo "$jobs" | grep -q '^telemetry-smoke ' || continue
+        job=$(echo "$jobs" | sed -n 's/^deploy-telemetry //p'); test -n "$job" || continue
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        echo "run $id deployed $deployed"
+        git merge-base --is-ancestor "$build" "$deployed" && git show "$deployed:config/ops_verbs/field_semantics.yaml" | grep -q "closing-list-review" && echo key_deployed && ok=1
+        break
+      done
+      test -n "$ok" || { gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?status=completed&per_page=1' --jq '.workflow_runs[0] | "newest completed run " + (.id|tostring) + " " + .conclusion'; exit 1; }
+    expected: '"run <id> deployed <sha>" then key_deployed, exit 0. On a non-zero exit it prints the newest completed run; a success there is a wait for the next deploy, and a failure goes to fix_if.'
+    fix_if: the channel run is red -- read its log and RCA (Decision 55), forward-fix by PR; never deploy by hand and never dispatch the channel
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time read of this merge's channel run; the channel's own smoke jobs run in every later deploy.
+    after_merge: true
+    after_merge_reason: The DuckLake channel deploys only main commits after CI.
+    after_merge_due_days: 3
+  - step: 7
+    phase: post-deploy
+    action: >-
+      Decision 79 for the masked content reader, which bundles the generated file and only reads. Its
+      channel deploys only on the operator's approval (Decision 272), so its next approved deploy ships the key; this
+      build starts none. Reads run as the session's GitHub identity (actions read).
+    command: |-
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-closing-list-reviewer.yaml) && test -n "$build" || exit 1
+      ok=
+      for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-telemetry-content.yml/runs?status=success&per_page=100' --jq '.workflow_runs[].id'); do
+        job=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.name=="record" and .conclusion=="success") | .id')
+        [ -n "$job" ] || continue
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        echo "run $id deployed $deployed"
+        git merge-base --is-ancestor "$build" "$deployed" && echo contains && ok=1
+        break
+      done
+      test -n "$ok"
+    expected: '"run <id> deployed <sha>" then contains, exit 0.'
+    fix_if: no approved deploy since the merge -- the row stays UNPROVEN under rec-5333 (which owns the operator-gated case, Decision 272 Coverage residual); tell the coordinator, never dispatch. A failed deploy takes the content channel's own recovery
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time operator-gated deploy; a standing check cannot approve a deploy.
+    after_merge: true
+    after_merge_reason: Needs the operator's next approved deploy-telemetry-content run (Decision 272).
+    after_merge_due_days: 30
+  - step: 8
     phase: post-deploy
     action: >-
       The first real list gets answers from the live reviewer. After the persona image that holds this persona is pinned, an
@@ -333,9 +393,9 @@ test_obligations:
     test_selector: tests/personas/test_closing_list_verdict.py::test_a_reviewers_words_cannot_forge_an_answer_line
     red_green_expectation: red before, green after
   - source: scripts/session/merge_checks.py
-    behavior: a list alone is its own class; with any other file it is code
-    verification_step: 1
-    test_selector: tests/personas/test_closing_list_verdict.py::test_a_list_alone_is_its_own_class_and_routes_one_keyed_persona
+    behavior: a list alone is its own class, and the persona reads in_session with runs on while it has no gates row
+    verification_step: 2
+    test_selector: tests/test_session_merge_checks.py::test_a_persona_without_a_row_yet_reads_in_session_and_its_row_wins_once_there
     red_green_expectation: red before, green after
   - source: scripts/personas/route.py
     behavior: the persona gets the inference key only as the single route
@@ -358,15 +418,20 @@ test_obligations:
     test_selector: tests/personas/test_post_verdict_plain_text.py::test_every_reviewer_string_is_plain_text
     red_green_expectation: red before, green after
   - source: scripts/checks/contracts/validate_project_configuration.py
-    behavior: a row may leave out an empty exports list
+    behavior: the persona without a row passes, and any other verdict persona without one still fails
     verification_step: 2
     test_selector: tests/checks/contracts/test_validate_project_configuration.py::test_real_contract_passes
-    red_green_expectation: red once the contract drops its empty exports lines and the validator still wants them, green after
+    red_green_expectation: red once the persona is in the index and the validator still wants its row, green after
   - source: docs/contracts/project-configuration.yaml
-    behavior: the two new gate rows are valid and every other row reads as before
+    behavior: the persona has a capability class and every row reads as before
     verification_step: 2
     test_selector: tests/checks/contracts/test_validate_project_configuration.py::test_real_contract_passes
     red_green_expectation: green before and after; it refuses a wrong row
+  - source: src/turn_capture/persona_identity.py
+    behavior: a run of the skill is known as the persona's
+    verification_step: 2
+    test_selector: tests/turn_capture/test_persona_identity.py::test_persona_skills_equal_the_verdict_personas_rows
+    red_green_expectation: red once the persona is in the index, green after
   - source: ontheloop/project.yaml
     behavior: the persona has a model role
     verification_step: 2
@@ -402,11 +467,6 @@ test_obligations:
     verification_step: 5
     command: bin/venv-python -m scripts.validate
     waiver_reason: "A list of registry keys; the telemetry contract tests of step 2 compare it with the persona index."
-  - source: ontheloop/settings/current_homes.yaml
-    behavior: two rows for the new settings
-    verification_step: 5
-    command: bin/venv-python -m scripts.validate
-    waiver_reason: "Data rows; validate_project_configuration fails when a setting has no row here."
   - source: scripts/persona_contracts/findings.py
     behavior: the persona is in the list of finding shapes
     verification_step: 5
@@ -416,12 +476,17 @@ test_obligations:
     behavior: the input builder is loaded
     verification_step: 5
     command: bin/venv-python -m scripts.validate
-    waiver_reason: "One import; the persona has no input without it, and the live run of step 6 needs that input."
+    waiver_reason: "One import; the persona has no input without it, and the live run of step 8 needs that input."
   - source: scripts/checks/ops_governance/_manifest.py
     behavior: the check is registered
     verification_step: 5
     command: bin/venv-python -m scripts.validate
     waiver_reason: "One declarative Entry; validate_check_manifests fails when a check module has none."
+  - source: scripts/checks/contracts/_manifest.py
+    behavior: the check runs when a module it now loads changes
+    verification_step: 5
+    command: bin/venv-python -m scripts.validate
+    waiver_reason: "Four globs; validate_pre_glob_closure fails when a loaded module is missing from them."
   - source: config/ci_rca/taxonomy.yaml
     behavior: the check has a failure class
     verification_step: 5
@@ -463,7 +528,7 @@ constraints:
     persona-revise-stands-on-its-head, persona-verdict-fallback-run-units, persona-verdict-fixture-run-units,
     persona-verdict-scout-carry-units, plan-critic-draft-route-units, proof-only-diff-routes-no-persona,
     reviewer-strings-plain-in-checks, deployed-names-found-in-longer-names, prefixed-code-paths-found-in-shipped-contracts,
-    shipped-contract-reads-declared-source-roots and timestamps-in-shipped-rules-found.
+    shipped-contract-reads-declared-source-roots, telemetry-definition-hash-required and timestamps-in-shipped-rules-found.
   - Advice only. Nothing here closes a rec, and Decisions 55, 103, 201 and 316 stay as they are.
   - No new CI job and no new permission; the persona runs in persona-verdict.yml's existing jobs.
   - The persona never sees the operator's known-case answers; no such case, count or answer enters the repository (rec-7953).
@@ -474,10 +539,12 @@ context:
   - "The new Decision takes the number the build finds free (335 is set aside for it). The coordinator gives the turn on docs/DECISIONS.md before the build merges."
   - "The build edits the merge gate and CODEOWNERS, so it needs the operator's GitHub approval on its last head."
   - "Until a persona image that holds the persona is pinned, a list's check reads as a run that broke and the gate waits; no list is opened before then. The pin follows rec-5809's count and is not part of this build."
-  - "kind verdict, not apply_verdict: the gate then awaits the check on a list's pull request (gate_check.inputs), and an in_session row with advisory runs enabled is how a persona starts (Decision 264)."
+  - "kind verdict, not apply_verdict: the gate then awaits the check on a list's pull request (gate_check.inputs), and in_session with advisory runs enabled is how a persona starts (Decision 264)."
+  - "No gates row yet, on purpose: main's gate refuses a head whose settings name a persona its code does not know, and an older checkout refuses such a main, so a row added here would stop this build's merge and every open thread's. ROWLESS_PERSONAS reads as in_session with runs on. The change that makes this verdict binding (rec-7955 at the latest) adds the rows."
   - "Decision-scout round 1: FLAGS_FOUND; Decisions triaged: 281 of 281; Roadmap items intersected: 19; CONFLICT: 0; RELATED: 19; Serves: NS.9 3/5. All six flags folded in: sidecar blocks for CODEOWNERS (279) and the gated screen (276), the skill named for its marker (165), what Decision 290 keeps out, the rows of 197, and 205 cl.3."
   - "update_rec may still refuse a rec answered close, for example an escape-classified one with no artifact (Decision 186); that rec stays open."
   - "Screen measured 2026-12-31 on a third of the recs from 5000 to 7950: 550 of 623 open Low and Medium ones may stand on a list; 54 are refused for their words, 17 for a hold tag, 6 for a value."
+  - "Breadth, declared: 584 test modules, cost 1009 s, allowance 1110 s; the tool's high end calls it a breach. Its low end is 610 s, and PR 4184 (508 modules, cost 870 s, also called a breach) took 536 and 671 s and passed. No split: the parts have no use apart. If the build's fast tier does breach, stop and report."
   - "red_overlap 2026-12-31: blocked by rec-7630 (Terraform apply role, slo_breached, no shared file). Deferral: another project owns that red and nobody else repairs it; this plan touches no Terraform."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:ce138d0a19fff798e8a114c783129de28e32f7472ea5e321b871c177b97d3023"}
@@ -497,5 +564,5 @@ execution_steps:
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
   - 'Report: what was implemented, verification results'
 rollback: >-
-  The operator merges a change that sets gates.closing_list_reviewer.advisory_runs to disabled (Decision 311 cl.3); reverting
-  the merge removes the rest. No stored data changes.
+  The operator merges a change that adds gates.closing_list_reviewer.advisory_runs with the value disabled (Decision 311
+  cl.3); reverting the merge removes the rest. No stored data changes.
