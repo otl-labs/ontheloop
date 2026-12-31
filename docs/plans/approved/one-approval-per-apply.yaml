@@ -3,7 +3,8 @@ slug: one-approval-per-apply
 tldr: 'A change to terraform/personal asks for one approval, whatever the checks find. The plan is made before the approval by a
   role that can only read. The approval page lists the changes by name, risky ones first: deletes, access and trust changes, storage
   expiry, versioning and public access, storage and topic policies, and timers. The automatic plan review no longer runs on these
-  applies. Changes are applied in the order they merged, and none is skipped.'
+  applies. Changes are applied in the order they merged, and none is skipped. Reconcile applies nothing and only names the repair
+  run, which asks for the same one approval.'
 blocks:
 - id: decisions-1
   file: docs/DECISIONS.md
@@ -12,7 +13,7 @@ blocks:
   after: |
     The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
-    ## Decision {{N}}: A change to terraform/personal asks for one approval -- the apply run makes the plan first with the role that can only read, and the approval page lists the risky changes first (amends Decisions 77, 158, 238, 265, 277, 283, 317 and 329) (Decided)
+    ## Decision {{N}}: A change to terraform/personal asks for one approval -- the apply run plans first with the role that can only read, and the approval page lists the risky changes first (amends Decisions 77, 158, 238, 265, 277, 283, 317 and 329) (Decided)
 
     ```yaml
     number: {{N}}
@@ -35,56 +36,61 @@ blocks:
     **Date:** {{DATE}}
     **Warehouse ID:** dec-{{N}} (per Decision 84 backfill)
 
-    **Problem:** Under Decision 329 a change asks for a second approval when the guard blocks it, when the reviewer answers
-    REVISE or when its plan is made fresh. The operator chose one approval for every change, given with the plan in view.
+    **Problem:** Under Decision 329 a change asks for a second approval when the guard blocks it, the reviewer answers REVISE
+    or its plan is made fresh. The operator chose one approval for every change.
 
     **Intent:** A change to terraform/personal asks for one approval, whatever the checks find, and the approver reads the
     plan's risky changes before giving it.
 
     **Decision:**
-    1. **One approval (amends Decision 329 cl.1 and cl.2, Decision 283 cl.2).** An apply run has one job that signs in with the
-       apply role. It declares the tf-gated-apply Environment, checks that approval and applies the plan whatever the guard
-       says. The guard's verdict is shown on the approval page and in the run. No run asks twice.
+    1. **One approval (amends Decision 329 cl.1 and cl.2, Decision 283 cl.2 and Decision 265 cl.3).** An apply run has one job
+       that signs in with the apply role. It declares the tf-gated-apply Environment, checks that approval and applies the
+       plan whatever the guard says. No run asks twice, and an empty plan asks too. A rejected or expired approval applies
+       nothing and is no veto: the change stays on main and the next run lists it again, so a revert is the veto. That job
+       builds the DuckLake packages after the approval (amends Decision 277 cl.4): a push's pass Decision 329 cl.4's byte
+       check, and a dispatch's come from the run's own commit and pinned versions.
     2. **The plan is made in the run, by the role that can only read (amends Decision 238 cl.2 and cl.5, Decision 77's
        same-artifact rule).** The first job of every apply run of main is the preview. It runs in the tf-trusted-plan
-       Environment as agent-platform-github-ci-trusted-plan and plans the commit of its own run with the trusted plan file's
-       steps: the text screen before any credential, the provider mirror, a hermetic init, a plan without the state lock and
-       the type backstop. It stores the plan under a key of its own run attempt and holds no other role. The role's trust
-       names a second workflow file, terraform-apply-sandbox.yml at refs/heads/main, exact match; its grants are unchanged.
-       That trust edit is an admin split-apply (Decision 223 cl.4). The plan applied is the plan the approver saw: the
-       approved job fetches it by that key, compares its sha256 and never plans. The pull request's own plan stays the
-       preview that the reviewer and the pull request read, and nothing applies it.
+       Environment as agent-platform-github-ci-trusted-plan, holds no other role and plans its run's own commit with the
+       trusted plan file's steps, the text screen before any credential among them. It stores the plan under a key of its own
+       run attempt. An admin split-apply (Decision 223 cl.4) makes the role's trust name a second workflow file,
+       terraform-apply-sandbox.yml at refs/heads/main, exact match; its grants are unchanged. The plan applied is the plan
+       the approver saw: the approved job fetches it by that key, compares its sha256 and never plans. Nothing applies the
+       pull request's own plan, which stays the reviewer's preview. A preview that fails writes no record and turns nothing
+       red (amends Decision 277 cl.2): ci-rca files the run, and the hourly check ages an unapplied change it can plan into
+       red.
     3. **The approval page.** The preview writes the page to the run summary before the approval: the guard's verdict and
        every change by address, type and action, with labels from one closed table and no value. It lists the risky changes
        first: deletes, access and trust changes, storage expiry, versioning and public access, storage and topic policies,
        and timers. A type outside the table is listed with no label. The approved job builds the page again from the plan
        it fetched and stops unless it is the page that was shown.
-    4. **No plan review on applies (amends Decision 265 cl.1 to cl.3, Decision 277 cl.3 and Decision 317 cl.1).** The automatic plan
-       review runs on the pull request only. No apply run starts it or reads its answer.
-    5. **One heal (amends Decision 158 cl.2 and Decision 283's two heal verbs).** reconcile.yml names the red
-       commit and applies nothing. The heal for a red record is the acknowledge-and-retry dispatch of
-       terraform-apply-sandbox.yml on main, which plans main again and asks for the one approval.
-    6. **Order (amends Decision 329 cl.1).** Apply runs share one group that cancels none and keeps every waiting run, up
-       to GitHub's limit, and each plans its own commit when its turn comes. A run stops before its plan when a newer run has
-       already applied, and Terraform refuses a plan made before a later change to the state.
-    7. **Unchanged.** The convergence record stays the sole hard block, and what the guard blocks is unchanged; a guard
-       error still fails the run. The drift guard compares a drift red with the time the run checked the record. Decision
-       205 and the reviewer's own run are unchanged. Clauses 1 to 6 govern today's one account.
+    4. **No plan review on applies (amends Decision 265 cl.1 to cl.3, Decision 277 cl.3 and Decision 317 cl.1).** The automatic
+       plan review runs on the pull request only; no apply run starts it or reads its answer. An agent may still merge before
+       it finishes, because the operator's approval follows.
+    5. **One heal (amends Decision 158 cl.2, Decision 277 cl.2 and Decision 283's two heal verbs).** reconcile.yml names the
+       red commit and applies nothing. On a red record the apply job refuses every run but the acknowledge-and-retry dispatch
+       of terraform-apply-sandbox.yml on main, which asks for the one approval.
+    6. **Order (amends Decision 329 cl.1).** Apply runs share one group that cancels none and keeps every waiting run, up to
+       GitHub's limit; each plans its own commit when its turn comes. A run stops before its plan when a newer run has already
+       applied or an earlier attempt of it was approved, and Terraform refuses a plan older than the state.
+    7. **Unchanged.** The convergence record stays the sole hard block; what the guard blocks is unchanged, and a guard error
+       still fails the run. The drift guard compares a drift red with the time the run checked the record. Clauses 1 to 6
+       govern today's one account.
 
     **Options considered:** a second approval for guard-blocked plans (Decision 329; replaced by the operator's choice); a
     plan made before the run by a dispatch of the trusted plan file and looked up by the apply run (rejected: a second
     dispatch and a hand-over between runs); a new role for the preview (rejected: the plan role already reads exactly what
     a plan needs); a preview in reconcile.yml as well (rejected: a second trusted file for an apply that the dispatch on
-    main already covers).
+    main already covers); a run that ends without an approval when its plan changes nothing (deferred, rec-7944: only the
+    approved job may write the convergence record, which would then fall behind main).
 
     **Coverage (Decision 181 cl.2):** cl.1, cl.5 and cl.6 -- validate_dispatch_gated_apply_topology,
-    tests/ci/test_one_approval_per_apply.py and tests/ci/test_approval_page.py; cl.2 -- validate_trusted_plan_environment,
-    tests/checks/ci_guards/test_apply_preview_fence.py, tests/checks/iam_tf/test_trusted_plan_identity.py and
-    tests/ci/test_apply_plan_handoff.py; cl.3 -- tests/ci/test_plan_risk_list.py, tests/ci/test_approval_page.py and
-    tests/ci/test_show_plan_names.py; cl.4 -- tests/ci/test_persona_gate_wiring.py. Not covered: what the approver reads
-    before approving; the order in which GitHub starts queued runs, which clause 6's stop stands in for; a risk in a type
-    that the table does not name, which is listed without a label; and the live trust of the plan role, which the static
-    check reads from the file.
+    test_one_approval_per_apply and test_approval_page; cl.2 -- validate_trusted_plan_environment, test_apply_preview_fence,
+    test_trusted_plan_identity and test_apply_plan_handoff; cl.3 -- test_plan_risk_list, test_approval_page and
+    test_show_plan_names; cl.4 -- test_persona_gate_wiring. Not covered: what the approver reads before approving; a pull
+    request merged before its review finished or against its answer, which the page does not show; the order in which GitHub
+    starts queued runs, which clause 6's stop stands in for; a risk in a type the table does not name; and the plan role's
+    live trust, which the static check reads from the file.
 
     ```yaml reversal-conditions
     decision: {{N}}
@@ -94,6 +100,9 @@ blocks:
       - id: risky-change-approved-unread
         kind: manual
         description: "A change from the risky list is applied and the operator says they did not mean to approve it: re-decide clause 1 for that class."
+      - id: empty-plans-approved
+        kind: manual
+        description: "Decision 329's approvals-unread condition counts these approvals too. When over a quarter most of them are for a plan that changes nothing, build rec-7944."
       - id: runs-stop-for-order
         kind: manual
         description: "Apply runs stop for order on most weeks: re-decide clause 6's stop."
@@ -102,7 +111,7 @@ blocks:
         description: "A preview needs a grant the plan role does not hold: re-decide clause 2 before any grant is added."
     ```
 
-    **Related:** Decisions 77, 154, 158, 181, 183, 205, 223, 238, 248, 257, 265, 277, 283, 317, 329; rec-7700.
+    **Related:** Decisions 77, 154, 158, 181, 183, 223, 238, 248, 257, 265, 277, 283, 317, 329, 330; rec-7700.
 
     ---
 - id: decisions-2
@@ -112,7 +121,7 @@ blocks:
   after: |
     **Related:** Decisions 77, 158, 249, 252, 265, 277, 283, 181, and 157, whose value-free changes wait here like any other; rec-7548, rec-7630.
 
-    > **Amended by Decision {{N}} ({{DATE}}):** Clause 2's second approval ends: clause 1's approved job applies every plan, and the plan is made before the approval by the read-only plan role in the same run. Clause 1's reading of the plan review ends on applies. The apply group keeps its waiting runs. Reconcile applies nothing, so its part of clause 2's coverage ends.
+    > **Amended by Decision {{N}} ({{DATE}}):** Clause 2's second approval ends: clause 1's approved job applies every plan, and the plan is made before the approval by the read-only plan role in the same run. Clause 1's reading of the plan review ends on applies. Clause 4's rebuild and byte check stay in that job. The apply group keeps its waiting runs. Reconcile applies nothing, so its part of clause 2's coverage ends.
 - id: decisions-3
   file: docs/DECISIONS.md
   before: |
@@ -144,15 +153,19 @@ blocks:
   after: |
     > **Amended by Decision 329 (2026-12-30):** Clause 2's PROCEED still decides what the approved job applies by itself; it no longer lets anything apply unattended.
 
-    > **Amended by Decision {{N}} ({{DATE}}):** Clauses 1 to 3 end on applies: no apply run starts the plan review or reads its answer.
+    > **Amended by Decision {{N}} ({{DATE}}):** Clauses 1 to 3 end on applies: no apply run starts the plan review or reads its answer. Clause 3's rule on a rejected or expired approval stays: it is no veto, and the operator vetoes a change by reverting it.
 - id: decisions-7
   file: docs/DECISIONS.md
   before: |
+    > **Update (2026-12-28, PLAN-ci-role-trust-as-code, rec-7543):** Clause 1's apply role trusts the approval-gated environment subject only. The operator ruled on 2026-12-27 that every terraform/personal apply waits for that Environment's approval. One later entry carries that ruling together with the workflows' change: it ends clause 3's unattended apply and updates Decisions 77, 158 and 249, which stand as written until then.
+
     > **Amended by Decision 329 (2026-12-30):** Clauses 1 and 3: no change applies unattended, whatever the guard and the reviewer say. Clause 2: while an apply run of main waits or works, the hourly check records no marker for its change. Clause 4 keeps binding the job behind the second approval; a pushed change's first job rebuilds after its approval and stops on bytes it can't explain.
   after: |
+    > **Update (2026-12-28, PLAN-ci-role-trust-as-code, rec-7543):** Clause 1's apply role trusts the approval-gated environment subject only. The operator ruled on 2026-12-27 that every terraform/personal apply waits for that Environment's approval; Decision 329 carries that ruling.
+
     > **Amended by Decision 329 (2026-12-30):** Clauses 1 and 3: no change applies unattended, whatever the guard and the reviewer say. Clause 2: while an apply run of main waits or works, the hourly check records no marker for its change. Clause 4 keeps binding the job behind the second approval; a pushed change's first job rebuilds after its approval and stops on bytes it can't explain.
 
-    > **Amended by Decision {{N}} ({{DATE}}):** Clause 3's review on applies ends; one job checks clause 4.
+    > **Amended by Decision {{N}} ({{DATE}}):** Clause 2: only the acknowledge-and-retry applies against red or clears it, and a failed preview turns nothing red. Clause 3: no review runs on applies. Clause 4: packages are built after the approval.
 - id: decisions-8
   file: docs/DECISIONS.md
   before: |
@@ -160,7 +173,7 @@ blocks:
   after: |
     > **Amended by Decision 329 (2026-12-30):** Clause 2's "at most one approval" becomes at most two: one before the job holds the apply role, one for a plan made fresh or blocked by the guard. The same bound in deploy-paths.yaml's heal_verb_selection moves with it.
 
-    > **Amended by Decision {{N}} ({{DATE}}):** Clause 2's bound is one approval again, for every plan, and the two heal verbs become one: the acknowledge-and-retry dispatch on main.
+    > **Amended by Decision {{N}} ({{DATE}}):** Clause 2's bound is one approval again, for every plan, and the two heal verbs become one: the acknowledge-and-retry dispatch on main. The bound in deploy-paths.yaml's heal_verb_selection moves with it. The single-head-verb condition is met but for the dispatch's input, which rec-3568 still holds.
 - id: decisions-9
   file: docs/DECISIONS.md
   before: |
@@ -185,13 +198,6 @@ blocks:
     /scripts/ci/plan_risk_list.py @benjamin-blake
     /scripts/ci/convergence_precondition.sh @benjamin-blake
     /scripts/ci/guard_verdict.sh @benjamin-blake
-- id: codeowners-2
-  file: .github/CODEOWNERS
-  before: |
-    /scripts/ci/install_claude_cli.sh @benjamin-blake
-    /scripts/ci/originating_pr_sha.py @benjamin-blake
-  after: |
-    /scripts/ci/install_claude_cli.sh @benjamin-blake
 - id: terraform-claude-1
   file: terraform/CLAUDE.md
   before: |
@@ -369,11 +375,10 @@ blocks:
         Reconcile jobs) fetch the per-sha artifacts the push or dispatch run built, or the merge commit's
         artifacts when the push run left a superseded-by.json pointer because the PR-time zips
         predate inputs that moved on main (rec-4372), and server-side copy them onto the fixed key
-        instead of rebuilding; only main's jobs write either key (a pull request uploads to lambda-packages/pr/, rec-6662); Terraform reads none of them (see the never-read rule in
   after: |2
-        (scripts/ci/ducklake_artifacts.py): the one apply job (gated-apply) rebuilds the packages after its
-        approval and, on a push, stops unless the bytes match the pull request's or differ only by inputs that moved on
-        main (rec-4372); only main's jobs write either key (a pull request uploads to lambda-packages/pr/, rec-6662); Terraform reads none of them (see the never-read rule in
+        (scripts/ci/ducklake_artifacts.py) serves no apply job now (Decision {{N}}): the one apply job (gated-apply)
+        rebuilds the packages after its approval and, on a push, stops unless the bytes match the pull request's or differ
+        only by inputs that moved on main (rec-4372). Where it runs, the route copies reviewed artifacts onto the fixed key
 - id: deploy-paths-2
   file: docs/contracts/deploy-paths.yaml
   before: |2
@@ -458,6 +463,7 @@ blocks:
       apply_the_saved_plan_path:
         name: "preview and gated-apply, on a push to main and on a workflow_dispatch"
         steps:
+          - "preview stops first when a newer run of main has already applied or an earlier attempt of the run was approved, so no approval reaches a second plan; the heal is a dispatch on main."
           - "preview assumes agent-platform-github-ci-trusted-plan in environment tf-trusted-plan and plans the run's own commit; it never reads the pull request's saved plan."
           - "preview stores plan.bin at tfplan/personal/apply/<run id>-<run attempt>.bin (create-only) and emits its sha256, the page's sha256 and the key as job outputs."
           - "preview runs the guard for the verdict the page shows (PASS or BLOCKED); guard exit 1 fails the job."
