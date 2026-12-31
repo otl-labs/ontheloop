@@ -20,7 +20,6 @@ from scripts.persona_contracts import findings
 from scripts.personas import (
     execute,
     findings_record,
-    gate_check,
     override,
     plan_critic_carry,
     rescout,
@@ -480,11 +479,8 @@ def plan_all(root: Path, work: Path, repo: str, read_token: str | None) -> list[
 
 
 def to_post(root: Path, work: Path, repo: str, read_token: str | None) -> dict[str, Any]:
-    """Everything the posting step needs: the check bodies, the gate's last, and the App whose checks they are."""
+    """Everything the posting step needs: the personas' check bodies and the App whose checks they are."""
     bodies = plan_all(root, work, repo, read_token)
-    gate = gate_check.planned(work, repo, read_token, bodies)
-    if gate is not None:
-        bodies = [*bodies, gate]
     return {"app_id": override.app_id() if bodies else None, "bodies": bodies}
 
 
