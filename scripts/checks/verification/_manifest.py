@@ -17,17 +17,7 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_handoff_full_tier",
         module="scripts.checks.verification.validate_handoff_full_tier",
-        pre=True,
-        pre_globs=(
-            "role:plans/**",
-            "scripts/contract_rules.py",
-            "scripts/roadmap/**",
-            "scripts/checks/verification/**",
-            *COMMON_GLOBS,
-            *REGISTRY_GLOBS,
-        ),
-        full_segment="full_after_lint",
-    ),
+    ),  # tier-demotion-approved: dec-163 retired: no plan needs a local full run (Decision 325 cl.1, cl.5)
     Entry(
         name="validate_hermeticity_flags",
         module="scripts.checks.verification.validate_hermeticity_flags",
