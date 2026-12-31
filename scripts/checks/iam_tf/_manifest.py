@@ -202,7 +202,7 @@ ENTRIES: tuple[Entry, ...] = (
             "docs/contracts/build-lambda.yaml",
             "scripts/checks/iam_tf/validate_ducklake_layer_rows.py",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
