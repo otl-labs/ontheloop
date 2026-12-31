@@ -17,7 +17,7 @@ scope:
   - file: scripts/ci/install_python.py
     action: Create
     purpose: >-
-      `python3 -I scripts/ci/install_python.py [--venv DIR] SET`, standard library only. SETS is the one list of what a job may install: uv (uv
+      `python3 -I scripts/ci/install_python.py [--venv DIR] SET`, standard library only; the package's path and extras come from scripts/checks/deps/package_install.py, their one home. SETS is the one list of what a job may install: uv (uv
       alone), light, clients, runtime, acceptance, pull-request and full. It installs uv itself with pip at the version requirements-dev.txt
       records, creates DIR when asked, installs the set's files and names with uv (wheels only, both compiled files as constraints, a name or a
       requirements-fast.txt line at its recorded version) and then the ontheloop package from the checkout the script is in with --no-deps, naming
@@ -146,7 +146,7 @@ acceptance_criteria:
     "Covers: a call written as [checkout/]scripts/ci/install_python.py [--venv DIR] SET, in quotes or not, after any Python command, alone or beside
     other commands on a line, in the workflows, the local composite actions and scripts/ci shell scripts; a missing set, an unknown one, one held in
     a variable, an option other than --venv, and --venv written with = or after the set are named. Not covered: a script path held in a variable; and
-    a call from Python code or from a shell script outside scripts/ci."
+    a call from Python code or from a shell script outside scripts/ci (all rec-7628)."
   - No workflow and no action changes, and every install line there passes each guard as before.
   - Once requirements.txt records hashes, a pip install in a workflow, an action or a scripts/ci shell script that does not ask for them is named.
   - The two persona guards accept exactly one install line each at any time, as today, and requirements.txt alone decides which. The other line, and the right one with anything added, is refused.
@@ -202,8 +202,8 @@ verification_plan:
     phase: pre-deploy
     action: Every set installs from the package index into an empty virtual environment, from a checkout other than the current folder. About a minute.
     command: |-
-      set -e; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; mkdir -p "$T/r/scripts/ci" "$T/r/packages"
-      git init -q "$T/r"; cp scripts/ci/install_python.py "$T/r/scripts/ci/"; cp requirements*.txt "$T/r/"; cp -r packages/ontheloop-py "$T/r/packages/"
+      set -e; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; mkdir -p "$T/r/packages"
+      git init -q "$T/r"; cp --parents scripts/ci/install_python.py scripts/checks/deps/package_install.py "$T/r/"; cp requirements*.txt "$T/r/"; cp -r packages/ontheloop-py "$T/r/packages/"
       canon() { sed -nE 's/^([A-Za-z0-9_.-]+)==([^ ;]+).*/\1==\2/p' "$@" | tr 'A-Z_' 'a-z-' | sort -u; }
       canon requirements.txt requirements-dev.txt > "$T/recorded"
       for s in light clients runtime acceptance pull-request full; do rm -rf "$T/v"
@@ -220,8 +220,8 @@ verification_plan:
     phase: pre-deploy
     action: The same script with hashed files, as rec-7597 will add them, installs the full set and refuses a changed hash. About a minute.
     command: |-
-      set -e; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; V="$PWD/.venv/bin"; mkdir -p "$T/r/scripts/ci" "$T/r/packages"
-      git init -q "$T/r"; cp scripts/ci/install_python.py "$T/r/scripts/ci/"; cp requirements*.txt requirements*.in "$T/r/"; cp -r packages/ontheloop-py "$T/r/packages/"; cd "$T/r"
+      set -e; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; V="$PWD/.venv/bin"; mkdir -p "$T/r/packages"
+      git init -q "$T/r"; cp --parents scripts/ci/install_python.py scripts/checks/deps/package_install.py "$T/r/"; cp requirements*.txt requirements*.in "$T/r/"; cp -r packages/ontheloop-py "$T/r/packages/"; cd "$T/r"
       for f in requirements requirements-dev; do "$V/pip-compile" -q --generate-hashes --allow-unsafe --strip-extras --output-file=$f.txt $f.in 2> /dev/null; done
       python3 -I scripts/ci/install_python.py --venv "$T/v" full > "$T/log" 2>&1 || { tail -5 "$T/log"; exit 1; }; echo "hashes held: installed"
       sed -i '/^pydantic==/,/^[a-z]/ s/sha256:....../sha256:000000/' requirements.txt requirements-dev.txt
@@ -327,8 +327,8 @@ context:
   - "Why two pull requests: deploy-ducklake-lambdas.yml, deploy-prod-lambdas.yml, ci-rca.yml, reconcile.yml and telemetry-golden-replay.yml run main's workflow file and check out another commit, so a script that lands with its callers is missing there. The hashed files must land with the workflow lines, because pip refuses an unhashed or editable requirement beside a hashed one."
   - "Until rec-7597 lands nothing calls the script; steps 3 and 4 run it for real."
   - "uv ships as a wheel on the package index and bin/sync-deps.sh already prefers it. With --require-hashes uv takes only name==version, so the script turns requirements-fast.txt's ranges into recorded versions."
-  - "tests/ci/test_install_python.py's PACKAGE comparison keeps the script's copy of the package path equal to scripts/checks/deps/package_install.py's; the script runs before anything is installed, so it imports nothing of ours."
-  - "Decision-scout round 1 (draft of a smaller scope): FLAGS_FOUND, CITE dec:181, dec:235, dec:292, dec:301. WARN on Decision 292 cl.4 folded: the sets with a requirements file name [aws,github]. NOTE on Decision 301 kept: the script holds its own copy of the package path, because it runs from another checkout before anything is installed. Round 2 (this scope but for the persona guards): FLAGS_FOUND, same CITE; its NOTE on Decision 235, that both persona guards would have accepted a second line, is answered by the design: they hold one line at a time. Decisions triaged: 281 of 281; roadmap items intersected: 3, CONFLICT: 0, RELATED: 3; Serves: NS.4 2/5 -- one named list of install sets replaces repeated install lines that agents must keep in step."
+  - "The script loads the package's path and extras from scripts/checks/deps/package_install.py once it knows its checkout (main puts that on sys.path; a root climbed from __file__ is refused by validate_file_location_roots). test_it_runs_before_anything_is_installed runs it with no site-packages."
+  - "Decision-scout round 1 (draft of a smaller scope): FLAGS_FOUND, CITE dec:181, dec:235, dec:292, dec:301. WARN on Decision 292 cl.4 folded: the sets with a requirements file name [aws,github]. NOTE on Decision 301: see round 3. Round 2 (this scope but for the persona guards): FLAGS_FOUND, same CITE; its NOTE on Decision 235, that both persona guards would have accepted a second line, is answered by the design: they hold one line at a time. Round 3 (this scope): FLAGS_FOUND, same CITE; NOTE on Decision 301 cl.4 folded, the copy of the package's path and extras is gone; NOTE on Decision 181 cl.2 folded, rec-7628 owns the uncovered forms. Decisions triaged: 281 of 281; roadmap items intersected: 3, CONFLICT: 0, RELATED: 3; Serves: NS.4 2/5 -- one named list of install sets replaces repeated install lines that agents must keep in step."
   - "Every reader changes here and the workflow lines in rec-7597, because one pull request with both is predicted at 456-1746 s of tests against an allowance of 1110 s. Breadth declared: this scope is breadth_waived, 274-1044 s predicted of 1044 s. No form stays accepted by accident: when rec-7597 adds the hashes, unchecked_installs refuses every pip line that does not check them."
   - "Weakening, for the build's dispositions: the operator chose on 2026-12-31 14:05Z (project thread, decision card 'Remove CI's pip download cache once uv does the installs?', option 'Remove steps and check') to drop the four cache steps and the assertion that asks for them. The assertion goes here, the steps with rec-7597. validate_weakening_candidates lists six tests on the prototype. By that choice: test_rejects_missing_main_validate_compiled_contract (now test_rejects_a_main_validate_that_installs_another_set), test_fails_when_main_validate_compiled_install_is_missing and test_runtime_lock_ignores_fast_path_install. As strict in the new form: test_pip_fallback_path, test_the_package_is_installed_last_from_its_own_checkout and test_pytz_is_a_direct_requirement_not_a_transitive_survivor, which read copies without hashes or skip hash lines."
   - "The comment in config/lambda/ducklake/version.yaml that spells the old pip-compile command stays: the file is packaged in the Lambdas, so an edit would deploy them. docs/runbooks/ducklake-catalog-operations.md changes with rec-7597."
@@ -341,6 +341,7 @@ context:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:10d176520645a41619510f0ddb1a18ecdb0e331019a2f93187b0bdecc08944f2'}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:1187766d5998c5e195e87d17e3eda40d4f20758ee067aa76ac45e75ec770e2ef'}
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:a05ebea8e3bd2e94d0f9ad2428ac06ba40f298b22d4725eeaa46592796f2de3e'}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
