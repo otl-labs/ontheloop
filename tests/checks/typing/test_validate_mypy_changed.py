@@ -272,3 +272,13 @@ def test_a_file_name_that_git_quotes_is_still_read(project: Path, monkeypatch: p
         _git(project, "add", "-A")
     assert _run() == []
     assert fake.calls == [["scripts/caf\u00e9.py"]]
+
+
+@pytest.mark.parametrize(("edited", "text"), [("pyproject.toml", "[tool.mypy\n"), ("requirements-dev.txt", "mypy==2.6.0\n")])
+def test_settings_that_cannot_be_compared_count_as_changed(project: Path, edited: str, text: str) -> None:
+    (project / edited).write_text(text, encoding="utf-8")
+    assert check._checker_changed({edited}, "HEAD")
+
+
+def test_a_base_without_the_settings_file_counts_as_changed(project: Path) -> None:
+    assert check._checker_changed({"requirements-dev.txt"}, "no-such-commit")
