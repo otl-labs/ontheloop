@@ -73,7 +73,7 @@ Run `git fetch origin main` and read gates.code_reviewer.verdict_source from ori
 **You MUST trigger the code-review immediately after verification passes. Do not wait for the human to ask.** Dispatch per the **Code Review Protocol** in your `implement` skill (fresh-context anti-bias gate; `subagent_type: "general-purpose"` invoking the `code-review` skill via the `Skill` tool).
 
 Read the findings output. You MUST implement fixes for all **Critical** and **High** priority findings before proceeding.
-Medium and Low findings should be filed as recommendations using `bin/venv-python -m scripts.ops_data_portal --file-rec ...`.
+Medium and Low findings should be filed as recommendations using `bin/venv-python -m scripts.ops_data_portal --file-rec ...`, not fixed on the spot. Why: we're still building the MVP, and fixing them at once brought a new review with new findings, without end. Reconsider before the loop works on them by itself, or once a fix clearly brings fewer findings than it settles.
 
 ## Step 6: Bookkeeping Re-check (fast tier)
 Step 5's tier_item bookkeeping, verification-graduation, and CD-ratification walks write tracked

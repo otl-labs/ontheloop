@@ -39,6 +39,7 @@ If the request references a recommendation ID, fetch it with the ducklake-reads 
 ## Step 3: Clarify the Request
 Decompose the input into Goal, Constraints, Acceptance criteria, Affected areas, and Phase alignment.
 If vague, ask 2-5 questions. Watch for ROADMAP misalignment (the platform/product roadmap state is already in the preflight JSON `next_eligible` / `strategic_pending` fields). Decision-contradiction checking is delegated to the `decision-scout` subagent gate in Step 6 -- do NOT read `docs/DECISIONS.md` from the planning agent to look for contradictions, that's the full DECISIONS.md (large -- near its Decision 134 size ceiling), a cost the subagent avoids.
+**A rule whose why is missing or outdated.** When the request, a finding or your own draft questions a rule and the rule's why is missing or outdated, ask the human once. The plan puts the answer next to the rule, with a point to reconsider. Never go looking for other rules' whys.
 Suggest 3-5 open recommendations aligned with the task (`bin/venv-python -m scripts.recs_related` over the likely scope files). Work with no rec (a roadmap item or hint) gets one filed now (`--guidance`, then `--file-rec` naming the item in `--context`, Decision 66); it is the plan's primary rec.
 
 ## Step 4: Identify Affected Files
