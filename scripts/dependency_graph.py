@@ -29,10 +29,9 @@ from typing import Any
 import networkx as nx
 
 from scripts.checks._source_roots import SourceRoot, path_to_module, require_source_roots
+from scripts.paths import current
 
-_REPO_ROOT = Path(__file__).parent.parent
 _TESTS = SourceRoot("tests")
-_EXPORT_PATH = _REPO_ROOT / "docs" / "dependency-graph.json"
 _CLI_PATTERN = re.compile(r"-m\s+([a-zA-Z_]\w*(?:\.\w+)+)")
 # Soundness patch (ii), Decision affected-set-selection: a string literal naming a first-party
 # module or module.attribute path (e.g. a mock.patch("scripts.checks._common.run") target).
@@ -64,13 +63,22 @@ KNOWN_UNSOUND: list[dict[str, str]] = [
 ]
 
 
-def _file_to_module(py_file: Path, repo_root: Path = _REPO_ROOT) -> str | None:
+def _root(repo_root: Path | None) -> Path:
+    return repo_root if repo_root is not None else current().project_root
+
+
+def _export_path(repo_root: Path | None = None) -> Path:
+    return _root(repo_root) / "docs" / "dependency-graph.json"
+
+
+def _file_to_module(py_file: Path, repo_root: Path | None = None) -> str | None:
     """Convert a .py path to a dotted first-party module name, or None if outside search dirs."""
+    root = _root(repo_root)
     try:
-        rel = py_file.relative_to(repo_root).as_posix()
+        rel = py_file.relative_to(root).as_posix()
     except ValueError:
         return None
-    return path_to_module(rel, (*require_source_roots(repo_root), _TESTS))
+    return path_to_module(rel, (*require_source_roots(root), _TESTS))
 
 
 def _has_entry_point(nodes: Iterable[ast.AST]) -> bool:
@@ -125,7 +133,7 @@ def _gather_roots(repo_root: Path, entry_point_modules: frozenset[str]) -> froze
 
     found |= entry_point_modules
 
-    tests_dir = repo_root / "tests"
+    tests_dir = repo_root / _TESTS.directory
     if tests_dir.is_dir():
         for tf in sorted(tests_dir.glob("test_*.py")):
             mod = _file_to_module(tf, repo_root)
@@ -355,8 +363,7 @@ def build_graph(
     keyed on (resolved repo root, granularity) and always hand back an independent copy, so a
     caller mutating its graph cannot corrupt another's; see clear_graph_cache().
     """
-    root = repo_root if repo_root is not None else _REPO_ROOT
-    return _memoized_graph(str(Path(root).resolve()), granularity).copy()
+    return _memoized_graph(str(_root(repo_root).resolve()), granularity).copy()
 
 
 def roots(graph: nx.DiGraph) -> frozenset[str]:
@@ -424,7 +431,7 @@ def to_export_dict(graph: nx.DiGraph) -> dict[str, Any]:
 
 
 def export_is_committed() -> bool:
-    return _EXPORT_PATH.exists()
+    return _export_path().exists()
 
 
 def check_export_freshness(failed: list[str], repo_root: Path | None = None) -> None:
@@ -432,21 +439,22 @@ def check_export_freshness(failed: list[str], repo_root: Path | None = None) -> 
 
     Decision 80 lean posture: no file committed by default. Registered in the full
     presubmit tier only (Decision 73 non-wedging).
-    repo_root defaults to _REPO_ROOT when None (normal validate.py invocation).
+    repo_root defaults to the active project when None (normal validate.py invocation).
     """
-    if not export_is_committed():
+    export_path = _export_path(repo_root)
+    if not export_path.exists():
         return
     try:
-        committed = json.loads(_EXPORT_PATH.read_text(encoding="utf-8"))
+        committed = json.loads(export_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         failed.append(f"Dependency graph freshness: cannot read committed export: {exc}")
         return
     current = to_export_dict(build_graph(repo_root=repo_root))
     if committed != current:
         try:
-            path_display = _EXPORT_PATH.relative_to(_REPO_ROOT)
+            path_display = export_path.relative_to(_root(repo_root))
         except ValueError:
-            path_display = _EXPORT_PATH
+            path_display = export_path
         failed.append(
             f"Dependency graph export {path_display} is stale. "
             "Re-run: bin/venv-python -m scripts.dependency_graph --export docs/dependency-graph.json"

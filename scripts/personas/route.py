@@ -16,7 +16,17 @@ from typing import Any
 
 import yaml
 
-from scripts.personas import critique_coupling, execute, gate_check, move_listing, plan_critic_carry, rescout, resolve_pr
+from scripts.personas import (
+    critique_coupling,
+    empty_run,
+    execute,
+    gate_check,
+    move_listing,
+    persona_index,
+    plan_critic_carry,
+    rescout,
+    resolve_pr,
+)
 from scripts.session import merge_checks
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -27,7 +37,7 @@ PLAN_SIZE_CAP = 512 * 1024
 COMPARE_LIMIT = 300
 MOVED_UNCHANGED = move_listing.MOVED_UNCHANGED
 SCOPE_CONTRACT = "docs/contracts/implement-scope-boundary.yaml"
-PERSONAS_CONTRACT = "docs/contracts/executor-personas.yaml"
+PERSONAS_CONTRACT = persona_index.INDEX_REL
 ROUTES = Path("prepared") / "routes.json"
 PLAN_INPUTS = "plan_inputs.json"
 CI_PATH = ".github/workflows/ci.yml"
@@ -114,7 +124,7 @@ def permitted_fields(root: Path) -> list[str]:
 
 
 def bound_personas(root: Path) -> set[str]:
-    data = yaml.safe_load((root / PERSONAS_CONTRACT).read_text(encoding="utf-8"))
+    data = persona_index.load(root)
     rows = data.get("personas") or []
     return {
         str(r["persona"])
@@ -474,5 +484,9 @@ def work_out(resolution: dict[str, Any], repo: str, token: str | None, ran: froz
 
 def main(argv: list[str]) -> int:
     resolution = json.loads(resolve_pr.RESOLUTION.read_text(encoding="utf-8"))
-    work_out(resolution, os.environ["GITHUB_REPOSITORY"], os.environ.get("GH_TOKEN"))
+    repo, token = os.environ["GITHUB_REPOSITORY"], os.environ.get("GH_TOKEN")
+    work_out(resolution, repo, token)
+    if empty_run.nothing_to_post(Path.cwd(), _event(), repo, token):
+        resolve_pr.write_output(nothing_to_post="true")
+        print("PERSONA-VERDICT nothing to post: keyprep, post and wake are skipped")
     return 0

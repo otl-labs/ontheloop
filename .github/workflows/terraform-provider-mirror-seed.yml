@@ -13,9 +13,8 @@ name: terraform-provider-mirror-seed
 # Native terraform subcommand (Decision 100 managed-service-native discipline) -- NOT a
 # hand-rolled provider download/verify script.
 #
-# Trust: assumes agent-platform-github-ci-apply (refs/heads/main ONLY, oidc.tf /
-# terraform/bootstrap/github_ci_apply.tf). workflow_dispatch on main mints the same
-# ref:refs/heads/main sub claim as a push, so no new trust condition is required.
+# Trust: assumes agent-platform-github-ci-apply, which trusts the tf-gated-apply Environment only
+# (terraform/bootstrap/github_ci_apply.tf), so a push and a workflow_dispatch both wait for its approval (Decision 329).
 #
 # IAM: writes are covered by github_ci_apply's existing DataLakeObjectIO Sid
 # (s3:GetObject/PutObject/DeleteObject on arn:aws:s3:::agent-platform-data-lake/*, i.e. the WHOLE
@@ -45,15 +44,24 @@ jobs:
     if: ${{ (github.event_name != 'workflow_dispatch' || github.actor != 'otl-workflow-dispatcher[bot]') && (github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    environment: tf-gated-apply
     permissions:
       id-token: write   # REQUIRED for OIDC token minting
       contents: read
+      actions: read     # the approvals check reads this run's approvals
     env:
       MIRROR_DIR: /tmp/tf-mirror
       MIRROR_PREFIX: tf-provider-mirror
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check the reviewer approval for tf-gated-apply
+        # Fail closed (rec-4979): runs before any credential, so a refusal cannot reach AWS.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWER_LOGINS: ${{ vars.TF_GITHUB_GATED_APPLY_REVIEWER_LOGINS }}
+        run: python3 -I scripts/ci/environment_reviewer_preflight.py approvals --environment tf-gated-apply
 
       - uses: ./.github/actions/aws-region
 

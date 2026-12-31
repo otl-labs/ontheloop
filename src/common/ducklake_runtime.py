@@ -252,7 +252,8 @@ def _libpq_options(dsn: dict[str, str]) -> str:
     import os  # noqa: PLC0415
 
     timeout = int(os.environ.get("DUCKLAKE_CONNECT_TIMEOUT_S", "10"))
-    return f"sslmode={dsn.get('sslmode') or 'require'} connect_timeout={timeout}"
+    binding = f" channel_binding={dsn['channel_binding']}" if dsn.get("channel_binding") else ""
+    return f"sslmode={dsn.get('sslmode') or 'require'} connect_timeout={timeout}{binding}"
 
 
 # ---------------------------------------------------------------------------

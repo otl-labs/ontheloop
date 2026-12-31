@@ -70,6 +70,7 @@ jobs:
       # marker's commit_sha. This job never comments/writes to a PR (alarm-only, unlike
       # reconcile.yml's wake-comment jobs which hold pull-requests: write) -- read suffices.
       pull-requests: read
+      actions: read  # whether an apply of this root waits for its approval
 
     env:
       TF_VAR_aws_profile: ""
@@ -234,6 +235,18 @@ jobs:
           echo "::error::Terraform plan returned exit 1 (genuine error, not a lock conflict): ${PLAN_STDERR}"
           exit 1
 
+      - name: Look for an apply that waits for its approval
+        # Read-only and fail-open to "none": then the change is recorded and ages as an unapplied one.
+        id: waiting
+        if: steps.oidc_drift.outcome == 'success' && steps.plan.outputs.plan_ec == '2'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -o pipefail
+          URL=$(gh api "repos/${REPO}/actions/workflows/terraform-apply-sandbox.yml/runs?per_page=100" | python3 -m scripts.ci.waiting_apply) || URL=""
+          echo "url=${URL}" >> "$GITHUB_OUTPUT"
+
       - name: Handle drift (ec=2 -- flip record red and file rec)
         if: >-
           steps.oidc_drift.outcome == 'success' &&
@@ -243,6 +256,7 @@ jobs:
           SERVER_URL: ${{ github.server_url }}
           REPO: ${{ github.repository }}
           PRIOR_STATUS: ${{ steps.prior_status.outputs.prior_status }}
+          WAITING_RUN: ${{ steps.waiting.outputs.url }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -252,6 +266,8 @@ jobs:
           # away below -- narrowing the dedup invariant to TICKETING only (Decision 190).
           VERDICT=$(python3 -m scripts.ci.convergence_classify --classify-plan < terraform/personal/tfplan.json)
           echo "Measured verdict this cycle: ${VERDICT} (never inferred from the bare exit code)."
+          # A merged change that waits for its approval is expected: no marker, so its age bound never runs.
+          if [ "$VERDICT" = "pending_codification" ] && [ -n "$WAITING_RUN" ]; then echo "::notice::A change waits for its apply (${WAITING_RUN}); nothing recorded."; exit 0; fi
 
           if [ "$PRIOR_STATUS" = "unknown" ]; then
             echo "Convergence record read failed earlier; not re-ticketing this measured ${VERDICT} (one red = one signal)."
@@ -260,8 +276,7 @@ jobs:
 
           # Guarded rc-preserving record read: only NoSuchKey is absent; any other error stops the step
           # before any write, so a transient failure can never write a skeletal default-green record.
-          RC=0
-          EXISTING=$(aws s3 cp "s3://${CONVERGENCE_BUCKET}/${CONVERGENCE_KEY}" - 2>"$RUNNER_TEMP/handle_drift.err") || RC=$?
+          RC=0; EXISTING=$(aws s3 cp "s3://${CONVERGENCE_BUCKET}/${CONVERGENCE_KEY}" - 2>"$RUNNER_TEMP/handle_drift.err") || RC=$?
           if [ "$RC" -ne 0 ]; then
             if ! grep -qi "NoSuchKey\|404" "$RUNNER_TEMP/handle_drift.err"; then
               echo "::error::Convergence record read failed (non-NoSuchKey); writing nothing this cycle."

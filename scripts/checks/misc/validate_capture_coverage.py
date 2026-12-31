@@ -93,8 +93,7 @@ def _agent_ids(root: Path) -> set[str]:
 
 
 def _persona_registry_key(root: Path, value: str) -> str | None:
-    pers = _load(root, sig.PERSONA_INDEX)
-    for p in (pers.get("personas") if isinstance(pers, dict) else None) or []:
+    for p in sig.persona_rows(root):
         if isinstance(p, dict) and p.get("persona") == value and isinstance(p.get("registry_key"), str):
             return p["registry_key"]
     return None

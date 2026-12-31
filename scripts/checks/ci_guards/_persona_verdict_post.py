@@ -18,6 +18,7 @@ from typing import Any
 from scripts.checks.ci_guards._persona_verdict_keyed import (
     ACCOUNT_ENV,
     FLOOR,
+    NOT_EMPTY_RUN,
     PIP_INSTALL,
     REGION_ENV,
     RUN_PREFIX,
@@ -35,7 +36,7 @@ from scripts.checks.misc.validate_persona_verdict_egress import DOCKER_TOKEN, _l
 ENVIRONMENT = "persona-verdict-app"
 APP_ROLE = "agent-platform-github-ci-persona-verdict-app"
 W = f"{VERDICT}: post job"
-CONDITION = "!cancelled()"
+CONDITION = f"!cancelled() && {NOT_EMPTY_RUN}"
 NEEDS = ["prepare", "run", "run-fallback", "keyprep"]
 PERMISSIONS = {"checks": "read", "contents": "read", "pull-requests": "read", "actions": "read", "id-token": "write"}
 VERBS = ["egress-floor", "egress-self-check", "work-out", "post", "egress-self-check"]

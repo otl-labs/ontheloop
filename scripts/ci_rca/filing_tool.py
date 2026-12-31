@@ -23,7 +23,7 @@ import mcp_types as types
 import yaml
 
 from scripts.agent_sdk.mcp_server import _error_result, _run_stdio
-from scripts.paths import contract
+from scripts.paths import contract_schema
 
 if TYPE_CHECKING:
     from mcp.server.lowlevel import Server
@@ -56,7 +56,7 @@ def _object(properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
 
 
 def input_schema() -> dict[str, Any]:
-    fields = yaml.safe_load(contract("ops_recommendations.yaml").read_text(encoding="utf-8"))["fields"]
+    fields = yaml.safe_load(contract_schema("ops_recommendations.yaml").read_text(encoding="utf-8"))["fields"]
 
     def choice(name: str, description: str) -> dict[str, Any]:
         return {

@@ -27,7 +27,7 @@ import yaml
 
 from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 from scripts.ops_portal.writer_transport import _project_ops_record
-from scripts.paths import contract, role
+from scripts.paths import contract, current, role
 from src.common.ducklake_scd2_schema import SchemaGateError, resolve_table_spec, schema_gate
 from src.common.ducklake_write_rules import (
     WRITER_REFERENCE_KINDS,
@@ -124,15 +124,14 @@ def _rec_exists(rec_id: str, reader: object | None = None) -> bool:
 
 
 @functools.lru_cache(maxsize=None)
-def _producer_params(table: str) -> dict[tuple[str, str], dict[str, Any]]:
-    """(column, kind) -> the declared leg's params, from the contract the projection ships from."""
+def _producer_params(table: str, project_root: Path) -> dict[tuple[str, str], dict[str, Any]]:
+    """(column, kind) -> the declared leg's params, from the contract the projection ships from.
+
+    A rule may take values from the active project's rows, so each project is its own entry. Rules that can't be read
+    refuse the write: with no params a declared rule would run in another form than its contract states."""
     from scripts.contract_rules import declared_rules  # noqa: PLC0415
 
-    try:
-        rules = declared_rules(table)
-    except ValueError:
-        return {}
-    return {(r.column, r.kind): dict(r.params) for r in rules}
+    return {(r.column, r.kind): dict(r.params) for r in declared_rules(table)}
 
 
 def _acceptance_lint(column: str, value: object, params: dict[str, Any]) -> None:
@@ -287,7 +286,7 @@ def _run_producer_rules(
         return ()
     stored = existing or {}
     source = str(projected.get("source", stored.get("source")) or "")
-    params, handlers = _producer_params(table), _producer_handlers(existing, source)
+    params, handlers = _producer_params(table, current().project_root), _producer_handlers(existing, source)
     results: list[LintResult] = []
     for column, kind in targets:
         handler = handlers.get(kind)

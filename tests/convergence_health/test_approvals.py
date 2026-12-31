@@ -19,6 +19,7 @@ from scripts.convergence_health import (
     filter_stuck_runs,
     find_reconcile_runs_since,
     find_stuck_gated_approvals,
+    find_unfinished_apply,
     has_in_flight_reconcile_for_episode,
 )
 
@@ -289,7 +290,19 @@ class TestDiagnoseStuckApprovals:
         assert "status=waiting" not in captured[0], f"diagnose URL must not filter by status: {captured[0]}"
 
 
-@pytest.mark.parametrize("query", [find_stuck_gated_approvals, find_reconcile_runs_since, diagnose_stuck_approvals])
+def test_find_unfinished_apply_names_a_waiting_run_and_reads_any_doubt_as_none() -> None:
+    run = {"event": "push", "head_branch": "main", "status": "waiting", "html_url": "https://example.test/1"}
+    captured: list[str] = []
+    assert find_unfinished_apply(lambda url: captured.append(url) or {"workflow_runs": [run]}) == "https://example.test/1"
+    assert "status=" not in captured[0]
+    assert find_unfinished_apply(lambda url: {"workflow_runs": [run | {"status": "completed"}]}) == ""
+    assert find_unfinished_apply(lambda url: None) == ""
+    assert find_unfinished_apply(lambda url: 1 / 0) == ""
+
+
+@pytest.mark.parametrize(
+    "query", [find_stuck_gated_approvals, find_unfinished_apply, find_reconcile_runs_since, diagnose_stuck_approvals]
+)
 def test_every_approvals_query_follows_github_repository(monkeypatch: pytest.MonkeyPatch, query: Any) -> None:
     monkeypatch.setenv("GITHUB_REPOSITORY", "example-org/example-repo")
     captured: list[str] = []

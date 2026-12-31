@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import ast
+import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 from scripts.personas import run
 
@@ -252,3 +255,51 @@ def test_the_placement_rerun_verb_is_retired() -> None:
     assert run.main(["placement-rerun"]) == 2
     assert not (ROOT / "scripts/personas/placement_rerun.py").exists()
     assert not (ROOT / ".github/workflows/persona-placement-rerun.yml").exists()
+
+
+_PREPARE_PROBE = """
+import importlib.abc, importlib.metadata as md, re, sys
+allowed, todo = set(), list(sys.argv[2:])
+while todo:
+    name = re.split(r"[ ;<>=!~\\[(]", todo.pop(), maxsplit=1)[0].lower().replace("_", "-")
+    if name in allowed:
+        continue
+    allowed.add(name)
+    todo += [r for r in md.requires(name) or [] if "extra ==" not in r]
+tops = {top for top, dists in md.packages_distributions().items() if {d.lower().replace("_", "-") for d in dists} & allowed}
+class Only(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, path, target=None):
+        top = name.split(".")[0]
+        if top in sys.stdlib_module_names or top.startswith("_") or top in tops or top in ("scripts", "src", "ontheloop"):
+            return None
+        raise ModuleNotFoundError(f"No module named {name!r}: the prepare job does not install it")
+sys.meta_path.insert(0, Only())
+sys.path.insert(0, sys.argv[1])
+from scripts.personas import resolve_pr
+print(resolve_pr.trusted_plan_reviewer().__name__)
+"""
+
+
+def _prepare_job_installs() -> list[str]:
+    steps = yaml.safe_load((ROOT / ".github/workflows/persona-verdict.yml").read_text(encoding="utf-8"))["jobs"]["prepare"][
+        "steps"
+    ]
+    (line,) = [str(s["run"]) for s in steps if s.get("name") == "Install dependencies"]
+    return [word for word in line.split()[2:] if not word.startswith("-") and "requirements.txt" not in word]
+
+
+def test_trusted_plan_reviewer_imports_with_the_prepare_job_installs() -> None:
+    """resolve and materialise load the reviewer's bound module in the prepare job, which installs only what its step names."""
+    installs = _prepare_job_installs()
+    assert installs and all(re.fullmatch(r"[A-Za-z0-9_.-]+", name) for name in installs)
+    done = subprocess.run(
+        [sys.executable, "-c", _PREPARE_PROBE, str(ROOT), *installs],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+        env={k: v for k, v in os.environ.items() if k != "GITHUB_WORKSPACE"},
+    )
+    assert done.returncode == 0, done.stderr[-600:]
+    assert done.stdout.strip() == "scripts.personas.terraform_review.builder"

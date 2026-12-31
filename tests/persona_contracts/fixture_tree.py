@@ -167,9 +167,10 @@ def build_tree(tmp_path: Path, kind: str = "verdict") -> Path:
     index = root / INDEX_REL
     head, sep, _ = index.read_text(encoding="utf-8").rpartition("\npersonas:")
     assert sep, (INDEX_REL, "personas")
-    head = re.sub(
-        r"(fixture_kind:.*?\n  personas: )\[[^\]]*\]", rf"\g<1>{[PERSONA] if kind == 'fixture' else []}", head, flags=re.S
-    )
+    # One file, as a project with no part of its own has it: the closed list stands in the contract.
+    listed = f"\nfixture_kind:\n  personas: {[PERSONA] if kind == 'fixture' else []}\n"
+    assert "\nfixture_kind:\n" in head
+    head = head.replace("\nfixture_kind:\n", listed, 1)
     index.write_text(head + "\n" + row, encoding="utf-8")
     (root / "docs/ROADMAP-PLATFORM.yaml").write_text(yaml.safe_dump(_ROADMAP), encoding="utf-8")
     skill = root / SKILL_REL
@@ -237,7 +238,7 @@ def _vocab_target(root: Path) -> None:
 
 
 def _vocab_bound_verb(root: Path) -> None:
-    edit_text(root, INDEX_REL, "tool: read_repo,", "tool: merge,")
+    edit_text(root, INDEX_REL, "tool: read_repo}", "tool: merge}")
 
 
 def _vocab_write_personas(root: Path) -> None:

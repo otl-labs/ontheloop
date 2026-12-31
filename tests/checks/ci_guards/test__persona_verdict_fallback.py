@@ -29,6 +29,16 @@ def _persona(job: dict[str, Any]) -> dict[str, Any]:
     return step
 
 
+def _route_step(job: dict[str, Any]) -> dict[str, Any]:
+    (step,) = [s for s in job["steps"] if s.get("id") == "route"]
+    return step
+
+
+def _add_route_step(job: dict[str, Any]) -> None:
+    _route_step(job)["id"] = "renamed"
+    job["steps"].append({"id": "route", "run": 'echo nothing_to_post=true >> "$GITHUB_OUTPUT"'})
+
+
 CASES: list[tuple[str, str, Callable[[dict[str, Any]], None]]] = [
     (
         "condition-without-drill",
@@ -65,6 +75,10 @@ CASES: list[tuple[str, str, Callable[[dict[str, Any]], None]]] = [
     ("prepare-outputs-missing", "prepare's outputs", lambda j: j["prepare"]["outputs"].pop("fallback_drill")),
     ("prepare-outputs-no-keyed", "prepare's outputs", lambda j: j["prepare"]["outputs"].pop("keyed")),
     ("prepare-outputs-literal", "prepare's outputs", lambda j: j["prepare"]["outputs"].update({"fallback_drill": "true"})),
+    ("prepare-outputs-no-empty-run", "prepare's outputs", lambda j: j["prepare"]["outputs"].pop("nothing_to_post")),
+    ("prepare-empty-run-literal", "prepare's outputs", lambda j: j["prepare"]["outputs"].update({"nothing_to_post": "true"})),
+    ("second-route-step", "pinned route step", lambda j: _add_route_step(j["prepare"])),
+    ("route-step-with-a-shell", "pinned route step", lambda j: _route_step(j["prepare"]).update({"shell": "sh"})),
     (
         "other-job-names-output",
         "names primary_outage",
