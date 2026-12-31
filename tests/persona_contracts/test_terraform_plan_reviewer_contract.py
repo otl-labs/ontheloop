@@ -22,13 +22,12 @@ from scripts.checks.contracts.validate_project_configuration import (
 from scripts.llm import tier_selection
 from scripts.persona_contracts.findings import RunIdentity, project_result
 from scripts.persona_contracts.schema import PersonaIndex
-from scripts.personas import execute, override, resolve_pr, route
+from scripts.personas import execute, override, persona_index, resolve_pr, route
 from scripts.session import merge_checks
 from src.persona_backends.contract import load
 from src.persona_backends.litellm_backend import _input_check
 
 ROOT = Path(__file__).resolve().parents[2]
-INDEX = ROOT / "docs/contracts/executor-personas.yaml"
 CONTRACT = ROOT / "docs/contracts/personas/terraform_plan_reviewer.yaml"
 CONFIG = ROOT / "docs/contracts/project-configuration.yaml"
 PERSONA = "terraform_plan_reviewer"
@@ -36,7 +35,7 @@ READ = ("terraform_digest", "terraform_change", "plan_purpose")
 
 
 def _index() -> dict[str, Any]:
-    return yaml.safe_load(INDEX.read_text(encoding="utf-8"))
+    return persona_index.load(ROOT)
 
 
 def _row(index: dict[str, Any], persona: str = PERSONA) -> dict[str, Any]:

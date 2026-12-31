@@ -146,8 +146,9 @@ def test_capture_warning_imports_only_the_stdlib(tmp_path: Path) -> None:
 
 
 def test_warning_json_matches_hook_canary_shape(tmp_path: Path) -> None:
-    canary = (ROOT / ".claude" / "hooks" / "hook_canary.sh").read_text(encoding="utf-8")
-    printed = json.loads(canary.split("'")[3])
+    canary = [sys.executable, str(ROOT / ".claude" / "hooks" / "hook_canary.py")]
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(ROOT)}
+    printed = json.loads(subprocess.run(canary, env=env, capture_output=True, text=True, check=True).stdout)
     root = make_tree(tmp_path)
     stop_pass(root)
     stop_pass(root)

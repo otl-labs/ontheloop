@@ -42,7 +42,7 @@ import pytest
 import scripts.checks.registry as registry
 from scripts.checks import _common
 
-_UNSEQUENCED_CHECKS = ("validate_terraform_try",)
+_UNSEQUENCED_CHECKS = ("validate_terraform_try", "validate_handoff_full_tier")
 
 
 def _re_derive_pre_sequence() -> list[registry.Step]:
@@ -123,13 +123,20 @@ class TestOD3ScaffoldAnchorOrder:
     def test_full_tier_scaffold_anchors_in_frozen_order(self) -> None:
         scaffolds = [step.name for step in registry.full_sequence() if step.kind == "scaffold"]
         assert scaffolds == [
+            "ensure_fresh_dq",
             "lint",
             "unit_tests",
             "terraform_checks",
             "dependency_health",
-            "ensure_fresh_dq",
             "precommit_all_files",
         ]
+
+    def test_data_quality_step_opens_the_full_tier(self) -> None:
+        names = [step.name for step in registry.full_sequence()]
+        assert names[0] == "ensure_fresh_dq"
+        after_lint = [name for name, entry in registry._ALL_ENTRIES.items() if entry.full_segment == "full_after_lint"]
+        assert after_lint
+        assert all(names.index(name) > 0 for name in ["unit_tests", *after_lint])
 
     def test_pre_tier_scaffolds_in_frozen_order(self) -> None:
         scaffolds = [step.name for step in registry.pre_sequence() if step.kind == "scaffold"]

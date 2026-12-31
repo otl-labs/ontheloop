@@ -86,7 +86,7 @@ def test_dq_reads_resolve_under_fixture_project(
     assert gate_failed
 
 
-def test_rec_relevance_contract_resolves_under_fixture_project(
+def test_rec_relevance_contract_is_the_releases_under_a_fixture_project(
     fixture_project: Path,  # noqa: F811
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -97,7 +97,7 @@ def test_rec_relevance_contract_resolves_under_fixture_project(
     monkeypatch.chdir(elsewhere)
     failed: list[str] = []
     validate_rec_relevance_contract(failed)
-    assert len(failed) == 1 and "not found" in failed[0]
+    assert failed == []
 
 
 def test_plan_directory_reads_resolve_under_fixture_project(

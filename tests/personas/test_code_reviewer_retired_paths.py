@@ -6,13 +6,14 @@ from pathlib import Path
 
 import yaml
 
+from scripts.personas import persona_index
+
 ROOT = Path(__file__).resolve().parents[2]
-PERSONAS = ROOT / "docs/contracts/executor-personas.yaml"
 RETIRED = ("scripts/executor/", "execute_recommendation")
 
 
 def _rows() -> list[dict]:
-    return yaml.safe_load(PERSONAS.read_text(encoding="utf-8"))["personas"]
+    return persona_index.load(ROOT)["personas"]
 
 
 def test_code_reviewer_definitions_name_no_retired_executor_path() -> None:

@@ -103,6 +103,8 @@ ENTRIES: tuple[Entry, ...] = (
             ".github/actions/**",
             "docs/contracts/project-configuration.yaml",
             "docs/contracts/executor-personas.yaml",
+            "role:persona_index_instance",
+            "scripts/personas/persona_index.py",
             "scripts/checks/ci_guards/validate_persona_trigger_policy.py",
             "scripts/checks/ci_guards/_persona_llm_signatures.py",
             *CHECKS_TOP_GLOBS,

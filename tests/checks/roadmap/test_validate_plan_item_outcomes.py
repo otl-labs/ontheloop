@@ -15,6 +15,8 @@ import yaml
 from scripts.checks.roadmap import _manifest
 from scripts.checks.roadmap import validate_plan_item_outcomes as module
 from scripts.checks.roadmap.validate_plan_item_outcomes import plan_needs_ledger, validate_plan_item_outcomes
+from scripts.paths import use_project
+from tests.fixtures.project_root import make_fixture_project
 
 _REPO = Path(__file__).resolve().parents[3]
 _SCHEDULED = "on:\n  schedule:\n    - cron: '5 * * * *'\njobs: {}\n"
@@ -298,3 +300,11 @@ def test_contract_bucket_is_pinned() -> None:
         check=True,
     ).stdout
     assert out == "docs/contracts/item-outcomes.yaml release_schema_defaults\n"
+
+
+def test_the_default_contract_is_the_releases_in_a_project_that_holds_none(tmp_path: Path) -> None:
+    here = module._load_patterns(None)
+    assert not isinstance(here, str)
+    with use_project(make_fixture_project(tmp_path)):
+        assert module._load_patterns(None) == here
+        assert "unreadable" in str(module._load_patterns(tmp_path / "docs" / "plans"))

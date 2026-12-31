@@ -32,10 +32,10 @@ def test_drop_meta_schema_drops_only():
         patch.object(h.rt, "libpq_conninfo", return_value="conninfo"),
         patch("psycopg2.connect", return_value=mock_conn),
     ):
-        result = h._drop_meta_schema("ducklake_ops")
+        result = h._drop_meta_schema("ducklake_smoke")
     assert result is True
     executed_sql = [c.args[0] for c in mock_cursor.execute.call_args_list]
-    assert any(s.startswith("DROP SCHEMA IF EXISTS ducklake_ops") for s in executed_sql)
+    assert any(s.startswith("DROP SCHEMA IF EXISTS ducklake_smoke") for s in executed_sql)
     assert not any(s.startswith("CREATE SCHEMA") for s in executed_sql)
     mock_conn.close.assert_called_once()
 
@@ -48,13 +48,13 @@ def test_drop_meta_schema_recreate_also_creates():
         patch.object(h.rt, "libpq_conninfo", return_value="conninfo"),
         patch("psycopg2.connect", return_value=mock_conn),
     ):
-        h._drop_meta_schema("ducklake_ops", recreate=True)
+        h._drop_meta_schema("ducklake_smoke", recreate=True)
     executed_sql = [c.args[0] for c in mock_cursor.execute.call_args_list]
-    assert any(s.startswith("CREATE SCHEMA IF NOT EXISTS ducklake_ops") for s in executed_sql)
+    assert any(s.startswith("CREATE SCHEMA IF NOT EXISTS ducklake_smoke") for s in executed_sql)
 
 
 def test_drop_meta_schema_rejects_bad_identifier():
-    with pytest.raises(DuckLakeRuntimeError, match="invalid SQL identifier"):
+    with pytest.raises(DuckLakeRuntimeError, match="is not a scratch catalogue"):
         h._drop_meta_schema("bad-name;DROP")
 
 
@@ -82,18 +82,18 @@ def test_catalog_reinit_drops_then_reattaches():
         result = h.action_catalog_reinit(
             {
                 "action": "catalog_reinit",
-                "data_path": "s3://b/ducklake/",
-                "meta_schema": "ducklake_ops",
-                "confirm": "ducklake_ops",
+                "data_path": "s3://b/ducklake-neon-smoke/",
+                "meta_schema": "ducklake_smoke",
+                "confirm": "ducklake_smoke",
             },
             None,
         )
     assert result["ok"] is True and result["reinitialized"] is True
-    drop_mock.assert_called_once_with("ducklake_ops", recreate=True)
-    ensure_mock.assert_called_once_with("ducklake_ops")
+    drop_mock.assert_called_once_with("ducklake_smoke", recreate=True)
+    ensure_mock.assert_called_once_with("ducklake_smoke")
     assert result["stats_index"] == {"valid_after": True}
-    assert open_mock.call_args.kwargs["data_path"] == "s3://b/ducklake/"
-    assert open_mock.call_args.kwargs["meta_schema"] == "ducklake_ops"
+    assert open_mock.call_args.kwargs["data_path"] == "s3://b/ducklake-neon-smoke/"
+    assert open_mock.call_args.kwargs["meta_schema"] == "ducklake_smoke"
     con.close.assert_called_once()
 
 
@@ -103,7 +103,7 @@ def test_catalog_reinit_requires_s3_data_path():
 
 
 def test_catalog_reinit_rejects_bad_meta_schema():
-    with pytest.raises(DuckLakeRuntimeError, match="invalid SQL identifier"):
+    with pytest.raises(DuckLakeRuntimeError, match="is not a scratch catalogue"):
         h.action_catalog_reinit(
             {"data_path": "s3://b/ducklake/", "meta_schema": "bad-name;DROP", "confirm": "bad-name;DROP"}, None
         )

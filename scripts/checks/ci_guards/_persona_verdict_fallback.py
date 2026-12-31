@@ -4,8 +4,8 @@ run-fallback is the one extra keyed job: it runs the persona once on the warm_fe
 job's proxy saw the primary provider fail, when a fixture-only drill head asks for it, or when the trusted Terraform
 plan started the run (its reviewer's first role is this one, and the run job never accepts that event). Its condition,
 the run and prepare outputs that feed it, the per-job PERSONA_ROLE literals, its permissions and Environment and its
-closed job-level key set are pinned here. KEYED_IF and KEYPREP_OK arrive as parameters and nothing is imported from
-_persona_verdict_keyed.py (no circular import).
+closed job-level key set are pinned here, as are prepare's outputs and the route step that writes them. KEYED_IF and
+KEYPREP_OK arrive as parameters and nothing is imported from _persona_verdict_keyed.py (no circular import).
 """
 
 from __future__ import annotations
@@ -30,6 +30,14 @@ PREPARE_OUTPUTS = {
     "fixture": "${{ steps.route.outputs.fixture }}",
     "fallback_drill": "${{ steps.route.outputs.fallback_drill }}",
     "keyed": "${{ steps.route.outputs.keyed }}",
+    "nothing_to_post": "${{ steps.route.outputs.nothing_to_post }}",
+}
+ROUTE_STEP = {
+    "name": "Route on the diff",
+    "id": "route",
+    "env": {"GH_TOKEN": "${{ github.token }}", "PERSONA_SNAPSHOT": "${{ runner.temp }}/snapshot"},
+    "working-directory": "${{ runner.temp }}/work",
+    "run": 'python3 -I "$GITHUB_WORKSPACE/main/scripts/personas/run.py" route',
 }
 
 
@@ -64,6 +72,10 @@ def fallback_problems(jobs: dict[str, Any]) -> list[str]:
         out.append(f"{w}: the run job's outputs are not exactly {want_outputs}")
     if _map(jobs.get("prepare")).get("outputs") != PREPARE_OUTPUTS:
         out.append(f"{w}: prepare's outputs are not exactly {sorted(PREPARE_OUTPUTS)} with their pinned expressions")
+    # only the steps with the id route are pinned: prepare's job-level env and defaults rest on the operator's review
+    steps = _map(jobs.get("prepare")).get("steps") or []
+    if [s for s in steps if isinstance(s, dict) and s.get("id") == ROUTE_STEP["id"]] != [ROUTE_STEP]:
+        out.append(f"{w}: prepare does not hold exactly one step with the id route, equal to the pinned route step")
     for name, job in jobs.items():
         text = repr({k: v for k, v in _map(job).items() if k != "steps"})
         if name not in ("run", FALLBACK_JOB, "prepare") and any(

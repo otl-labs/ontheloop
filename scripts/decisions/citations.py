@@ -22,10 +22,15 @@ _SEED = re.compile(r"\b(?:(?P<many>Decisions)[\s-]+|Decision[\s-]+|dec[-:])(?=\d
 _NUMBER = re.compile(r"(0*[1-9]\d*)(?!\w|\.\d|-\d\d-\d\d)")
 _ONE_CLAUSE = re.compile(r"\s+(?:clause|cl\.)\s*([1-9]\d*)(?![\w(]|\s*[-/]\s*\d)", re.IGNORECASE)
 _CLAUSES = re.compile(r"\s+" + _QUALIFIER, re.IGNORECASE)
-_NEXT = re.compile(r"(\s*,\s*and\s+|\s*,\s*|\s+and\s+|\s*[/&+]\s*|-)(?=\d+(?P<own>\s+" + _QUALIFIER + r")?)", re.IGNORECASE)
+# What joins two numbers: patterns, each of which tests/decisions/test_citations.py has to hold a case for. A list's are read
+# and written as they stand, a hyphen as "to"; the words and signs below are refused.
+_LIST = (r"\s*,\s*and\s+", r"\s*,\s*", r"\s+and\s+", r"\s*[/&+]\s*", "-")
+_NEXT = re.compile(rf"({'|'.join(_LIST)})(?=\d+(?P<own>\s+{_QUALIFIER})?)", re.IGNORECASE)
 _NO_DATE = r"(?!\d{4}-\d\d-\d\d)"
-_WORDS = r"to|through|thru|until|and/or|and|n?or|plus|as well as|up to|versus|vs\.?"
-_JOINED = rf"(?:[/&+;,\u2010-\u2015\u2212-]|\.\.+)\s*(?:(?:and|or|to)\s+)?|(?:{_WORDS})\s+"
+_WORDS = ("to", "through", "thru", "until", "and/or", "and", "n?or", "plus", "as well as", "up to", "versus", r"vs\.?")
+_SIGN = r"[/&+;,\u2010-\u2015\u2212-]|\.\.+"
+_AFTER_SIGN = ("and", "or", "to")
+_JOINED = rf"(?:{_SIGN})\s*(?:(?:{'|'.join(_AFTER_SIGN)})\s+)?|(?:{'|'.join(_WORDS)})\s+"
 _LEFT = re.compile(
     "|".join(
         (

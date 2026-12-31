@@ -15,6 +15,7 @@ import yaml
 
 from scripts.ducklake_smoke.telemetry_append_vectors import agent_row
 from scripts.paths import role
+from scripts.personas import persona_index
 from src.row_rules.rules import RowRules, check_row
 from src.telemetry.append import EventTableSpec, prepare_batch
 from src.telemetry.gate import RowRuleGateError
@@ -22,7 +23,6 @@ from tests.fixtures.turn_capture_corpus import PROJECT_REF, load_case, mem_tree
 from tests.fixtures.turn_capture_v8_cases import ci_rca_hook_pin_and_host_run_files
 
 ROOT = Path(__file__).resolve().parents[2]
-PERSONAS = ROOT / "docs" / "contracts" / "executor-personas.yaml"
 TENANT = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 PROJECT = "01BRZ3NDEKTSV4RRFFQ69G5FBW"
 KEYS = [
@@ -59,7 +59,7 @@ def _prepare(spec: EventTableSpec, row: dict[str, Any]) -> None:
 def test_the_projection_requires_the_hash_on_every_persona_key(projection: dict[str, Any]) -> None:
     required = projection["columns"]["definition_sha256"]["required_when"]
     assert required == {"agent_type": KEYS}
-    contract = yaml.safe_load(PERSONAS.read_text(encoding="utf-8"))
+    contract = persona_index.load(ROOT)
     assert set(required["agent_type"]) == {row["registry_key"] for row in contract["personas"]}
 
 

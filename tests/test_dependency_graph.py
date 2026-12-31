@@ -568,7 +568,7 @@ class TestCheckExportFreshness:
     def test_no_op_when_no_committed_export(self, tmp_path: Path) -> None:
         """Freshness check is a no-op when docs/dependency-graph.json does not exist."""
         export_path = tmp_path / "docs" / "dependency-graph.json"
-        with patch.object(_dg, "_EXPORT_PATH", export_path):
+        with patch.object(_dg, "_export_path", return_value=export_path):
             failed: list[str] = []
             check_export_freshness(failed)
         assert not failed
@@ -579,7 +579,7 @@ class TestCheckExportFreshness:
         export_path.parent.mkdir(parents=True)
         stale_content = {"nodes": ["stale.module"], "edges": [], "roots": [], "metadata": {}, "symbol_nodes": []}
         export_path.write_text(json.dumps(stale_content), encoding="utf-8")
-        with patch.object(_dg, "_EXPORT_PATH", export_path):
+        with patch.object(_dg, "_export_path", return_value=export_path):
             failed: list[str] = []
             check_export_freshness(failed)
         assert len(failed) == 1
@@ -589,13 +589,12 @@ class TestCheckExportFreshness:
         """Freshness check passes when the committed export matches the current graph."""
         root = _make_fixture(tmp_path / "repo")
         declare_source_roots(root)
-        export_path = tmp_path / "dependency-graph.json"
-        with patch.object(_dg, "_REPO_ROOT", root), patch.object(_dg, "_EXPORT_PATH", export_path):
-            graph = build_graph(repo_root=root)
-            current = to_export_dict(graph)
-            export_path.write_text(json.dumps(current, indent=2, sort_keys=True), encoding="utf-8")
-            failed: list[str] = []
-            check_export_freshness(failed)
+        export_path = root / "docs" / "dependency-graph.json"
+        export_path.parent.mkdir(exist_ok=True)
+        current = to_export_dict(build_graph(repo_root=root))
+        export_path.write_text(json.dumps(current, indent=2, sort_keys=True), encoding="utf-8")
+        failed: list[str] = []
+        check_export_freshness(failed, repo_root=root)
         assert not failed
 
 
