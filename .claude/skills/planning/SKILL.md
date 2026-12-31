@@ -380,10 +380,10 @@ Scope rows name hand-edited files only: generator-touched files are sanction_row
 **DO NOT output the completion message until this step completes.**
 
 **Subagent-dispatch mode:** same three-signal check as the Decision Scout Gate above -- if
-triggered, do not invoke `plan-critique` inline (same-context bias); return `GATE_REQUEST`
+triggered, do not invoke `plan-critique` inline; return `GATE_REQUEST`
 (`gate: plan-critique`) and resume via `SendMessage` on verdict.
 
-Launch a zero-context Claude subagent via the `Agent` tool to run the `plan-critique` skill in a fresh context window (author bias: never `Skill` or `run_skill`, rec-568); when `gates.plan_critic.verdict_source` reads actions, plan.md Step 9's Actions critique lane replaces it, amendments included.
+Launch a zero-context Claude subagent via the `Agent` tool to run the `plan-critique` skill in a fresh context window (author bias: never `Skill` or `run_skill`); when `gates.plan_critic.verdict_source` reads actions, plan.md Step 9's Actions critique lane replaces it, amendments included.
 
 **Invocation shape:**
 - `subagent_type: "general-purpose"` (needs `Skill`, `Read`, and `Grep` access)
@@ -393,12 +393,11 @@ Launch a zero-context Claude subagent via the `Agent` tool to run the `plan-crit
 **Example prompt body:**
 > "You are running the plan-critique gate in a fresh context window. **First, run `git fetch origin main --quiet`** so the local `origin/main` ref is current. Then invoke the `plan-critique` skill via the Skill tool to critique `/abs/path/to/docs/plans/PLAN-{slug}.yaml`. Read `docs/PROJECT_CONTEXT.md` in full; extract only the roadmap items and decision sections the plan names per the skill's Phase 1 (do not load full ROADMAP-PLATFORM.yaml/DECISIONS.md). For IMPLEMENTATION plans, also read every file in the plan's Scope table. If `git diff origin/main -- docs/DECISIONS.md docs/ROADMAP-PLATFORM.yaml` shows divergence, note that the critique evaluates against the branch's (possibly stale) view of these docs. Give each finding a short unique id. Return the skill's structured critique output verbatim, including the final `Recommendation:` verdict line. Do not edit any files."
 
-Loop per the Convergence rule below.
 A gate subagent that errors or returns no `Recommendation:` line has not completed: re-dispatch, never proceed.
 
 **Convergence rule -- findings, not rounds:**
 
-Every round is a full fresh read and no count caps them. The critic tags each finding blocking or nit (plan-critique's Finding-Origin Attribution); REVISE means at least one blocking finding. On REVISE fix every finding, record one disposition each (fixed, or disputed with evidence -- re-measure a figure before applying it), run `bin/venv-python -m scripts.validate --pre` (advisory, Decision 73) and re-dispatch. The first PROCEED ends the loop, no confirming round: apply a nit that changes only wording, citation or ordering (applied-wording); every other nit (a scope file, a command, a selector, an expected literal, a number or more) is never edited in unread but recorded build-note, its subject the instruction /implement reads. Write each round to `gate_rounds` with its findings list.
+Every round is a full fresh read and no count caps them. The critic tags each finding blocking or nit (plan-critique's Finding-Origin Attribution); REVISE means at least one blocking finding. On REVISE fix every finding, record one disposition each (fixed, or disputed with evidence -- re-measure a figure before applying it), run `bin/venv-python -m scripts.validate --pre` (advisory, Decision 73) and re-dispatch. The first PROCEED ends the loop, no confirming round: apply a nit that changes only wording, citation or ordering (applied-wording); every other nit (a scope file, a command, a selector, an expected literal, a number or more) is never edited in unread but recorded build-note, its subject the instruction /implement reads; try an "Outside tool, not traced:" nit first (plan.md Step 9). Write each round to `gate_rounds` with its findings list.
 
 **Escalate** only on: a finding recurring at a tag+anchor you recorded fixed (oscillation interrupts, not the count); a third blocking finding on one plan row (the anchor up to its first `]`) or sidecar block, or a REVISE at the sixth round, in one series; a disputed blocking finding; or a fix that would change approved scope, tier or a cited Decision. Present, per finding, the finding verbatim with tags and anchor; why it did not converge; your recommendation (one more round when plan-critique 5c applies); and, when re-escalating, a clause that starts a new series naming the predecessor rounds -- plus the five choices: accept-with-deferral / re-scope / split / abandon / one more round. Carrier: AskUserQuestion if held, else chat; dispatched, GATE_REQUEST `open_questions`. An open escalation is a stop: no round, no plan edit, until the human answers, or the consult a convergence one (`consult` skill, Decision 287); record the answer as the row's `escalation_choice` (accept-with-deferral is human-authored only). Revisit when 20 plans carry findings lists: a 5c-class finding first raised at round 4 or later, or a plan amendment caused by a build-note nit, reopens this rule and plan-critique's blocking rule.
 
