@@ -293,7 +293,7 @@ rule. Do not re-author it here.
 
 This workflow runs on Claude Code on the web: the harness assigns this session its own branch and the container hibernates between turns. GitHub operations use the GitHub MCP tools (`mcp__github__*`) except the merge, `scripts.session.merge_pr` (Decision 76's Update); branch protection is LIVE. Git-ops flow: `docs/contracts/git-ops.yaml#push_pr_ci_merge_flow`.
 
-### Run the full gate locally first (in order)
+### Before the first push (in order)
 
 1. Run `bin/venv-python -m scripts.session.github_readiness`. States are independent: `unknown` is unproven, never PASS; fetch/API PASS never authorizes push/PR.
 2. Run `bin/venv-python -m scripts.test_coverage_checker --check-tests --check-coverage`; repair failures (diagnostic only).
@@ -322,9 +322,9 @@ commit/rec) after the rec is reviewed -- never an inline workaround (Decision 55
 is green or the next planning session has the baseline.
 
 **Gated set (out-of-budget IAM / trust / destroy -- CD.35 Wave 3 / T2.22 + T2.25 narrowing):** if the
-change hits the guard's gated set (guard exits 2), the post-merge path routes to the `gated-apply` job instead of
-auto-applying. In-budget IAM inline-policy/attachment UPDATEs on managed boundary-carrying CI roles
-(T2.25 / Decision 92 point 5) exit 0 and auto-apply; role CREATES, trust diffs, destroys and out-of-budget IAM exit 2 and route here. The job declares `environment: tf-gated-apply` and **blocks
+change hits the guard's gated set (guard exits 2), the post-merge path routes to the `gated-apply` job, which needs a
+second approval; every apply waits for a first one (Decision 329). In-budget IAM policy UPDATEs on managed boundary-carrying CI roles
+exit 0; role CREATES, trust diffs, destroys and out-of-budget IAM exit 2 and route here. Both jobs declare `environment: tf-gated-apply` and **block
 until benjamin-blake approves in GitHub Actions**. This is NOT a PR required status check -- the PR merges normally; the gated apply is a separate
 post-merge job that, once approved, applies the same saved plan.bin and writes the convergence record.
 

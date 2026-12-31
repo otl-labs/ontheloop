@@ -7,16 +7,21 @@ but the single row already runs out at the structured reader's 300 MB. Module-le
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 duckdb = pytest.importorskip("duckdb", reason="env: duckdb is not installed in the fast-tier venv")
 
+from fsspec.implementations.local import LocalFileSystem  # noqa: E402
+
 from src.common import ducklake_content_read_verbs as cv  # noqa: E402
 from src.common import ducklake_event_reads as ev  # noqa: E402
 from src.common import ducklake_runtime as rt  # noqa: E402
+from src.lambdas.ducklake_telemetry_content_reader import kept_files  # noqa: E402
 from src.telemetry.identity import _assemble_ulid  # noqa: E402
 from tests.fixtures import duckdb_connect  # noqa: E402
 from tests.fixtures import telemetry_read_db as db  # noqa: E402
@@ -75,11 +80,13 @@ def busy_day(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return path
 
 
-def _reader(day: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
-    """A connection opened by the content reader's own opener settings over *day*."""
+def _reader(day: Path | str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: Any = None) -> Any:
+    """A connection opened by the content reader's own opener settings over *day*, read through *files* when given."""
 
     def open_connection(**_: Any) -> Any:
         con = duckdb_connect.connect()
+        if files is not None:
+            con.register_filesystem(files)
         con.execute("SET threads=1")
         con.execute("SET TimeZone='UTC'")
         con.execute(f"ATTACH ':memory:' AS {rt.TELEMETRY_CATALOG_ALIAS}")
@@ -198,3 +205,58 @@ def test_reads_of_a_day_of_large_rows_fit_the_limit(tmp_path: Path, monkeypatch:
             assert _read(con, verb, **params), verb
         finally:
             con.close()
+
+
+class _CountedFiles(LocalFileSystem):
+    """Local files under counted://, which DuckDB treats as remote ones, counting the bytes it asks for."""
+
+    protocol = "counted"
+    cachable = False
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.fetched = 0
+
+    @classmethod
+    def _strip_protocol(cls, path: Any, remove_trailing_slash: bool = False) -> str:
+        return str(path).removeprefix("counted://")
+
+    def _open(self, path: str, mode: str = "rb", **_: Any) -> Any:
+        handle = open(path, mode)
+        read = handle.read
+
+        def counted(size: int = -1) -> bytes:
+            data = read(size)
+            self.fetched += len(data)
+            return data
+
+        return SimpleNamespace(read=counted, seek=handle.seek, tell=handle.tell, close=handle.close, closed=False, mode=mode)
+
+
+def test_a_repeat_read_of_a_day_downloads_no_file_again(
+    busy_day: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    os.utime(busy_day, (_START_MS / 1000, _START_MS / 1000))  # DuckDB keeps nothing of a file changed in the last seconds
+    files = _CountedFiles()
+    con = _reader(f"counted://{busy_day}", tmp_path, monkeypatch, files)
+
+    def fetched(verb: str, keep: bool, **params: Any) -> int:
+        kept_files.prepare(con, keep)
+        before = files.fetched
+        assert _read(con, verb, **params)
+        return files.fetched - before
+
+    search = {"purposes": list(cv.DEFAULT_PURPOSES), "from_row": 0, "pattern": "abc"}
+    slice_ = {"purposes": list(cv.DEFAULT_PURPOSES), "last_steps": 1}
+    tree = {"offset": 0, "max_rows": 200}
+    text = 1_000_000
+    try:
+        assert fetched("transcript_slice_masked", True, **slice_) > text
+        assert fetched("transcript_slice_masked", True, **slice_) == 0
+        assert fetched("transcript_search_masked", True, **search) == 0
+        assert fetched("session_transcript_masked", False, **tree) > text
+        assert fetched("transcript_slice_masked", True, **slice_) > text
+        monkeypatch.setattr(kept_files, "KEEP_CAP_BYTES", 0)
+        assert fetched("transcript_slice_masked", True, **slice_) > text
+    finally:
+        con.close()

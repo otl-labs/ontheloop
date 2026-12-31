@@ -259,6 +259,8 @@ class TestProjectConfigurationRuleLInputs:
         "path",
         [
             "docs/contracts/executor-personas.yaml",
+            "ontheloop/agents/personas.yaml",
+            "scripts/personas/persona_index.py",
             "ontheloop/settings.yaml",
             "scripts/settings/schema.py",
             "docs/contracts/decision-entry.yaml",

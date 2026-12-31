@@ -12,6 +12,7 @@ import scripts.checks.hygiene.validate_placement  # noqa: F401  -- registers "va
 from scripts.checks.contracts import _population
 from scripts.checks.contracts._evaluator_coverage import CoverageRow, LiveTable
 from scripts.contracts_schema import EvaluatorSpec
+from tests.fixtures import declared_subtrees
 
 _ROOT = Path(__file__).resolve().parents[3]
 
@@ -489,14 +490,7 @@ def test_evaluator_spec_accepts_each_kind_alone(kind: str) -> None:
 
 
 class TestDeclaredSubtrees:
-    ROW = {
-        "path": "sub/",
-        "index": "idx.yaml",
-        "evaluator": "some_check",
-        "extensions": [".yaml", ".txt"],
-        "members_key": "members",
-        "member_fields": ["contract"],
-    }
+    ROW = {**declared_subtrees.ROW, "member_fields": ["contract"]}
 
     def _tree(self, tmp_path: Path, index: str) -> Path:
         (tmp_path / "sub").mkdir()
@@ -549,6 +543,13 @@ class TestDeclaredSubtrees:
         root = self._tree(tmp_path, index)
         (root / "sub" / "a.yaml").write_text("persona: a\n", encoding="utf-8")
         assert _population.subtree_member_failures(root, [self.ROW]) == []
+
+
+@pytest.mark.parametrize(("text", "row_overrides", "expected"), declared_subtrees.OWN_PART_CASES)
+def test_instance_members_reads_the_project_part_of_the_index(tmp_path, text, row_overrides, expected) -> None:
+    cdir, row = declared_subtrees.with_own_part(tmp_path, text)
+    failures = _population.subtree_member_failures(cdir, [{**row, **row_overrides}])
+    assert any(expected in f for f in failures) if expected else failures == []
 
 
 def _surface_tree(tmp_path: Path) -> None:

@@ -274,8 +274,8 @@ def test_apply_without_run_prefix_fails(tree: Path) -> None:
     _edit(
         tree,
         ".github/workflows/reconcile.yml",
-        'run: bash "$GITHUB_WORKSPACE/.dispatch-tooling/scripts/ci/neon_api_key.sh" run -- terraform apply',
-        "run: terraform apply",
+        'bash "$GITHUB_WORKSPACE/.dispatch-tooling/scripts/ci/neon_api_key.sh" run -- terraform apply',
+        "terraform apply",
     )
     assert any("not run through" in f for f in _run(tree))
 

@@ -201,6 +201,7 @@ def over_threshold(verdict: HealthVerdict, threshold_hours: float = RED_AGE_THRE
         verdict.status == "green"
         and verdict.unapplied_backlog > 0
         and verdict.record_age_hours >= STALE_GREEN_BACKLOG_THRESHOLD_HOURS
+        and not verdict.apply_unfinished
     )
     # Decision 190: unconditional -- the marker's OWN bounded-age escalation lives in
     # scripts.ci.convergence_classify (the drift workflow's stdlib delegate), not here. This

@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
 from scripts import repo_identity
+from scripts.ci.waiting_apply import unfinished_run_url
 from scripts.convergence_health.record import _parse_utc
 
 STUCK_APPROVAL_THRESHOLD_HOURS: float = 6.0
@@ -108,6 +109,26 @@ def find_stuck_gated_approvals(
     except Exception:  # noqa: BLE001
         pass
     return []
+
+
+def find_unfinished_apply(
+    gh_caller: Optional[Callable[[str], Any]] = None,
+    owner: Optional[str] = None,
+    repo: Optional[str] = None,
+) -> str:
+    """URL of a terraform-apply-sandbox run on main that waits or works, else "" -- also on any error, so a merged
+    change nobody can apply ages as an unapplied one. Listed unfiltered: GitHub's filtered listings can lag (rec-5909).
+    """
+    import json  # noqa: PLC0415
+    import os  # noqa: PLC0415
+
+    owner, repo = repo_identity.resolve(owner, repo)
+    caller = gh_caller or _make_github_caller(os.environ.get("GH_TOKEN", "") or os.environ.get("GITHUB_TOKEN", ""))
+    workflow = f"https://api.github.com/repos/{owner}/{repo}/actions/workflows/terraform-apply-sandbox.yml"
+    try:
+        return unfinished_run_url(json.dumps(caller(f"{workflow}/runs?per_page=100")))
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def find_reconcile_runs_since(

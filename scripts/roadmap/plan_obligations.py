@@ -32,24 +32,25 @@ from __future__ import annotations
 
 import argparse
 import sys
+from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterator
 
 import yaml
 
 from scripts.checks import _common
-from scripts.paths import ProjectRootNotFound, contract, contract_rel, role, role_rel
+from scripts.paths import ProjectRootNotFound, contract_rel, contract_schema, role, role_rel
 from scripts.roadmap import plan_decision_drafts, plan_lint, plan_rule_triggers
 
 ROOT: Path
-_CONTRACT_PATH: Path
+_CONTRACT_PATH: Path | Traversable
 
 
-def _lazy_attr(name: str) -> Path:
+def _lazy_attr(name: str) -> Path | Traversable:
     if name == "ROOT":
         return _common.ROOT
     if name == "_CONTRACT_PATH":
-        return contract("plan-obligations.yaml")
+        return contract_schema("plan-obligations.yaml")
     if name == "_RULES_PATH":
         return role("plan_obligation_rows")
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
@@ -63,7 +64,7 @@ def _root() -> Path:
     return sys.modules[__name__].ROOT
 
 
-def _contract_path() -> Path:
+def _contract_path() -> Path | Traversable:
     return sys.modules[__name__]._CONTRACT_PATH
 
 
@@ -105,7 +106,7 @@ def load_obligation_map(rules_path: Path | None = None) -> tuple[list[dict[str, 
     return [rule for rule in surfaces.values() if isinstance(rule, dict)], error
 
 
-def _read_mapping(path: Path) -> tuple[dict[str, Any] | None, str | None]:
+def _read_mapping(path: Path | Traversable) -> tuple[dict[str, Any] | None, str | None]:
     """Plain YAML read of a plan or a rows file -- never raises. Returns (data, error)."""
     try:
         text = path.read_text(encoding="utf-8")
@@ -288,7 +289,7 @@ def _enforced_elsewhere_entry_findings(
     return findings
 
 
-def _rows_in_contract(contract_path: Path) -> list[str]:
+def _rows_in_contract(contract_path: Path | Traversable) -> list[str]:
     data, error = _read_mapping(contract_path)
     if data is None:
         return [str(error)]
@@ -299,7 +300,9 @@ def _rows_in_contract(contract_path: Path) -> list[str]:
     ]
 
 
-def validate_obligation_grammar(rules_path: Path | None = None, *, contract_path: Path | None = None) -> list[str]:
+def validate_obligation_grammar(
+    rules_path: Path | None = None, *, contract_path: Path | Traversable | None = None
+) -> list[str]:
     """Hold the project's registration rules to the grammar docs/contracts/plan-obligations.yaml states
     (registration_rules) -- never raises; a malformed rows file yields findings, never an exception. A rule put back in
     the contract is a finding too; with a rules_path of its own a caller passes the contract to have it looked at.
