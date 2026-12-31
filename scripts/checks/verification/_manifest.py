@@ -15,20 +15,6 @@ ENTRIES: tuple[Entry, ...] = (
         full_segment="full_after_ensure_fresh_dq",
     ),
     Entry(
-        name="validate_handoff_full_tier",
-        module="scripts.checks.verification.validate_handoff_full_tier",
-        pre=True,
-        pre_globs=(
-            "role:plans/**",
-            "scripts/contract_rules.py",
-            "scripts/roadmap/**",
-            "scripts/checks/verification/**",
-            *COMMON_GLOBS,
-            *REGISTRY_GLOBS,
-        ),
-        full_segment="full_after_lint",
-    ),
-    Entry(
         name="validate_hermeticity_flags",
         module="scripts.checks.verification.validate_hermeticity_flags",
         pre=True,

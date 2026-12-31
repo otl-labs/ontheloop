@@ -4,9 +4,9 @@ shipped_contract(name) is what a build calls: it refuses a contract whose releas
 release_schema_defaults (a split row still holds this repository's own content), and one whose shipped form still names
 something of this repository's (own_names). unshippable() asks the same of every contract with that row, for the
 release-classification check. shipped_form(name, text) is the change itself, text in and text out: HISTORY lists become
-empty lists, so the strict models that require the key still load the file, OWN_VALUES are taken out or replaced, and On
-The Loop's decisions are cited by otl id (otl-294#c4), since an adopter's own are dec ids; SAMPLES stay as written. A
-shipped form is build output: never write one into the tree, where the lost-row guard reads the history.
+empty lists, so the strict models that require the key still load the file, OWN_VALUES and OWN_PARTS are taken out or
+replaced, and On The Loop's decisions are cited by otl id (otl-294#c4), since an adopter's own are dec ids; SAMPLES stay as
+written. A shipped form is build output: never write one into the tree, where the lost-row guard reads the history.
 
 own_names reads the path or file name of a contract as well, and finds each that does not ship. It does not judge other paths
 outside bin/ and the declared source and test roots: those are cross-references, not code an
@@ -82,6 +82,17 @@ OWN_VALUES: dict[str, str | None] = {
     "landed_by": None,
     "last_updated": None,
     "decisions_cited": None,
+}
+# Parts of one contract that say something of this repository alone: None takes the part out, any other value stands in its
+# place. The source keeps them. This is an exception to otl-301#c1 (a file holding two kinds splits); an entry goes when its
+# part moves out of the contract or starts to ship.
+OWN_PARTS: dict[str, dict[str, Any]] = {
+    "implement-scope-boundary.yaml": {
+        "invariants.content.earned_autonomy": None,
+        "invariants.content.enforcement_coverage.*.residual_owner": "the upstream repository",
+        "sanction_rows.roadmap_liveness_baseline_shrink": None,
+        "unmodelled_companions": [],
+    },
 }
 # validate_glossary reads the Decision that ratified the glossary out of this value, so that Decision alone ships.
 KEPT = frozenset({("glossary.yaml", "contract.ratified_via")})
@@ -367,6 +378,12 @@ def shipped_form(name: str, text: str) -> str:
                 del holder[key]
             else:
                 holder[key] = value
+    for spec, part in OWN_PARTS.get(name, {}).items():
+        for holder, key, _path in _sites(data, tuple(spec.split("."))):
+            if part is None:
+                del holder[key]
+            else:
+                holder[key] = part
     for path in _stray_history(data):
         raise NotShippable(f"{name}: change history at {path}, which HISTORY does not name")
     samples = {

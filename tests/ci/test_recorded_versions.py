@@ -99,6 +99,64 @@ def test_an_unrecorded_install_is_named(root: Path, arguments: str, named: str) 
 
 
 @pytest.mark.parametrize(
+    "line",
+    [
+        "./dist/a.whl",
+        "../a",
+        "/abs/x.whl",
+        "'./a b.whl'",
+        "$WHEELS",
+        "${WHEELS}/a.whl",
+        "https://x.example/a.whl",
+        "git+https://x.example/a.git",
+        "pyyaml/dist/a.whl",
+        "pyyaml @ https://x.example/a.whl",
+        "pyyaml==${VERSION}",
+        "pyyaml>=6 ./dist/a.whl",
+        "pyyaml[${EXTRA}]",
+        "pyyaml[./a]==6.0.5",
+    ],
+)
+@pytest.mark.parametrize("above", ["pyyaml==6.0.5", "# a comment that ends in a backslash \\"])
+def test_a_path_line_in_a_requirements_file_is_named(root: Path, line: str, above: str) -> None:
+    """rec-7869: a line that is not a package is named, also when the file or the constraints record the same name."""
+    (root / "paths.txt").write_text(f"{above}\n{line}\nboto3==1.2.3\n", encoding="utf-8")
+    assert guard.gaps("-r paths.txt -c requirements.txt", root) == [f"{line} in paths.txt is not a form this check reads"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "pyyaml",
+        "PyYAML >= 6, <7,!=6.0.1",
+        "pyyaml[x,y]~=6.0",
+        "pyyaml>=1!6.0 ; python_version > '3'",
+        "pyyaml>6 --hash=sha256:aa",
+    ],
+)
+def test_a_package_line_takes_its_version_from_the_constraints(root: Path, line: str) -> None:
+    (root / "open.txt").write_text(f"{line}\n", encoding="utf-8")
+    assert guard.gaps("-r open.txt -c requirements.txt", root) == []
+    assert guard.gaps("-r open.txt", root) == ["pyyaml from open.txt"]
+
+
+def test_a_pin_below_a_comment_that_ends_in_a_backslash_is_read(root: Path) -> None:
+    """pip never joins a comment line with the next line."""
+    (root / "noted.txt").write_text("# a note \\\npyyaml==6.0.5\n", encoding="utf-8")
+    assert guard.gaps("pyyaml -r noted.txt", root) == []
+
+
+@pytest.mark.parametrize("extras", ["cloud-tools", "Cloud_Tools", "CLOUD.tools", " cloud-tools , github "])
+def test_an_extra_is_matched_however_it_is_spelled(root: Path, extras: str) -> None:
+    """rec-7871: pip compares extras by their normal form (PEP 685), and the extra's own packages still follow the rule."""
+    project = root / "packages/ontheloop-py/pyproject.toml"
+    project.write_text(project.read_text(encoding="utf-8").replace("aws =", "Cloud_tools ="), encoding="utf-8")
+    install = f'-e "packages/ontheloop-py[{extras}]"'
+    assert guard.gaps(f"{install} -c requirements.txt", root) == []
+    assert guard.gaps(install, root) == [f"boto3 from packages/ontheloop-py[{extras}]"]
+
+
+@pytest.mark.parametrize(
     ("path", "text"),
     [
         (".github/workflows/w.yml", "on: push\njobs:\n  j:\n    steps:\n      - run: python -m pip install requests\n"),
@@ -191,6 +249,21 @@ def test_a_file_that_cannot_be_read_is_named(root: Path, path: str, text: str) -
     assert line.startswith(f"{path}: ") and line.endswith("is not a file this check can read")
 
 
+@pytest.mark.parametrize("path", [".github/workflows/w.yml", ".github/actions/a/action.yml", "scripts/ci/x.sh"])
+def test_a_file_that_cannot_be_opened_is_named(root: Path, path: str) -> None:
+    """rec-7871: a folder stands in for a file the runner may not open; both raise OSError."""
+    (root / path).mkdir(parents=True)
+
+    assert guard.unrecorded_installs(root) == ([f"{path}: is not a file this check can read"], 0)
+
+
+@pytest.mark.parametrize("flag", ["-r", "-c"])
+def test_a_requirements_file_that_cannot_be_read_is_named(root: Path, flag: str) -> None:
+    (root / "latin.txt").write_bytes(b"pyyaml==6.0.5  # caf\xe9\n")
+
+    assert f"{flag} latin.txt cannot be read" in guard.gaps(f"{flag} latin.txt", root)
+
+
 def test_every_live_install_takes_a_recorded_version() -> None:
     found, installs = guard.unrecorded_installs(current().project_root)
     assert found == []
@@ -203,6 +276,14 @@ def test_a_line_of_repeated_options_is_read_quickly(root: Path) -> None:
     (root / "scripts/ci/x.sh").write_text("pip " + "--python -! " * 40 + "\n", encoding="utf-8")
 
     assert guard.unrecorded_installs(root) == ([], 0)
+
+
+@pytest.mark.timeout(10)
+def test_a_line_of_repeated_versions_is_read_quickly(root: Path) -> None:
+    line = "pyyaml" + "==1!1" * 200 + "!"
+    (root / "long.txt").write_text(f"{line}\n", encoding="utf-8")
+
+    assert guard.gaps("-r long.txt", root) == [f"{line} in long.txt is not a form this check reads"]
 
 
 def test_the_reader_needs_no_packaging_library() -> None:
