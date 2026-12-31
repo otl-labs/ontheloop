@@ -42,7 +42,7 @@ import pytest
 import scripts.checks.registry as registry
 from scripts.checks import _common
 
-_UNSEQUENCED_CHECKS = ("validate_terraform_try", "validate_handoff_full_tier")
+_UNSEQUENCED_CHECKS = ("validate_terraform_try",)
 
 
 def _re_derive_pre_sequence() -> list[registry.Step]:

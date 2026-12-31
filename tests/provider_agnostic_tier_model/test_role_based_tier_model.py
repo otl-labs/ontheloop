@@ -16,9 +16,9 @@ from typing import Any
 import yaml
 
 from scripts import verification_graduation
+from scripts.llm import tier_selection
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-CONTRACT_PATH = REPO_ROOT / "docs" / "contracts" / "inference-provider.yaml"
 ROADMAP_PATH = REPO_ROOT / "docs" / "ROADMAP-PLATFORM.yaml"
 DECISIONS_PATH = REPO_ROOT / "docs" / "DECISIONS.md"
 PLAN_PATH = REPO_ROOT / "docs" / "plans" / "PLAN-provider-agnostic-tier-model.yaml"
@@ -31,6 +31,11 @@ METERED = "metered_marginal"
 LOCAL = "local"
 PRIMARY_ROLE = "primary"
 FALLBACK_ROLE = "warm_fetched_escape_hatch"
+
+
+def _contract() -> dict[str, Any]:
+    """The contract with the project's choices in it, as the resolver reads it."""
+    return tier_selection.load(REPO_ROOT)[0]
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:
@@ -77,7 +82,7 @@ def _tier_items() -> dict[str, dict[str, Any]]:
 
 def test_tier_rows_are_role_keyed_with_billing_shape() -> None:
     """Decision 173 clauses 1-2: the tier rows carry ROLES, never provider identity."""
-    contract = _load_yaml(CONTRACT_PATH)
+    contract = _contract()
     tier_model = contract["tier_model"]
     vocabulary = tier_model["billing_shape_vocabulary"]
     assert set(vocabulary) == {METERED, FIXED_ALLOWANCE, LOCAL}, vocabulary
@@ -117,7 +122,7 @@ def test_tier_rows_are_role_keyed_with_billing_shape() -> None:
 
 def test_fixed_allowance_tier_requires_remaining_allowance_assertion() -> None:
     """Decision 173 clause 4: the cold-start assertion follows the billing shape, both directions."""
-    contract = _load_yaml(CONTRACT_PATH)
+    contract = _contract()
     tier_model = contract["tier_model"]
 
     assert tier_model["cold_start_assertion_rule"].strip(), "cold_start_assertion_rule must be declared"
@@ -155,7 +160,7 @@ def test_valid_provider_set_and_registry_constants_untouched() -> None:
     """The T4.2-owned interim transport boundary and the retired set are outside this amendment."""
     from scripts.llm import model_registry
 
-    contract = _load_yaml(CONTRACT_PATH)
+    contract = _contract()
     executor_path = contract["provider_defaults"]["executor_path"]
     assert executor_path["valid_providers"] == ["gemini"], executor_path["valid_providers"]
     assert executor_path["default"] == "gemini", executor_path["default"]
