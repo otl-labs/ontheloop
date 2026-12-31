@@ -24,6 +24,7 @@ UNAVAILABLE = "box_unavailable"
 OUTPUT_CAP = 64 * 1024
 MAX_TIMEOUT_S = 3600
 _SETUP_ALLOWANCE_S = 30
+_HELPER_TIMEOUT_S = 60
 _TIMEOUT_SENT = "timeout: sending signal "
 _SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
@@ -110,12 +111,13 @@ class BoxResult:
 def _root_prefix() -> list[str] | None:
     if os.geteuid() == 0:
         return []
-    probe = subprocess.run(["sudo", "-n", "true"], capture_output=True, check=False)  # noqa: S607
+    probe = subprocess.run(["sudo", "-n", "true"], capture_output=True, check=False, timeout=_HELPER_TIMEOUT_S)  # noqa: S607
     return ["sudo", "-n"] if probe.returncode == 0 else None
 
 
 def _git(repo: Path, *args: str) -> str:
-    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, encoding="utf-8", check=True).stdout
+    argv = ["git", "-C", str(repo), *args]
+    return subprocess.run(argv, capture_output=True, encoding="utf-8", check=True, timeout=_HELPER_TIMEOUT_S).stdout
 
 
 def _package_path(repo: Path, commit: str) -> str:
@@ -134,11 +136,16 @@ def _python() -> tuple[str, str]:
 
 
 def run(command: str, *, repo: Path, commit: str, timeout_s: int = 60) -> BoxResult:
-    """Run command with bash in a disposable checkout of commit; origin/main there is commit too."""
+    """Run command with bash in a disposable checkout of commit in repo; origin/main there is commit too.
+
+    The result's outcome is RAN (exit_code is the command's own), TIMED_OUT (stopped after timeout_s seconds) or UNAVAILABLE
+    (nothing ran; reason says why). Its commit is the full id once resolved, else the text that was passed.
+    """
     if not (isinstance(command, str) and isinstance(commit, str) and isinstance(repo, Path)):
         return BoxResult(UNAVAILABLE, str(commit), reason="command and commit must be text and repo a Path")
     if type(timeout_s) is not int or not 1 <= timeout_s <= MAX_TIMEOUT_S:
         return BoxResult(UNAVAILABLE, commit, reason=f"timeout_s must be a whole number from 1 to {MAX_TIMEOUT_S}")
+    resolved = commit
     try:
         resolved = _git(repo, "rev-parse", "--verify", "--end-of-options", f"{commit}^{{commit}}").strip()
         prefix = _root_prefix()
@@ -154,8 +161,8 @@ def run(command: str, *, repo: Path, commit: str, timeout_s: int = 60) -> BoxRes
             argv += ["timeout", "-k", "5", str(timeout_s + _SETUP_ALLOWANCE_S)]
             argv += ["unshare", "-pmniu", "--fork", "--kill-child", "--mount-proc", "--"]
             return _collect([*argv, "bash", "-c", _BUILD, "box", *source, *inputs], resolved, ready)
-    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
-        return BoxResult(UNAVAILABLE, commit, reason=str(exc))
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return BoxResult(UNAVAILABLE, resolved, reason=str(exc))
 
 
 def _collect(argv: list[str], commit: str, ready: str) -> BoxResult:

@@ -40,19 +40,24 @@ def reaches(address):
     except OSError:
         return False
 
+HIDDEN = ("/home", "/root", "/run", "/mnt", "/media", "/srv", "/var/tmp", "/dev/shm")
 stub = socket.create_server(("127.0.0.1", 0))
 mounts = [line.split()[1].encode().decode("unicode_escape") for line in open("/proc/self/mounts")]
 folders = {folder for folder in mounts if os.path.isdir(folder)} | {"/", "/etc", "/usr", "/var", "/opt", "/tmp"}
 status = dict(line.rstrip("\n").split(":\t", 1) for line in open("/proc/self/status") if ":\t" in line)
 git = lambda *args: subprocess.run(["git", *args], capture_output=True, encoding="utf-8").stdout.strip()
 print(json.dumps({
-    "not_read_only": sorted(f for f in folders if not os.statvfs(f).f_flag & os.ST_RDONLY),
+    # a host's mount under /proc stays listed beneath the box's new proc, where its path is a plain folder of that proc
+    "not_read_only": sorted(
+        f for f in folders
+        if not os.statvfs(f).f_flag & os.ST_RDONLY and (f == "/proc" or os.stat(f).st_dev != os.stat("/proc").st_dev)
+    ),
     "writable": sorted(folder for folder in folders if writable(folder)),
     "copy_writable": writable(os.getcwd()),
     "mount_namespace": os.readlink("/proc/self/ns/mnt"),
     "ids": [os.getresuid(), os.getresgid(), os.getgroups()],
     "privileges": {key: status[key].strip() for key in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb", "NoNewPrivs")},
-    "hidden": {f: os.listdir(f) for f in ("/home", "/root", "/run", "/mnt", "/var/tmp", "/dev/shm") if os.path.isdir(f)},
+    "hidden": {f: os.listdir(f) for f in HIDDEN if os.path.isdir(f)},
     "interfaces": [name for _, name in socket.if_nameindex()],
     "reaches": [reaches(stub.getsockname()), reaches(("192.0.2.1", 80))],
     "environment": dict(os.environ),
@@ -207,6 +212,17 @@ def test_each_kind_of_caller_gets_its_way_to_root(
     monkeypatch.setattr(command_box.os, "geteuid", lambda: euid)
     monkeypatch.setattr(command_box.subprocess, "run", sudo)
     assert command_box._root_prefix() == prefix
+
+
+def test_nothing_runs_when_a_helper_hangs(monkeypatch: pytest.MonkeyPatch) -> None:
+    def hang() -> None:
+        raise subprocess.TimeoutExpired(["sudo", "-n", "true"], 60)
+
+    monkeypatch.setattr(command_box, "_root_prefix", hang)
+    result = _box("echo it ran")
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, capture_output=True, encoding="utf-8", check=True)
+    assert (result.outcome, result.output, result.commit) == (UNAVAILABLE, "", head.stdout.strip())
+    assert result.reason
 
 
 def test_nothing_runs_without_root_or_sudo(monkeypatch: pytest.MonkeyPatch) -> None:
