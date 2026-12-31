@@ -1,7 +1,8 @@
 """Tests for validate_rec_relevance_contract() -- T3.8 enum-drift guard."""
 
 import sys
-from contextlib import AbstractContextManager
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -9,11 +10,18 @@ import yaml
 
 from scripts.checks import registry
 from scripts.checks.ops_governance.validate_rec_relevance_contract import validate_rec_relevance_contract
+from scripts.paths import use_project
+from tests.fixtures.project_root import project_file_rel
 
 
-def _release(root: Path) -> AbstractContextManager[object]:
-    """Give the check root's contract files as the release's own."""
-    return patch("scripts.paths.contract_schema", lambda name: root / "docs" / "contracts" / name)
+@contextmanager
+def _release(root: Path) -> Iterator[None]:
+    """Give the check root's contract files as the release's own, in a project rooted there."""
+    marker = root / project_file_rel()
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("schema_version: 1\n", encoding="utf-8")
+    with use_project(root), patch("scripts.paths.contract_schema", lambda name: root / "docs" / "contracts" / name):
+        yield
 
 
 class TestValidateRecRelevanceContract:

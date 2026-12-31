@@ -400,6 +400,7 @@ class TestSizeFindingsDegradeQuietly:
         assert [f.field for f in pdd.findings_for_plan(_plan(tmp_path, _draft().replace(_OPTIONS, "")))] == ["size"]
         monkeypatch.setattr(pdd, "contract_schema", lambda name: tmp_path / "bare" / name)
         assert pdd._size_findings(_draft().replace(_OPTIONS, ""), "demo") == []
+        assert pdd._read_yaml("decision-entry.yaml") == {}
 
     def test_a_contract_that_no_longer_parses_skips_the_size_legs(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
