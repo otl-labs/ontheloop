@@ -360,7 +360,7 @@ class TestOptionsSizeDelegatesAndPlan:
 
     def test_a_draft_listed_in_the_exemptions_for_its_plan_passes_without_options(self, tmp_path: Path, activate) -> None:
         root = activate(tmp_path / "live")
-        _live_contracts(root, "decision-entry.yaml", "decision-kind.yaml", "north-star.yaml")
+        _live_contracts(root, "north-star.yaml")
         listing = root / role_rel("decision_options_exemptions")
         listing.parent.mkdir(parents=True, exist_ok=True)
         listing.write_text("exempt_sidecars:\n- {slug: demo, title: Drafted}\n", encoding="utf-8")
@@ -392,18 +392,21 @@ class TestOptionsSizeDelegatesAndPlan:
 
 
 class TestSizeFindingsDegradeQuietly:
-    def test_a_missing_exemptions_file_or_contract_adds_no_exemption_and_no_crash(self, tmp_path: Path, activate) -> None:
+    def test_a_missing_exemptions_file_or_contract_adds_no_exemption_and_no_crash(
+        self, tmp_path: Path, activate, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         live = activate(tmp_path / "live")
-        _live_contracts(live, "decision-entry.yaml", "decision-kind.yaml", "north-star.yaml")
+        _live_contracts(live, "north-star.yaml")
         assert [f.field for f in pdd.findings_for_plan(_plan(tmp_path, _draft().replace(_OPTIONS, "")))] == ["size"]
-        activate(tmp_path / "bare")
-        assert pdd._size_findings(_draft(), "demo") == []
+        monkeypatch.setattr(pdd, "contract_schema", lambda name: tmp_path / "bare" / name)
+        assert pdd._size_findings(_draft().replace(_OPTIONS, ""), "demo") == []
 
-    def test_a_contract_that_no_longer_parses_skips_the_size_legs(self, tmp_path: Path, activate) -> None:
-        root = activate(tmp_path / "broken")
-        _live_contracts(root)
-        (root / "docs" / "contracts" / "decision-entry.yaml").write_text("size_governance: [", encoding="utf-8")
-        assert pdd._size_findings(_draft(), "demo") == []
+    def test_a_contract_that_no_longer_parses_skips_the_size_legs(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / "decision-entry.yaml").write_text("size_governance: [", encoding="utf-8")
+        monkeypatch.setattr(pdd, "contract_schema", lambda name: tmp_path / name)
+        assert pdd._size_findings(_draft().replace(_OPTIONS, ""), "demo") == []
 
     @pytest.mark.parametrize("text", ["a: [", "other: 1\n"])
     def test_a_key_in_an_unparseable_or_keyless_file_does_not_resolve(self, tmp_path: Path, activate, text: str) -> None:
