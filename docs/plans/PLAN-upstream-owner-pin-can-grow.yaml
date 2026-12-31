@@ -1,0 +1,150 @@
+schema_version: 7
+# No handoff_policy, on purpose: the field is optional (plan_document.py: HandoffPolicy | None = None), plan_critic.yaml says a plan without it is no
+# finding, and Decision 325 cl.1-2 ended the local full run it promises; main's run covers the merge.
+slug: upstream-owner-pin-can-grow
+intent: >-
+  A test holds the shipped scope boundary contract to exactly one row that names an owner, so the next enforcement row with an owner of its
+  own fails a build whose shipped form is right. The test compares the shipped owners with the contract's own rows instead, and still fails
+  when an owner of ours ships or a row is lost (rec-7874).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-upstream-owner-pin-can-grow.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7874 (ws-release-prep), a finding of the code review on rec-7290's build (PR 4122). No
+  tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:181, dec:235]
+amends: []
+introduces: []
+scope:
+  - file: tests/release/test_shipped_scope_contracts.py
+    action: Modify
+    purpose: >-
+      Two helpers. _owners lists the residual_owner values of invariants.content.enforcement_coverage in a contract read as data.
+      _owners_are_upstream(source, form) is true when the form's list is "the upstream repository" once for each owner in the source's list,
+      and that list is not empty. In test_the_parts_that_are_ours_alone_are_out_of_the_shipped_scope_boundary it replaces the comparison with a
+      list of one; the other assertions stay. The new test_the_owner_pin_holds_with_a_second_enforcement_row, the rec's acceptance, adds a
+      second row with an owner to the contract's data, builds its shipped form and asserts that the helper is true; and asserts that it is
+      false for a form with one owner lost, with an owner of ours left in, and with none.
+bundled_recommendations: [rec-7874]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One assertion of a test changes and one test is added; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    "Covers: the residual_owner values of invariants.content.enforcement_coverage in the shipped form of implement-scope-boundary.yaml, for any
+    number of rows from one up. Not covered: a row of the source that names no owner; an owner named under another key; and the other exact
+    comparisons in this file, which name the parts that are ours alone and are meant to change with them."
+  - A second enforcement row that names an owner leaves the tests green.
+  - A form in which an owner of ours is left in, or a row's owner is lost, or no row has an owner fails the test, as it does today.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The rec's acceptance.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/release/test_shipped_scope_contracts.py::test_the_owner_pin_holds_with_a_second_enforcement_row
+    expected: exit 0; red before (the test does not exist).
+    fix_if: the helper refuses a right form or accepts a wrong one; correct the helper
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: upstream-owner-pin-can-grow
+  - step: 2
+    phase: pre-deploy
+    action: The changed test still catches a build that lets an owner of ours ship, and one that drops the owners, with the real contract.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import copy
+
+      import yaml
+
+      from scripts.release import shipped_contract as sc
+      from tests.release import test_shipped_scope_contracts as tests
+
+      check = tests.test_the_parts_that_are_ours_alone_are_out_of_the_shipped_scope_boundary
+      form = yaml.safe_load(sc.shipped_contract(tests.SCOPE))
+      check({tests.SCOPE: form})
+      kept, owner = copy.deepcopy(sc.OWN_PARTS), "invariants.content.enforcement_coverage.*.residual_owner"
+      broken = {"left in": None, "another name": "someone else", "dropped": None}
+      for name, value in broken.items():
+          parts = copy.deepcopy(kept)
+          if name == "left in":
+              del parts[tests.SCOPE][owner]
+          else:
+              parts[tests.SCOPE][owner] = value
+          sc.OWN_PARTS = parts
+          wrong = yaml.safe_load(sc.shipped_form(tests.SCOPE, sc.contract(tests.SCOPE).read_text(encoding="utf-8")))
+          assert wrong != form, name
+          try:
+              check({tests.SCOPE: wrong})
+          except AssertionError:
+              continue
+          raise SystemExit(f"not caught: {name}")
+      print("three wrong builds caught")
+      EOF
+    expected: exit 0 and the last line prints.
+    fix_if: a wrong build is not caught; correct the test, never this step
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: It patches the module's table in memory; step 1's record is the lasting guard and holds the same three cases on made-up rows.
+  - step: 3
+    phase: pre-deploy
+    action: The file's suite passes.
+    command: bin/venv-python -m pytest -q tests/release/test_shipped_scope_contracts.py
+    expected: exit 0
+    fix_if: a test fails; correct what this change broke, never drop an assertion
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Every full tier runs this suite.
+test_obligations:
+  - source: tests/release/test_shipped_scope_contracts.py
+    behavior: every owner in the shipped scope boundary is the upstream repository, one for each row of the source that names one
+    verification_step: 1
+    test_selector: tests/release/test_shipped_scope_contracts.py::test_the_owner_pin_holds_with_a_second_enforcement_row
+    red_green_expectation: absent before; green after, and red when the helper is the old comparison with a list of one
+constraints:
+  - >-
+    Nothing is loosened (Decision 235). For the one row there is today the new assertion accepts and refuses what the old one does; with more
+    rows it asks for the upstream name in every one of them.
+  - Only the test file changes, beside the graduation shard step 1 owes.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Why the number of rows is compared too, and not only at least one and each right, as the rec words it: with two rows in the source, a form that lost one would pass the rec's wording. The source's own rows give the number, so nothing has to be kept in step by hand."
+  - "The build owes one weakening disposition: validate_weakening_candidates lists the changed assertion as assertion-changed. Its label is growth-safe-pin, cited as tests/release/test_shipped_scope_contracts.py::test_the_owner_pin_holds_with_a_second_enforcement_row."
+  - "The contract changed alone selects this test file (derive_affected_tests on 091f52da), so a pull request that adds the second row runs it."
+  - "Same file, unbuilt or open: none (open pull requests and plans read 2026-12-31; the only plan that names it is PLAN-scope-and-compaction-contracts-ship, built by PR 4122)."
+  - "Prototype: /mnt/project-files/project-config/rec-7874/PROTOTYPE.diff (outside the repository), on 091f52da. Steps 1 to 3 pass on it. The runs, the selection and the candidate list here were read while planning."
+  - "red_overlap on 091f52da: blocked by rec-7630 alone (slo_breached, no shared file). Deferred: rec-7630, the Terraform apply sign-in, is root-caused and planned by the Release Prep project as rec-7548, and this plan edits none of its files."
+  - "Decision-scout round 1: NO_FLAGS. CITE dec:181, dec:235. Decisions triaged: 280 of 280. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.9 2/5 -- The contract under test carries the weakening rules that keep that gate with humans, and the change keeps the test of its shipped form accurate as coverage rows grow. The link is indirect: it removes a future false red and moves no approval authority."
+  - "Nothing deploys and no file here needs an owner's review."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:c69422a7e099fbe233dabd548c04cc3506ca6df8285c0a16dfe7942b67e9cd45"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164017302457"
+    blocking: 0
+    nits: 3
+    category_consistency: []
+    findings:
+      - {id: "5d:context[1]", severity: nit, origin: mechanical, anchor: "context[1]", subject: "the disposition is cited by the test file's full path, which the check resolves", disposition: applied-wording}
+      - {id: "11:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "The first criterion states the coverage (Decision 181 cl.2); the second and third are the ones to test", disposition: build-note}
+      - {id: "5d:context[4]", severity: nit, origin: judgement, anchor: "context[4]", subject: "Run steps 1 to 3 and red_overlap again on main as it then stands; the prototype's results can't be read from the repository", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The helpers and the two tests, then the graduation shard of step 1 and the weakening disposition.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7874; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.

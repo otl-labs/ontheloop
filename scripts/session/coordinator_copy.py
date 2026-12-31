@@ -1,4 +1,5 @@
-"""Write or check the generated shared-store copies of docs/contracts/coordinator.yaml and its harness profiles."""
+"""Write or check the generated copies of docs/contracts/coordinator.yaml and its harness profiles: the shared-store ones
+(write, check) and the one the ontheloop plugin ships (plugin)."""
 
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ from scripts.paths import CONTRACTS_REL, contract_rel, current
 
 CONTRACT = contract_rel("coordinator.yaml")
 PROFILE_GLOB = f"{CONTRACTS_REL}/coordinator-harness-*.yaml"
+PLUGIN_COPY = Path(".claude") / "coordinator"
 HEADER = "# GENERATED from {path} at {sha} -- DO NOT EDIT\n"
 
 
@@ -86,12 +88,30 @@ def check(directory: Path, ref: str) -> int:
     return 1 if stale else 0
 
 
+def plugin(root: Path) -> int:
+    """Copy the working tree's contract and profiles into the plugin byte for byte; a test holds the two equal."""
+    target = root / PLUGIN_COPY
+    sources = [root / CONTRACT, *sorted(root.glob(PROFILE_GLOB))]
+    target.mkdir(parents=True, exist_ok=True)
+    for source in sources:
+        (target / source.name).write_bytes(source.read_bytes())
+    for orphan in _orphans(target, {s.name for s in sources}):
+        orphan.unlink()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["write", "check"])
-    parser.add_argument("directory", type=Path)
+    parser.add_argument("mode", choices=["write", "check", "plugin"])
+    parser.add_argument("directory", type=Path, nargs="?")
     parser.add_argument("--ref", default="origin/main")
     args = parser.parse_args(argv)
+    if args.mode == "plugin":
+        if args.directory is not None:
+            parser.error("plugin takes no directory")
+        return plugin(current().project_root)
+    if args.directory is None:
+        parser.error(f"{args.mode} needs a directory")
     return (write if args.mode == "write" else check)(args.directory, args.ref)
 
 

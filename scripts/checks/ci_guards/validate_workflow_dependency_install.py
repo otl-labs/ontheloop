@@ -45,6 +45,7 @@ invocation), a DIFFERENT literal on the vacuous branch -- load-bearing output, n
 RECORDED VERSIONS (rec-7594): every pip install takes each package at a version this repository records. The rule and
 its reader are scripts/ci/recorded_versions.py; this check runs it over the workflows, the local composite actions and
 scripts/ci/*.sh, and prints "recorded package versions: enforced over N pip install(s)".
+A requirements line that is not a package, a comment or a --hash line fails too, and each failure ends with its own remedy.
 
 Deferred to rec-3989: the grammar covers MODULE invocation (`-m scripts.X`) only -- a file-path or
 heredoc invocation shape is invisible to it. Benign today; forward under-enforcement only.
@@ -59,7 +60,7 @@ import sys
 from pathlib import Path
 
 from scripts import dependency_graph
-from scripts.checks import registry
+from scripts.checks import _common, registry
 from scripts.checks._source_roots import require_source_roots, resolve_module
 from scripts.checks.ci_guards import _package_install, _workflow_shell_bodies
 from scripts.ci import recorded_versions
@@ -94,10 +95,7 @@ _FAILURE_TEMPLATE = (
 )
 
 
-_UNRECORDED_TEMPLATE = (
-    "recorded package versions: {line} -- no file of this repository records the version this pip install takes. "
-    "Name the package with == in a requirements file and install with `-c` or `-r` that file, without --upgrade."
-)
+_UNRECORDED_TEMPLATE = "recorded package versions: {gap} -- {gap.remedy}"
 
 
 def _blank_shell_comments(text: str) -> str:
@@ -275,8 +273,8 @@ def check_workflow_dependency_installs() -> tuple[list[str], int]:
 
 def check_recorded_versions() -> tuple[list[str], int]:
     """(violations, pip installs read) over the same root the workflow scan reads."""
-    found, installs = recorded_versions.unrecorded_installs(Path(_workflow_shell_bodies._common.ROOT))
-    return [_UNRECORDED_TEMPLATE.format(line=line) for line in found], installs
+    found, installs = recorded_versions.unrecorded_installs(Path(_common.ROOT))
+    return [_UNRECORDED_TEMPLATE.format(gap=gap) for gap in found], installs
 
 
 @registry.register("validate_workflow_dependency_install", owner="platform")

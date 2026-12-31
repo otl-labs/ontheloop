@@ -14,8 +14,10 @@ import yaml
 
 from scripts.checks import registry
 from scripts.checks.ci_guards import validate_claude_p_retry_wrapper as subject
+from scripts.paths import role_rel
 
 _REPO_ROOT = Path(__file__).parents[3]
+AGENTS = role_rel("agents")
 _UNIT = "claude_p_files"
 
 _UNWRAPPED = """name: agent
@@ -172,7 +174,7 @@ _PAIRED = (
 
 
 def _agents(*sites: str) -> str:
-    """A config/agents.yaml whose one exempt row carries the given call_sites."""
+    """An agent surface list whose one exempt row carries the given call_sites."""
     row = {"id": "x", "host": "github_actions", "call_sites": list(sites)}
     row["capture"] = {"state": "exempt", "decision": "238 cl.1", "withholds": "w", "bytes_at": "b"}
     doc = {"hosts": ["github_actions"], "transports": [], "withheld_vocabulary": [], "surfaces": [row]}
@@ -197,7 +199,8 @@ def _tree(
         (tmp_path / "config" / "telemetry").mkdir(parents=True)
         (tmp_path / "config" / "telemetry" / "capture.yaml").write_text(switch, encoding="utf-8")
     if agents is not None:
-        (tmp_path / "config" / "agents.yaml").write_text(agents, encoding="utf-8")
+        (tmp_path / AGENTS).parent.mkdir(parents=True)
+        (tmp_path / AGENTS).write_text(agents, encoding="utf-8")
     return tmp_path
 
 
@@ -262,7 +265,7 @@ class TestClaudePCapturePairing:
     def test_a_stale_exemption_fails(self, tmp_path: Path) -> None:
         stale = _agents(".github/actions/gone")
         assert _pairing(tmp_path, switch="enabled: true\n", agents=stale) == [
-            "stale exemption: .github/actions/gone is not a claude_p_retry.sh call site (config/agents.yaml)"
+            f"stale exemption: .github/actions/gone is not a claude_p_retry.sh call site ({AGENTS})"
         ]
 
     def test_an_unwrapped_call_in_an_action_is_flagged(self, tmp_path: Path) -> None:
