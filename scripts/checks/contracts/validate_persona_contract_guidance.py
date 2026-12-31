@@ -6,8 +6,9 @@ scripts/persona_contracts/guidance_file_evidence.py. This check does not ship: t
 prompts' author, and an adopter's guidance is held by the owner rule of validate_persona_contracts alone.
 
 Not covered (Decision 181 cl.2): softening on a defect class that no case holds, or by a later edit (rec-5603); whether
-the code-owner rule binds agents (rec-2827); a count started again after a small change, whose ended runs stay under
-earlier; a record written by hand, which its pull request's review would have to catch.
+the code-owner rule binds agents, or a named owner exists and has write access (rec-2827); a count started again after a
+small change, whose ended runs stay under earlier; a record written by hand, which its pull request's review would have
+to catch; a CODEOWNERS file at the root or under docs/, which GitHub reads and the owner rule reads as no owner.
 """
 
 from __future__ import annotations
