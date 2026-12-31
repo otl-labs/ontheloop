@@ -3,8 +3,9 @@
 Asserts docs/contracts/inference-provider.yaml's provider_defaults.executor_path
 (valid_providers/default) agrees with scripts/llm/model_registry.py's
 _VALID_PROVIDERS / _DEFAULT_EXECUTOR_PROVIDER, and that retired_providers stay disjoint from the
-valid set. When the contract carries a tier_model mapping, a further leg resolves every persona and
-tier role through scripts/llm/tier_selection.py (project-configuration.yaml read from the same directory), and a
+valid set. When the contract carries a tier_model mapping, a further leg joins the project's
+choices to it, resolves every persona and tier role through scripts/llm/tier_selection.py and holds each persona it names to
+the persona index (project-configuration.yaml read from the same directory, the choices from its project file), and a
 capability_class leg checks the class vocabulary, the member and class rows and rule (a) (rec-5646), and that
 each member key names a persona id or a live source-registry id (rec-6111).
 """
@@ -70,18 +71,20 @@ def _check_retired_providers(failed: list[str], retired: list) -> None:
         failed.append(f"Inference-provider registry: {_CONTRACT_NAME} retired_providers overlap valid providers: {overlap}")
 
 
-def _check_tier_selection(failed: list[str], target_dir: Path, data: dict) -> int:
+def _check_tier_selection(failed: list[str], target_dir: Path, data: dict) -> tuple[int, dict]:
+    """How many pairs resolve, and the contract with the project's choices joined, or as it stands when they do not fit."""
     if not isinstance(data.get("tier_model"), dict):
-        return 0
+        return 0, data
     from scripts.llm import tier_selection  # noqa: PLC0415
 
+    joined = data
     try:
-        project_configuration = tier_selection._load_one(target_dir / "project-configuration.yaml")
-        selections = tier_selection.resolve_all(inference_provider=data, project_configuration=project_configuration)
+        joined, project_configuration = tier_selection.load(target_dir.parent.parent)
+        selections = tier_selection.resolve_all(inference_provider=joined, project_configuration=project_configuration)
     except tier_selection.TierSelectionError as exc:
         failed.append(f"Inference-provider registry: {exc}")
-        return 0
-    return len(selections)
+        return 0, joined
+    return len(selections), joined
 
 
 def _string_list(value: object) -> bool:
@@ -185,6 +188,9 @@ def _check_capability_class(failed: list[str], target_dir: Path, data: dict) -> 
             if not _string_list(block.get(key)):
                 failed.append(f"{prefix} capability_class.{key} is absent, not a list of unique strings")
     personas = _registry_personas(failed, target_dir)
+    for name in tier_selection._persona_names(data):
+        if personas and name not in personas:
+            failed.append(f"{prefix} {tier_selection.CHOICES}.personas names {name!r}, which is no persona id")
     config_path = target_dir / "project-configuration.yaml"
     try:
         project_configuration = tier_selection._load_one(config_path)
@@ -236,8 +242,8 @@ def validate_inference_provider_registry(failed: list[str], *, contracts_dir: Pa
         examined_count += len(retired_providers)
         _check_retired_providers(failed, retired_providers)
 
-    resolved = _check_tier_selection(failed, target_dir, data)
-    _check_capability_class(failed, target_dir, data)
+    resolved, joined = _check_tier_selection(failed, target_dir, data)
+    _check_capability_class(failed, target_dir, joined)
     examined_count += resolved
 
     registry.examined(examined_count, unit="provider_registry_entries")

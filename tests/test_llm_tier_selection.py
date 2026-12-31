@@ -13,6 +13,7 @@ import yaml
 from scripts.llm import tier_selection as ts
 from scripts.paths import resolve
 from tests.fixtures import litellm_capture as cap
+from tests.fixtures import provider_choices
 
 _ROOT = Path(__file__).resolve().parents[1]
 _CONTRACTS = ("docs/contracts/inference-provider.yaml", "docs/contracts/project-configuration.yaml")
@@ -386,9 +387,8 @@ def test_cli_check_same_vendor_fixture(tmp_path: Path, capsys: pytest.CaptureFix
     provider, config = ts.load(_ROOT)
     _same_vendor(provider, config)
     cap.contracts_copy(tmp_path)
-    for rel, data in zip(_CONTRACTS, (provider, config), strict=True):
-        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / rel).write_text(yaml.safe_dump(data), encoding="utf-8")
+    provider_choices.write(tmp_path, provider)
+    (tmp_path / _CONTRACTS[1]).write_text(yaml.safe_dump(config), encoding="utf-8")
     assert ts.main(["--check", "--root", str(tmp_path)]) == 1
     assert "2(b) vendor_independence" in capsys.readouterr().out
 

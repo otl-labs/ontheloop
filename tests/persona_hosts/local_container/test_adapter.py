@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from scripts.llm import tier_selection
 from src.persona_hosts.local_container import adapter
 from src.persona_hosts.local_container.adapter import run_argv, run_image
 from src.turn_capture.host_run import parse_persona_host_run
@@ -70,6 +71,14 @@ def test_unlisted_variables_refused() -> None:
         run_argv(REF, "p", "/i", "/e", key_variable="AWS_SECRET_ACCESS_KEY")
     with pytest.raises(ValueError):
         run_argv(REF, "p", "/i", "/e", key_variable=KEY, base_url_variable="HTTP_PROXY")
+
+
+def test_base_url_variables_cover_every_committed_role() -> None:
+    contract, _ = tier_selection.load()
+    rows = contract["model_id_formats"]["litellm_tier_models"].values()
+    prefixes = {row["default_model"].split("/", 1)[0].upper() for row in rows if row.get("default_model")}
+    assert prefixes
+    assert {f"{prefix}_API_BASE" for prefix in prefixes} <= adapter._base_url_variables()
 
 
 def test_argv_has_no_forbidden_element() -> None:
