@@ -29,6 +29,7 @@ CONTRACT_PATH = REPO_ROOT / "docs" / "contracts" / "implement-scope-boundary.yam
 AGENTS_PATH = REPO_ROOT / "AGENTS.md"
 SKILL_PATH = REPO_ROOT / ".claude" / "skills" / "implement" / "SKILL.md"
 CODE_REVIEW_SKILL_PATH = REPO_ROOT / ".claude" / "skills" / "code-review" / "SKILL.md"
+CODE_REVIEWER_PATH = REPO_ROOT / "docs" / "contracts" / "personas" / "code_reviewer.yaml"
 FILE_ROUTER_PATH = REPO_ROOT / "docs" / "contracts" / "file-router.yaml"
 DECISIONS_PATH = REPO_ROOT / "docs" / "DECISIONS.md"
 
@@ -225,25 +226,19 @@ class TestProseSurfacesPointAtContract:
             assert token not in section
 
     def test_code_review_skill_requires_weakening_dispositions(self) -> None:
-        """PLAN-test-weakening-surfacing: the Testing section's Weakening candidates bullet and
-        the Output Format's Weakening Dispositions section, asserted on the bullet alone (since
-        "High" already appears elsewhere in the Testing section)."""
+        """The skill runs the candidates command and reports each disposition; the persona's prompt, which the skill
+        applies (rec-7923), says how to judge one and that a weakening or a missing disposition is High."""
         text = CODE_REVIEW_SKILL_PATH.read_text(encoding="utf-8")
-        i = text.find("### 3. Testing")
-        assert i >= 0
-        section = re.split(r"\n#{2,3} ", text[i:], maxsplit=1)[0]
-        bullet_match = re.search(r"- \*\*Weakening candidates\*\*.*?(?=\n- |\Z)", section, re.DOTALL)
-        assert bullet_match, "the Weakening candidates bullet is missing from the Testing section"
-        bullet = bullet_match.group(0)
-        assert "scripts.checks.verification.validate_weakening_candidates" in bullet
-        assert "review_dispositions" in bullet
-        assert "High" in bullet
-
-        output_format_idx = text.find("### Test Completeness")
-        assert output_format_idx >= 0
-        tail = text[output_format_idx:]
+        assert "docs/contracts/personas/code_reviewer.yaml" in text
+        assert "scripts.checks.verification.validate_weakening_candidates" in text
+        tail = text[text.index("### Test Completeness") :]
         assert "### Weakening Dispositions" in tail
         assert "weakening_dispositions" in tail
+        contract = yaml.safe_load(CODE_REVIEWER_PATH.read_text(encoding="utf-8"))
+        template = contract["prompt_template"]
+        testing = " ".join(template[template.index("[dimension 3,") : template.index("[dimension 4,")].split())
+        assert "Disposition each weakening_candidates item per review_dispositions" in testing
+        assert "High when an item is a weakening or lacks a disposition" in testing
 
 
 class TestFileRouterRegistration:
