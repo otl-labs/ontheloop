@@ -2,14 +2,14 @@ schema_version: 7
 slug: functions-know-both-buckets
 intent: >-
   One DuckLake package gives the right answer in the test account and in production, and behaves in production as it does
-  today, so production can later receive exactly the artifact that ran in test (rec-7872, T2.57, NS.2).
+  today, so production can later receive exactly the artifact that ran in test (rec-7872, T2.57, NS.9).
 plan_type: IMPLEMENTATION
 verification_tier: V3
 plan_path: docs/plans/PLAN-functions-know-both-buckets.yaml
 phase: >-
   T2.57 (SIT tier stood up): rec-7872, the code half that rec-5028 (c6) waits for; closes no criterion.
 closes_criteria: []
-cites: [dec:125, dec:128, dec:200, dec:230, dec:235, dec:236, dec:251, dec:252, dec:275, dec:330, dec:55, dec:79]
+cites: [dec:125, dec:128, dec:200, dec:230, dec:235, dec:236, dec:251, dec:252, dec:272, dec:275, dec:284, dec:301, dec:330, dec:55, dec:79]
 amends: []
 introduces: []
 scope:
@@ -20,8 +20,8 @@ scope:
       TELEMETRY_PROD_DATA_PATH keep their names and values, for scripts and the content reader, built from those three.
       is_data_path(data_path, prefix) is true only for exactly that prefix, a trailing slash aside, in one of the two buckets.
       own_data_path(prefix) returns the prefix in the bucket DUCKLAKE_DATA_PATH names and raises DuckLakeRuntimeError when it is
-      unset or names any other bucket. open_connection and get_warm_connection lose their default data_path; an empty one is
-      refused before the engine loads.
+      unset or names any other bucket. The default data_path of open_connection and get_warm_connection becomes an empty
+      string, still optional; only open_connection refuses an empty one, before the engine loads.
     new_imports: []
   - file: src/common/ducklake_event_reads.py
     action: Modify
@@ -83,7 +83,7 @@ scope:
     action: Modify
     purpose: >-
       provision_telemetry_catalog's data_path is ducklake-telemetry/ in the bucket DUCKLAKE_DATA_PATH names; one amendment_log row
-      at the head. Paid for by dropping auth_type's second copy of the operational action list and the breaker_probe aside; 50,337
+      at the head. Paid for by dropping auth_type's second copy of the operational action list; contract.description keeps its text; 50,435
       of 50,463 bytes on the prototype, no raise.
   - file: tests/common/test_ducklake_runtime_account_paths.py
     action: Create
@@ -119,8 +119,9 @@ acceptance_criteria:
   - "Covers: for the telemetry pin, the ducklake-telemetry/ prefix in the two buckets with or without the trailing slash
     (accepted); a bucket that is a longer, shorter or prefixed form of either name, no bucket, the smoke or ops prefix, a folder
     above or below the telemetry prefix, no scheme, an upper-case or https scheme, and an unset value (refused); the same buckets
-    and schemes for own_data_path. Not covered: a SIT function configured with PROD's bucket passes the pin, and only its AWS
-    permissions and the catalog's stored data_path stop it (the operator accepted this); the writer's, the reader's and the smoke
+    and schemes for own_data_path. Not covered: a SIT function configured with PROD's bucket passes the pin, as on main, and a
+    PROD function configured with SIT's bucket now passes it too (Decision 252 cl.3); only the function's AWS permissions and the
+    catalog's stored data_path stop either (the operator accepted a pin that takes both names); the writer's, the reader's and the smoke
     function's DUCKLAKE_DATA_PATH and the maintenance verbs' event data_path are used as given, as on main; the content reader's own
     handler and deploy_config.json (rec-5028), src/common/ducklake_spike.py, scripts and workflows (rec-7873) still name PROD."
   - >-
@@ -141,6 +142,8 @@ verification_plan:
       tests/common/test_ducklake_runtime_account_paths.py::test_own_data_path_refuses_an_unset_or_unknown_bucket
       tests/common/test_ducklake_runtime_account_paths.py::test_open_connection_without_a_data_path_refuses_before_loading_the_engine
       tests/common/test_ducklake_runtime_account_paths.py::test_a_smoke_path_is_smoke_in_either_account
+      tests/common/test_ducklake_runtime_account_paths.py::test_the_ops_handlers_open_through_their_own_opener_without_naming_a_path
+      tests/common/test_ducklake_runtime_account_paths.py::test_the_unedited_content_reader_answers_in_prod_as_before
       tests/common/test_ducklake_runtime_account_paths.py::test_no_other_module_under_src_names_prods_bucket
       -q
     expected: exit 0 with every test passing; red before (the file is not on main)
@@ -167,16 +170,17 @@ verification_plan:
     graduation_check_id: ducklake-maintenance-stays-in-its-own-bucket
   - step: 3
     phase: pre-deploy
-    action: The changed functions' existing suites pass, with PROD's values where a test sets any.
+    action: The existing suites of the changed functions and of the unedited content reader pass, with PROD's values where a test sets any.
     command: >-
       bin/venv-python -m pytest tests/lambdas/ducklake_maintenance/test_catalog_logins.py
       tests/lambdas/ducklake_maintenance/test_login_actions.py tests/lambdas/ducklake_maintenance/test_restore_rehearsal_actions.py
       tests/lambdas/ducklake_maintenance/handler/test_scratch_catalogue_only.py tests/lambdas/ducklake_reader tests/lambdas/ducklake_writer
       tests/lambdas/ducklake_telemetry_reader tests/lambdas/ducklake_telemetry_writer tests/test_ducklake_reader_handler.py
-      tests/test_ducklake_maintenance_smoke_handler.py -q
+      tests/test_ducklake_maintenance_smoke_handler.py tests/lambdas/ducklake_telemetry_content_reader
+      tests/test_ducklake_runtime_warm_connection.py tests/common/test_ducklake_runtime.py -q
       && grep -q DATA_PREFIXES tests/lambdas/ducklake_maintenance/test_catalog_logins.py
     expected: exit 0, no failure; red before on the grep, since main's test reads DATA_PATHS
-    fix_if: a PROD path or refusal differs from main's, or a test reaches a path with DUCKLAKE_DATA_PATH unset
+    fix_if: a PROD path or refusal differs from main's, the unedited content reader's suite fails on the new module, or a test reaches a path with DUCKLAKE_DATA_PATH unset
     hermetic: false
     graduation: waive
     graduation_waiver_reason: >-
@@ -303,7 +307,9 @@ constraints:
     A check keeps comparing a configured value with a name written in the code, never with another setting. Any check that would end
     up testing less than the acceptance criteria say goes to the operator (Decision 235).
   - Nothing under src/lambdas/ducklake_telemetry_content_reader/ and nothing under terraform/ is edited.
-  - In PROD every path, refusal and response stays as on main; the only new failure is an unset or unknown DUCKLAKE_DATA_PATH.
+  - >-
+    With PROD's configured values every path, refusal and response stays as on main. Two cases differ: an unset or unknown
+    DUCKLAKE_DATA_PATH now fails, and the pin and the smoke tests also answer yes for SIT's bucket.
   - The implementing agent invokes no deployed function and runs no maintenance verb or rehearsal (Decision 284 cl.4).
   - No SLOC or byte budget is raised (Decisions 128, 275).
   - No rescue agents or workaround loops (Decision 55).
@@ -316,11 +322,15 @@ context:
   - "PROD already has the setting: ducklake_lambdas.tf:312 and :356, ducklake_maintenance.tf:218 and
     ducklake_maintenance_smoke.tf:156 set DUCKLAKE_DATA_PATH; the telemetry functions read TELEMETRY_DATA_PATH and call no
     own_data_path. The rehearsal's ephemeral functions had neither, hence the script edit."
-  - "Every caller of open_connection and get_warm_connection under src/ and scripts/ passes data_path (read 2026-12-31), so removing
-    the default changes no caller."
+  - "Every caller of open_connection under src/ and scripts/ passes data_path (read 2026-12-31). The ops reader and writer call
+    get_warm_connection with an opener and no data_path, so the parameter must stay optional there; step 1 holds both."
+  - "Order agreed with Agents in GitHub, 2026-12-31: this build, then PLAN-telemetry-cleanup-twice-daily (rec-7721; same contract file,
+    re-measures its bytes), then rec-7623, whose provision_telemetry_catalog payload names PROD's path and is still accepted, and
+    rec-7624. If theirs merge first, this build takes main in. PR 3909 (rec-4253) shares no file and no deploy with it."
   - "Deploy (Decisions 79, 125): compute_affected_artifacts names the eight DuckLake artifacts. deploy-ducklake-lambdas.yml deploys
-    all but the content reader, whose own channel (Decision 272) wakes on its protective files only; it takes the new module at its
-    next approved deploy and works unchanged with either copy."
+    all but the content reader, whose own channel (Decision 272) wakes on its protective files only. Deferred for it,
+    with no step here: Decision 79's deploy step, which Decision 272's Coverage leaves to rec-5333 (open). It takes the new module at
+    its next approved deploy; steps 1 and 3 run its unedited code on the new module with PROD's settings."
   - "Coverage homes kept, their existing tests reach the new lines: tests/common/test_ducklake_runtime.py kept,
     tests/common/ducklake_event_reads kept, tests/lambdas/ducklake_telemetry_reader/test_handler.py kept,
     tests/lambdas/ducklake_telemetry_writer/test_handler.py kept, tests/test_ducklake_reader_handler.py kept,
@@ -328,10 +338,9 @@ context:
     tests/lambdas/ducklake_maintenance/test_catalog_actions.py kept, tests/lambdas/ducklake_maintenance/test_login_actions.py kept,
     tests/lambdas/ducklake_maintenance/handler kept, tests/lambdas/ducklake_maintenance/test_restore_rehearsal_actions.py kept."
   - "Registry shards kept, their nodes green on the prototype: aws-profile-literals-use-resolver-units kept,
-    telemetry-catalog-logins-closed-table kept. PLAN-telemetry-cleanup-twice-daily (unbuilt) also edits
-    ducklake_maintenance.yaml; whichever builds second re-measures its bytes."
+    telemetry-catalog-logins-closed-table kept."
   - "Near cap, measured on the prototype: ducklake_maintenance/handler.py 494 of 500 SLOC, ducklake_event_reads.py 468,
-    ducklake_runtime.py 381; ducklake_maintenance.yaml 50,337 of 50,463 bytes. Relief if main has moved: cut docstring or repeated
+    ducklake_runtime.py 381; ducklake_maintenance.yaml 50,435 of 50,463 bytes. Relief if main has moved: cut docstring or repeated
     prose, never a raise."
   - "selection_budget 2026-12-31: breadth_waived, declared (251 tests selected; predicted test half 230 to 878 s against 878 s): ducklake_runtime.py
     is imported by most DuckLake tests, and a split would not narrow it."
@@ -340,8 +349,12 @@ context:
   - "Data-Model Assessment: no table, column, grain, key, partition or stored fact changes. Item outcomes: no pipeline is added."
   - "red_overlap 2026-12-31: blocked on rec-7630 by age alone (slo_breached, shared paths none). Deferral: rec-7630 is a known failure
     this plan neither causes nor repairs; rec-7548 repairs it, and the plan shares none of its files."
-  - "Decision-scout verdict + CITE list (verbatim decision ids): pending."
-gate_rounds: []
+  - "Decision-scout verdict + CITE list (verbatim decision ids): FLAGS_FOUND, CITE 55, 79, 125, 128, 200, 230, 235, 236, 251,
+    252, 272, 275, 284, 301, 330. WARN on Decision 79 folded as the deferral above; NOTE on Decision 252 folded into the Covers
+    criterion and the constraints; intent now names NS.9. Decisions triaged: 281 of 281. Roadmap items intersected: 10;
+    CONFLICT: 0; RELATED: 10. Serves: NS.9 2/5."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:6dd27a6e4b73fa41cbe73387e91b24a773387c82451437ae5d71393ca3b2f74f"}  # pragma: allowlist secret
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
