@@ -1,6 +1,8 @@
 """Tests for validate_rec_relevance_contract() -- T3.8 enum-drift guard."""
 
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,11 +14,14 @@ from scripts.paths import use_project
 from tests.fixtures.project_root import project_file_rel
 
 
-def _project(root: Path):
+@contextmanager
+def _release(root: Path) -> Iterator[None]:
+    """Give the check root's contract files as the release's own, in a project rooted there."""
     marker = root / project_file_rel()
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_text("schema_version: 1\n", encoding="utf-8")
-    return use_project(root)
+    with use_project(root), patch("scripts.paths.contract_schema", lambda name: root / "docs" / "contracts" / name):
+        yield
 
 
 class TestValidateRecRelevanceContract:
@@ -31,7 +36,7 @@ class TestValidateRecRelevanceContract:
     def test_fails_when_contract_missing(self, tmp_path: Path) -> None:
         """Missing contract file -> failure appended."""
         failed: list[str] = []
-        with _project(tmp_path):
+        with _release(tmp_path):
             (tmp_path / "docs" / "contracts").mkdir(parents=True)
             validate_rec_relevance_contract(failed)
         assert any("not found" in f for f in failed)
@@ -41,7 +46,7 @@ class TestValidateRecRelevanceContract:
         (tmp_path / "docs" / "contracts").mkdir(parents=True)
         (tmp_path / "docs" / "contracts" / "recommendation-relevance.yaml").write_text(": invalid: [yaml", encoding="utf-8")
         failed: list[str] = []
-        with _project(tmp_path):
+        with _release(tmp_path):
             validate_rec_relevance_contract(failed)
         assert any("parse error" in f for f in failed)
 
@@ -52,7 +57,7 @@ class TestValidateRecRelevanceContract:
         contract = {"verdicts": ["relevant", "unknown"], "columns": {"foo": "bar"}}
         (tmp_path / "docs" / "contracts" / "recommendation-relevance.yaml").write_text(yaml.dump(contract), encoding="utf-8")
         failed: list[str] = []
-        with _project(tmp_path):
+        with _release(tmp_path):
             validate_rec_relevance_contract(failed)
         assert any("Decision 84" in f or "columns" in f for f in failed)
 
@@ -63,7 +68,7 @@ class TestValidateRecRelevanceContract:
         contract = {"verdicts": ["relevant", "satisfied", "unknown"]}  # missing 5 verdicts
         (tmp_path / "docs" / "contracts" / "recommendation-relevance.yaml").write_text(yaml.dump(contract), encoding="utf-8")
         failed: list[str] = []
-        with _project(tmp_path):
+        with _release(tmp_path):
             validate_rec_relevance_contract(failed)
         assert any("drift" in f for f in failed)
 
@@ -74,7 +79,7 @@ class TestValidateRecRelevanceContract:
         contract = {"verdicts": []}
         (tmp_path / "docs" / "contracts" / "recommendation-relevance.yaml").write_text(yaml.dump(contract), encoding="utf-8")
         failed: list[str] = []
-        with _project(tmp_path):
+        with _release(tmp_path):
             validate_rec_relevance_contract(failed)
         assert failed
 
@@ -91,7 +96,7 @@ class TestRecRelevanceContractResidualBranches:
     @staticmethod
     def _run(tmp_path: Path) -> list[str]:
         failed: list[str] = []
-        with _project(tmp_path):
+        with _release(tmp_path):
             validate_rec_relevance_contract(failed)
         return failed
 
@@ -115,7 +120,7 @@ def _declared(tmp_path: Path, body: str) -> tuple[list[str], registry._Declarati
     (contracts_dir / "recommendation-relevance.yaml").write_text(body, encoding="utf-8")
     registry.pop_declaration()
     failed: list[str] = []
-    with _project(tmp_path):
+    with _release(tmp_path):
         validate_rec_relevance_contract(failed)
     return failed, registry.pop_declaration()
 

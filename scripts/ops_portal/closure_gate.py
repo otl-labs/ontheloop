@@ -28,12 +28,13 @@ import json
 import re
 import subprocess  # noqa: S404 -- one read-only local `git diff-tree` call; see module docstring
 from functools import lru_cache
+from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Optional
 
 import yaml
 
-from scripts.paths import ProjectRootNotFound, UnknownRole, contract, current, role_rel
+from scripts.paths import ProjectRootNotFound, UnknownRole, contract_schema, current, role_rel
 from scripts.paths.at_ref import FORMER
 
 # Declared strength ordering (contract: docs/contracts/ci-rca-lifecycle.yaml::closure_obligation.
@@ -59,13 +60,13 @@ _ARTIFACT_TOKEN_RE = re.compile(r"^(shard|pytest|check|fixture):(.+)$")
 
 
 @lru_cache(maxsize=None)
-def _resolved_set(path: Path) -> frozenset[str]:
+def _resolved_set(path: Path | Traversable) -> frozenset[str]:
     doc = yaml.safe_load(path.read_text(encoding="utf-8"))
     return frozenset(doc["fields"]["status"]["status_sets"]["resolved"])
 
 
 def _bound_statuses() -> frozenset[str]:
-    return _resolved_set(contract("ops_recommendations.yaml"))
+    return _resolved_set(contract_schema("ops_recommendations.yaml"))  # type: ignore[arg-type]
 
 
 def bound_statuses() -> frozenset[str]:

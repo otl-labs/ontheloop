@@ -11,8 +11,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
-from scripts.paths.roles import PathRoleError
+from scripts.paths.roles import PathRoleError, shipped_roles
 from scripts.persona_contracts.schema import load_index
 from scripts.personas import execute, persona_index, resolve_pr, route
 
@@ -96,6 +97,19 @@ def test_a_role_table_without_the_role_is_named(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(persona_index, "rel_in_table", lambda *_: None)
     with pytest.raises(PathRoleError, match=persona_index.INSTANCE_ROLE):
         persona_index.rels()
+
+
+def test_the_instance_role_is_named_the_same_in_every_home() -> None:
+    index = yaml.safe_load((ROOT / "docs/contracts/executor-personas.yaml").read_text(encoding="utf-8"))
+    population = yaml.safe_load((ROOT / "docs/contracts/contract-population.yaml").read_text(encoding="utf-8"))
+    (subtree,) = (row for row in population["declared_subtrees"] if row["index"] == "executor-personas.yaml")
+    named = {
+        "scripts/personas/persona_index.py": persona_index.INSTANCE_ROLE,
+        "executor-personas.yaml instance_part.role": index["instance_part"]["role"],
+        "contract-population.yaml declared_subtrees.instance_role": subtree["instance_role"],
+    }
+    assert set(named.values()) <= set(shipped_roles().roles), named
+    assert len(set(named.values())) == 1, named
 
 
 def test_a_project_with_no_part_of_its_own_has_the_shipped_personas(tmp_path: Path) -> None:

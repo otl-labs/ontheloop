@@ -15,7 +15,7 @@ class TestDependencyGraphFreshness:
         from unittest.mock import patch as _patch
 
         missing = tmp_path / "nonexistent.json"
-        with _patch("scripts.dependency_graph._EXPORT_PATH", missing):
+        with _patch("scripts.dependency_graph._export_path", return_value=missing):
             failed: list[str] = []
             validate_dependency_graph_freshness(failed)
         assert not failed
@@ -28,7 +28,7 @@ class TestDependencyGraphFreshness:
         export_path = tmp_path / "dependency-graph.json"
         stale = {"nodes": ["stale.module"], "edges": [], "roots": [], "metadata": {}, "symbol_nodes": []}
         export_path.write_text(json.dumps(stale), encoding="utf-8")
-        with _patch("scripts.dependency_graph._EXPORT_PATH", export_path):
+        with _patch("scripts.dependency_graph._export_path", return_value=export_path):
             failed: list[str] = []
             validate_dependency_graph_freshness(failed)
         assert len(failed) == 1
@@ -57,7 +57,7 @@ class TestDependencyGraphFreshnessReporting:
         from unittest.mock import patch as _patch
 
         missing = tmp_path / "nonexistent.json"
-        with _patch("scripts.dependency_graph._EXPORT_PATH", missing):
+        with _patch("scripts.dependency_graph._export_path", return_value=missing):
             failed: list[str] = []
             validate_dependency_graph_freshness(failed)
 
@@ -69,7 +69,7 @@ def test_declares_a_skip_without_an_export_and_one_export_with_it(tmp_path: Path
     from unittest.mock import patch as _patch
 
     export = tmp_path / "dependency-graph.json"
-    with _patch("scripts.dependency_graph._EXPORT_PATH", export):
+    with _patch("scripts.dependency_graph._export_path", return_value=export):
         assert declared(validate_dependency_graph_freshness) == ("skipped", "no dependency graph export is committed")
         export.write_text("{}", encoding="utf-8")
         with _patch("scripts.dependency_graph.check_export_freshness"):
@@ -84,7 +84,7 @@ def test_puts_the_root_on_the_path_only_while_it_runs(tmp_path: Path) -> None:
     seen: list[bool] = []
     with (
         _patch.object(sys, "path", [p for p in sys.path if p != root]),
-        _patch("scripts.dependency_graph._EXPORT_PATH", tmp_path / "absent.json"),
+        _patch("scripts.dependency_graph._export_path", return_value=tmp_path / "absent.json"),
         _patch("scripts.dependency_graph.check_export_freshness", lambda failed: seen.append(root in sys.path)),
     ):
         validate_dependency_graph_freshness([])
