@@ -12,12 +12,14 @@ import pytest
 import yaml
 
 from scripts.checks.misc import validate_capture_coverage as subject
+from scripts.paths import role_rel, role_table
 from scripts.personas import persona_index
 from tests.fixtures.declared_testpaths import declare_source_roots
 from tests.fixtures.source_registry import write_registry
 
 TODAY = dt.date(2026, 12, 7)
 REPO = Path(__file__).resolve().parents[3]
+AGENTS = role_rel("agents")
 LLM_JOB = {"jobs": {"run": {"steps": [{"run": "scripts/ci/claude_p_retry.sh out.json -- x"}]}}}
 CAPTURED = {"state": "captured", "adapters": ["claude_code_transcript"]}
 PENDING = {"state": "pending", "owner": "rec-1", "review_by": "2027-01-01"}
@@ -46,7 +48,7 @@ def _write(root: Path, rel: str, text: str) -> None:
 
 def _tree(root: Path, agents: dict[str, Any] | None = None, files: dict[str, str] | None = None) -> Path:
     doc = copy.deepcopy(BASE) if agents is None else agents
-    _write(root, "config/agents.yaml", yaml.safe_dump(doc))
+    _write(root, AGENTS, yaml.safe_dump(doc))
     declare_source_roots(root)
     _write(root, ".github/workflows/a.yml", yaml.safe_dump(LLM_JOB))
     _write(
@@ -123,11 +125,11 @@ def test_withheld_site_on_pending_or_exempt_row_passes(tmp_path: Path) -> None:
 
 def test_missing_or_malformed_registry_fails_never_skipped(tmp_path: Path) -> None:
     root = _tree(tmp_path / "a")
-    (root / "config/agents.yaml").unlink()
-    assert _any(_problems(root), "config/agents.yaml")
+    (root / AGENTS).unlink()
+    assert _any(_problems(root), AGENTS)
     root = _tree(tmp_path / "b", {"hosts": [], "transports": [], "surfaces": []})
     assert _any(_problems(root), "withheld_vocabulary")
-    _write(root, "config/agents.yaml", "- not a mapping\n")
+    _write(root, AGENTS, "- not a mapping\n")
     assert _any(_problems(root), "not a mapping")
     assert subject.exempt_call_sites(root) == set()
 
@@ -379,8 +381,8 @@ def test_one_anchor_on_two_rows_fails(tmp_path: Path) -> None:
 
 def test_review_by_check_needs_a_registry(tmp_path: Path) -> None:
     root = _tree(tmp_path)
-    (root / "config/agents.yaml").unlink()
-    assert _any(subject.review_by_problems(root, TODAY), "config/agents.yaml")
+    (root / AGENTS).unlink()
+    assert _any(subject.review_by_problems(root, TODAY), AGENTS)
 
 
 def test_registered_checks_pass_a_clean_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -425,12 +427,18 @@ def _gate_number() -> int:
     return max(numbers)
 
 
+def test_the_agent_surface_list_is_instance_content() -> None:
+    assert (role_table()["agents"].root, AGENTS) == ("instance", "ontheloop/agents/agents.yaml")
+    assert (REPO / AGENTS).is_file()
+    assert not (REPO / "config/agents.yaml").exists()
+
+
 def test_capture_decision_delegates_the_registry() -> None:
     delegating = [
         n
         for n, env, _ in _decided_sections()
         if any(
-            d.get("key") == "config/agents.yaml#surfaces" and d.get("change_rule") == "contract_amendment"
+            d.get("key") == f"{AGENTS}#surfaces" and d.get("change_rule") == "contract_amendment"
             for d in env.get("delegates") or []
         )
     ]
@@ -438,7 +446,7 @@ def test_capture_decision_delegates_the_registry() -> None:
     number = max(delegating)
     env = next(e for n, e, _ in _decided_sections() if n == number)
     assert env["kind"]["value"] == "direction"
-    header = (REPO / "config" / "agents.yaml").read_text(encoding="utf-8")
+    header = (REPO / AGENTS).read_text(encoding="utf-8")
     assert f"Decision {number}" in header
     assert f"Decision {_gate_number()}" in header
 
@@ -449,7 +457,7 @@ def test_review_by_remedy_names_the_human_gate(tmp_path: Path) -> None:
     gate = _gate_number()
     [problem] = subject.review_by_problems(root, TODAY)
     assert "Decision 235's human gate" in problem and f"(Decision {gate})" in problem
-    header = (REPO / "config" / "agents.yaml").read_text(encoding="utf-8")
+    header = (REPO / AGENTS).read_text(encoding="utf-8")
     flat = " ".join(line.lstrip("# ").strip() for line in header.splitlines() if line.startswith("#"))
     assert f"Decision 235's human gate (Decision {gate}), with a dated reason comment on the row" in flat
     assert "renew by a reviewed edit" not in flat

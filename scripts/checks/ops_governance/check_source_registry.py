@@ -218,7 +218,7 @@ def _persona_references(data: Any) -> Iterator[str]:
 
 
 def _surface_references(data: Any) -> Iterator[str]:
-    """config/agents.yaml: every surfaces[].agent."""
+    """The agent surface list (path role agents): every surfaces[].agent."""
     surfaces = data["surfaces"]
     if not isinstance(surfaces, list):
         raise TypeError("surfaces is not a list")
