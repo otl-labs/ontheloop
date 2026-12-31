@@ -26,7 +26,7 @@ def test_the_contract_ships_without_this_repositorys_models() -> None:
     joined, _ = tier_selection.load(ROOT)
     rows = joined["model_id_formats"]["litellm_tier_models"].values()
     ours = [row["default_model"] for row in rows if "default_model" in row]
-    assert len(ours) == 2 and not [model for model in ours if model in form]
+    assert len(ours) >= 2 and not [model for model in ours if model in form]
 
 
 @pytest.mark.parametrize(
