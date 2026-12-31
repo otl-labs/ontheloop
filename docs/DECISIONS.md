@@ -14553,6 +14553,13 @@ decomposition pattern this Decision's "decompose by default" doctrine reuses), D
 ops-data layer, same shape reused here for convergence_health.py), Decision 84 (this Decision is
 authored in DECISIONS.md then backfilled to `ops_decisions`, never written directly).
 
+> **Update (2026-12-31, PLAN-rule-whys, operator direction):** The Problem section gives one reason for the limit:
+> lower-tier models degrade on large files. The limit still helps those models, for example when an adopter runs
+> everything locally, but that is no longer the main reason. The main reason is that code files have at most 500 lines,
+> so agents can read any of them whole and we need no system to pick out the relevant parts. Reconsider once agents can
+> do that by themselves, and maintaining the limit becomes a disproportionate overhead. This replaces "none
+> identified" under Reversal conditions.
+
 ---
 
 ## Decision 127: Sanctioned-prose taxonomy -- the only prose stored in this repo is agent-instruction content (expands Decision 86) (Decided)

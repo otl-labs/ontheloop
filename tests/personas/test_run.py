@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -258,14 +259,8 @@ def test_the_placement_rerun_verb_is_retired() -> None:
 
 
 _PREPARE_PROBE = """
-import importlib.abc, importlib.metadata as md, re, sys
-allowed, todo = set(), list(sys.argv[2:])
-while todo:
-    name = re.split(r"[ ;<>=!~\\[(]", todo.pop(), maxsplit=1)[0].lower().replace("_", "-")
-    if name in allowed:
-        continue
-    allowed.add(name)
-    todo += [r for r in md.requires(name) or [] if "extra ==" not in r]
+import importlib.abc, importlib.metadata as md, sys
+allowed = {name.lower().replace("_", "-") for name in sys.argv[2:]}
 tops = {top for top, dists in md.packages_distributions().items() if {d.lower().replace("_", "-") for d in dists} & allowed}
 class Only(importlib.abc.MetaPathFinder):
     def find_spec(self, name, path, target=None):
@@ -285,7 +280,10 @@ def _prepare_job_installs() -> list[str]:
         "steps"
     ]
     (line,) = [str(s["run"]) for s in steps if s.get("name") == "Install dependencies"]
-    return [word for word in line.split()[2:] if not word.startswith("-") and "requirements.txt" not in word]
+    words = shlex.split(line)
+    assert "--no-deps" in words  # so the file's packages are the whole install, with nothing pulled in by them
+    named = ROOT / words[words.index("-r") + 1].removeprefix("$GITHUB_WORKSPACE/main/")
+    return re.findall(r"^([A-Za-z0-9_.-]+)==", named.read_text(encoding="utf-8"), re.M)
 
 
 def test_trusted_plan_reviewer_imports_with_the_prepare_job_installs() -> None:

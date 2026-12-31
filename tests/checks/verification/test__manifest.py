@@ -10,6 +10,12 @@ from scripts.checks import registry
 from scripts.checks.verification import _manifest
 
 
+def test_handoff_full_tier_check_is_retired() -> None:
+    """No plan needs a local full run (Decision 325 cl.1), so neither tier runs the check that asked for one."""
+    steps = [*registry.pre_sequence(), *registry.full_sequence()]
+    assert "validate_handoff_full_tier" not in {step.name for step in steps}
+
+
 class TestVerificationManifest:
     """Every verification Entry names a bare-literal module/attr pair resolving to the same-named
     registered check inside this package."""
@@ -91,9 +97,6 @@ class TestGatedEntryInputClosures:
     )
     def test_acceptance_lint_importers_cover_its_closure_imports(self, name: str) -> None:
         assert "scripts/rec_trailer_acceptance_junit.py" in self._globs(name)
-
-    def test_handoff_full_tier_covers_the_plan_document_schema(self) -> None:
-        assert {"scripts/roadmap/**", "scripts/checks/verification/**"} <= self._globs("validate_handoff_full_tier")
 
     def test_verification_registry_is_gated_on_its_full_closure(self) -> None:
         """Reads the entries/ shards and the retired flat file under
