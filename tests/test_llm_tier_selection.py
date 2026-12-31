@@ -445,3 +445,31 @@ def test_load_capability_names_a_clone_file_that_sets_a_class(tmp_path: Path, ca
     assert loaded.members == members
     assert loaded.origins[0] == f"project.capability_class.members from clone_file ({clone})"
     assert [r.levelname for r in caplog.records] == ["WARNING"] and str(clone) in caplog.text
+
+
+def test_join_refuses_each_misfit_and_load_a_contract_that_holds_the_choices(tmp_path: Path) -> None:
+    root = cap.contracts_copy(tmp_path)
+    joined, _ = ts.load(root)
+    contract, choices = provider_choices.split(joined)
+    assert ts.join(joined, {}) is joined
+    body = {"ports": {"run_persona": {"litellm": {**choices, "other": 1}}}}
+    assert ts.choices_in(body) == choices and ts.choices_in({}) == {}
+    for bad, words in (
+        ({"model": []}, "model is not a mapping"),
+        ({"model": {"nobody": {}}}, "not a tier role"),
+        ({"personas": []}, "personas is not a mapping"),
+        ({"personas": {"plan_critic": "nobody"}}, "a first role outside"),
+        ({"model": {"primary": "x"}}, "takes text for"),
+        ({"model": {"primary": {"billing_shape": "free"}}}, "billing_shape 'free' is not in"),
+    ):
+        with pytest.raises(ts.TierSelectionError, match=words):
+            ts.join(contract, {**choices, **bad})
+    assert ts.join(contract, {})["model_id_formats"]["litellm_tier_models"] == {}
+    text = yaml.safe_dump(joined, sort_keys=False)
+    (root / ts._INFERENCE_PROVIDER).write_text(text, encoding="utf-8")
+    with pytest.raises(ts.TierSelectionError, match="they are project settings"):
+        ts.load(root)
+    (root / ts._INFERENCE_PROVIDER).write_text(yaml.safe_dump(contract), encoding="utf-8")
+    provider_choices.set_choices(root, {"personas": {}})
+    with pytest.raises(ts.TierSelectionError, match="litellm.model: no value"):
+        ts.load(root)

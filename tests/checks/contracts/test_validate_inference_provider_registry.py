@@ -245,6 +245,11 @@ class TestTierSelectionLeg:
         validate_inference_provider_registry(failed, contracts_dir=contracts)
         assert any("ports.run_persona.litellm.personas names 'nobody', which is no persona id" in f for f in failed)
 
+    def test_a_tree_with_no_project_file_is_refused_by_the_tier_leg(self, tmp_path: Path) -> None:
+        contracts = _copy_real_contracts(tmp_path)
+        (tmp_path / _SETTINGS).unlink()
+        assert any("tier selection refused" in f for f in _run(contracts))
+
     def test_missing_project_configuration_fails_naming_file(self, tmp_path: Path) -> None:
         contracts = _copy_real_contracts(tmp_path)
         (contracts / _PROJECT_CONFIG_NAME).unlink()
