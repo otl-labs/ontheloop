@@ -11,7 +11,7 @@ import jsonschema
 import pytest
 import yaml
 
-from scripts.personas import execute, git_contents, materialise, review_input
+from scripts.personas import execute, git_contents, materialise, persona_index, review_input
 from scripts.personas.materialise import Unusable
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -43,7 +43,7 @@ def _config(app: Any = BASE_APP, cloud: Any = None) -> str:
 
 def _base(tmp_path: Path, **override: str) -> Path:
     base = tmp_path / "base"
-    for rel in (execute.INDEX, f"{execute.CONTRACTS}/{PERSONA}.yaml"):
+    for rel in (*persona_index.rels(), f"{execute.CONTRACTS}/{PERSONA}.yaml"):
         (base / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / rel, base / rel)
     files = {

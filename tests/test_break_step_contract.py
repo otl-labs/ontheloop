@@ -46,7 +46,7 @@ def test_implement_breaks_input_matching_code_before_the_first_push() -> None:
     step = step4[step4.index(_HEADING) :]
     for phrase in (
         "Applies when the plan has a `Covers:` acceptance criterion, or when the diff does what plan.md Step 5 names",
-        "Once the plan's other verification steps pass, and before the full tier and the first push",
+        "Once the plan's other verification steps pass, and before the first push",
         "Run the code on each input; reading it does not count",
         "This is one round, with no second one after the fixes",
         "with a test case that fails without the fix",

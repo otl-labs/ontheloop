@@ -295,7 +295,9 @@ def _main(
     monkeypatch.chdir(tmp_path)
     ws = tmp_path / "ws" / "main"
     (ws / "docs/contracts").mkdir(parents=True)
-    (ws / route.PERSONAS_CONTRACT).write_text((ROOT / route.PERSONAS_CONTRACT).read_text(encoding="utf-8"))
+    (ws / "ontheloop/agents").mkdir(parents=True)
+    for rel in route.persona_index.rels():
+        (ws / rel).write_text((ROOT / rel).read_text(encoding="utf-8"))
     if config is not None:
         (ws / route.CONFIG).write_text(config)
     monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path / "ws"))

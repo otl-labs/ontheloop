@@ -57,6 +57,7 @@ from scripts.checks.contracts.validate_ports_contract import _dec_numbers, _reso
 from scripts.decisions.ids import GRAMMAR_CONTRACT, BadDecisionId, IdGrammarError, load_id_grammar, parse_decision_id
 from scripts.paths import contract_rel, current
 from scripts.paths.roots import FILES_REL
+from scripts.personas import persona_index
 from scripts.settings.schema import parse_text, schema_from_contract, validate_document, value_matches
 
 _CONTRACT_BASENAME = "project-configuration.yaml"
@@ -324,7 +325,7 @@ _GATE_VALUES = ("in_session", "actions")
 
 
 def _verdict_personas(root: Path) -> set[str]:
-    data = yaml.safe_load((root / contract_rel("executor-personas.yaml")).read_text(encoding="utf-8"))
+    data = persona_index.load(root)
     return {p["persona"] for p in data["personas"] if p.get("kind") == "verdict"}
 
 
@@ -336,7 +337,7 @@ def _check_gate_rows(body: ProjectConfigurationBody, root: Path, homes: Mapping[
             rows.setdefault(match.group(1), []).append(row)
     try:
         personas = _verdict_personas(root)
-    except (OSError, yaml.YAMLError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         return [f"docs/contracts/executor-personas.yaml cannot be read for rule (l): {exc}"]
     out = [f"gates.{p}.verdict_source row is missing for verdict persona {p}" for p in sorted(personas - rows.keys())]
     out += [f"gates.{p}.verdict_source names {p}, which is not a verdict persona" for p in sorted(rows.keys() - personas)]

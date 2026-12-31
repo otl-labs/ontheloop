@@ -10,8 +10,11 @@ from pathlib import Path
 
 import pytest
 
+from scripts.aws_profile import admin_profile_names
+
 REAL_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REAL_ROOT / "bin" / "sync-terraform-assets.sh"
+PROFILE = "fixture_profile"
 ACCOUNT = str(10**11 + 7)
 UNIQUE_ID = "AROA" + "B" * 17
 ARN = f"arn:aws:sts::{ACCOUNT}:assumed-role/PlatformDev/session"
@@ -66,23 +69,30 @@ def _write(path: Path, body: str, mode: int = stat.S_IEXEC) -> None:
 
 
 class Harness:
-    def __init__(self, tmp_path: Path, mask_available: bool = True, tfrc: str | None = None) -> None:
+    def __init__(
+        self, tmp_path: Path, mask_available: bool = True, tfrc: str | None = None, venv_body: str | None = None
+    ) -> None:
         self.root = tmp_path / "repo"
         self.home = tmp_path / "home"
         self.stub_dir = tmp_path / "stubs"
-        self.home.mkdir()
-        self.stub_dir.mkdir()
+        self.home.mkdir(parents=True)
+        self.stub_dir.mkdir(parents=True)
         shutil.copy(SCRIPT, self.root_file("bin/sync-terraform-assets.sh"))
         tfrc_text = tfrc if tfrc is not None else (REAL_ROOT / "config/terraform/cc-web.tfrc").read_text(encoding="utf-8")
         _write(self.root / "config/terraform/cc-web.tfrc", tfrc_text, 0)
         _write(self.root / ".github/actions/materialise-tfvars/materialise_tfvars.sh", DELEGATE_STUB)
-        if mask_available:
+        if venv_body is not None:
+            _write(self.root / "bin/venv-python", venv_body)
+        elif mask_available:
             _write(
                 self.root / "bin/venv-python",
                 f'#!/usr/bin/env bash\ncd "{REAL_ROOT}" && exec "{REAL_ROOT}/bin/venv-python" "$@"\n',
             )
         else:
-            _write(self.root / "bin/venv-python", "#!/usr/bin/env bash\nexit 1\n")
+            _write(
+                self.root / "bin/venv-python",
+                f'#!/usr/bin/env bash\n[ "$3" = profile-name ] && {{ echo {PROFILE}; exit 0; }}\nexit 1\n',
+            )
         fake_bin = tmp_path / "fakebin"
         _write(fake_bin / "aws", AWS_STUB)
         self.fake_bin = fake_bin
@@ -100,7 +110,7 @@ class Harness:
             "STUB_MODE": mode,
             "STUB_LEAK": LEAKY_STDERR,
             "SYNC_TF_ASSETS_BACKOFF_SECONDS": "0",
-            "AWS_PROFILE": "agent_platform_admin",
+            "OTL_AWS_PROFILE": PROFILE,
         }
         env.update(extra_env)
         return subprocess.run(
@@ -140,12 +150,46 @@ def test_mirror_sync_success_writes_resolved_tfrc_and_log(h: Harness) -> None:
     assert h.log.read_text(encoding="utf-8") == result.stdout
 
 
-def test_mirror_sync_runs_as_platform_dev_whatever_the_ambient_profile(h: Harness) -> None:
-    for ambient in ("agent_platform_admin", "agent_platform", "unset-thing"):
-        assert h.run("ok", AWS_PROFILE=ambient).returncode == 0
-    argv = (h.stub_dir / "aws.argv").read_text(encoding="utf-8").splitlines()
-    assert argv and all(line.rstrip().endswith("--delete --profile agent_platform") for line in argv)
-    assert all("agent_platform_admin" not in line for line in argv)
+def test_mirror_sync_follows_the_resolver_and_never_runs_as_admin(tmp_path: Path) -> None:
+    admin = admin_profile_names()[0]
+    cases = {
+        "fixture": ({}, PROFILE),
+        "ambient": ({"AWS_PROFILE": "someone"}, "someone"),
+        "admin": ({"AWS_PROFILE": admin}, None),
+    }
+    for name, (env, expected) in cases.items():
+        harness = Harness(tmp_path / name)
+        result = harness.run("ok", **env)
+        argv_file = harness.stub_dir / "aws.argv"
+        argv = argv_file.read_text(encoding="utf-8").splitlines() if argv_file.exists() else []
+        assert all(admin not in line for line in argv), name
+        if expected is None:
+            assert result.returncode == 1 and not argv
+            assert "mirror-sync: WARNING NO_PROFILE (" in result.stdout
+        else:
+            assert result.returncode == 0, result.stderr
+            assert argv and all(line.rstrip().endswith(f"--delete --profile {expected}") for line in argv)
+
+
+@pytest.mark.parametrize("answer", ["exit 1", "echo; exit 0"], ids=["helper-fails", "empty-name"])
+def test_no_profile_makes_no_aws_call(tmp_path: Path, answer: str) -> None:
+    harness = Harness(tmp_path, venv_body=f"#!/usr/bin/env bash\n{answer}\n")
+    harness.tfrc.write_text("stale", encoding="utf-8")
+    result = harness.run("ok")
+    assert result.returncode == 1
+    assert "mirror-sync: WARNING NO_PROFILE (" in result.stdout
+    assert harness.aws_calls() == 0
+    assert not harness.tfrc.exists()
+    assert harness.log.read_text(encoding="utf-8") == result.stdout
+
+
+def test_admin_profile_in_a_settings_layer_makes_no_aws_call(h: Harness) -> None:
+    admin = admin_profile_names()[0]
+    result = h.run("ok", OTL_AWS_PROFILE=admin)
+    assert result.returncode == 1
+    assert "mirror-sync: WARNING NO_PROFILE (" in result.stdout
+    assert h.aws_calls() == 0
+    assert admin not in result.stdout + result.stderr
 
 
 def test_failed_attempt_is_retried_once(h: Harness) -> None:

@@ -13,6 +13,7 @@ import pytest
 import yaml
 
 from scripts.checks.contracts.validate_project_configuration import validate_project_configuration
+from scripts.personas import persona_index
 
 REPO = Path(__file__).resolve().parents[2]
 CONTRACT = "docs/contracts/project-configuration.yaml"
@@ -28,7 +29,7 @@ _COPIED = (
     *ROLES,
     "docs/contracts/release-classification.yaml",
     "config/release/classification_rows.yaml",
-    "docs/contracts/executor-personas.yaml",
+    *persona_index.rels(),
     "docs/contracts/inference-provider.yaml",
     "docs/contracts/decision-entry.yaml",
     "docs/ROADMAP-PLATFORM.yaml",

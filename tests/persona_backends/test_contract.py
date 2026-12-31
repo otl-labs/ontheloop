@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts.personas import persona_index
 from src.persona_backends.contract import BUILT, RunRefused, load, whole_reads_problem, wrap_up_problem
 from tests.persona_backends.fakes import FIXTURE
 from tests.persona_contracts.fixture_tree import MALFORMED_RULES
@@ -52,7 +53,7 @@ def test_missing_budget_value_is_refused(tmp_path):
 
 
 def test_capability_gate_matches_index():
-    index = yaml.safe_load(INDEX.read_text(encoding="utf-8"))
+    index = persona_index.load(INDEX.parents[2])
     owned = {
         row["id"]
         for row in index["capability_vocabulary"]["capabilities"]

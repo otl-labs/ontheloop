@@ -17,8 +17,9 @@ from typing import Any
 
 import yaml
 
+from scripts.personas import persona_index
+
 PROJECT_CONFIGURATION = Path("docs/contracts/project-configuration.yaml")
-PERSONA_INDEX = Path("docs/contracts/executor-personas.yaml")
 CLAUDE_INVOCATION = re.compile(r"\bclaude\s+(?:-p|--print)\b")
 RETRY_WRAPPER = re.compile(r"\bclaude_p_retry\.sh\b")
 RUN_PERSONA = re.compile(r"\brun_persona\b")
@@ -39,6 +40,16 @@ def load_yaml(path: Path) -> Any:
         return None
 
 
+def persona_rows(root: Path) -> list[Any]:
+    """The personas rows of the joined index; none when it cannot be read."""
+    try:
+        doc = persona_index.load(root)
+    except (OSError, ValueError):
+        return []
+    rows = doc.get("personas") if isinstance(doc, dict) else None
+    return rows if isinstance(rows, list) else []
+
+
 def llm_secret_variables(root: Path) -> frozenset[str]:
     """Variables of the secret rows whose applies_when.port is run_persona."""
     doc = load_yaml(root / PROJECT_CONFIGURATION)
@@ -56,10 +67,8 @@ def llm_secret_variables(root: Path) -> frozenset[str]:
 
 
 def compute_plane_ids(root: Path) -> frozenset[str]:
-    doc = load_yaml(root / PERSONA_INDEX)
-    rows = doc.get("personas") if isinstance(doc, dict) else None
     return frozenset(
-        r["persona"] for r in rows or [] if isinstance(r, dict) and r.get("kind") == "compute_plane" and "persona" in r
+        r["persona"] for r in persona_rows(root) if isinstance(r, dict) and r.get("kind") == "compute_plane" and "persona" in r
     )
 
 

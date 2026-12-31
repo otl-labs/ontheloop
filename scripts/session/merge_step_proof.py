@@ -61,8 +61,8 @@ def premerge_refusals(
         changed = set(proof_file._git(root, "diff", "--name-only", base, head).stdout.split())
         if changed & (scope - {rel}):
             lines.append(
-                f"PREMERGE UNDECLARED {slug}: implementation_declared is false at {head} -- set it ('Run the full gate "
-                "locally first' item 3), commit, re-run CI; a proof-gated build carries no trailer but must declare"
+                f"PREMERGE UNDECLARED {slug}: implementation_declared is false at {head} -- set it "
+                "('Before the first push' item 3), commit, re-run CI; a proof-gated build carries no trailer but must declare"
             )
     return lines
 

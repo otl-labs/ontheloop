@@ -1,0 +1,261 @@
+schema_version: 7
+slug: release-contracts-read-from-release
+intent: >-
+  Eight shipped modules open a contract that a release carries in the active project's folder, where only this repository keeps one. They
+  open the release's copy instead, so the recommendation portal, the CI failure filing tool, the plan report and one check give the same
+  rules in another project as here. Nothing changes in this repository's own runs, where both copies are one file (rec-7884).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-release-contracts-read-from-release.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7884 (ws-release-prep). No tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:181, dec:235, dec:240, dec:292, dec:301]
+amends: []
+introduces: []
+scope:
+  - file: scripts/ops_portal/rec_write_guidance.py
+    action: Modify
+    purpose: >-
+      The recommendations contract and the contract its $ref fields name are the release's copies (contract_schema). A caller that passes a
+      contract path still gets that file and the $ref targets beside it. The glossary read stays as it is.
+  - file: scripts/ops_portal/cli.py
+    action: Modify
+    purpose: The choices of the command line come from the release's recommendations contract.
+  - file: scripts/ops_portal/closure_gate.py
+    action: Modify
+    purpose: The resolved statuses come from the release's recommendations contract.
+  - file: scripts/ops_portal/closure_verdict.py
+    action: Modify
+    purpose: The closing verdicts come from the release's recommendation-relevance contract.
+  - file: scripts/ci_rca/filing_tool.py
+    action: Modify
+    purpose: The filing form's choices come from the release's recommendations contract.
+  - file: scripts/roadmap/plan_decision_drafts.py
+    action: Modify
+    purpose: >-
+      The entry and kind contracts are the release's. The north star, which is a project's own and does not ship, stays a read of the active
+      project.
+  - file: scripts/roadmap/plan_obligations.py
+    action: Modify
+    purpose: The contract that the grammar check looks into for misplaced rows is the release's; the rows file keeps its path role.
+  - file: scripts/checks/ops_governance/validate_rec_relevance_contract.py
+    action: Modify
+    purpose: The verdict list compared with the shipped evaluator is the release's, so both sides of the comparison come from one place.
+  - file: tests/release/test_contract_reads_in_another_project.py
+    action: Create
+    purpose: >-
+      The rec's acceptance, one case for each reader. In a project whose files of those names hold something else, each answers as it does
+      here.
+  - file: tests/ops_portal/test_portal_reads_through_resolver.py
+    action: Modify
+    purpose: The recommendations contract moves from the list of the project's files to an assertion that it is the release's.
+  - file: tests/checks/ops_governance/test_validate_rec_relevance_contract.py
+    action: Modify
+    purpose: One helper gives each broken contract as the release's; every assertion stays.
+  - file: tests/checks/misc/test_misc_roadmap_ops_domains_read_through_resolver.py
+    action: Modify
+    purpose: >-
+      The relevance check's node held that a project without the contract fails. It is renamed and holds that the check passes there, which
+      is the defect this plan repairs. A missing contract still fails in that check's own test file.
+  - file: tests/test_plan_decision_drafts.py
+    action: Modify
+    purpose: >-
+      Two nodes give a missing and a broken entry contract as the release's, on a draft that has a size finding when the contract is
+      readable, so neither can pass by reading the good one.
+bundled_recommendations: [rec-7884]
+followon_recs: []
+implementation_declared: true
+weakening_dispositions:
+  - {candidate: "[test-removed] tests/checks/misc/test_misc_roadmap_ops_domains_read_through_resolver.py::test_rec_relevance_contract_resolves_under_fixture_project", disposition: planned-change, cite: "acceptance_criteria[0]"}
+  - {candidate: "[assertion-changed] tests/test_plan_decision_drafts.py::TestSizeFindingsDegradeQuietly::test_a_missing_exemptions_file_or_contract_adds_no_exemption_and_no_crash", disposition: planned-change, cite: "acceptance_criteria[3]"}
+  - {candidate: "[assertion-changed] tests/test_plan_decision_drafts.py::TestSizeFindingsDegradeQuietly::test_a_contract_that_no_longer_parses_skips_the_size_legs", disposition: planned-change, cite: "acceptance_criteria[3]"}
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Eight modules change which copy of a file they read; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - In a project whose own files of those names hold other content, each of the eight modules gives the answer it gives in this repository.
+  - >-
+    No shipped module opens a contract that ships as release_schema_defaults through scripts.paths.contract, but for the two reads of the
+    glossary that structural assumption SA-03 holds open. "Covers: a call of contract, by
+    name or as an attribute, whose first argument is a string or a module-level name bound to one. Not covered: the one call
+    in plan_decision_drafts that takes a parameter, which step 1 holds by its answer; contract_rel or contracts_dir joined onto a root, which rec-7891 and the
+    checks that compare trees own, an accessor imported under another name, and a name built at run time."
+  - A path that a caller passes in is still the file that is read.
+  - Every present assertion about a broken or missing contract still holds, on a file given as the release's.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The rec's acceptance, one case for each reader.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/release/test_contract_reads_in_another_project.py::test_shipped_readers_open_the_releases_contract
+    expected: exit 0; red before (no such test; on main's sources all nine cases fail).
+    fix_if: a reader answers from the project; use contract_schema at that read, never a copy of the contract in the fixture
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: release-contracts-read-from-release
+  - step: 2
+    phase: pre-deploy
+    action: The calls that open such a contract in the project, at the merge base and now. Run it on the committed build.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import ast
+      import subprocess
+
+      from scripts.checks import _common
+      from scripts.checks.contracts import release_table
+      from scripts.checks.hygiene import _repo_paths
+      from scripts.paths import CONTRACTS_REL
+
+      table = release_table.load(_common.ROOT / release_table.CONTRACT_REL)
+
+
+      def git(*args):
+          return subprocess.run(["git", *args], capture_output=True, check=True, text=True, encoding="utf-8").stdout
+
+
+      def calls(ref):
+          found = []
+          for path in git("ls-tree", "-r", "--name-only", ref).splitlines():
+              if not _repo_paths._shipping_module(table, path):
+                  continue
+              tree = ast.parse(git("show", f"{ref}:{path}"))
+              names = {
+                  t.id: n.value.value
+                  for n in tree.body
+                  if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant)
+                  for t in n.targets
+                  if isinstance(t, ast.Name)
+              }
+              for node in ast.walk(tree):
+                  if isinstance(node, ast.Call) and _repo_paths._call_name(node) == "contract" and node.args:
+                      arg = node.args[0]
+                      name = arg.value if isinstance(arg, ast.Constant) else names.get(getattr(arg, "id", ""))
+                      row = table.resolve(f"{CONTRACTS_REL}/{name}") if isinstance(name, str) else None
+                      if row and "release_schema_defaults" in {row.bucket, *row.parts}:
+                          found.append((path, name))
+          return found
+
+
+      before, now = calls(git("merge-base", "HEAD", "origin/main").strip()), calls("HEAD")
+      glossary = [(f"scripts/ops_portal/{m}.py", "glossary.yaml") for m in ("rec_write_guidance", "write_validators")]
+      assert len(before) >= 10, before
+      assert now == glossary, now
+      print(len(before), "calls before; now only the two reads of the glossary")
+      EOF
+    expected: exit 0 and the count printed; red before (ten calls named by a string or a constant).
+    fix_if: another call is listed; switch it, never the script
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A claim about this branch's own diff; step 1 holds each reader's behaviour afterwards.
+  - step: 3
+    phase: pre-deploy
+    action: The suites of the eight modules pass, and the changed lines are typed.
+    command: |-
+      set -e
+      bin/venv-python -m pytest -q tests/release/test_contract_reads_in_another_project.py tests/ops_portal tests/ops_data_portal tests/ci_rca tests/roadmap tests/checks/ops_governance tests/checks/misc/test_misc_roadmap_ops_domains_read_through_resolver.py tests/checks/roadmap/test_validate_plan_scope_closure.py tests/test_plan_decision_drafts.py tests/test_plan_obligations.py tests/test_ci_rca_prompt_contract.py
+      bin/venv-python -c 'from scripts.checks.typing.mypy_baseline import validate_mypy_ratchet; failed = []; validate_mypy_ratchet(failed); assert not failed, failed'
+    expected: every command exits 0
+    fix_if: a test fails; correct the module, never an assertion
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Suites and a type ratchet that every full tier already runs.
+test_obligations:
+  - source: scripts/ops_portal/rec_write_guidance.py
+    behavior: the field prose and its $ref targets are the release's
+    verification_step: 1
+    test_selector: tests/release/test_contract_reads_in_another_project.py::test_shipped_readers_open_the_releases_contract
+    red_green_expectation: red before (the project's file is read or refused), green after
+  - source: scripts/ops_portal/cli.py
+    behavior: the choices of the command line are the release's
+    verification_step: 1
+    test_selector: tests/release/test_contract_reads_in_another_project.py::test_shipped_readers_open_the_releases_contract
+    red_green_expectation: red before (the project's file is read or refused), green after
+  - source: scripts/ops_portal/closure_gate.py
+    behavior: the resolved statuses are the release's
+    verification_step: 1
+    test_selector: tests/release/test_contract_reads_in_another_project.py::test_shipped_readers_open_the_releases_contract
+    red_green_expectation: red before (the project's file is read or refused), green after
+  - source: scripts/ops_portal/closure_verdict.py
+    behavior: the closing verdicts are the release's
+    verification_step: 1
+    test_selector: tests/release/test_contract_reads_in_another_project.py::test_shipped_readers_open_the_releases_contract
+    red_green_expectation: red before (the project's file is read or refused), green after
+  - source: scripts/ci_rca/filing_tool.py
+    behavior: the filing form's choices are the release's
+    verification_step: 1
+    test_selector: tests/release/test_contract_reads_in_another_project.py::test_shipped_readers_open_the_releases_contract
+    red_green_expectation: red before (the project's file is read or refused), green after
+  - source: scripts/roadmap/plan_decision_drafts.py
+    behavior: the entry, kind and size rules are the release's
+    verification_step: 1
+    test_selector: tests/release/test_contract_reads_in_another_project.py::test_shipped_readers_open_the_releases_contract
+    red_green_expectation: red before (the project's file is read or refused), green after
+  - source: scripts/roadmap/plan_obligations.py
+    behavior: the contract searched for misplaced rows is the release's
+    verification_step: 1
+    test_selector: tests/release/test_contract_reads_in_another_project.py::test_shipped_readers_open_the_releases_contract
+    red_green_expectation: red before (the project's file is read or refused), green after
+  - source: scripts/checks/ops_governance/validate_rec_relevance_contract.py
+    behavior: the check passes in a project that holds other content under that name
+    verification_step: 1
+    test_selector: tests/release/test_contract_reads_in_another_project.py::test_shipped_readers_open_the_releases_contract
+    red_green_expectation: red before (the project's file is read or refused), green after
+constraints:
+  - Nothing is loosened (Decision 235). An assertion that moves keeps its expected result; the one that changes held the defect itself.
+  - No shipped contract, release row, check rule or budget changes.
+  - Build after rec-7882 (PR 4137, a7f39452, on main), whose load_yaml takes the release's file type; without it the type ratchet rises.
+  - "The resolver's import name: scripts.paths today. If rec-7811 (PR 4091) is on main when this is built, take it from ontheloop.paths, because that plan refuses a new use of the old name."
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "The rec named four readers of ops_recommendations.yaml and asked the planner to look for more. On 4e78b2ed ten calls name a contract that ships and one more takes the name as a parameter. Nine of the 11, in 8 modules, read 5 contracts of rules; they are one mistake with one repair, so the rec's text now covers them."
+  - "The other two read the glossary (rec_write_guidance, write_validators) and stay. Its wording rule is house style, which binds an adopter only through the optional profile (Decision 240 cl.3, Decision 211 cl.2), and no profile switch exists yet: SA-03 of structural-assumptions.yaml keeps that open under T4.24:c9. Read from the release today, it would reach every project with no way to decline it."
+  - "Which copy is settled, not open: rec-7882's blind consult and Decision 301 say a release_schema_defaults contract is the release's and a project's own rows go by their path role. All five are release_schema_defaults, and their project rows already have roles (source registry, plan_obligation_rows, decision_options_exemptions)."
+  - "contract_schema returns a Traversable. It has read_text, is_file and name, but no exists and no parent, so validate_rec_relevance_contract asks is_file and rec_write_guidance looks a $ref target up by name. mypy does not take a Traversable for hashable, so the one call of an lru_cache (closure_gate) carries a narrow arg-type ignore."
+  - "Reads of contracts that do not ship (north-star, file-router, red-main-recovery, github-actions-evidence) belong to rec-7291. Three commands that join contract_rel onto a root are rec-7891, a rec of its own."
+  - "test_draft_rules_read_from_active_project (tests/roadmap/test_roadmap_reads_through_resolver.py) stays unedited: it holds that the rules are not read from the plan's data root, which is still so."
+  - "Decision-scout round 1 (ec70f146): FLAGS_FOUND, one WARN on Decision 240, taken: the draft moved the two glossary reads too; they are out of scope now."
+  - "Decision-scout round 2 (bbe59711): NO_FLAGS. CITE dec:181, dec:235, dec:240, dec:292, dec:301. Decisions triaged: 279 of 279. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.7 3/5 -- The portal, CI filing tool, plan report and one check stop needing an adopter's repository to hold copies of this repository's contracts, so On The Loop attaches without restructuring."
+  - "The renamed node of the relevance check (Decision 181 cl.1, Decision 235): its old expectation, a failure where the project has no copy, is the behaviour this plan changes; test_fails_when_contract_missing keeps the claim that a missing contract fails."
+  - "Prototype: /mnt/project-files/project-config/rec-7884/PROTOTYPE.diff (outside the repository; made on 4e78b2ed with rec-7882's prototype applied). Steps 1 to 3 pass on it (step 3: 2530 passed, 2 skipped)."
+  - "validate --pre on it (with rec-7882's prototype in the diff): non-test half 234.2 s of 270 s, one failure, validate_weakening_dispositions, because a prototype touches no plan. The build records three entries as planned-change: the renamed relevance node and the two of TestSizeFindingsDegradeQuietly, citing acceptance_criteria[0] and acceptance_criteria[3]. None is a loosening."
+  - "Coverage homes: tests/ci_rca/test_filing_tool.py kept, tests/test_plan_obligations.py kept; their present tests reach the changed lines."
+  - "Graduated shards whose test files this plan edits, kept: decision-delegated-key-rules, misc-roadmap-ops-checks-onto-resolver, ops-portal-sync-onto-resolver, plan-decision-drafts-report, rec-relevance-contract-appends-on-evaluator-import-failure, rec-relevance-contract-appends-on-non-mapping, serves-claim-verification-pins. None names the renamed node."
+  - "Selection breadth: selection_budget says breadth_waived for this scope (171 test files, 205 to 788 s for the test half)."
+  - "Same files, unbuilt or open: none in an open PR."
+  - "red_overlap on 4e78b2ed, 2026-12-31: clear, no open red."
+  - "Nothing deploys: no changed path is in a Lambda manifest's patterns."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:4cbc28c6a1daeabe32d755278c2a5d19e272931c25b0ed2d7033c885b8410050"}
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:924b4d5f40e963cd1fa6f30aa15926e0e359ad5bc4821d758cb3a34db5d585ec"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/163721415252"
+    blocking: 0
+    nits: 3
+    category_consistency: []
+    findings:
+      - {id: "5d:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "step 2 does not see the call that takes a parameter, so it belongs under Not covered", disposition: applied-wording}
+      - {id: "12k:followon_recs", severity: nit, origin: judgement, anchor: "followon_recs", subject: "the context said rec-7891 is filed from this plan while followon_recs is empty", disposition: applied-wording}
+      - {id: "10:constraints", severity: nit, origin: judgement, anchor: "constraints[2]", subject: "the build order names no way to see that rec-7882 is in", disposition: applied-wording}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The new test file first; its nine cases fail.
+  - The eight modules, then the four test files that gave these contracts through the project.
+  - The graduation shard.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7884; read it back as closed.
+  - 'Report: what was implemented, verification results, and the count step 2 prints'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.

@@ -15,7 +15,7 @@ This BLOCKING gate assesses strategic soundness and bounds; formatting-only revi
 
 ### Phase 1: Load Context (MANDATORY - Do Not Skip)
 
-Reject a plan that invents a third validation tier, treats mapped coverage or readiness as authoritative, or permits required full validation to time out, remain incomplete, or become a warning/CI-only handoff. A schema-v3 IMPLEMENTATION plan must carry the exact blocking handoff policy.
+Reject a plan that invents a third validation tier, treats mapped coverage or readiness as authoritative, or counts a red, unfinished or unread full run on main as a pass. The full tier runs on main after the merge: a plan without a `handoff_policy` or a full-tier step is no finding.
 
 1. Read the ENTIRE plan file provided by the caller; absent a path, use the newest `PLAN-*.yaml` in `docs/plans/`.
 
