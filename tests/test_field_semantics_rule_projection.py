@@ -14,6 +14,7 @@ write or it is a gap). The remedy is to wire the projection or register the tabl
 from __future__ import annotations
 
 import copy
+from pathlib import Path
 from typing import Any, Callable
 from unittest.mock import patch
 
@@ -23,9 +24,11 @@ import yaml
 import scripts.field_semantics_rule_projection as projection
 import scripts.schema_to_field_semantics as generator
 from scripts.checks.contracts._exemption_owners import exemption, load_owners
-from scripts.contract_rules import CONTRACTS_DIR, REPO_ROOT, DeclaredRule, declared_rules
+from scripts.contract_rules import DeclaredRule, declared_rules
+from scripts.paths import contracts_dir, current, use_project
 from scripts.schema_to_field_semantics import generate
 from src.row_rules.rules import RuleProjectionError
+from tests.fixtures.project_root import make_fixture_project
 
 _BASE_COLUMN_KEYS = frozenset({"role", "sql_type", "nullable", "description", "semantics", "per_write"})
 
@@ -54,7 +57,7 @@ def _plain_doc() -> dict:
 
 
 def _table_class(table: str) -> str | None:
-    path = CONTRACTS_DIR / f"{table}.yaml"
+    path = contracts_dir() / f"{table}.yaml"
     if not path.is_file():
         return None
     governance = yaml.safe_load(path.read_text(encoding="utf-8")).get("governance") or {}
@@ -114,7 +117,7 @@ def test_projects_every_declared_rule_once() -> None:
     real = generate()
     rule_tables = _rule_invariants(real, plain)
     assert "ops_recommendations" in rule_tables
-    owners = load_owners(REPO_ROOT)
+    owners = load_owners(current().project_root)
     for table in sorted(rule_tables):
         columns = real["ops_tables"][table]["columns"]
         seen: set[tuple[str, str]] = set()
@@ -242,7 +245,7 @@ def test_rule_invariants_catch_undeclared_and_dropped_rules() -> None:
 
 
 def test_sidecar_table_with_a_contract_fails_the_generator() -> None:
-    projection.refuse_contract_overlap(("ops_priority_queue", "ops_execution_plans", "ops_smoke_events"), CONTRACTS_DIR)
+    projection.refuse_contract_overlap(("ops_priority_queue", "ops_execution_plans", "ops_smoke_events"), contracts_dir())
     with patch.object(generator, "_DORMANT_TABLE_IDS", ("ops_priority_queue", "ops_decisions")):
         with pytest.raises(ValueError, match=r"ops_decisions: a sidecar \(dormant or smoke\) table also has docs/contracts/"):
             generate()
@@ -275,3 +278,13 @@ def test_json_object_projects_its_params() -> None:
     assert out["j"]["json_object"] == params
     assert out["j"]["exclude_before"] == {"json_object": "2026-12-01"}
     assert projection._rule_value(rule) == params
+
+
+def test_an_exemptions_owner_comes_from_the_active_project(tmp_path: Path) -> None:
+    columns = {rule.column: {} for rule in declared_rules("ops_recommendations")}
+    here = projection.project_row_rules("ops_recommendations", columns)
+    with use_project(make_fixture_project(tmp_path)):
+        there = projection.project_row_rules("ops_recommendations", columns)
+    joined = here["acceptance"]["write_time_exemptions"]["acceptance_closable"]
+    assert joined["owner"].startswith("rec-")
+    assert there["acceptance"]["write_time_exemptions"]["acceptance_closable"].keys() == joined.keys() - {"owner", "review_by"}
