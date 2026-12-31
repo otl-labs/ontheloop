@@ -58,6 +58,10 @@ locals {
   # under tfplan/personal/, which this rule-carrying prefix must not reach.
   dispatch_plan_data_prefix = "tfplan/dispatch"
 
+  # Build packages (rec-4729): every main build overwrites the fixed keys under this prefix that the s3_key values
+  # below name. Only the lifecycle rule reads this local; the s3_key values and the IAM resources stay literal.
+  lambda_packages_data_prefix = "lambda-packages"
+
   # Telemetry writer function name; declared here so the pin guard's locals parse sees it.
   ducklake_telemetry_writer_function = "agent-platform-ducklake-telemetry-writer"
 

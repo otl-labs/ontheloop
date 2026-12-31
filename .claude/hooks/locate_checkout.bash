@@ -77,6 +77,8 @@ notice() {
     UserPromptSubmit)
         if [ "$COUNT" -gt 1 ]; then
             printf '%s\n' '{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "[plugin_hooks] repo hooks not loaded: '"$COUNT"' ontheloop checkouts under the session start directory, so the ontheloop plugin ran no hook (no guards, no capture). Follow the AGENTS.md hook canary rule."}}'
+        else
+            bash "${BASH_SOURCE[0]%/*}/playbook_notice.bash" 2>/dev/null || :
         fi
         ;;
     esac

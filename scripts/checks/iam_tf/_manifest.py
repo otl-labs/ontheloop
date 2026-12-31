@@ -193,7 +193,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre=True,
         pre_globs=(
             "terraform/personal/**",
-            "config/lambda/ducklake/version.yaml",
+            "role:ducklake_version",
             "scripts/build_lambda_config.py",
             "scripts/lambda_manifest.py",
             "scripts/aws_profile.py",
