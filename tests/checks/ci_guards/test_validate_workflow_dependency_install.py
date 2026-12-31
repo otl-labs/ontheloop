@@ -13,6 +13,8 @@ scripts.dependency_graph closure walk rather than a synthetic stand-in:
 
 from __future__ import annotations
 
+import contextlib
+import io
 import re
 from pathlib import Path
 from unittest.mock import patch
@@ -392,19 +394,74 @@ def test_an_install_at_an_unrecorded_version_fails_the_check(
     assert results["pip install pyyaml -c requirements.txt"] == []
 
 
-def test_every_live_install_takes_a_recorded_version(capsys: pytest.CaptureFixture[str]) -> None:
-    """rec-7594: the registered check reads the live installs; more than 50, so it cannot pass by finding none."""
+_RECORD = "Name the package with == in a requirements file"
+
+
+@pytest.mark.parametrize(
+    ("path", "text", "gap", "remedy"),
+    [
+        ("scripts/ci/x.sh", "pip install requests\n", "requests", _RECORD),
+        ("scripts/ci/x.sh", "pip install -r open.txt\n", "requests from open.txt", _RECORD),
+        ("scripts/ci/x.sh", "pip install --upgrade pyyaml -c requirements.txt\n", "--upgrade", "write the install with"),
+        ("scripts/ci/x.sh", "pip install -q\n", "an install that names no package", "write the install with"),
+        ("scripts/ci/x.sh", "pip install -r absent.txt\n", "-r absent.txt", "give the path"),
+        ("scripts/ci/x.sh", "pip install pyyaml -c open.txt -r requirements.txt\n", "-c open.txt", "whose every line is"),
+        ("scripts/ci/x.sh", "pip install -r option.txt\n", "--pre in option.txt", "replace the line in that file"),
+        ("scripts/ci/x.sh", "pip install -r path.txt\n", "./a.whl in path.txt", "replace the line in that file"),
+        ("scripts/ci/x.sh", "pip install -e other\n", "-e other", "with `-e`"),
+        (
+            "scripts/ci/x.sh",
+            'pip install -e "packages/ontheloop-py[absent]"\n',
+            "-e packages/ontheloop-py[absent]",
+            "with `-e`",
+        ),
+        (".github/workflows/w.yml", "jobs: [unclosed\n", "is not a file this check can read", "repair the file"),
+    ],
+)
+def test_each_gap_kind_gets_its_own_remedy(
+    fixture_project: Path,  # noqa: F811
+    path: str,
+    text: str,
+    gap: str,
+    remedy: str,
+) -> None:
+    """rec-7870: the registered check names the cause and what fixes it; the pin advice stands only where a pin would."""
+    _write_recorded_versions(fixture_project)
+    files = {"open.txt": "requests>=2\n", "option.txt": "--pre\n", "path.txt": "./a.whl\n", path: text}
+    for name, body in files.items():
+        (fixture_project / name).parent.mkdir(parents=True, exist_ok=True)
+        (fixture_project / name).write_text(body, encoding="utf-8")
     failed: list[str] = []
     validate_workflow_dependency_install(failed)
-    (installs,) = _COUNT_RE.findall(capsys.readouterr().out)
+
+    (violation,) = [line for line in failed if line.startswith("recorded package versions: ")]
+    named, advice = violation.split(" -- ")
+    assert path in named and gap in named
+    assert remedy in advice
+    assert (_RECORD in advice) == (remedy == _RECORD)
+
+
+@pytest.fixture(scope="module")
+def live_run() -> tuple[list[str], str]:
+    """(violations, printed text) of one run of the registered check over this repository."""
+    failed: list[str] = []
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        validate_workflow_dependency_install(failed)
+    return failed, printed.getvalue()
+
+
+def test_every_live_install_takes_a_recorded_version(live_run: tuple[list[str], str]) -> None:
+    """rec-7594: the registered check reads the live installs; more than 50, so it cannot pass by finding none."""
+    failed, printed = live_run
+    (installs,) = _COUNT_RE.findall(printed)
 
     assert failed == []
     assert int(installs) > 50
 
 
-def test_every_live_job_that_runs_moving_code_installs_the_package() -> None:
-    failed: list[str] = []
-    validate_workflow_dependency_install(failed)
+def test_every_live_job_that_runs_moving_code_installs_the_package(live_run: tuple[list[str], str]) -> None:
+    failed, _ = live_run
     assert failed == []
 
 
