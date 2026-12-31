@@ -26,6 +26,7 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
 from scripts.checks._pytest_diff import _excluded_heavy_import_names, _parse_requirement_dist_names
+from scripts.ci.install_python import pinned
 from scripts.import_governance import parse_declared_requirements
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -55,10 +56,8 @@ class TestUlidInFastTier:
 
     def test_fast_floor_admits_the_compiled_pin(self) -> None:
         fast_by_name = _by_canonical_name(parse_declared_requirements([REQUIREMENTS_FAST_TXT])[0])
-        compiled_by_name = _by_canonical_name(parse_declared_requirements([REQUIREMENTS_TXT])[0])
         fast_req = fast_by_name["python-ulid"]
-        compiled_req = compiled_by_name["python-ulid"]
-        pinned_version = next(iter(compiled_req.specifier)).version
+        pinned_version = pinned("python-ulid", REQUIREMENTS_TXT.parent).split("==")[1]
         assert fast_req.specifier.contains(pinned_version), (
             f"requirements-fast.txt's python-ulid specifier {fast_req.specifier} does not admit "
             f"the compiled pin {pinned_version} in requirements.txt"

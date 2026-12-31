@@ -14,6 +14,7 @@ from scripts.checks import _common
 from scripts.checks.misc import _persona_verdict_container as c
 from scripts.checks.misc import _persona_verdict_floor as fl
 from scripts.checks.misc import validate_persona_verdict_egress as v
+from tests.fixtures import provider_choices
 
 LIVE = Path(_common.ROOT)
 JOB = "egress-container"
@@ -33,7 +34,8 @@ def _problems(tmp_path: Path, edit: Callable[[Docs], None] | None = None) -> lis
     if edit:
         edit(docs)
     (tmp_path / "config").mkdir(parents=True, exist_ok=True)
-    for rel in (v.INFERENCE_PROVIDER, ".github/workflows/persona-verdict.yml", c.SEQUENCE):
+    versions = ("requirements.txt", "requirements-dev.txt")
+    for rel in (*provider_choices.FILES, ".github/workflows/persona-verdict.yml", c.SEQUENCE, *versions):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text((LIVE / rel).read_text(encoding="utf-8"), encoding="utf-8")
     reg = tmp_path / "terraform/personal/account_names.tf"
@@ -164,9 +166,13 @@ def test_container_floor_verb_is_floor_only_in_the_class() -> None:
 def test_role_hosts_reports_a_missing_contract_and_a_missing_primary_row(tmp_path: Path) -> None:
     hosts, problems = c.role_hosts(tmp_path, {})
     assert hosts == {} and "does not give the tier models" in problems[0]
-    contract = tmp_path / c.INFERENCE_PROVIDER
-    contract.parent.mkdir(parents=True)
-    contract.write_text("tier_model: {tiers: [{role: other}]}\nmodel_id_formats: {litellm_tier_models: {}}\n")
+    for rel in provider_choices.FILES:
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text((LIVE / rel).read_text(encoding="utf-8"), encoding="utf-8")
+    (tmp_path / c.INFERENCE_PROVIDER).write_text(
+        "tier_model: {billing_shape_vocabulary: [local], tiers: [{role: other, selection_ref: tier_1}]}\n"
+    )
+    provider_choices.set_choices(tmp_path, {"model": {"other": {"provider": "a", "model": "a/b", "billing_shape": "local"}}})
     hosts, problems = c.role_hosts(tmp_path, {})
     assert hosts == {} and "no primary-role tier row" in problems[0]
 

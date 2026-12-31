@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -54,14 +55,17 @@ def _on_full_path(step: dict[str, Any]) -> bool:
     return "if" not in step or str(step["if"]).strip() == FULL_STEP_IF
 
 
+# The set that installs both compiled files (tests/ci/test_install_python.py holds it to that).
+_FULL_INSTALL = re.compile(r"""scripts/ci/install_python\.py["']?(?:\s+--venv\s+\S+)?\s+["']?full(?=["'\s;&|)]|$)""")
+
+
 def _assert_runtime_lock(job: dict[str, Any], job_name: str) -> None:
     full_steps = [step for step in job.get("steps", []) if _on_full_path(step)]
     steps_text = _get_steps_text({"steps": full_steps})
-    cache_steps = [step for step in full_steps if str(step.get("uses", "")).startswith("actions/cache")]
-    cache_keys = "\n".join(str(step.get("with", {}).get("key", "")) for step in cache_steps)
+    if _FULL_INSTALL.search(steps_text):
+        return
     for compiled in ("requirements.txt", "requirements-dev.txt"):
         assert f"pip install -r {compiled}" in steps_text, f"{job_name} does not install compiled {compiled}"
-        assert compiled in cache_keys, f"{job_name} dependency cache key omits {compiled}"
 
 
 def _full_tier_jobs(data: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:

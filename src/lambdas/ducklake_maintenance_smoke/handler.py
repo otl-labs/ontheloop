@@ -12,9 +12,9 @@ smoke S3 prefix only -- not an in-handler guard an agent-authored codebase could
 frontier-architecture consult, bundled Decision: scope every identity by the worst verb it can
 reach). See src/lambdas/ducklake_maintenance/handler.py's module docstring for the admin verb list.
 
-Always operates on the smoke catalog: DUCKLAKE_DATA_PATH / DUCKLAKE_META_SCHEMA default to the
-smoke path/schema and are NEVER read from the event -- env-pinned, so a crafted CI payload cannot
-redirect this Lambda at the production catalog.
+Always operates on the smoke catalog: Terraform sets DUCKLAKE_DATA_PATH (unset is refused),
+DUCKLAKE_META_SCHEMA defaults to the smoke schema, and neither is EVER read from the event --
+env-pinned, so a crafted CI payload cannot redirect this Lambda at the production catalog.
 
 Singleton via reserved_concurrent_executions=1 (Terraform), same invariant as the admin function.
 No LLM / agent invocation anywhere in this path (CD.33 clause 5 / Decision 81 clause 6).
@@ -32,7 +32,7 @@ from src.common import ducklake_maintenance_ops as gcops
 from src.common import ducklake_runtime as rt
 from src.lambdas.ducklake_maintenance_smoke import telemetry_actions
 
-DATA_PATH = os.environ.get("DUCKLAKE_DATA_PATH", rt.SMOKE_DATA_PATH)
+DATA_PATH = os.environ.get("DUCKLAKE_DATA_PATH", "")
 META_SCHEMA = os.environ.get("DUCKLAKE_META_SCHEMA", rt.SMOKE_META_SCHEMA)
 EXTENSION_DIRECTORY = os.environ.get("DUCKLAKE_EXTENSION_DIRECTORY", rt.LAMBDA_EXTENSION_DIRECTORY)
 DSN_PARAMETER_NAME = os.environ.get("DUCKLAKE_DSN_PARAMETER", rt.DSN_PARAMETER_NAME)

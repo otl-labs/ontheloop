@@ -138,8 +138,8 @@ def check_lockfile_sync(paths: Sequence[Path] | None = None) -> tuple[bool, str]
     absent = [str(path) for path in resolved if not path.exists()]
     if absent:
         return False, (
-            f"requirements files not found: {', '.join(absent)}; regenerate with: "
-            "pip-compile --strip-extras --output-file=requirements.txt requirements.in"
+            f"requirements files not found: {', '.join(absent)}; restore them, or run the pip-compile command "
+            "that the header of the compiled file names"
         )
 
     declaration_paths, output_paths = resolved[:2], resolved[2:]
@@ -210,7 +210,7 @@ def _parse_compiled_pins(compiled_text: str) -> tuple[dict[str, Version], list[s
         if not line or line.startswith("#"):
             continue
         try:
-            locked_requirement = Requirement(line)
+            locked_requirement = Requirement(line.removesuffix("\\"))
         except InvalidRequirement:
             continue
         if locked_requirement.extras:

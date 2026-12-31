@@ -1,0 +1,180 @@
+schema_version: 7
+slug: deleted-check-leaves-no-friction-rule
+intent: >-
+  Main is green again and the friction rules name only checks that exist. The rule for the full-run check that rec-7907
+  deleted goes, and the rules move to classifier_version 4, as every edit of them must.
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V3
+plan_path: docs/plans/PLAN-deleted-check-leaves-no-friction-rule.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7993 (ws-ci-reform), a red on main. No tier_item criterion is claimed.
+closes_criteria: []
+cites: ["dec:187", "dec:199", "dec:211", "dec:226", "dec:235", "dec:249", "dec:272", "dec:55", "dec:79"]
+amends: []
+introduces: []
+scope:
+  - file: src/common/ducklake_event_read_verbs.py
+    action: Modify
+    new_imports: []
+    purpose: Row r38 (gate:validate_handoff_full_tier) goes; classifier_version goes from 3 to 4, there and in the comment above the facts block. No other row or rule id changes, and r38 is not reused.
+  - file: tests/telemetry/test_status_friction_rules.py
+    action: Modify
+    purpose: _RULES_DIGESTS gains key 4 with the digest of the new rules. Keys 2 and 3 and every assertion stay as they are.
+  - file: tests/telemetry/fixtures/derived_golden_rollups.yaml
+    action: Modify
+    purpose: The five session_friction_rollup rows carry classifier_version 4, and the header comment says what version 4 drops. No count or label changes.
+bundled_recommendations: [rec-7993]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    Every gate rule in FRICTION_RULES resolves to its check's module or to the unchanged SCAFFOLD set in
+    tests/feedback_loop/test_proposals.py, which this plan does not edit.
+  - >-
+    FRICTION_RULES has classifier_version 4 and no rule r38; the digest map has a key for 4, and its keys 2 and 3 are
+    unchanged.
+  - >-
+    No test and no assertion is removed or loosened. The five golden rows change only in their classifier_version.
+  - >-
+    Unchanged, and each still passes: tests/common/test_ducklake_event_read_verbs.py kept, and the saved checks
+    friction-rules-v3-guard-and-vectors, friction-status-skip-is-notice and friction-v2-rules-and-contract.
+  - >-
+    After the merge the production telemetry reader answers with classifier_version 4.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The test that is red on main passes, unedited.
+    command: bin/venv-python -m pytest -q --no-cov tests/feedback_loop/test_proposals.py::test_every_gate_rule_resolves_to_its_module_or_the_scaffold_fallback
+    expected: exit 0. Red before - on main r38 names a deleted check.
+    fix_if: a rule still names a check with no Entry
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The suite already runs this standing test on main, which is how the red was found.
+  - step: 2
+    phase: pre-deploy
+    action: The rules' digest matches their version, and the row is gone.
+    command: |-
+      set -e
+      bin/venv-python -m pytest -q --no-cov tests/telemetry/test_status_friction_rules.py::test_rules_digest_matches_classifier_version
+      bin/venv-python -c "from src.common.ducklake_event_read_verbs import FRICTION_RULES as r; assert r['classifier_version'] == 4; assert 'r38' not in [row[0] for row in r['rules']]"
+    expected: exit 0. Red before - on main the version is 3 and r38 is there. Dropping r38 without the new version fails the digest test.
+    fix_if: the rules changed in another way, or the version or its digest is missing
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The digest test is standing and the suite runs it; the second line is a one-time read of this edit.
+  - step: 3
+    phase: pre-deploy
+    action: The friction rules, the golden rows and their replay agree at version 4, on both engines that read them.
+    command: >-
+      bin/venv-python -m pytest -q --no-cov tests/telemetry/test_status_friction_rules.py tests/telemetry/test_friction_rules.py
+      tests/telemetry/test_derived_layer_reconciliation.py tests/common/test_ducklake_event_read_verbs.py
+      tests/ducklake_neon_smoke_test/test_lambda_telemetry_golden_gates.py tests/feedback_loop tests/test_telemetry_usage.py
+    expected: exit 0. Red before in tests/feedback_loop only. With the version changed and the golden rows not, 12 tests fail.
+    fix_if: a golden row still carries version 3, or a count or label moved (then stop, it is a plan defect)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole standing test files that the suite already runs.
+  - step: 4
+    phase: post-deploy
+    action: The governed deploy shipped the telemetry reader with the build behind a green telemetry-smoke, and the production reader labels at version 4.
+    command: >-
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main --
+      docs/plans/PLAN-deleted-check-leaves-no-friction-rule.yaml) && test -n "$build" && ok= && for id in $(gh api
+      'repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?status=success&per_page=100' --jq
+      '.workflow_runs[].id'); do jobs=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] |
+      select((.name=="deploy-telemetry" or .name=="telemetry-smoke") and .conclusion=="success") | .name + " " +
+      (.id|tostring)'); echo "$jobs" | grep -q '^telemetry-smoke ' || continue; job=$(echo "$jobs" | sed -n
+      's/^deploy-telemetry //p'); deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE
+      'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2); echo "run $id deployed $deployed"; if git merge-base
+      --is-ancestor "$build" "$deployed"; then echo contains; ok=1; fi; break; done; test -n "$ok" && day=$(date -u -d
+      yesterday +%F) && bin/venv-python -m scripts.telemetry_usage friction --from "$day" --to "$day" | bin/venv-python -c
+      'import json, sys; seen = sorted(json.load(sys.stdin)["by_classifier_version"]); print("versions", seen); assert seen == ["4"]'
+    expected: >-
+      "run <id> deployed <sha>", contains, then versions ['4'], exit 0. Labels are made at read time, so yesterday's events
+      answer at 4 too. Non-zero before that run exists is a wait, not a failure.
+    fix_if: >-
+      the run is held or failed: read deploy-paths.yaml's code-deploy recovery, never break-glass by default; a reader that
+      still answers 3 after the run means the deploy did not ship the build, so stop and RCA (Decision 55)
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the build merged and the next green full tier on main, which the deploy waits for.
+    after_merge_due_days: 3
+  - step: 5
+    phase: post-deploy
+    action: >-
+      Decision 79 for the content reader, whose bundle holds the file. Its next deploy-telemetry-content run that the operator
+      approves (Decision 272 cl.1; this build never dispatches one) deploys a commit that contains the build. Until one has
+      run, the proof row reads UNPROVEN with rec-5333.
+    command: >-
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main --
+      docs/plans/PLAN-deleted-check-leaves-no-friction-rule.yaml) && test -n "$build" && ok= && for id in $(gh api
+      'repos/otl-labs/ontheloop/actions/workflows/deploy-telemetry-content.yml/runs?status=success&per_page=100' --jq
+      '.workflow_runs[].id'); do job=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] |
+      select(.name=="record" and .conclusion=="success") | .id'); [ -n "$job" ] || continue; deployed=$(gh api
+      "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' '
+      -f2); echo "run $id deployed $deployed"; if git merge-base --is-ancestor "$build" "$deployed"; then echo contains; ok=1;
+      fi; break; done; test -n "$ok"
+    expected: '"run <id> deployed <sha>" then contains, exit 0.'
+    fix_if: No approved run since the merge (wait, never dispatch), or the run failed (the content channel's own recovery).
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: Needs the build merged and the operator's next approved deploy-telemetry-content run (Decision 272).
+    after_merge_due_days: 30
+test_obligations:
+  - source: src/common/ducklake_event_read_verbs.py
+    behavior: every gate rule names a check that exists, and the rules never change under an old version
+    verification_step: 1
+    test_selector: tests/feedback_loop/test_proposals.py::test_every_gate_rule_resolves_to_its_module_or_the_scaffold_fallback
+    red_green_expectation: red on main, green after; step 2's digest test is red if the version stays at 3
+constraints:
+  - tests/feedback_loop/test_proposals.py is not edited. Letting it accept a deleted check would loosen it, which needs the operator (Decision 235).
+  - The rules keep their other rows, ids and order. A reused or renumbered id would give old reports a new meaning.
+  - No Lambda deploy by hand; the governed channel ships the file after main's next green full run.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Cause: PR 4196 (e7f157735, rec-7907) deleted validate_handoff_full_tier, and its plan told the build to keep r38 for past events. test_every_gate_rule_resolves_to_its_module_or_the_scaffold_fallback reads the rules as data and refuses that. The plan's related-test selection missed it; rec-7994 covers the selector."
+  - "Route (red-main-recovery.yaml): product_regression, repaired through /plan. The fix is obvious, so a revert of PR 4196 is not the route."
+  - "Version: _RULES_DIGESTS pins a digest per version, so an edit of the rules needs a new one. Both earlier edits did the same: ec2948e4c (version 2) and 247574646 (version 3), each restamping the golden rows."
+  - "Effect on past events: labels are made at read time, so an event of the deleted check reads as unmapped_block, not check_failure, from version 4 on. The reader's rows for 2026-12-25 to 2026-12-31 hold no such event. Every answer carries its version, so callers never mix them."
+  - "Selection (selection_budget on main 65ecfd26e): breadth_waived, test half 106-405 s against 405 s; declared."
+  - "Side effect: docs/work-item-pilot/telemetry-feedback-loop.yaml counts its 30-day spot check and its label review at one classifier_version, so both start again at 4, as at version 3."
+  - "red_overlap 2026-12-31 on main 65ecfd26e: rec-7988 (PR 4185 grew docs/contracts/file-router.yaml past a size pin), found through contract tests that both reach. Deferral: this plan edits no file of that red, and it repairs another red on main. Step 4 waits for both, because the deploy needs a green full run."
+  - "Rehearsed on main 8414fa07e with these three files changed: 1,304 friction, telemetry, feedback_loop and event-read tests; all pass."
+  - "Lambdas (Decision 79): the telemetry reader takes the file through deploy-ducklake-lambdas.yml (step 4). The content reader bundles it but serves no friction verb, so none of its answers change; it still owes its deploy step until rec-5333 decides that case (step 5)."
+  - "Decision-scout round 1 on 4c87ab6e1: FLAGS_FOUND, one WARN (contradict:79, no deploy step for the content reader), folded as step 5. CITE dec:55, dec:79, dec:199, dec:211, dec:226, dec:235, dec:249, dec:272. Decisions triaged: 281 of 281. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.6 2/5."
+  - "Fork, decided with notice: drop the rule with a new version (precedent above), not an exception in the test (loosens it) or a revert (undoes an approved deletion)."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:0eca586ecf5ce18e59627b9f807f62b67ef0fe9705ef378f3e34fd5a59ee8fb5"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 8
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/164102024680
+    findings:
+      - {id: "5d:verification_plan[3].expected", severity: nit, origin: judgement, anchor: "verification_plan[3].expected", disposition: build-note, subject: "The 12 failures were counted in a run: 6 in test_derived_layer_reconciliation.py and 6 in test_lambda_telemetry_golden_gates.py. Only exit 0 after the change matters"}
+      - {id: "5d:verification_plan[4].command", severity: nit, origin: judgement, anchor: "verification_plan[4].command", disposition: build-note, subject: "If yesterday holds no friction rows, step 4 prints versions [] and exits 1 on a good deploy: read the last seven days instead, and call neither result a wait once the deploy run says contains"}
+      - {id: "5d:verification_plan[5].after_merge_due_days", severity: nit, origin: judgement, anchor: "verification_plan[5].after_merge_due_days", disposition: build-note, subject: "The 30 days are a reminder that may lapse; the row stays UNPROVEN with rec-5333 until the operator's next approved content deploy"}
+      - {id: "5d:test_obligations[0].test_selector", severity: nit, origin: judgement, anchor: "test_obligations[0].test_selector", disposition: build-note, subject: "The behaviour's second half (rules never change under an old version) is held by test_rules_digest_matches_classifier_version, which step 2 runs"}
+      - {id: "5d:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", disposition: build-note, subject: "Read the last criterion as after the governed deploy of the build, not at the merge"}
+      - {id: "5d:context[7]", severity: nit, origin: judgement, anchor: "context[7]", disposition: build-note, subject: "The rehearsal figures come from the planner's own runs; steps 1 to 3 on the built tree replace them"}
+      - {id: "10:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", disposition: build-note, subject: "Say in the build PR's body that version 4 is taken here, so the guard name tags work that PLAN-friction-daily-detector names takes 5"}
+      - {id: "12n:scope[0].purpose", severity: nit, origin: mechanical, anchor: "scope[0].purpose", disposition: build-note, subject: "The verbs file goes from 497 to 496 of 500 lines; edit the comment in place and add no line"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Delete row r38 and run step 2 to see the digest test fail at version 3.
+  - Set classifier_version to 4 in the rules and in the comment; add digest key 4 with the sha256 that the test computes.
+  - Restamp the five golden rows and add to the header comment that version 4 drops the rule of a deleted check.
+  - Execute Verification Plan steps 1 to 3 -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says
+  - After the merge, once the deploy run is green, run step 4 and land docs/plans/proof/deleted-check-leaves-no-friction-rule.yaml with its row; step 5's row waits for the operator's next content deploy, and the diff that makes both rows PASS carries rec-7993
+  - 'Report: what was implemented and the verification results; tell the coordinator the build merged and main is green'
+rollback: Revert the merge; version 3 and r38 come back, and the test on main is red again.

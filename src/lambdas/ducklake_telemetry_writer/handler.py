@@ -72,7 +72,7 @@ def _env(name: str) -> str:
 
 
 def _is_smoke(data_path: str) -> bool:
-    return data_path.rstrip("/") == rt.SMOKE_DATA_PATH.rstrip("/")
+    return rt.is_data_path(data_path, rt.SMOKE_DATA_PREFIX)
 
 
 def _caller_fields(event: dict[str, Any]) -> dict[str, Any] | None:

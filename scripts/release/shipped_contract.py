@@ -56,6 +56,15 @@ OWN_BLOCKS: dict[str, tuple[str, ...]] = {
         "personas.*.implementation.owning_item",
         "capability_vocabulary.capabilities.*.binding.*.owning_item",
     ),
+    "inference-provider.yaml": (
+        "note",
+        "plan_compliance_checklist",
+        "tier_model.tiers.*.billing_shape",
+        "tier_model.tiers.*.cold_start_assertion",
+        "model_id_formats.litellm_tier_models",
+        "model_id_formats.litellm_persona_selection.personas",
+        "model_id_formats.litellm_persona_selection.first_role",
+    ),
     "plan-obligations.yaml": ("frozen_companions", "registration_surfaces"),
     "ports.yaml": (
         "coupling_findings",
