@@ -1,0 +1,203 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: prepare-job-loads-plan-reviewer
+intent: >-
+  The Terraform plan reviewer's check on pull requests works again: the prepare job of persona-verdict.yml installs the one
+  package the reviewer's input builder has needed since the trial build, and a test keeps that job's installs and the
+  builder's imports together from now on.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+implementation_declared: false
+plan_path: docs/plans/PLAN-prepare-job-loads-plan-reviewer.yaml
+phase: >-
+  ad_hoc_rec (rec-7704, High, ws-agents-in-github). Names no tier_item, so the Tier Item Freshness Gate is skipped. No
+  Terraform, IAM or Lambda-packaged file changes.
+closes_criteria: []
+cites: [dec:235, dec:317, dec:323, dec:325]
+scope:
+  - file: .github/workflows/persona-verdict.yml
+    action: Modify
+    purpose: >-
+      The prepare job's Install dependencies step installs jsonschema beside pyyaml and pydantic, under the same constraint
+      file (requirements.txt pins it). No other step, job, permission or secret changes.
+  - file: scripts/checks/ci_guards/validate_persona_verdict_chain.py
+    action: Modify
+    purpose: >-
+      PIP_SETS["prepare"] becomes "pyyaml pydantic jsonschema". The guard decides on the prepare job's exact pip line: today
+      any line but pip install pyyaml pydantic under the constraint file fails, so the new line fails until this value
+      changes with it. The rule stays an exact match, the wake job's set and every other rule are untouched, and no line
+      is added.
+  - file: tests/personas/test_run.py
+    action: Modify
+    purpose: >-
+      One new node, test_trusted_plan_reviewer_imports_with_the_prepare_job_installs: it reads the package names from the
+      prepare job's install step, and in a child interpreter that can import only the standard library, those packages
+      with what they require, and the repository's own code, it loads the trusted plan reviewer's bound module the way
+      resolve does. The child is started without GITHUB_WORKSPACE, so it reads this checkout. No existing node or assertion
+      changes.
+bundled_recommendations: [rec-7704]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One package joins a job's install step, with the guard value that pins the step and one test; nothing about which runs the workflow takes in or acts on changes.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - With only the packages the prepare job's install step names, resolve_pr.trusted_plan_reviewer() imports the reviewer's bound module.
+  - A package the bound module needs and the install step does not name fails the new node by name.
+  - The guard passes the prepare job's new pip line and still fails any other, a fourth package included.
+  - "Covers: the import of the trusted plan reviewer's bound module in the prepare job. Not covered: a package a function imports only when it is called, the other jobs' installs (test_import_closure_matches_the_jobs_install holds each verb's static closure to the ALLOWED rows that mirror them), and the bound module of any other persona."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The bound module loads with the prepare job's installs alone.
+    command: bin/venv-python -m pytest tests/personas/test_run.py::test_trusted_plan_reviewer_imports_with_the_prepare_job_installs -q
+    expected: exit 0; the node passes
+    expected_literals: ["1 passed"]
+    fix_if: the node fails or is missing; create it or fix the install step. Never widen what the child interpreter may import to pass (Decision 235)
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: prepare-job-loads-plan-reviewer
+  - step: 2
+    phase: pre-deploy
+    action: The entry point's other import checks and the guard's own tests still pass, the one that fails a pip line with another package included.
+    command: bin/venv-python -m pytest tests/personas/test_run.py tests/checks/ci_guards/test_validate_persona_verdict_chain.py -q
+    expected: exit 0
+    fix_if: a node fails; fix the source, never the older assertion
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: the node that guards this change graduates in step 1, the three test_run.py shards rerun its closure, egress-dispatch and keyed-run nodes, persona-verdict-chain-shape reruns the guard's whole test file, and the rest of test_run.py is a standing suite the tiers already run
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      The full tier, met by main's full run that covers the merge (Decision 325 cl.5). The build runs validate --pre before
+      the push and never this step. handoff_policy keeps its field until rec-7747; until then Decision 325 governs.
+    command: bin/venv-python -m scripts.validate
+    expected: Recorded as expected until main's covering run has ended, then by that run's id and result.
+    fix_if: the covering run is red on a file this plan changed; repair forward (Decision 226)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run, met by main's covering run (Decision 325 cl.5); graduate steps may not invoke scripts.validate, and step 1 carries the durable regression
+test_obligations:
+  - source: .github/workflows/persona-verdict.yml
+    behavior: the prepare job installs every package the trusted plan reviewer's bound module imports at import time
+    verification_step: 1
+    test_selector: tests/personas/test_run.py::test_trusted_plan_reviewer_imports_with_the_prepare_job_installs
+    red_green_expectation: red before (ModuleNotFoundError naming jsonschema), green after
+  - source: scripts/checks/ci_guards/validate_persona_verdict_chain.py
+    behavior: the guard admits the prepare job's new pip line
+    verification_step: 2
+    test_selector: tests/checks/ci_guards/test_validate_persona_verdict_chain.py::test_green_on_an_unedited_copy
+    red_green_expectation: red before with the workflow edit alone (the pip line is not exactly the pinned one), green after
+constraints:
+  - "Guard changed, by name (Decision 235 cl.1): the prepare job's allowed install set grows from two packages to three, and the match stays exact (acceptance criterion 3). The operator allowed it: the OPERATOR ANSWER line in context. It is a planned change to an exact pin, made because the job needs the package, and not a weakening made to obtain green, so cl.1's last sentence does not reach it. The three-file change holds no weakening candidate (no assertion, skip, numeric constant or plan step changes), so the build records no weakening disposition and widens nothing else."
+  - "Nothing under scripts/personas/terraform_review/, the reviewer's contract or prompt, the registered input scripts or the persona image pin is edited: rec-7141's counted runs are held to their hashes, and builder.py is one of them. That is why the fix is the install step and not the import."
+  - The prepare job holds no model key and no write token; it gains one package, already pinned in requirements.txt, and nothing else.
+  - No test assertion changes; the guard's exact-match pip set gains exactly jsonschema, as the constraint above names.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Cause, reproduced on main 3aae2eaa: a81727b3 (PR 3981) made scripts/personas/terraform_review/builder.py import READ_CAP_BYTES from src.persona_backends.read_input; that import runs the parent package src/persona_backends/__init__.py, which imports litellm_backend, which imports jsonschema. resolve and materialise load builder.py in the prepare job through execute.load_bound, and the job installs pyyaml and pydantic only."
+  - "Not caught before: test_import_closure_matches_the_jobs_install follows a verb's static imports, and the bound module is loaded by name at run time."
+  - "Effect: the next terraform-plan-trusted upstream run posts no Terraform review. None has run since the merge, and terraform/personal merges are held, so no review is lost yet. The reviewer is advice only (PLAN-terraform-review-on-the-pull-request); the merge-time reviewer is untouched."
+  - "The trial's rehearsal and counted runs (rec-7141) run locally through scripts.personas.local_run and never the prepare job, so they are not affected."
+  - "Live proof: rec-6528's open steps 6 and 7 read the first terraform/personal pull request's review; this plan adds no step of its own."
+  - "Tested build (red on main, green with it; ruff clean): /mnt/project-files/plan-reviewer-alignment/rec-7704/prototype.patch. Without it, the node is: a child started with sys.executable -c and no GITHUB_WORKSPACE, whose first meta path finder refuses every top-level name that is not standard library, underscore-led, scripts, src, ontheloop, or a top-level module (importlib.metadata.packages_distributions) of the install step's packages and what they require (importlib.metadata.requires, extras left out); it puts the checkout first on sys.path, calls resolve_pr.trusted_plan_reviewer() and prints the module's name."
+  - "OPERATOR ANSWER: 'Allow jsonschema in setup' on the card cmsg_013uUnYHc1Muc8Nd9vFP7qXyVttsse1vgWLHsFYni68WgS (Allow the reviewer check's setup job to install one more package?), 2026-12-30 22:36Z. The card named the guard file, the new allowed set, the workflow line and the test, and the two other ways to repair it."
+  - "The workflow is code-owned (.github/CODEOWNERS, /.github/workflows/) so the build PR merges only on the operator's GitHub approval of its final version (that file's line, rec-7631; Decision 323 cl.2). The guard and the test file are not code-owned."
+  - "Graduated shards persona-placement-rerun-integrity-read, persona-transcript-stage and persona-verdict-fixture-run-units kept unchanged: each reruns older nodes of tests/personas/test_run.py, and none loses an assertion."
+  - "persona-verdict.yml is at 498 of 500 lines and the guard at 479 of 500: each edit adds a word to an existing line and no line. Unbuilt plans that also edit these files: PLAN-empty-reviewer-runs-end-early (rec-7675), PLAN-persona-chain-onto-resolver, PLAN-persona-entry-egress-onto-resolver, on different lines, and PLAN-reviewer-installs-check-hashes (rec-7710), on the same pip line and pin in the order below; whichever builds second takes main in."
+  - "Prototype re-run on main b9ed0a2b, 2026-12-30: it applies cleanly, and test_run.py (55) and the guard's tests (132) pass."
+  - "red_overlap 2026-12-30: blocked by rec-7630, rec-7799, rec-7816 and rec-7817. Deferral: rec-7630 is a known deliberate failure the operator deferred on 2026-12-29 17:21Z (its fix is rec-7548); rec-7799 is an AWS session that ran out in a slow main run and shares no file; rec-7816 and rec-7817 are one type error in scripts/persona_contracts/findings_read.py, fixed by PR 4088 (0ed97f0f), after which main's full run passed (52843448426, 21:27Z). This plan touches none of their files."
+  - "Order agreed 2026-12-29 with rec-7710 (hashed installs, same pip line and pin): this plan builds first, and rec-7710 depends on rec-7704. Keep the node's package list in one helper (the prototype's _prepare_job_installs), because that build changes the helper and not the assertion."
+  - "Decision-scout r1 (head 7071944a) NO_FLAGS; Decisions triaged: 271 of 271; Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2; Serves: mission 2/5. CITE: 317 (cl.4: a deterministic step builds the reviewer's input; cl.1 and cl.2 unchanged: advice only, started by the trusted plan run)."
+  - "Decision-scout r2 (head bad8f003) FLAGS_FOUND; Decisions triaged: 271 of 271; Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3; Serves: mission 2/5. CITE: 235, 317. NOTE 235 (the guard is red on the new pip line and is changed in the same plan): answered in constraints, a named planned change that waits on the operator."
+  - "Decision-scout r3 (head 36b26b43, after main's Decisions 322 to 328) FLAGS_FOUND; Decisions triaged: 277 of 277; Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3; Serves: mission 2/5. CITE: 235, 317, 323, 325. NOTE 235 (say why a check red on the change may be edited): answered in the first constraint."
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: NO_FLAGS
+    scout_input_fingerprint: v1:1b1bf3cc5df84ac5e77d4e63333cd5f1e8890d901bd5e3521c1834fcacaebc78
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/162852405457
+    findings:
+      - {id: "5d:verification_plan[step=3]", severity: blocking, origin: mechanical, anchor: "verification_plan[step=3]", subject: "the guard validate_persona_verdict_chain pins the prepare job's pip line; it joins scope with its new value and step 2 runs its tests", disposition: fixed}
+      - {id: "5c:scope[.github/workflows/persona-verdict.yml]", severity: blocking, origin: mechanical, anchor: "scope[.github/workflows/persona-verdict.yml]", subject: "the guard, the form it decides on, today's outcome and the change that admits it are named in scope and constraints", disposition: fixed}
+      - {id: "5d:scope[tests/personas/test_run.py]", severity: nit, origin: judgement, anchor: "scope[tests/personas/test_run.py]", subject: "the child interpreter starts without GITHUB_WORKSPACE", disposition: fixed}
+      - {id: "5d:execution_steps[0]", severity: nit, origin: judgement, anchor: "execution_steps[0]", subject: "the node is added and run red before the two fixes", disposition: fixed}
+      - {id: "12c-1:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "the obligation says at import time", disposition: fixed}
+      - {id: "10:context[4]", severity: nit, origin: judgement, anchor: "context[4]", subject: "the build report says the fix is unproven live until the first trusted plan run", disposition: fixed}
+  - gate: decision-scout
+    round: 2
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: v1:7dd420df8c9293fa1d6dc0ca1ee29a5c77fea09c5be61138ce1425f771b92b61
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 2
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/162867418209
+    findings:
+      - {id: "5d:constraints[0]", severity: blocking, origin: mechanical, anchor: "constraints[0]", subject: "the build records no weakening disposition, because the change holds no weakening candidate", disposition: fixed}
+      - {id: "10:constraints[0]", severity: blocking, origin: judgement, anchor: "constraints[0]", subject: "the operator's answer on the guard change is recorded in context before the plan merges", disposition: fixed}
+      - {id: "12n:scope[.github/workflows/persona-verdict.yml]", severity: nit, origin: mechanical, anchor: "scope[.github/workflows/persona-verdict.yml]", subject: "an execution step measures the workflow's size after the edit", disposition: fixed}
+      - {id: "5d:constraints[3]", severity: nit, origin: judgement, anchor: "constraints[3]", subject: "the constraint says no test assertion changes and names the guard's one new package", disposition: fixed}
+      - {id: "5d:context[5]", severity: nit, origin: judgement, anchor: "context[5]", subject: "context describes the node's child interpreter so the build does not depend on the patch file", disposition: fixed}
+      - {id: "12c-1:test_obligations[1]", severity: nit, origin: judgement, anchor: "test_obligations[1]", subject: "the obligation's behaviour is the admit half its selector asserts", disposition: fixed}
+      - {id: "12o:verification_plan[step=2]", severity: nit, origin: judgement, anchor: "verification_plan[step=2]", subject: "the waiver names the shards that exist", disposition: fixed}
+  - gate: decision-scout
+    round: 3
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: v1:b9f8df246dd6ada5c9c85235dac60ccc3a75090fb64fef67f95f1b3f88cd8255
+  - gate: plan-critique
+    round: 3
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/163644746534
+    findings:
+      - {id: "5d:context[0]", severity: nit, origin: judgement, anchor: "context[0]", subject: "the package's __init__ reaches jsonschema through litellm_backend", disposition: applied-wording}
+      - {id: "12n:execution_steps[2]", severity: nit, origin: mechanical, anchor: "execution_steps[2]", subject: "after the edit, also read the guard's SLOC; it must equal its count on main before the edit (479 of 500 on 2026-12-30)", disposition: build-note}
+      - {id: "12o:verification_plan[step=2]", severity: nit, origin: judgement, anchor: "verification_plan[step=2]", subject: "the waiver names the nodes the shards rerun", disposition: applied-wording}
+      - {id: "5b:context[10]", severity: nit, origin: judgement, anchor: "context[10]", subject: "at build start, list the open pull requests on persona-verdict.yml and the guard; if one landed first, take main's text and measure again", disposition: build-note}
+      - {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "the criterion says what the closure test holds", disposition: applied-wording}
+  - gate: plan-critique
+    round: 4
+    verdict: REVISE
+    blocking: 1
+    nits: 3
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/163673721979
+    findings:
+      - {id: "12o:verification_plan[step=3]", severity: blocking, origin: mechanical, anchor: "verification_plan[step=3]", subject: "the full-tier step is waived with its reason, not marked not-applicable", disposition: fixed}
+      - {id: "12n:scope[scripts/checks/ci_guards/validate_persona_verdict_chain.py]", severity: nit, origin: mechanical, anchor: "scope[scripts/checks/ci_guards/validate_persona_verdict_chain.py]", subject: "an execution step measures the guard's SLOC after the edit", disposition: fixed}
+      - {id: "5d:context[0]", severity: nit, origin: judgement, anchor: "context[0]", subject: "context names the parent package whose __init__ runs", disposition: fixed}
+      - {id: "5d:context[2]", severity: nit, origin: judgement, anchor: "context[2]", subject: "the build reads the operational facts again and reports only what it saw", disposition: fixed}
+  - gate: plan-critique
+    round: 5
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/163680933356
+    findings:
+      - {id: "5d:context[7]", severity: nit, origin: judgement, anchor: "context[7]", subject: "context names the CODEOWNERS line as the source of the merge approval", disposition: applied-wording}
+      - {id: "5b:context[9]", severity: nit, origin: judgement, anchor: "context[9]", subject: "the list of unbuilt plans names PLAN-reviewer-installs-check-hashes", disposition: applied-wording}
+      - {id: "5d:context[5]", severity: nit, origin: judgement, anchor: "context[5]", subject: "at build start run step 2's two test files on main and report the counts seen there, not the prototype's", disposition: build-note}
+      - {id: "5c:scope[scripts/checks/ci_guards/validate_persona_verdict_chain.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/ci_guards/validate_persona_verdict_chain.py]", subject: "this build changes only the value the guard compares with, never how it finds the install steps", disposition: build-note}
+      - {id: "12n:execution_steps[2]", severity: nit, origin: judgement, anchor: "execution_steps[2]", subject: "both sizes come from bin/venv-python -m scripts.roadmap.plan_obligations --plan docs/plans/PLAN-prepare-job-loads-plan-reviewer.yaml, in its rows for the two files", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Add the new node to tests/personas/test_run.py and run step 1; it must fail naming jsonschema
+  - Add jsonschema to the prepare job's install step and to PIP_SETS in the guard (the prototype patch holds all three edits), then run steps 1 and 2
+  - Measure persona-verdict.yml after the edit with the ci_workflows size row; it must read the same number of effective lines as on main before the edit (498 of 500 on 2026-12-30), since the edit adds a word and no line. Read the guard's SLOC from the same plan_obligations report; it must equal main's count before the edit too (479 of 500 on 2026-12-30)
+  - "In the report, say the fix is unproven live until the first terraform-plan-trusted run after the merge, which rec-6528's steps 6 and 7 read. At build start, look again at whether a terraform-plan-trusted run has happened, at the reds red_overlap names, and at the open pull requests on persona-verdict.yml and the guard; the report cites only what that read shows, with its run ids"
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
