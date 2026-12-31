@@ -124,6 +124,16 @@ def test_a_file_that_does_not_parse_fails(tmp_path: Path) -> None:
     assert len(failed) == 1 and f"{SHIPS} does not parse" in failed[0]
 
 
+def test_an_unreadable_file_fails_by_name(tmp_path: Path) -> None:
+    _judge(tmp_path, {SHIPS: OLD}, {SHIPS: OLD + 'ID = "dec-055"\n'})
+    (tmp_path / "scripts/link.py").symlink_to(".")
+    failed: list[str] = []
+    registry.pop_declaration()
+    check.validate_shipped_decision_citations(failed, root=tmp_path)
+    assert len(failed) == 2
+    assert "scripts/link.py cannot be read: " in failed[0] and f"{SHIPS}:2 'dec-055'" in failed[1]
+
+
 def test_a_repair_of_a_file_that_did_not_parse_passes(tmp_path: Path) -> None:
     assert _judge(tmp_path, {SHIPS: "def f(:\n"}, {SHIPS: "print(1)\n"}) == []
 
@@ -141,6 +151,12 @@ def test_text_moved_in_from_a_file_that_never_ships_counts_as_new(tmp_path: Path
 def test_a_release_table_that_does_not_load_fails(tmp_path: Path) -> None:
     failed = _judge(tmp_path, {SHIPS: OLD}, {"docs/contracts/release-classification.yaml": "files: [\n"})
     assert len(failed) == 1 and "the release table does not load" in failed[0]
+
+
+def test_a_lost_rows_file_fails_by_name(tmp_path: Path) -> None:
+    failed = _judge(tmp_path, {SHIPS: OLD}, {release_table.CONTRACT_REL: "pins: {}\n"})
+    assert len(failed) == 1 and f"does not load: {tmp_path / release_table.CONTRACT_REL}" in failed[0]
+    assert release_table.ROWS_REL in failed[0]
 
 
 def test_a_base_that_git_cannot_resolve_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

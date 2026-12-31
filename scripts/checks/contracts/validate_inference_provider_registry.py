@@ -19,6 +19,7 @@ from scripts.checks import registry
 from scripts.paths import ProjectRootNotFound
 from scripts.paths import contracts_dir as _contracts_dir
 from scripts.paths.roots import TABLES_REL, files
+from scripts.personas import persona_index
 
 _CONTRACT_NAME = "inference-provider.yaml"
 
@@ -91,8 +92,8 @@ def _registry_personas(failed: list[str], target_dir: Path) -> list[str]:
     path = target_dir / "executor-personas.yaml"
     prefix = f"Inference-provider registry: capability_class leg: {path}"
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+        data = persona_index.load(target_dir.parent.parent)
+    except (OSError, ValueError) as exc:
         failed.append(f"{prefix} could not be read or parsed: {exc}")
         return []
     personas = data.get("personas") if isinstance(data, dict) else None

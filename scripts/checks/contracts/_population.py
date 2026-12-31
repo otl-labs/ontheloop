@@ -28,7 +28,7 @@ from scripts.checks.contracts._ratchet import (  # noqa: F401 -- re-export after
     validate_ratchet_pins,
 )
 from scripts.contracts_schema import EvaluatorSpec
-from scripts.paths import CONTRACTS_REL
+from scripts.paths import CONTRACTS_REL, role_rel
 
 # ---------------------------------------------------------------------------
 # Shape classification (ritual / Class D / unshaped) + Class-A/B smuggling
@@ -137,6 +137,27 @@ def _member_file_failures(contracts_dir: Path, rel: str, extensions: tuple[str, 
     return []
 
 
+def _instance_members(contracts_dir: Path, row: dict[str, Any]) -> list[Any] | str:
+    """The rows the project's own part of the index lists, or why they cannot be read. A project may have no such part."""
+    import yaml
+
+    if "instance_role" not in row:
+        return []
+    try:
+        rel = role_rel(str(row["instance_role"]))
+    except ValueError as exc:
+        return f"instance_role {row['instance_role']!r} is no path role ({exc})"
+    path = contracts_dir.parent.parent / rel
+    if not path.exists():
+        return []
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        return f"{rel} could not be read or parsed ({type(exc).__name__})"
+    rows = data.get(str(row.get("members_key"))) if isinstance(data, dict) else None
+    return rows if isinstance(rows, list) else f"{rel} has no {row.get('members_key')} list"
+
+
 def _subtree_failures(contracts_dir: Path, row: dict[str, Any]) -> list[str]:
     import yaml
 
@@ -151,14 +172,20 @@ def _subtree_failures(contracts_dir: Path, row: dict[str, Any]) -> list[str]:
     out: list[str] = []
     if (contract.get("evaluator") or {}).get("check") != row.get("evaluator"):
         out.append(f"{label}: index {index_name} evaluator check is not {row.get('evaluator')}")
+    own = _instance_members(contracts_dir, row)
+    if isinstance(own, str):
+        return [*out, f"{label}: {own}"]
     members: set[str] = set()
-    for entry in idx.get(str(row.get("members_key")), []) or []:
+    for entry in [*(idx.get(str(row.get("members_key")), []) or []), *own]:
         for field in row.get("member_fields", []):
             if isinstance(entry, dict) and isinstance(entry.get(field), str):
                 members.add(entry[field].removeprefix(f"{CONTRACTS_REL}/"))
     present = {f.relative_to(contracts_dir).as_posix() for f in scan_tree(contracts_dir / sub)}
     extensions = tuple(row.get("extensions", []))
-    out += [f"{label}: {rel} is not listed as a member by {index_name}" for rel in sorted(present - members)]
+    out += [
+        f"{label}: {rel} is not listed as a member by {index_name} or the project's own part"
+        for rel in sorted(present - members)
+    ]
     out += [f"{label}: listed member {rel} has no file" for rel in sorted(members - present)]
     for rel in sorted(present & members):
         out += _member_file_failures(contracts_dir, rel, extensions, label)

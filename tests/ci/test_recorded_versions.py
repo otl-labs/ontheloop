@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -78,10 +80,21 @@ def test_a_recorded_install_passes(root: Path, arguments: str) -> None:
         ("./dist/a.whl", "./dist/a.whl"),
         ("-rrequirements.txt", "-rrequirements.txt"),
         ('pyyaml -c requirements.txt"', "pyyaml -c requirements.txt"),
+        ("-q -c requirements.txt", "an install that names no package or file"),
+        ("-r nested.txt", "-r other.txt in nested.txt"),
+        ("-r index.txt", "--extra-index-url https://x.example/simple in index.txt"),
+        ("-r wildcard.txt", "pyyaml from wildcard.txt"),
+        ("pyyaml -c wildcard.txt", "-c wildcard.txt"),
+        ("-r marker.txt", "pyyaml from marker.txt"),
+        ('-e "packages/ontheloop-py[absent]"', "-e packages/ontheloop-py[absent] names an extra"),
     ],
 )
 def test_an_unrecorded_install_is_named(root: Path, arguments: str, named: str) -> None:
     (root.parent / "outside.txt").write_text("requests==1\n", encoding="utf-8")
+    (root / "nested.txt").write_text("-r other.txt\npyyaml==6.0.5\n", encoding="utf-8")
+    (root / "index.txt").write_text("--extra-index-url https://x.example/simple\npyyaml==6.0.5\n", encoding="utf-8")
+    (root / "wildcard.txt").write_text("pyyaml==6.*\n", encoding="utf-8")
+    (root / "marker.txt").write_text("pyyaml==6.0.5 ; python_version < '3'\n", encoding="utf-8")
     assert any(gap.startswith(named) for gap in guard.gaps(arguments, root))
 
 
@@ -140,6 +153,12 @@ def test_a_redirect_or_flag_spelling_adds_no_gap(root: Path, line: str) -> None:
     assert guard.unrecorded_installs(root) == ([], 1)
 
 
+def test_a_pin_followed_by_a_tab_and_a_comment_passes(root: Path) -> None:
+    (root / "tabbed.txt").write_text("pyyaml==6.0.5\t# why\n", encoding="utf-8")
+
+    assert guard.gaps("-r tabbed.txt", root) == []
+
+
 def test_a_step_that_installs_nothing_is_not_counted(root: Path) -> None:
     workflows = root / ".github/workflows"
     workflows.mkdir(parents=True)
@@ -149,6 +168,27 @@ def test_a_step_that_installs_nothing_is_not_counted(root: Path) -> None:
         encoding="utf-8",
     )
     assert guard.unrecorded_installs(root) == ([], 0)
+
+
+@pytest.mark.parametrize(
+    ("path", "text"),
+    [
+        (".github/workflows/w.yml", "jobs: [unclosed\n"),
+        (".github/workflows/w.yml", "on: push\njobs:\n  j: pip install requests\n"),
+        (".github/workflows/w.yml", "on: push\njobs:\n  j:\n    steps:\n      - pip install requests\n"),
+        (".github/workflows/w.yml", "on: push\njobs:\n  j:\n    steps:\n      - run: [pip install requests]\n"),
+        (".github/actions/a/action.yml", "runs:\n  using: composite\n  steps: pip install requests\n"),
+        (".github/workflows/w.yml", "name: caf\udce9\n"),
+    ],
+)
+def test_a_file_that_cannot_be_read_is_named(root: Path, path: str, text: str) -> None:
+    (root / path).parent.mkdir(parents=True)
+    (root / path).write_text(text, encoding="utf-8", errors="surrogateescape")
+
+    (line,), installs = guard.unrecorded_installs(root)
+
+    assert installs == 0
+    assert line.startswith(f"{path}: ") and line.endswith("is not a file this check can read")
 
 
 def test_every_live_install_takes_a_recorded_version() -> None:
@@ -163,3 +203,11 @@ def test_a_line_of_repeated_options_is_read_quickly(root: Path) -> None:
     (root / "scripts/ci/x.sh").write_text("pip " + "--python -! " * 40 + "\n", encoding="utf-8")
 
     assert guard.unrecorded_installs(root) == ([], 0)
+
+
+def test_the_reader_needs_no_packaging_library() -> None:
+    """The fast tier's check runs it, so it may import the standard library, yaml and this repository only."""
+    code = "import sys; sys.modules['packaging'] = None; from scripts.ci import recorded_versions"
+    done = subprocess.run([sys.executable, "-c", code], cwd=current().project_root, capture_output=True, text=True)
+
+    assert done.returncode == 0, done.stderr

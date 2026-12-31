@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts.decisions_md import iter_decision_sections
 from tests.fixtures.decision_entry import authored_bytes, cap_bytes, decision_entry, live_block
 
 pytestmark = pytest.mark.unit
@@ -116,3 +117,44 @@ def test_sit_roadmap_items() -> None:
         assert len(ids) == len(set(ids)), item["id"]
     status = {c["id"]: c["status"] for c in items["T2.57"]["exit_criteria"]}
     assert status["c1"] == "met" and status["c2"] == "met"
+
+
+_PROMOTION_TITLE = "A batch that passes its full tests and SIT's checks goes to PROD"
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_promotion_to_prod_needs_no_operator_approval() -> None:
+    text = _decisions_text()
+    numbers = [int(m.group(1)) for m, block in iter_decision_sections(text) if _PROMOTION_TITLE in block.splitlines()[0]]
+    assert len(numbers) == 1, "exactly one promotion Decision heading must exist"
+    number = numbers[0]
+    envelope = _envelope(decision_entry(text, number))
+    assert envelope["number"] == number and envelope["status"] == "Decided"
+    assert envelope["amends"] == [24, 249, 252, 254, 296] and envelope["kind"]["value"] == "direction"
+    for amended in envelope["amends"]:
+        block = live_block(text, amended, naming=(number,))
+        if block is not None:
+            assert _noting_paragraph(block, f"**Amended by Decision {number} (")
+
+    contract = yaml.safe_load((_REPO / "docs/contracts/environment-taxonomy.yaml").read_text(encoding="utf-8"))
+    prod = _flat(contract["axis_a"]["PROD"]["apply_gating"])
+    roadmap = yaml.safe_load((_REPO / "docs/ROADMAP-PLATFORM.yaml").read_text(encoding="utf-8"))
+    item = next(i for i in roadmap["tier_items"] if i["id"] == "T2.58")
+    c3 = _flat(next(c["text"] for c in item["exit_criteria"] if c["id"] == "c3"))
+    for row in (prod, c3):
+        assert f"Decision {number}" in row and "with no operator approval" in row, row
+        assert "waits for one" in row and "behind" not in row, row
+    assert "human gate" not in _flat(item["intent"]) and "with no operator approval" in _flat(item["intent"])
+
+    sit = _flat(contract["axis_a"]["SIT"]["apply_gating"])
+    assert "once for each batch of main" in sit
+    t257 = next(i for i in roadmap["tier_items"] if i["id"] == "T2.57")
+    criteria = {c["id"]: _flat(c["text"]) for c in t257["exit_criteria"]}
+    assert "every batch of main" in _flat(t257["intent"]) and "every batch of main" in criteria["c6"]
+    assert "a baseline that no batch writes" in criteria["c8"]
+    assert "a throwaway catalog copy for each batch" in _flat(item["intent"])
+    journal = next(c for c in roadmap["candidate_decisions"] if c["id"] == "CD.47")
+    assert "a SIT batch's writes are thrown away" in _flat(journal["detail"])

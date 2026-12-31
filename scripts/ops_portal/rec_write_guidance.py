@@ -13,6 +13,7 @@ Public API:
 from __future__ import annotations
 
 from functools import lru_cache
+from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,7 @@ import yaml
 from scripts.contract_rules import load_yaml, split_ref
 from scripts.ops_portal import source_registry
 from scripts.ops_portal.source_registry import registry_ids as registry_ids
-from scripts.paths import contract, role
+from scripts.paths import contract, contract_schema, role
 
 _PROSE_KEYS = ("description", "semantics", "populated_by", "write_time_validation", "governance_notes")
 _REC_TABLE = "ops_recommendations"
@@ -31,20 +32,23 @@ def _default_ops_yaml() -> Path:
     return role("data_quality_ops")
 
 
-def _default_rec_contract() -> Path:
-    return contract("ops_recommendations.yaml")
+def _default_rec_contract() -> Path | Traversable:
+    return contract_schema("ops_recommendations.yaml")
 
 
-def _contract_entries(contract_path: Path) -> dict[str, dict[str, Any]]:
-    """Each ops_recommendations field's prose from the Class A contract, one $ref hop resolved (Decision 65, 210 cl.3)."""
-    fields = load_yaml(contract_path).get("fields") or {}
+def _contract_entries(contract_path: Path | None) -> dict[str, dict[str, Any]]:
+    """Each ops_recommendations field's prose from the Class A contract, one $ref hop resolved (Decision 65, 210 cl.3).
+
+    With no path the contract and its $ref targets are the release's copies."""
+    fields = load_yaml(contract_path or _default_rec_contract()).get("fields") or {}
     entries: dict[str, dict[str, Any]] = {}
     for name, spec in fields.items():
         base = spec
         ref = spec.get("$ref")
         if ref:
             target_file, target_field = split_ref(ref)
-            base = dict(((load_yaml(contract_path.parent / target_file).get("fields")) or {})[target_field])
+            target = contract_schema(target_file) if contract_path is None else contract_path.parent / target_file
+            base = dict((load_yaml(target).get("fields") or {})[target_field])
             if spec.get("governance_notes_local") is not None:
                 base["governance_notes"] = spec["governance_notes_local"]
         entry: dict[str, Any] = {key: base[key] for key in _PROSE_KEYS if base.get(key) is not None}
@@ -136,7 +140,7 @@ def get_rec_write_guidance(
     ops_path = ops_yaml_path or _default_ops_yaml()
     data = yaml.safe_load(ops_path.read_text(encoding="utf-8"))
 
-    guidance: dict[str, dict[str, Any]] = _contract_entries(contract_path or _default_rec_contract())
+    guidance: dict[str, dict[str, Any]] = _contract_entries(contract_path)
     if "source" in guidance:
         entries = load_source_registry(registry_path)
         guidance["source"]["registered_values"] = [e["canonical_id"] for e in entries]

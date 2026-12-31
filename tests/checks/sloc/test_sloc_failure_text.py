@@ -43,3 +43,13 @@ def test_over_budget_says_decompose_and_names_raise_marker(tmp_path: Path, capsy
         assert phrase in line
     assert "raise the budget" not in line
     assert "update-sloc-budgets" not in line
+
+
+def test_oversize_file_is_refused_with_the_current_why(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    line = _violation_line(tmp_path, capsys, None, 501)
+    assert (
+        "Why: code files have at most 500 lines of code, so agents can read any of them whole and no system is needed "
+        "to pick out the relevant parts. Reconsider once agents can do that by themselves, and maintaining the limit "
+        "becomes a disproportionate overhead." in line
+    )
+    assert "lower-tier" not in line

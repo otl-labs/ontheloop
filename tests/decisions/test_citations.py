@@ -131,6 +131,25 @@ def test_every_joiner_is_refused_and_named_in_full(joiner: str) -> None:
     assert unread_citations(by_otl_id(f"see Decision 84{joiner}86 there")) == [f"otl-084{joiner}86"]
 
 
+# Each join of a list the module reads, and what stands between the two ids after it.
+_LIST_JOINS = {", and ": ", and ", ", ": ", ", " and ": " and ", "/": "/", " & ": " & ", " + ": " + ", "-": " to "}
+
+
+@pytest.mark.parametrize(("join", "written"), _LIST_JOINS.items())
+def test_a_list_join_gives_each_number_its_id(join: str, written: str) -> None:
+    assert by_otl_id(f"see Decisions 84{join}86 there") == f"see otl-084{written}otl-086 there"
+
+
+def test_every_list_joiner_has_a_case() -> None:
+    patterns = citations_module._LIST
+    assert [p for p in patterns if not any(re.fullmatch(p, join) for join in _LIST_JOINS)] == []
+    read = re.compile("|".join(patterns), re.IGNORECASE)
+    signs = {sign for sign in map(chr, range(0x10000)) if read.fullmatch(sign)}
+    assert signs <= {join.strip() for join in _LIST_JOINS}
+    words = {word for p in patterns for word in re.findall(r"[a-z]{2,}", re.sub(r"\\.", " ", p))}
+    assert words <= set(re.findall(r"[a-z]+", " ".join(_LIST_JOINS)))
+
+
 def test_a_clause_of_an_unnamed_document_is_never_read_as_a_decision() -> None:
     text = "Decision 97's rule (95 cl.1/cl.2, 96 cl.4) and ISO 9001 cl.5"
     assert by_otl_id(text) == text.replace("Decision 97", "otl-097")

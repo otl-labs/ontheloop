@@ -13,7 +13,7 @@ import yaml
 
 from scripts.persona_contracts import guidance_eval
 from scripts.persona_contracts import guidance_evidence as ge
-from scripts.personas import materialise, telemetry_rows
+from scripts.personas import materialise, persona_index, telemetry_rows
 from src.turn_capture import litellm_producer as lp
 from tests.fixtures.turn_capture_litellm_cases import HOST_RUN, load_litellm_case
 
@@ -31,7 +31,7 @@ CASE_REL = f"tests/fixtures/persona_verdict/guidance_cases/{PERSONA}"
 
 def _tree(tmp: Path, name: str = "t") -> Path:
     root = tmp / name
-    for rel in (CONTRACT_REL, MANIFEST_REL, "docs/contracts/executor-personas.yaml"):
+    for rel in (CONTRACT_REL, MANIFEST_REL, *persona_index.rels()):
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / rel, root / rel)
     shutil.copytree(ROOT / CASE_REL, root / CASE_REL)
