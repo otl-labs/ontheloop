@@ -40,6 +40,7 @@ def _run(
     transport: str | None = "execute_api",
     project: Path | None = None,
     transport_answer: str | None = None,
+    profile_answer: str = "echo stub_profile",
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     root = tmp_path / "repo"
     (root / "bin").mkdir(parents=True)
@@ -49,7 +50,8 @@ def _run(
         answer = f'if [ "$1" = "-c" ]; then case "$2" in *api_transport*) {transport_answer};; esac; exit 0; fi'
     else:
         answer = _ENV_ANSWER
-    helper_body = helper_body.replace(_STUB_ANSWER, answer)
+    profile_stub = f'if [ "$3" = "profile-name" ]; then {profile_answer}; exit $?; fi\n'
+    helper_body = profile_stub + helper_body.replace(_STUB_ANSWER, answer)
     _stub(root / "bin" / "venv-python", helper_body)
     home = tmp_path / "home"
     (home / ".aws").mkdir(parents=True)
@@ -80,7 +82,7 @@ def test_reports_session_user(tmp_path: Path) -> None:
     helper = f'if [ "$1" = "-c" ]; then exit 0; fi\necho "$@" > "$(dirname "$0")/helper-argv"\necho "{_SESSION_ARN}"\n'
     result, argv_log = _run(tmp_path, helper)
     argv = (tmp_path / "repo" / "bin" / "helper-argv").read_text(encoding="utf-8").strip()
-    assert argv == "-m scripts.aws_identity caller-arn --profile agent_platform"
+    assert argv == "-m scripts.aws_identity caller-arn"
     assert result.returncode == 0
     assert "OK: user/agent-platform-session" in result.stdout
     assert "WARNING" not in result.stdout
@@ -228,3 +230,21 @@ def test_transport_warning_needs_true_on_stdout_and_exit_zero(tmp_path: Path, an
     result, _ = _run(tmp_path, _OK_HELPER, transport_answer=answer)
     assert result.returncode == 0
     assert "OTL_OPS_VERBS_TRANSPORT is not execute_api" in result.stdout
+
+
+def test_hook_labels_the_resolved_profile(tmp_path: Path) -> None:
+    helper = f'{_STUB_ANSWER}\necho "$@" > "$(dirname "$0")/helper-argv"\necho "{_SESSION_ARN}"\n'
+    result, _ = _run(tmp_path, helper, profile_answer="echo fixture_profile")
+    assert result.returncode == 0
+    assert "Verifying AWS profile 'fixture_profile'" in result.stdout
+    argv = (tmp_path / "repo" / "bin" / "helper-argv").read_text(encoding="utf-8")
+    assert "caller-arn" in argv and "--profile" not in argv
+
+
+def test_hook_reports_an_unresolved_profile(tmp_path: Path) -> None:
+    helper = f'{_STUB_ANSWER}\necho "caller-arn failed: SettingsError" >&2\nexit 1\n'
+    result, _ = _run(tmp_path, helper, profile_answer='echo "boom detail" >&2; false')
+    assert result.returncode == 0
+    assert "Verifying AWS profile 'unresolved'" in result.stdout
+    assert "caller-arn failed: SettingsError" in result.stdout
+    assert "boom detail" not in result.stdout + result.stderr

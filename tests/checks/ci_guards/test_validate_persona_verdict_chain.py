@@ -193,7 +193,7 @@ RED = [
         "pip line",
         lambda d: _set_run(
             _named(_jobs(d)["prepare"], "Install dependencies"),
-            'pip install pyyaml requests -c "$GITHUB_WORKSPACE/main/requirements.txt"',
+            v.HASHED_INSTALL.replace("--require-hashes ", ""),
         ),
     ),
     _red(

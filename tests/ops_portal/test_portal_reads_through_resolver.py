@@ -19,7 +19,7 @@ from scripts.ops_portal import (
     write_validators,
 )
 from scripts.ops_portal.trailer_closure_gate import merge_leg_refuses
-from scripts.paths import contract, role, role_rel
+from scripts.paths import contract, contract_schema, role, role_rel
 from scripts.paths.at_ref import FORMER
 from scripts.sync import ducklake_version, recommendations
 from scripts.sync import ops as sync_ops
@@ -51,7 +51,6 @@ def test_portal_and_sync_resolve_under_fixture_project(
     paths = [
         source_registry.part_paths()[1],
         rec_write_guidance._default_ops_yaml(),
-        rec_write_guidance._default_rec_contract(),
         rec_write_guidance._default_glossary(),
         write_validators._glossary_path(),
         decisions._fidelity_baseline_path(),
@@ -68,6 +67,7 @@ def test_portal_and_sync_resolve_under_fixture_project(
     ]
     for path in paths:
         assert portal_project in path.parents, path
+    assert rec_write_guidance._default_rec_contract() == contract_schema("ops_recommendations.yaml")
     assert closure_gate.bookkeeping_prefixes() == (
         role_rel("plans"),
         role_rel("verification_registry") + "entries/",

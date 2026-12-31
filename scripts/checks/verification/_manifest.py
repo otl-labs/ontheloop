@@ -319,6 +319,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/personas/github_client.py",
             "scripts/personas/execute.py",
             "scripts/personas/override.py",
+            "scripts/personas/persona_index.py",
             "scripts/personas/shown_text.py",
             "scripts/session/merge_checks.py",
             "scripts/ci/push_scope.py",

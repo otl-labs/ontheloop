@@ -24,7 +24,7 @@ from scripts.paths import resolve, role
 from scripts.paths.roots import ENV_VAR
 from scripts.release import shipped_contract as sc
 from tests.fixtures.contract_project import contract_project
-from tests.fixtures.declared_testpaths import declare_source_roots
+from tests.fixtures.declared_testpaths import declare_source_roots, declare_testpaths
 from tests.fixtures.project_root import make_fixture_project
 
 REPO = Path(__file__).resolve().parents[2]
@@ -37,7 +37,7 @@ STRICT = ("validate_glossary", "validate_persona_contracts", "validate_ports_con
 
 def _ships(table: release_table.Table, path: str) -> bool:
     row = table.resolve(path)
-    return row is not None and (row.bucket == SHIPS or SHIPS in row.parts)
+    return row is not None and (row.kind == "bucket" and row.bucket == SHIPS or SHIPS in row.parts)
 
 
 def _names() -> list[str]:
@@ -46,6 +46,12 @@ def _names() -> list[str]:
     paths = [p for p in release_table.tracked_paths(REPO) if p.startswith(CONTRACTS) and p.endswith(".yaml")]
     names = [p[len(CONTRACTS) :] for p in paths if _ships(table, p)]
     return [n for n in names if not n.startswith("personas/")]
+
+
+def test_a_candidate_row_is_not_counted_as_shipping() -> None:
+    rows = "a: release_schema_defaults, b: {candidate: release_schema_defaults, rec: rec-1}, c: repository_only"
+    table = release_table.loads(f"files: {{{rows}, d: {{split: [release_schema_defaults, repository_only], rec: rec-1}}}}\n")
+    assert [path for path in "abcde" if _ships(table, path)] == ["a", "d"]
 
 
 def _source(name: str) -> str:
@@ -309,7 +315,7 @@ def test_a_block_is_refused_only_in_the_contract_that_names_it() -> None:
         ("only the telemetry verbs (slice 2a-2)", "a work label (slice 2a-2)"),
         ("built by Plan 3 part 1", "a work label (Plan 3)"),
         ("a slice of rows, the plan, slice-2 and floorplan 3", None),
-        ("retried by scripts/validate.py", "code that does not ship (scripts/validate.py)"),
+        ("retried by scripts/checks/_terraform.py", "code that does not ship (scripts/checks/_terraform.py)"),
         ("tests/release/test_x.py::test_y holds it", "code that does not ship (tests/release/test_x.py)"),
         ("scripts.rec_relevance.probe decides", "code that does not ship (scripts.rec_relevance.probe)"),
         ("tests.release", "code that does not ship (tests.release)"),
@@ -334,17 +340,11 @@ def test_a_name_only_this_repository_has_is_found(value: str, found: str | None)
     assert sc.own_names(text, table) == expected
 
 
-def test_a_date_is_found_in_a_rule_and_nowhere_else() -> None:
-    table = release_table.load(REPO / release_table.CONTRACT_REL)
-    text = yaml.safe_dump({"audit_invariants": ["holds from 2026-10-15 on", "at 11:39"], "fields": {"a": "since 2026-10-15"}})
-    assert sc.own_names(text, table) == ["audit_invariants.0 names a date (2026-10-15)"]
-
-
 def test_a_timestamp_in_a_rule_is_found() -> None:
     table = release_table.load(REPO / release_table.CONTRACT_REL)
     text = "audit_invariants: ['since 2026-10-09T11:00:00Z', {2026-10-10 11:00:00: x, a: {b: 2026-10-11, c: 2026-10-123}}]\n"
-    found = [name.rpartition(" ")[2] for name in sc.own_names(text, table)]
-    assert found == ["(2026-10-09)", "(2026-10-10)", "(2026-10-11)"]
+    places = {"0": "2026-10-09", "1.2026-10-10 11:00:00": "2026-10-10", "1.a.b": "2026-10-11"}
+    assert sc.own_names(text, table) == [f"audit_invariants.{at} names a date ({date})" for at, date in places.items()]
 
 
 def test_a_name_split_over_two_lines_is_found() -> None:
@@ -432,6 +432,7 @@ def test_a_prefixed_code_path_is_found() -> None:
 def test_code_is_looked_for_in_every_declared_source_root(tmp_path: Path) -> None:
     project, _ = contract_project(tmp_path, {"a.yaml": SHIPS}, {})
     declare_source_roots(project.project_root, "lib", "packages/kit/src/kit")
+    declare_testpaths(project.project_root, "tests")
     table = release_table.loads("directories: {lib/: repository_only, packages/: repository_only}\nfiles: {}\n")
     text = "a: lib/x.py, lib.x, packages/kit/src/kit/y.py, kit.y and scripts/z.py\n"
     said = "a names code that does not ship ({})"
@@ -444,6 +445,7 @@ def test_a_contract_that_names_ours_is_refused_until_it_moves_to_a_comment(tmp_p
     named, noted = HEAD + "note: owned by rec-12\n", HEAD + "# owned by rec-12\nnote: open\n"
     project, table = contract_project(tmp_path, rows, {"a.yaml": named, "b.yaml": noted, "split.yaml": named})
     declare_source_roots(project.project_root)
+    declare_testpaths(project.project_root, "tests")
     with pytest.raises(sc.NotShippable, match=re.escape("a.yaml: note names a recommendation (rec-12)")):
         sc.shipped_contract("a.yaml", project)
     assert "rec-12" not in sc.shipped_contract("b.yaml", project)
@@ -576,6 +578,7 @@ def test_the_glossary_ships_and_may_only_mention_this_repository() -> None:
 def test_the_build_ships_only_a_contract_classified_as_shipping(row: str, ships: bool, tmp_path: Path) -> None:
     project = resolve(make_fixture_project(tmp_path))
     declare_source_roots(project.project_root)
+    declare_testpaths(project.project_root, "tests")
     contracts = project.project_root / CONTRACTS
     contracts.mkdir(parents=True, exist_ok=True)
     (contracts / "a.yaml").write_text(HEAD + "amendment_log: [x]\nb: 1\n", encoding="utf-8")

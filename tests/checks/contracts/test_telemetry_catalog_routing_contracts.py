@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import yaml
-
+from scripts.checks.contracts import _port_registry
 from scripts.telemetry_capture import read_route
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -13,7 +12,7 @@ ROUTE = "scripts/telemetry_capture/read_route.py"
 
 
 def test_pc01_names_the_routed_event_reads() -> None:
-    ports = yaml.safe_load((ROOT / "docs" / "contracts" / "ports.yaml").read_text(encoding="utf-8"))
+    ports = _port_registry.load(ROOT)
     pc01 = next(f for f in ports["coupling_findings"] if f["id"] == "PC-01")
     description = " ".join(str(pc01["description"]).split())
     assert ROUTE in description and (ROOT / ROUTE).is_file() and read_route.__file__.endswith(ROUTE)

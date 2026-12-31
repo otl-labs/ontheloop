@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from fnmatch import fnmatch
 from pathlib import Path
 
 import pytest
 import yaml
 
 from scripts.checks import _common, registry
+from scripts.checks.ci_guards import _manifest
 from scripts.checks.ci_guards import validate_persona_trigger_policy as v
 
 FIXTURES = Path(__file__).parent / "fixtures" / "persona_trigger_policy"
@@ -109,6 +111,12 @@ def test_registered_check_passes_on_green(monkeypatch: pytest.MonkeyPatch, capsy
 
 def test_check_is_registered() -> None:
     assert "validate_persona_trigger_policy" in registry.all_checks()
+
+
+@pytest.mark.parametrize("rel", ["ontheloop/agents/personas.yaml", "scripts/personas/persona_index.py"])
+def test_a_change_to_either_reruns_the_check(rel: str) -> None:
+    globs = registry.entry_globs(next(e for e in _manifest.ENTRIES if e.name == "validate_persona_trigger_policy"))
+    assert any(fnmatch(rel, glob) for glob in globs or ())
 
 
 @pytest.mark.parametrize(

@@ -8,10 +8,11 @@ empty lists, so the strict models that require the key still load the file, OWN_
 The Loop's decisions are cited by otl id (otl-294#c4), since an adopter's own are dec ids; SAMPLES stay as written. A
 shipped form is build output: never write one into the tree, where the lost-row guard reads the history.
 
-own_names does not judge paths outside bin/, tests/ and the declared source roots: those are cross-references, not code an
+own_names reads the path or file name of a contract as well, and finds each that does not ship. It does not judge other paths
+outside bin/ and the declared source and test roots: those are cross-references, not code an
 adopter would run. Before such a path, ./ or one shell expansion ($ROOT/) stands for the project root; any other folder makes
 it a path elsewhere, which is not read. A path with a wildcard or a placeholder is judged by the folder before the first one,
-and one with `*` also by each file row it matches: all of them have to ship.
+and one with `*` also by each file row it matches and each folder row it reaches: all of them have to ship.
 
 A path is dotted keys from the top of the file; `*` is every value of a mapping or a list.
 """
@@ -29,6 +30,7 @@ import yaml
 from scripts import contract_rules
 from scripts.checks import registry
 from scripts.checks._source_roots import SourceRootsError, require_source_roots
+from scripts.checks._testpaths import TestRootsError, require_test_roots
 from scripts.checks.contracts import release_table
 from scripts.decisions.citations import by_otl_id, unread_citations
 from scripts.decisions.ids import GRAMMAR_CONTRACT, load_id_grammar
@@ -48,11 +50,26 @@ OWN_BLOCKS: dict[str, tuple[str, ...]] = {
     ),
     "data-modeling-standard.yaml": ("arrival_expectations.tables",),
     "decision-entry.yaml": ("field_grammar.projection_residue",),
+    "executor-personas.yaml": (
+        "fixture_kind.personas",
+        "apply_verdict_personas",
+        "personas.*.implementation.owning_item",
+        "capability_vocabulary.capabilities.*.binding.*.owning_item",
+    ),
     "plan-obligations.yaml": ("frozen_companions", "registration_surfaces"),
+    "ports.yaml": (
+        "coupling_findings",
+        "ports.*.conformance_suite",
+        "ports.*.adapters.*.status",
+        "ports.*.adapters.*.location",
+        "ports.*.adapters.*.owning_item",
+        "ports.*.oracle.status",
+        "ports.*.oracle.owning_item",
+    ),
     "project-configuration.yaml": ("settings.*.this_repository",),
 }
-# When and how this repository settled a contract: None takes the key out, a string replaces the value where the contract
-# model requires one.
+# What a contract says about this repository alone: when and how it was settled here, what generated it, and who may call
+# it here (principal_classes). None takes the key out, a string replaces the value where the contract model requires one.
 OWN_VALUES: dict[str, str | None] = {
     "contract.ratified_at": None,
     "contract.ratified_via": "the upstream repository",
@@ -84,6 +101,10 @@ MENTIONED = frozenset(
     ("glossary.yaml", path, "this repository")
     for path in ("terms.this_repository.written", "terms.this_repository.do_not_use_for", "anti_patterns.2")
 )
+# The release classification's list of pointers to a contract that does not ship, in wording only an approval can change. One
+# that is no longer there is refused, so the list only shrinks.
+PENDING = "pending_pointers"
+_POINTER_KEYS = ("contract", "at", "target")
 # What reads as the adopter's own, or as nothing, in an adopter's repository. A Decision is not here: it has an otl form.
 _OWN_NAMES = (
     ("a recommendation", re.compile(r"\brec-\d+\b")),
@@ -103,31 +124,36 @@ _OPEN = r"\*|\{[\w,]*\}|<[\w-]+>"
 _PATH_REST = rf"(?:[./-]|{_OPEN})*\w(?:[\w./-]|{_OPEN})*(?<![./-])"
 # What stands for the project root before a path: ./, or one shell expansion. A named folder there is another folder.
 _AT_ROOT = re.compile(r"(?<![\w./-])(?:\.|\$\w+|\$\{[^{}]*\}|\$\([^()]*\))/$")
+_CONTRACT_FILE = re.compile(rf"(?<![\w.$-])({re.escape(CONTRACTS_REL)}/)?((?:[\w-]+/)*[\w-]+\.(?:yaml|txt))(?![\w-])(?!\.\w)")
 _HISTORY_KEYS = frozenset(spec.rsplit(".", 1)[-1] for spec in HISTORY)
 _SHIPS = "release_schema_defaults"
+_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 class NotShippable(ValueError):
     """The contract has no shipped form as it stands."""
 
 
-def _plain(node: Any, above: tuple[int, ...] = ()) -> bool:
-    """Whether the walks below can follow the value: no set, no pair list, nothing that holds itself or nests past 50."""
-    if isinstance(node, set | tuple) or id(node) in above or len(above) > 50:
+def _plain(node: Any, depth: int = 0) -> bool:
+    """Whether the walks below can follow the value: no set, no pair list, nothing nested past 50."""
+    if isinstance(node, set | tuple) or depth > 50:
         return False
     items = node.values() if isinstance(node, dict) else node if isinstance(node, list) else ()
-    return all(_plain(value, (*above, id(node))) for value in items)
+    return all(_plain(value, depth + 1) for value in items)
 
 
 def _parse(name: str, text: str) -> dict[str, Any]:
     try:
-        data = contract_rules.parse_yaml(text)
+        aliased = any(isinstance(event, yaml.AliasEvent) for event in yaml.parse(text, Loader=_LOADER))
+        data = None if aliased else contract_rules.parse_yaml(text)
     except (yaml.YAMLError, ValueError) as exc:  # YAML reads 2026-13-45 as a date, and that is a plain ValueError
         raise NotShippable(f"{name}: {exc}") from exc
     except Exception as exc:  # a tag such as !!bool or !!int raises whatever its constructor trips on
         raise NotShippable(f"{name}: cannot be read as YAML ({exc!r})") from exc
+    if aliased:  # each walk below, and the shipped form itself, would hold every copy: a short chain never ends
+        raise NotShippable(f"{name}: repeats a value by a YAML alias; write the value out where it is used")
     if not _plain(data):
-        raise NotShippable(f"{name}: holds a set, a pair list or a value nested past 50 or inside itself")
+        raise NotShippable(f"{name}: holds a set, a pair list or a value nested past 50")
     if not isinstance(data, dict) or not isinstance(data.get("contract"), dict):
         raise NotShippable(f"{name}: no contract header, so not a contract")
     return data
@@ -194,12 +220,15 @@ def _family(name: str) -> str:
 
 def _code_ships(name: str, table: release_table.Table) -> bool:
     """Whether a path or a dotted name (a package, a module or an attribute of one) is classified as shipping."""
+    name = re.sub(r"(?<=/)(?:\.?/)+", "", name)  # a//b and a/./b name what a/b does
     if opened := re.search(_OPEN, name):
-        # A wildcard names files that exist, so a row it matches counts too; a placeholder stands for a name still to choose.
-        pattern = _wildcard(name)
-        named = [path for path in table.files if "*" in name and pattern.fullmatch(path)]
-        folder = name[: opened.start()].rstrip("./-") + "/"
-        return _is_shipping(table.resolve(folder)) and all(_is_shipping(table.files[path]) for path in named)
+        # A wildcard names files that exist, so each row it reaches counts too; a placeholder is a name still to choose.
+        rows = [table.resolve(name[: opened.start()].rstrip("./-") + "/")]
+        if "*" in name:
+            file, folder = _wildcard(name), _reached(name, opened.start())
+            rows += [row for path, row in table.files.items() if file.fullmatch(path)]
+            rows += [row for path, row in table.directories.items() if folder.fullmatch(path)]
+        return all(map(_is_shipping, rows))
     parts = name.split(".")
     stems = [name] if "/" in name else ["/".join(parts[:n]) for n in range(len(parts), 1, -1)]
     path = name if "/" in name else f"{stems[0]}.py"
@@ -222,6 +251,13 @@ def _wildcard(name: str) -> re.Pattern[str]:
     return re.compile("".join(crossing.get(p, "[^/]*") if n % 2 else re.escape(p) for n, p in enumerate(parts)))
 
 
+def _reached(name: str, wildcard: int) -> re.Pattern[str]:
+    """The folders a wildcard path goes through: the path cut after each slash and each `**` from its first wildcard on, and
+    the whole path, since its last part can be a folder's name."""
+    ends = [m.end() for m in re.finditer(r"\*\*|/", name) if m.end() > wildcard]
+    return re.compile("|".join(_wildcard(path).pattern for path in (*(name[:end] for end in ends), f"{name}/")))
+
+
 def _own_check(name: str, table: release_table.Table) -> bool:
     """Whether a bare word is the name of a registered check whose module does not ship."""
     entry = registry._ALL_ENTRIES.get(name)
@@ -229,20 +265,42 @@ def _own_check(name: str, table: release_table.Table) -> bool:
 
 
 def _code_pattern(project_root: Path) -> re.Pattern[str]:
-    """A path or dotted name of repository code: the declared source roots, beside the wrappers and the tests."""
+    """A path or dotted name of repository code: the declared source and test roots, beside the wrappers."""
     try:
-        roots = [r.directory for r in require_source_roots(project_root)]
-    except SourceRootsError as exc:
+        roots = [*(r.directory for r in require_source_roots(project_root)), *require_test_roots(project_root)]
+    except (SourceRootsError, TestRootsError) as exc:
         raise NotShippable(f"code names cannot be judged: {exc}") from exc
-    paths = "|".join(map(re.escape, ("bin", *roots, "tests")))
-    dotted = "|".join(map(re.escape, (*(d for d in roots if "/" not in d), "tests")))
+    paths = "|".join(map(re.escape, ("bin", *roots)))
+    dotted = "|".join(re.escape(d) for d in roots if "/" not in d) or "(?!)"  # an empty pattern would match .gitignore
     return re.compile(rf"(?<![\w.-])(?:(?:{paths})/{_PATH_REST}|(?:{dotted})(?:\.[a-z_]\w*)+)")
 
 
-def _code_names(value: str, code: re.Pattern[str]) -> list[str]:
-    """The paths and dotted names of repository code in a value: each stands alone or straight after the project root."""
-    found = [(m.group(), value[: m.start()]) for m in code.finditer(value)]
-    return [name for name, before in found if not before.endswith("/") or _AT_ROOT.search(before)]
+def _at_root(value: str, pattern: re.Pattern[str]) -> list[re.Match[str]]:
+    """What a pattern finds in a value, each standing alone or straight after the project root."""
+    found = [(m, value[: m.start()]) for m in pattern.finditer(value)]
+    return [m for m, before in found if not before.endswith("/") or _AT_ROOT.search(before)]
+
+
+def _contract_names(value: str, table: release_table.Table, active: ProjectPaths) -> list[str]:
+    """The contracts a value names by file, under docs/contracts/ or alone, that do not ship. A split one ships in part."""
+    out = []
+    for folder, name in (m.groups() for m in _at_root(value, _CONTRACT_FILE)):
+        row = table.resolve(f"{CONTRACTS_REL}/{name}")
+        is_contract = folder or (active.project_root / CONTRACTS_REL / name).is_file()
+        if is_contract and not (_is_shipping(row) or row is not None and row.kind == "split"):
+            out.append(name)
+    return out
+
+
+def _pending(name: str, table: release_table.Table) -> set[tuple[str, str]]:
+    """The contract's pending pointers as (path, target). A table without the list excuses nothing."""
+    listed = table.data.get(PENDING, [])
+    if not isinstance(listed, list) or not all(
+        isinstance(entry, dict) and set(entry) == set(_POINTER_KEYS) and all(isinstance(v, str) for v in entry.values())
+        for entry in listed
+    ):
+        raise NotShippable(f"{release_table.CONTRACT_REL}: {PENDING} must be a list of {{{', '.join(_POINTER_KEYS)}}}")
+    return {(entry["at"], entry["target"]) for entry in listed if entry["contract"] == name}
 
 
 def own_names(text: str, table: release_table.Table, paths: ProjectPaths | None = None, *, name: str = "") -> list[str]:
@@ -253,14 +311,19 @@ def own_names(text: str, table: release_table.Table, paths: ProjectPaths | None 
     names = (*_OWN_NAMES, ("a deployed resource", _deployed(active)))
     code = _code_pattern(active.project_root)
     out = []
+    pending = _pending(name, table)
     for path, raw in _strings(yaml.safe_load(text)):
         value = " ".join(raw.split())
         asked = [(what, pattern) for what, pattern in names if (name, path, what) not in MENTIONED]
         asked += [("a date", _DATE)] if path.startswith(_RULES) else []
         out += [f"{path} names {what} ({hit})" for what, pattern in asked for hit in pattern.findall(value)]
-        out += [f"{path} names code that does not ship ({n})" for n in _code_names(value, code) if not _code_ships(n, table)]
+        named = [m.group() for m in _at_root(value, code)]
+        out += [f"{path} names code that does not ship ({n})" for n in named if not _code_ships(n, table)]
+        targets = _contract_names(value, table, active)
+        out += [f"{path} names a contract that does not ship ({n})" for n in targets if (path, n) not in pending]
+        pending -= {(path, n) for n in targets}
         out += [f"{path} names a check that does not ship ({n})" for n in _WORD.findall(value) if _own_check(n, table)]
-    return out
+    return out + [f"{at} is in {PENDING} and names no such contract any more ({target})" for at, target in sorted(pending)]
 
 
 def _cited(name: str, text: str, at: str, ids: re.Pattern[str], sample: str | None = None) -> str:

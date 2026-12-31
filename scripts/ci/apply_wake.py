@@ -40,11 +40,10 @@ def _render_apply_reconcile(
         )
     if routed == "true":
         return (
-            f"Reconcile: {why}, then routed the FRESH plan to the tf-gated-apply job in reconcile.yml (out-of-budget IAM / "
-            "trust / destroy). Pending reviewer approval in GitHub Actions -- the convergence record keeps its pending_gated "
-            "marker until the gated apply completes. BEFORE APPROVING, review the fresh plan in this run's apply-reconcile "
-            "job -- steps `Fresh re-plan (STALE_PLAN_FRESH_REPLAN fallthrough)` and `Deterministic apply guard (fail-closed) "
-            f"-- fresh re-plan` at {run_url} -- because the gated job itself shows nothing of it at approval time."
+            f"Reconcile: {why}, then routed the FRESH plan to the tf-gated-apply job in reconcile.yml. "
+            "Pending reviewer approval in GitHub Actions -- the convergence record keeps its pending_gated "
+            "marker until the gated apply completes. BEFORE APPROVING, read the fresh plan's names in the apply-reconcile "
+            f"summary at {run_url}."
         )
     if review_outcome == "starved":
         return (
@@ -52,12 +51,6 @@ def _render_apply_reconcile(
             "the convergence record was NOT touched. Re-dispatch Reconcile once the reviewer is healthy."
         )
     if apply_outcome == "success":
-        if fresh_reason:
-            return (
-                f"Reconcile: {why}, re-guarded it, and converged GREEN; convergence record updated. The fresh plan "
-                "guard-PASSed, so it was applied here behind the digest-fed subagent review rather than the tf-gated-apply "
-                "Environment (Decision 158 route (i))."
-            )
         return f"Reconcile converged GREEN for {sha}; convergence record updated."
     return (
         f"Reconcile did NOT converge (RED) for {sha}. Inspect this run's logs directly (ci-rca does not watch reconcile.yml)."
@@ -80,7 +73,7 @@ def render_message(
     if job == "gated-apply-reconcile":
         if apply_outcome == "success":
             return (
-                f"Reconcile's gated apply converged GREEN for {sha} (IAM/trust/destroy change applied after reviewer "
+                f"Reconcile's gated apply converged GREEN for {sha} (applied after reviewer "
                 "approval); convergence record updated."
             )
         return f"Reconcile's gated apply did NOT converge (RED) for {sha}. Inspect this run's logs directly."
@@ -94,9 +87,9 @@ def render_message(
             )
         if routed == "true":
             return (
-                f"sandbox terraform-apply guard routed {head_sha} to the tf-gated-apply job (out-of-budget IAM / trust / "
-                "destroy diff); pending reviewer approval -- review this run's apply-sandbox plan + guard step logs, then "
-                "approve at: Actions -> gated-apply job. The convergence record is unchanged until the gated apply "
+                f"sandbox terraform-apply routed {head_sha} to the tf-gated-apply job (a plan the guard blocked, or one "
+                "made fresh in this run); pending reviewer approval -- review this run's apply-sandbox summary and guard log, "
+                "then approve at: Actions -> gated-apply job. The convergence record is unchanged until the gated apply "
                 f"completes (commit_sha becomes {head_sha} on success). (Best-effort wake.)"
             )
         if apply_outcome == "success":
@@ -119,7 +112,7 @@ def render_message(
         what = (
             "the plan reviewer had answered REVISE; applied in CD after operator approval"
             if route_reason == ROUTE_REASON_REVISE
-            else "IAM/trust/destroy change applied in CD after reviewer approval"
+            else "applied in CD after reviewer approval"
         )
         return (
             f"gated-apply converged GREEN for {head_sha} ({what}); convergence record updated with commit_sha and plan_sha. "

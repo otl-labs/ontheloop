@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 import yaml
 
-from scripts.personas import route
+from scripts.personas import persona_index, route
 from scripts.session import merge_checks
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,9 +22,8 @@ ENABLED = 'defaults: {local: "enabled", cloud: "enabled"}'
 def _root(tmp_path: Path, advisory: str | None = None) -> Path:
     main = tmp_path / "main"
     (main / "docs/contracts").mkdir(parents=True)
-    for rel in (route.PERSONAS_CONTRACT, route.SCOPE_CONTRACT):
-        shutil.copy(ROOT / rel, main / rel)
-    contract = yaml.safe_load((main / route.PERSONAS_CONTRACT).read_text(encoding="utf-8"))
+    shutil.copy(ROOT / route.SCOPE_CONTRACT, main / route.SCOPE_CONTRACT)
+    contract = persona_index.load(ROOT)
     for persona_row in contract["personas"]:
         if persona_row["persona"] == "plan_critic":
             persona_row["implementation"] = {"status": "pending", "owning_item": "T4.29:c3"}

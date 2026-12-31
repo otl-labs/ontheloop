@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import ast
 import base64
+import functools
 import hashlib
 import json
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
 from scripts.persona_contracts import ROOT, findings_read
-from scripts.personas import findings_record
+from scripts.personas import findings_record, run_listing
 from src.common.ducklake_reader_client import ReaderBusyError, ResponseTooLargeError
 from src.telemetry.identity import _assemble_ulid, decode_time_prefix
+from tests.personas.telemetry_send_fakes import github_runs
 
 APP = 55
 HEAD = "d" * 40
@@ -378,11 +380,24 @@ def test_read_actions_lists_per_day_and_guards_total_count() -> None:
 
     with pytest.raises(findings_read.ReadError, match="listing_not_complete"):
         findings_read.read_actions(served(150, 400), "o/r", APP, "2026-11-27", "2026-11-27")
-    cap = findings_read.RESULT_CAP
+    cap = run_listing.RESULT_CAP
     for total in (cap, None):
         with pytest.raises(findings_read.ReadError, match="listing_not_complete"):
             findings_read.day_runs(served(cap, total), "o/r", "2026-11-27")
     assert len(findings_read.day_runs(served(150, 150), "o/r", "2026-11-27")) == 150
+
+
+def test_a_day_over_the_listing_cap_is_read_whole() -> None:
+    noon = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
+    for total in (1000, 1064, 2300):
+        runs = [
+            _run(HEAD) | {"id": n, "created_at": (noon + timedelta(seconds=15 * n)).strftime("%Y-%m-%dT%H:%M:%SZ")}
+            for n in range(total)
+        ]
+        other_day = {"id": -1, "created_at": "2026-12-24T00:00:00Z"}
+        get = functools.partial(github_runs([*runs, _run(HEAD) | other_day]), "GET", token=None)
+        rows = findings_read.day_runs(get, "o/r", "2026-12-23")
+        assert [r["id"] for r in rows] == list(reversed(range(total)))
 
 
 def test_head_check_listing_reads_every_attempt() -> None:

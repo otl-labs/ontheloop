@@ -11,6 +11,7 @@ import pytest
 
 import scripts.convergence_health as ch
 from scripts.convergence_health import HealthVerdict, assess_health, escalation_action
+from scripts.convergence_health.escalate import over_threshold
 
 
 def test_red_backlog_raises_severity_before_age_threshold() -> None:
@@ -131,10 +132,20 @@ class TestAssessHealth:
         now = datetime(2026, 6, 27, 12, 0, tzinfo=timezone.utc)
         rec = {"status": "green", "timestamp": "2026-06-27T00:00:00Z", "commit_sha": "abc123"}
         git_output = "commit1 msg\ncommit2 msg"
-        v = assess_health(rec, git_runner=lambda cmd: git_output, now=now)
+        v = assess_health(rec, git_runner=lambda cmd: git_output, now=now, unfinished_apply=lambda: "")
         assert v.unapplied_backlog == 2
         assert v.record_age_hours >= ch.STALE_GREEN_BACKLOG_THRESHOLD_HOURS
         assert v.severity == "high"
+
+    def test_a_backlog_whose_apply_waits_is_not_stale(self) -> None:
+        """The wait has its own bound: past it the same run is a stuck approval and severity is high again."""
+        now = datetime(2026, 6, 27, 12, 0, tzinfo=timezone.utc)
+        rec = {"status": "green", "timestamp": "2026-06-27T00:00:00Z", "commit_sha": "abc123"}
+        waits = {"git_runner": lambda cmd: "commit1 msg", "now": now, "unfinished_apply": lambda: "https://example.test/1"}
+        v = assess_health(rec, **waits)
+        assert (v.unapplied_backlog, v.apply_unfinished, v.severity, over_threshold(v)) == (1, True, "none", False)
+        stuck = assess_health(rec, stuck_approvals=[{"run_id": 1, "age_hours": 6.0, "url": "u"}], **waits)
+        assert (stuck.severity, over_threshold(stuck)) == ("high", True)
 
     def test_none_severity_for_green_backlog_under_threshold(self) -> None:
         now = datetime(2026, 6, 27, 0, 5, tzinfo=timezone.utc)

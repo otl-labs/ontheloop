@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from scripts.checks import registry
+from scripts.checks import _budget_assertion, registry
 from scripts.checks.deps import module_cost_table as mct
 from scripts.checks.deps import selection_budget
 from tests.fixtures.subprocess_stubs import _pre_mock_run
@@ -21,15 +21,14 @@ def _pin_cost_table_absent(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(mct, "read_at_base_ref", lambda root: mct.CostTableRead("absent", {}, 0.0))
 
 
-# All of the below are still reachable on the "validate" module object -- retained
-# _common/_scaffolding re-exports (scripts/validate.py:42-61) or module-local constants/helpers,
-# unaffected by Decision 169's check-facade deletion.
+# The names below are reachable on the "validate" module object (retained _common/_scaffolding re-exports); the
+# budget's own names live in scripts/checks/_budget_assertion.py.
 get_changed_files = _validate.get_changed_files
-_file_budget_breach_rec = _validate._file_budget_breach_rec
-_file_budget_bypass_rec = _validate._file_budget_bypass_rec
-_mirror_budget_notice_to_summary = _validate._mirror_budget_notice_to_summary
-_FAST_TIER_BUDGET_SECONDS = _validate._FAST_TIER_BUDGET_SECONDS
-_FORCED_FULL_SUITE_CEILING_SECONDS = _validate._FORCED_FULL_SUITE_CEILING_SECONDS
+_file_budget_breach_rec = _budget_assertion._file_budget_breach_rec
+_file_budget_bypass_rec = _budget_assertion._file_budget_bypass_rec
+_mirror_budget_notice_to_summary = _budget_assertion._mirror_budget_notice_to_summary
+_FAST_TIER_BUDGET_SECONDS = _budget_assertion._FAST_TIER_BUDGET_SECONDS
+_FORCED_FULL_SUITE_CEILING_SECONDS = _budget_assertion._FORCED_FULL_SUITE_CEILING_SECONDS
 run_pytest_diff = _validate.run_pytest_diff
 
 # Decision 182 repair, not a relaxation: under the split, an elapsed with EVERY phase at 0.0 is a
@@ -80,7 +79,7 @@ class TestBudgetAssertion:
             patch("scripts.checks._common.get_changed_files", return_value=[]),
             patch("scripts.checks._common.run", side_effect=_pre_mock_run),
             patch.object(registry, "pre_sequence", return_value=pre_sequence_stub(checks=())),
-            patch("validate._file_budget_breach_rec"),
+            patch("scripts.checks._budget_assertion._file_budget_breach_rec"),
             patch("validate.run_pytest_diff", side_effect=slow_pytest_diff),
             patch("validate.run_lint_checks", side_effect=slow_lint),
             patch("time.monotonic", side_effect=fake_monotonic),
@@ -104,7 +103,7 @@ class TestBudgetAssertion:
             patch("scripts.checks._common.get_changed_files", return_value=[]),
             patch("scripts.checks._common.run", side_effect=_pre_mock_run),
             patch.object(registry, "pre_sequence", return_value=pre_sequence_stub(checks=())),
-            patch("validate._file_budget_breach_rec"),
+            patch("scripts.checks._budget_assertion._file_budget_breach_rec"),
             patch("validate.run_pytest_diff", side_effect=slow_pytest_diff),
             patch("validate.run_lint_checks", side_effect=slow_lint),
             patch("time.monotonic", side_effect=fake_monotonic),
@@ -167,7 +166,7 @@ class TestBudgetAssertion:
             patch("scripts.checks._common.get_changed_files", return_value=[]),
             patch("scripts.checks._common.run", side_effect=_pre_mock_run),
             patch.object(registry, "pre_sequence", return_value=pre_sequence_stub(checks=())),
-            patch("validate._file_budget_breach_rec") as mock_breach,
+            patch("scripts.checks._budget_assertion._file_budget_breach_rec") as mock_breach,
             patch("validate.run_pytest_diff", side_effect=slow_pytest_diff),
             patch("time.monotonic", side_effect=fake_monotonic),
             pytest.raises(SystemExit),
@@ -198,7 +197,7 @@ class TestBudgetAssertion:
             patch("scripts.checks._common.get_changed_files", return_value=[]),
             patch("scripts.checks._common.run", side_effect=_pre_mock_run),
             patch.object(registry, "pre_sequence", return_value=pre_sequence_stub(checks=())),
-            patch("validate._file_budget_breach_rec"),
+            patch("scripts.checks._budget_assertion._file_budget_breach_rec"),
             patch("validate.run_pytest_diff", side_effect=slow_pytest_diff),
             patch("time.monotonic", side_effect=fake_monotonic),
             pytest.raises(SystemExit),
@@ -237,7 +236,7 @@ class TestForcedFullSuiteWaiver:
             patch.object(registry, "pre_sequence", return_value=pre_sequence_stub(checks=())),
             patch("scripts.checks.deps.affected_tests.derive_affected_tests", return_value=self._selection(True)),
             patch("scripts.checks.deps.affected_tests.emit_manifest"),
-            patch("validate._file_budget_breach_rec") as mock_breach,
+            patch("scripts.checks._budget_assertion._file_budget_breach_rec") as mock_breach,
             patch("validate.run_pytest_diff", side_effect=slow_pytest_diff),
             patch("validate.run_lint_checks", side_effect=slow_lint),
             patch("time.monotonic", side_effect=fake_monotonic),
@@ -290,7 +289,7 @@ class TestForcedFullSuiteWaiver:
             patch.object(registry, "pre_sequence", return_value=pre_sequence_stub(checks=())),
             patch("scripts.checks.deps.affected_tests.derive_affected_tests", return_value=self._selection(False)),
             patch("scripts.checks.deps.affected_tests.emit_manifest"),
-            patch("validate._file_budget_breach_rec") as mock_breach,
+            patch("scripts.checks._budget_assertion._file_budget_breach_rec") as mock_breach,
             patch("validate.run_pytest_diff", side_effect=slow_pytest_diff),
             patch("validate.run_lint_checks", side_effect=slow_lint),
             patch("time.monotonic", side_effect=fake_monotonic),
@@ -319,7 +318,7 @@ class TestForcedFullSuiteWaiver:
             patch.object(registry, "pre_sequence", return_value=pre_sequence_stub(checks=())),
             patch("scripts.checks.deps.affected_tests.derive_affected_tests", return_value=self._selection(True)),
             patch("scripts.checks.deps.affected_tests.emit_manifest"),
-            patch("validate._file_budget_breach_rec") as mock_breach,
+            patch("scripts.checks._budget_assertion._file_budget_breach_rec") as mock_breach,
             patch("validate.run_pytest_diff", side_effect=slow_pytest_diff),
             patch("validate.run_lint_checks", side_effect=slow_lint),
             patch("time.monotonic", side_effect=fake_monotonic),
@@ -348,7 +347,7 @@ class TestForcedFullSuiteWaiver:
             patch.object(registry, "pre_sequence", return_value=pre_sequence_stub(checks=())),
             patch("scripts.checks.deps.affected_tests.derive_affected_tests", return_value=self._selection(True)),
             patch("scripts.checks.deps.affected_tests.emit_manifest"),
-            patch("validate._file_budget_breach_rec") as mock_breach,
+            patch("scripts.checks._budget_assertion._file_budget_breach_rec") as mock_breach,
             patch("validate.run_pytest_diff", side_effect=slow_pytest_diff),
             patch("validate.run_lint_checks", side_effect=slow_lint),
             patch("time.monotonic", side_effect=fake_monotonic),
@@ -376,7 +375,7 @@ class TestIgnoreBudgetFlag:
             patch("scripts.checks._common.run", side_effect=_pre_mock_run),
             patch.object(registry, "pre_sequence", return_value=pre_sequence_stub(checks=())),
             patch("time.monotonic", side_effect=itertools.chain([0.0], itertools.repeat(60.0))),
-            patch("validate._file_budget_bypass_rec") as mock_bypass,
+            patch("scripts.checks._budget_assertion._file_budget_bypass_rec") as mock_bypass,
             pytest.raises(SystemExit) as exc_info,
         ):
             _validate.main()
@@ -395,7 +394,7 @@ class TestIgnoreBudgetFlag:
             patch("scripts.checks._common.run", side_effect=_pre_mock_run),
             patch.object(registry, "pre_sequence", return_value=pre_sequence_stub(checks=())),
             patch("time.monotonic", side_effect=itertools.chain([0.0], itertools.repeat(60.0))),
-            patch("validate._file_budget_bypass_rec") as mock_bypass,
+            patch("scripts.checks._budget_assertion._file_budget_bypass_rec") as mock_bypass,
             pytest.raises(SystemExit),
         ):
             _validate.main()
@@ -414,7 +413,7 @@ class TestIgnoreBudgetFlag:
             patch("scripts.checks._common.run", side_effect=_pre_mock_run),
             patch.object(registry, "pre_sequence", return_value=pre_sequence_stub(checks=())),
             patch("time.monotonic", side_effect=itertools.chain([0.0], itertools.repeat(60.0))),
-            patch("validate._file_budget_bypass_rec") as mock_bypass,
+            patch("scripts.checks._budget_assertion._file_budget_bypass_rec") as mock_bypass,
             pytest.raises(SystemExit),
         ):
             _validate.main()
@@ -443,7 +442,7 @@ class TestIgnoreBudgetFlag:
             patch("scripts.checks._common.get_changed_files", return_value=[]),
             patch("scripts.checks._common.run", side_effect=_pre_mock_run),
             patch.object(registry, "pre_sequence", return_value=pre_sequence_stub(checks=())),
-            patch("validate._file_budget_bypass_rec") as mock_bypass,
+            patch("scripts.checks._budget_assertion._file_budget_bypass_rec") as mock_bypass,
             patch("validate.run_pytest_diff", side_effect=slow_pytest_diff),
             patch("time.monotonic", side_effect=fake_monotonic),
             pytest.raises(SystemExit),
@@ -469,8 +468,8 @@ class TestIgnoreBudgetFlag:
             patch("validate.run_pytest_diff", side_effect=slow_pytest_diff),
             patch("validate.run_lint_checks", side_effect=slow_lint),
             patch("time.monotonic", side_effect=fake_monotonic),
-            patch("validate._file_budget_bypass_rec"),
-            patch("validate._file_budget_breach_rec") as mock_breach,
+            patch("scripts.checks._budget_assertion._file_budget_bypass_rec"),
+            patch("scripts.checks._budget_assertion._file_budget_breach_rec") as mock_breach,
             pytest.raises(SystemExit) as exc_info,
         ):
             _validate.main()
@@ -518,7 +517,7 @@ class TestIgnoreBudgetCIGuard:
             patch("scripts.checks._common.run", side_effect=_pre_mock_run),
             patch.object(registry, "pre_sequence", return_value=pre_sequence_stub(checks=())),
             patch("time.monotonic", side_effect=itertools.chain([0.0], itertools.repeat(60.0))),
-            patch("validate._file_budget_bypass_rec"),
+            patch("scripts.checks._budget_assertion._file_budget_bypass_rec"),
             pytest.raises(SystemExit) as exc_info,
         ):
             _validate.main()

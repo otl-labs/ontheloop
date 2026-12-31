@@ -22,6 +22,7 @@ from pathlib import Path
 
 import yaml
 
+from scripts.checks.contracts import _port_registry
 from tests.fixtures.contract_comments import comment_above
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -299,7 +300,7 @@ def ports_problems(doc: dict) -> list[str]:
 
 
 def test_pc01_names_the_telemetry_reader_and_pc06_the_content_reader() -> None:
-    doc, _ = _load("ports.yaml")
+    doc = _port_registry.load()
     assert ports_problems(doc) == []
     pc06 = next(f["description"] for f in doc["coupling_findings"] if f.get("id") == "PC-06")
     at = {f["id"]: i for i, f in enumerate(doc["coupling_findings"]) if f.get("id") in ("PC-01", "PC-06")}
@@ -342,7 +343,7 @@ def test_the_shared_reader_names_the_content_reader_as_the_one_server_of_transcr
 
 
 def test_the_not_served_pattern_refuses_served_by_no_function() -> None:
-    ports, shared = _load("ports.yaml")[0], _load("ducklake_reader.yaml")[0]
+    ports, shared = _port_registry.load(), _load("ducklake_reader.yaml")[0]
     pc06 = next(f for f in ports["coupling_findings"] if f.get("id") == "PC-06")
     at = next(i for i, s in enumerate(shared["audit_invariants"]) if s.startswith("transcript_content is registered"))
     pc06_text, rule = pc06["description"], shared["audit_invariants"][at]

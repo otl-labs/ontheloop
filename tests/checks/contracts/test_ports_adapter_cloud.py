@@ -7,18 +7,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 
-from scripts.checks.contracts import _manifest
+from scripts.checks.contracts import _manifest, _port_registry
 from scripts.checks.contracts.validate_ports_contract import PortsBody, _check_clouds, _rule_findings
 
 _REPO = Path(__file__).resolve().parents[3]
-_PORTS = "docs/contracts/ports.yaml"
 _INPUTS = ("docs/contracts/import-boundary.yaml", "docs/contracts/project-configuration.yaml")
 
 
 def _data() -> dict[str, Any]:
-    return yaml.safe_load((_REPO / _PORTS).read_text(encoding="utf-8"))
+    return _port_registry.load(_REPO)
 
 
 def _adapter(data: dict[str, Any], ref: str) -> dict[str, Any]:
