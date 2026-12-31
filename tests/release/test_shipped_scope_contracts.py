@@ -27,16 +27,33 @@ def shipped() -> dict[str, Any]:
     return {name: yaml.safe_load(sc.shipped_contract(name)) for name in (SCOPE, COMPACTION)}
 
 
+def _owners(doc: dict[str, Any]) -> list[str]:
+    return [row["residual_owner"] for row in doc["invariants"]["content"]["enforcement_coverage"] if "residual_owner" in row]
+
+
+def _owners_are_upstream(source: dict[str, Any], form: dict[str, Any]) -> bool:
+    return _owners(form) == ["the upstream repository"] * len(_owners(source)) != []
+
+
 def test_the_parts_that_are_ours_alone_are_out_of_the_shipped_scope_boundary(shipped: dict[str, Any]) -> None:
     source, form = _source(SCOPE), shipped[SCOPE]
     ours = "roadmap_liveness_baseline_shrink"
     assert source["invariants"]["content"].keys() - form["invariants"]["content"].keys() == {"earned_autonomy"}
     assert source["sanction_rows"].keys() - form["sanction_rows"].keys() == {ours}
     assert source["unmodelled_companions"] and form["unmodelled_companions"] == []
-    coverage = form["invariants"]["content"]["enforcement_coverage"]
-    assert [row["residual_owner"] for row in coverage if "residual_owner" in row] == ["the upstream repository"]
+    assert _owners_are_upstream(source, form)
     text = yaml.safe_dump(form, width=10_000)
     assert "earned_autonomy" not in text and ours not in text
+
+
+def test_the_owner_pin_holds_with_a_second_enforcement_row() -> None:
+    source = _source(SCOPE)
+    source["invariants"]["content"]["enforcement_coverage"].append({"residual_owner": "a second owner"})
+    form = yaml.safe_load(sc.shipped_form(SCOPE, yaml.safe_dump(source, sort_keys=False)))
+    assert _owners_are_upstream(source, form)
+    for wrong in (["the upstream repository"], ["the upstream repository", "a second owner"], []):
+        rows = [{"residual_owner": owner} for owner in wrong]
+        assert not _owners_are_upstream(source, {"invariants": {"content": {"enforcement_coverage": rows}}})
 
 
 def test_every_declared_part_is_still_in_its_contract() -> None:
