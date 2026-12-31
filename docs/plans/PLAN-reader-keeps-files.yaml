@@ -5,7 +5,8 @@ handoff_policy:
 slug: reader-keeps-files
 intent: >-
   A repeat slice or search of a transcript takes at most 0.60 of the first one's time, proven live, because the content reader
-  keeps the stored files it just fetched in memory, at most 300 MB of them and within the memory it has (rec-7494, NS.6).
+  keeps the stored files it just fetched in memory, within the memory it has and never starting a read with more than 300 MB
+  held (rec-7494, NS.6).
 plan_type: IMPLEMENTATION
 verification_tier: V3
 plan_path: docs/plans/PLAN-reader-keeps-files.yaml
@@ -19,15 +20,18 @@ scope:
   - file: src/lambdas/ducklake_telemetry_content_reader/kept_files.py
     action: Create
     purpose: >-
-      keeps(verb, session_id) says whether a read keeps the files it fetches -- the row, slice and search verbs, for a session
-      whose UTC day is KEEP_FROM (2026-12-30) or later. prepare(con, keep) sets the connection before each read -- for a read that
-      keeps, DuckDB's file cache and Parquet prefetch on, emptying the cache first when it holds more than KEEP_CAP_BYTES
+      keeps(verb, session_id) says whether a read keeps the files it fetches -- the verb decides first (row, slice and search only),
+      then the session's UTC day must be KEEP_FROM (2026-12-30) or later; the id is one ev.bind_values has already accepted, and
+      None never keeps. prepare(con, keep) sets the connection before each read -- for a read that keeps, DuckDB's file cache and
+      Parquet prefetch on, emptying the cache first when sum(nr_bytes) of duckdb_external_file_cache() is over KEEP_CAP_BYTES
       (300,000,000); for any other read, CONTENT_READER_SETTINGS as today, which also empties the cache.
   - file: src/lambdas/ducklake_telemetry_content_reader/handler.py
     action: Modify
     purpose: >-
-      _reads decides keep once from meta (the verb, and session_id or the first of session_ids) and calls kept_files.prepare on the
-      connection inside the deadline-wrapped call, before every query and again on a reopened connection.
+      _reads decides keep once from meta's verb and session_id (the last-rows and seven-day verbs have no session_id and never
+      keep) and calls kept_files.prepare on the connection inside the deadline-wrapped call, before every query and again on a
+      reopened connection.
+    new_imports: [src.lambdas.ducklake_telemetry_content_reader.kept_files]
   - file: src/lambdas/ducklake_telemetry_content_reader/manifest.yaml
     action: Modify
     purpose: The bundle includes kept_files.py.
@@ -54,7 +58,7 @@ infrastructure_dependencies: []
 acceptance_criteria:
   - >-
     After one slice of a session, a second slice and a search of it fetch no byte of the day's stored files, as long as no read of
-    another kind ran in between and at most 300 MB is held.
+    another kind ran in between and at most 300,000,000 bytes were held when each started.
   - Every kept-files read starts with at most 300,000,000 bytes held; every whole-session, last-rows and seven-day read starts with none held and runs with the settings it has today.
   - A read of a session filed before 2026-12-30 (UTC) runs with the settings it has today.
   - No verb's statement, parameters, answer, masking, error or access-log line changes; CONTENT_MEMORY_LIMIT stays 800MB and the function stays at 1,024 MB.
@@ -65,8 +69,9 @@ verification_plan:
   - step: 1
     phase: pre-deploy
     action: >-
-      The order edge, before this build merges -- rec-7439's live proof has passed, so the days this plan keeps are stored in the
-      smaller files and its measurement is over.
+      The order edge, before this build merges -- rec-7439's proof file is on main and its steps 6 and 7 read PASS. It is not there
+      yet on 2026-12-31; until it is, this step waits. It shows that the days this plan keeps are stored in the smaller files and
+      that nothing disturbs that measurement.
     command: |
       git fetch -q origin main && git show origin/main:docs/plans/proof/transcript-file-compression.yaml > /tmp/rec-7439-proof.yaml || { echo "no proof file on main yet: wait"; exit 1; }
       bin/venv-python -c "
@@ -79,7 +84,10 @@ verification_plan:
       no file or no row for a step -- wait, the pull request stays a draft; a FAIL row -- stop and report it to this plan's owner,
       because KEEP_FROM rests on that layout
     hermetic: false
-    graduation: not-applicable
+    graduation: waive
+    graduation_waiver_reason: >-
+      A moment claim about the order of rec-7439's proof and this build (Decision 244 cl.4); it is false before that proof lands and
+      meaningless after.
   - step: 2
     phase: pre-deploy
     action: Which reads keep files, the cap, the first day, and the settings the handler gives the connection before each read.
@@ -172,6 +180,7 @@ verification_plan:
       now = D.datetime.now(D.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
       window = make_routed_reader("agent_platform").named("sessions_window", day_from="2026-12-30", day_to="2026-12-31", as_of=now)
       ids = sorted(r["session_id"] for r in window if r["state"] == "success" and r["generations"][0]["producer"] == "litellm")
+      assert len(ids) >= 50, f"only {len(ids)} finished review sessions listed for the day: a listing problem, not this change"
       reader = content_reader("agent_platform")
       def timed(verb, **params):
           start = time.monotonic()
@@ -179,7 +188,8 @@ verification_plan:
           return time.monotonic() - start, env
       first, again = [], []
       for sid in (ids[len(ids) // 4], ids[len(ids) // 2]):
-          timed("session_transcript_masked", session_id=sid, offset=0, max_rows=1)
+          _, page = timed("session_transcript_masked", session_id=sid, offset=0, max_rows=1)
+          assert page["rows"], "whole session"
           for bucket in (first, again, again):
               seconds, env = timed("transcript_slice_masked", session_id=sid, last_steps=1)
               assert env["rows"], "slice"
@@ -207,12 +217,12 @@ verification_plan:
     after_merge_due_days: 14
 test_obligations:
   - source: src/lambdas/ducklake_telemetry_content_reader/kept_files.py
-    behavior: a repeat read of a day fetches nothing, and a read past the cap or of another kind starts with nothing held
+    behavior: a repeat read of a day downloads no file again
     verification_step: 3
     test_selector: tests/common/test_ducklake_content_read_memory.py::test_a_repeat_read_of_a_day_downloads_no_file_again
     red_green_expectation: red before (the node and the module are absent), green after
   - source: src/lambdas/ducklake_telemetry_content_reader/kept_files.py
-    behavior: only the row, slice and search verbs keep files, the cap is 300,000,000 bytes and the settings are exact
+    behavior: a kept read over the 300,000,000-byte cap, and every read that keeps nothing, starts with nothing held; the settings are exact
     verification_step: 2
     test_selector: tests/lambdas/ducklake_telemetry_content_reader/test_kept_files.py::test_files_are_emptied_past_the_cap_and_before_a_read_that_keeps_none
     red_green_expectation: red before (the node is absent), green after
@@ -248,8 +258,9 @@ context:
   - "Gain, local model: repeat slices and searches 0.4 to 0.5 s against 1.7 to 2.0 s, one row 0.38 against 1.15 s. Live reads carry more fixed time than the model, so only the 0.60 of step 7 is claimed; the proof row records the ratio it measures. The first read after a cold start, or after a read that empties the files, gains nothing. 98% of live calls come within 60 s of the one before (7 days, 2,739 calls); how many of them repeat a day is not logged where agents can read."
   - "Memory, at the 800MB limit with every verb on one warm connection, 50-session batch and one-day window search included, 0 failed reads: process peak 558, 657 and 752 MB with this design against 571, 660 and 764 MB today (days of 365 MB, 1,096 MB and 45 KB rows). An earlier mix of slices, searches and whole sessions peaked at 800 MB against 787 today. Letting the 50-session batch read keep files peaks at 962 to 967 MB, too near 1,024, so it does not."
   - "KEEP_FROM: rec-7439's smaller files went live on 2026-12-29 17:48Z, so 2026-12-30 is the first day stored whole in them. Days before it keep files of up to 128 MB, where the same design peaks at 745 MB against 621 on a 365 MB day. The date goes with rec-7611, once those days leave the 90-day window; rec-7611's context names it."
-  - "Settings are set before every read and hold no state in the function: DuckDB 1.5.4 keeps what it holds when the cache is set on again and drops all of it when set off (checked). So a deadline interrupt, a reopened connection or a new container cannot leave a read on the wrong settings."
+  - "Settings are set before every read and hold no state in the function: DuckDB 1.5.4 keeps what it holds when the cache is set on again and drops all of it when set off (checked; step 3's node checks both again at build time). So a deadline interrupt, a reopened connection or a new container cannot leave a read on the wrong settings."
   - "What is kept is the Parquet bytes of transcripts this function may already read, in its own memory only; every served byte is still masked per read (Decision 239 cl.2). A file the catalog no longer lists is never read again, and its bytes go with the next emptying or the container."
+  - "Traces: the function's 1,024 MB is memory_size in terraform/bootstrap/telemetry_content_reader.tf, not edited; the memory and prototype figures here are records of local runs, and what the build must prove is steps 2, 3 and 7."
   - "prototype: reader-file-cache-rec-7494/prototype.patch in the project folder, on main c2983992: the reader's 179 unit nodes and rec-7494's node pass. The counting file system is an fsspec local one under its own protocol name, because DuckDB does not prefetch plain local files; the fixture's modification time is set back, because DuckDB distrusts a file changed in the last seconds."
   - "Pin edit, planned and declared (Decision 244): test_connection.py's opening node fixes keeps to False, so it does not turn on the calendar, and expects two more statements after the five it lists; the exact-list comparison stays."
   - "Other work on this reader: rec-7625 is live since 2026-12-30. rec-7623 and rec-7624 (tool-results column) are paused and re-measure reader memory on top of this if they resume. rec-7498 owns whole-session speed. rec-5293 would save requests only."
@@ -259,6 +270,22 @@ context:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:aa43a4517b634ef786909a15e99ea716c44bcfa33a4e6e9b3679e05b4f938e11"}
   - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:0cc30ee229c1ca8bddd61ef3209e56acd1763c2a10aba0f757a9e5e839aafce6"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/163663342062
+    blocking: 1
+    nits: 8
+    findings:
+      - {id: '12o:verification_plan[0].graduation', severity: blocking, origin: judgement, anchor: 'verification_plan[0].graduation', subject: 'step 1 is waived as a moment claim with its reason', disposition: fixed}
+      - {id: '5d:verification_plan[0]', severity: nit, origin: judgement, anchor: 'verification_plan[0]', subject: 'step 1 says the proof file is not on main yet and that the step waits for it', disposition: fixed}
+      - {id: '5d:intent', severity: nit, origin: judgement, anchor: 'intent', subject: 'the intent and the first criterion state the cap as what a read starts with', disposition: fixed}
+      - {id: '5d:context[1]', severity: nit, origin: judgement, anchor: 'context[1]', subject: 'scope names the cache-size read; context says where 1,024 MB is set and which figures are records', disposition: fixed}
+      - {id: '5c:scope[src/lambdas/ducklake_telemetry_content_reader/kept_files.py]', severity: nit, origin: judgement, anchor: 'scope[src/lambdas/ducklake_telemetry_content_reader/kept_files.py]', subject: 'scope says keeps takes an id bind_values has accepted, and None never keeps', disposition: fixed}
+      - {id: '5d:scope[src/lambdas/ducklake_telemetry_content_reader/handler.py]', severity: nit, origin: judgement, anchor: 'scope[src/lambdas/ducklake_telemetry_content_reader/handler.py]', subject: 'only the verb and session_id are read, never session_ids, and the verb decides first', disposition: fixed}
+      - {id: '5d:verification_plan[6]', severity: nit, origin: judgement, anchor: 'verification_plan[6]', subject: 'step 7 asserts at least 50 listed sessions and a non-empty whole-session page', disposition: fixed}
+      - {id: '12c-1:test_obligations[0]', severity: nit, origin: judgement, anchor: 'test_obligations[0]', subject: 'the first obligation names only the repeat read; the second carries the cap and the emptying', disposition: fixed}
+      - {id: '5b:scope[src/lambdas/ducklake_telemetry_content_reader/handler.py]', severity: nit, origin: mechanical, anchor: 'scope[src/lambdas/ducklake_telemetry_content_reader/handler.py]', subject: 'new_imports names kept_files', disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
