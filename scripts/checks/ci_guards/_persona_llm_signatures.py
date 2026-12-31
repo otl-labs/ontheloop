@@ -22,6 +22,7 @@ from scripts.personas import persona_index
 PROJECT_CONFIGURATION = Path("docs/contracts/project-configuration.yaml")
 CLAUDE_INVOCATION = re.compile(r"\bclaude\s+(?:-p|--print)\b")
 RETRY_WRAPPER = re.compile(r"\bclaude_p_retry\.sh\b")
+TOKEN_WRAPPER = re.compile(r"\bclaude_token\.sh\b")
 RUN_PERSONA = re.compile(r"\brun_persona\b")
 INFERENCE_SMOKE = re.compile(r"\brun\.py\"?\s+inference-smoke\b|\bsmoke_test_inference_credentials\b")
 LAUNCHER_RUN = re.compile(r"egress_launcher\.py[\"']?\s+[\"']?run\b")
@@ -122,6 +123,7 @@ def _direct_llm(step: dict[str, Any], variables: frozenset[str]) -> bool:
         or bool(
             CLAUDE_INVOCATION.search(run)
             or RETRY_WRAPPER.search(run)
+            or TOKEN_WRAPPER.search(run)
             or RUN_PERSONA.search(run)
             or INFERENCE_SMOKE.search(run)
         )

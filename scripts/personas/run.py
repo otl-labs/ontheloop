@@ -27,6 +27,7 @@ VERBS = {
     "persona-record": "transcript_stage:record_main",
     "keyed-sequence": "keyed_sequence",
     "work-out": "post_verdict",
+    "gate": "gate_check",
     "post": "verdict_poster",
     "override-render": "override",
     "wake": "wake",
