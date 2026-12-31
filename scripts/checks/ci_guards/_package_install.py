@@ -3,9 +3,9 @@
 Code moves from scripts.* into the ontheloop package. A job that runs such code without the package fails far from the
 cause: the root ontheloop/ content folder binds as an empty namespace package. So every invocation whose first-party
 import closure reaches moved or moving code must find the package from the SAME checkout and the SAME interpreter:
-either `-e packages/ontheloop-py` in a pip install at or before it, or, for a step that already runs a second checkout
-through PYTHONPATH, that checkout's packages/ontheloop-py/src on the same PYTHONPATH. scripts/personas/run.py, started
-under `python -I`, puts its own checkout's on sys.path itself.
+either a set other than uv of scripts/ci/install_python.py or `-e packages/ontheloop-py` in a pip install, at or before
+it, or, for a step that already runs a second checkout through PYTHONPATH, that checkout's packages/ontheloop-py/src on
+the same PYTHONPATH. scripts/personas/run.py, started under `python -I`, puts its own checkout's on sys.path itself.
 
 Read: `-m scripts.X` (a package runs its __main__), `-m pytest`, a scripts/ file path, a heredoc's `from scripts.X import`,
 a scripts/ci/*.sh it starts, and the run: bodies of a local composite action, whose install also serves the job's later steps.
@@ -78,7 +78,7 @@ _CREATES_VENV_RE = re.compile(r"""--venv\s+["']?\.venv(?=["'\s;&|)]|$)""")
 
 _MISSING = (
     "runs {module}, which imports the ontheloop package, and the job does not install it for that interpreter. "
-    f"Install a set with scripts/ci/install_python.py, or add `-e {PACKAGE}` to the job's install."
+    f"Install a set other than uv with scripts/ci/install_python.py [--venv .venv], which adds {PACKAGE}."
 )
 _ELSEWHERE = (
     "runs {module} of another checkout ({place}), which imports the ontheloop package, and gets none from that checkout. "

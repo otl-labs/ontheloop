@@ -74,7 +74,9 @@ def test_a_missing_install_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     (violation,) = _job(tmp_path, monkeypatch, *steps)
 
     assert ".github/workflows/w.yml::job::" in violation
-    assert "`-e packages/ontheloop-py`" in violation
+    advice = "a set other than uv with scripts/ci/install_python.py [--venv .venv], which adds packages/ontheloop-py"
+    assert advice in violation
+    assert "-e packages/ontheloop-py" not in violation
 
 
 @pytest.mark.parametrize(
