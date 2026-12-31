@@ -6,7 +6,7 @@ import importlib
 
 import pytest
 
-from scripts.checks import registry
+from scripts.checks import _common, registry
 from scripts.checks.verification import _manifest
 
 
@@ -14,6 +14,12 @@ def test_handoff_full_tier_check_is_retired() -> None:
     """No plan needs a local full run (Decision 325 cl.1), so neither tier runs the check that asked for one."""
     steps = [*registry.pre_sequence(), *registry.full_sequence()]
     assert "validate_handoff_full_tier" not in {step.name for step in steps}
+
+
+def test_handoff_full_tier_module_is_deleted() -> None:
+    """The switched-off check leaves no Entry and no module behind (Decision 187 cl.5, second merge)."""
+    assert "validate_handoff_full_tier" not in registry._ALL_ENTRIES
+    assert not (_common.ROOT / "scripts/checks/verification/validate_handoff_full_tier.py").exists()
 
 
 class TestVerificationManifest:
