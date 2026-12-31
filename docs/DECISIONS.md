@@ -2,10 +2,10 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
-## Decision 332: A new DuckDB engine is published beside the live one and chosen in one place -- the pin says what is built, Terraform says what runs (amends Decision 99) (Decided)
+## Decision 336: A new DuckDB engine is published beside the live one and chosen in one place -- the pin says what is built, Terraform says what runs (amends Decision 99) (Decided)
 
 ```yaml
-number: 332
+number: 336
 status: Decided
 decided_date: "2026-12-31"
 kind:
@@ -25,7 +25,7 @@ significance:
 
 **Status:** Decided
 **Date:** 2026-12-31
-**Warehouse ID:** dec-332 (per Decision 84 backfill)
+**Warehouse ID:** dec-336 (per Decision 84 backfill)
 
 **Problem:** Under Decision 99 one version file decides at once what is built, which layers Terraform publishes and which
 engine each function accepts. Publishing a layer deletes the version the live functions use, and layers and function code
@@ -65,7 +65,7 @@ back could not name it. Layer rows generated from `version.yaml`: rejected, an e
 layer in use.
 
 ```yaml reversal-conditions
-decision: 332
+decision: 336
 review_by: 2027-06-25
 on_trigger: "re-decide via /plan"
 conditions:
@@ -16067,7 +16067,7 @@ as the cascade proof: one edit to `version.yaml`, then `sync_ducklake_version` t
 > addition fails presubmit until the config catches up. See the reversal-conditions stanza below
 > for the monitored retirement criteria this accepted cost is held against.
 
-> **Amended by Decision 332 (2026-12-31):** version.yaml stays the one home of the pin, and gains the list of engines that passed a rehearsal; Terraform names the engine production runs from that list, with its layers, and no longer reads the pin. A new engine is published beside the live one, so a bump is no longer one edit, and the runtime equality is with the engine each function was told (Decision 332 cl.1-5).
+> **Amended by Decision 336 (2026-12-31):** version.yaml stays the one home of the pin, and gains the list of engines that passed a rehearsal; Terraform names the engine production runs from that list, with its layers, and no longer reads the pin. A new engine is published beside the live one, so a bump is no longer one edit, and the runtime equality is with the engine each function was told (Decision 336 cl.1-5).
 
 ```yaml reversal-conditions
 decision: 99
