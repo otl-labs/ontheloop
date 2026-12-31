@@ -22,10 +22,11 @@ scope:
     action: Modify
     purpose: >-
       resolve() refuses a billing shape that _ASSERTIONS does not hold, after the refusal of local and before the comparison: rule
-      "clause4 billing_shape", naming the shapes that have an assertion (rec-7986, rec-5089).
-      resolve() stands at its limit of 20 branches, so its clause 4 refusals move as they are, with the new one, to a private helper that
-      returns the assertion; no complexity waiver. first_role() refuses a first_role map with a
-      key that is no persona the lane serves, rule unknown_persona_key, naming the keys (rec-7254). join() tells the two mistakes in a
+      "clause4 billing_shape", naming the shapes that have an assertion (rec-7986, rec-5089). The lookup
+      is by str(billing_shape), as today, so a shape that is no text is refused too. resolve() counts 20 branches on main, the limit
+      (validate_cc_limits: 15 if, 1 for, 4 and/or), so its clause 4 refusals move as they are, with the new one, to a private helper that
+      returns the assertion; no complexity waiver. first_role() refuses a first_role map with a key that is not in the document's persona
+      list, rule unknown_persona_key, naming the keys (rec-7254). join() tells the two mistakes in a
       model choice apart: unknown keys are named with the fields there are, and the takes-text refusal is left for a value that is no text
       (rec-8004). _load_one, _persona_names and _deferred become load_one, persona_names and is_deferred, each with a docstring, because
       two checks outside the module use them or copy them (rec-5090, rec-8004). No signature or result changes.
@@ -40,7 +41,7 @@ scope:
     purpose: role_hosts asks tier_selection.is_deferred in place of its own copy of the test (rec-8004).
   - file: scripts/personas/keyed_run.py
     action: Modify
-    purpose: The unused helper _load_yaml and the import of yaml go; not one line is added (rec-8004).
+    purpose: The unused helper _load_yaml and the import of yaml go; not one line is added (rec-8004). The file stands at 496 of 500 SLOC and only shrinks.
   - file: src/persona_hosts/local_container/adapter.py
     action: Modify
     purpose: >-
@@ -53,7 +54,7 @@ scope:
       credential_holder axis and capability_class. One amendment_log row, clarification, dated the day of the build (rec-7972).
   - file: tests/test_llm_tier_selection.py
     action: Modify
-    purpose: The tests of rec-5089 and rec-7254; the second covers a misspelt persona in the project's choices and in a contract with its own map.
+    purpose: The tests of rec-5089 and rec-7254; the second covers a stray key in a contract that holds its own persona list and first_role map, and shows that a persona misspelt in the project's choices is refused by the rule there is, unknown_persona, because join() builds the list and the map from the same rows.
   - file: tests/llm/test_provider_choices.py
     action: Modify
     purpose: >-
@@ -92,7 +93,7 @@ acceptance_criteria:
     its grandparent. Not covered: a contract without tier_model in such a folder, which is checked as today without a finding."
   - >-
     A fourth tier role whose assertion follows the rule leaves tests/llm/test_provider_choices.py green; a role with a wrong assertion, or the
-    loss of one of today's three, fails it.
+    loss of one of today's three, fails it. The test makes each of these cases itself (step 1).
   - Each verdict persona resolves to the same model, thinking level, effort and key variable on both roles as on the merge base.
   - keyed_run.py loses _load_yaml and its import, and no line of it is added or reworded.
 verification_plan:
@@ -121,7 +122,7 @@ verification_plan:
     action: Every persona's model, thinking level, effort and key variable are those of the merge base, and keyed_run.py only loses lines.
     command: |-
       set -e
-      export OTL_VENV_PYTHON="${OTL_VENV_PYTHON:-$PWD/.venv/bin/python}"
+      export OTL_VENV_PYTHON="${OTL_VENV_PYTHON:-$(bin/venv-python -c 'import sys; print(sys.executable)')}"
       B="$(git merge-base origin/main HEAD)" T="$(mktemp -d)"
       git archive "$B" | tar -x -C "$T"
       bin/venv-python -m scripts.llm.tier_selection --check > "$T/head.txt"
@@ -167,7 +168,7 @@ verification_plan:
       bin/venv-python -m pytest -q -n 4 tests/llm tests/test_llm_tier_selection.py tests/personas
       tests/checks/contracts/test_inference_provider_shipped.py tests/checks/contracts/test_validate_inference_provider_registry.py
       tests/checks/misc/test__persona_verdict_container.py tests/persona_hosts/local_container/test_adapter.py
-      tests/roadmap/test_verdict_persona_criteria.py
+      tests/roadmap/test_verdict_persona_criteria.py tests/checks/contracts/test_ports_verdict_chain_records.py
     expected: exit 0
     fix_if: a test fails; correct what this change broke, never drop an assertion
     hermetic: false
@@ -180,6 +181,16 @@ test_obligations:
     verification_step: 1
     test_selector: tests/llm/test_provider_choices.py::test_a_billing_shape_with_no_assertion_is_refused
     red_green_expectation: before, the role resolves with the assertion None; green after
+  - source: scripts/llm/tier_selection.py
+    behavior: a first_role map with a key outside the document's persona list is refused, naming the key
+    verification_step: 1
+    test_selector: tests/test_llm_tier_selection.py::test_first_role_refuses_an_unknown_persona_key
+    red_green_expectation: before, the stray key is ignored and the persona starts on primary; green after
+  - source: scripts/llm/tier_selection.py
+    behavior: an unknown key in a model choice is named in the refusal
+    verification_step: 1
+    test_selector: tests/llm/test_provider_choices.py::test_an_unknown_key_in_a_choice_is_named
+    red_green_expectation: before, the refusal says takes text for; it names the key after
   - source: scripts/checks/contracts/validate_inference_provider_registry.py
     behavior: a contract outside its project's docs/contracts is never passed on the strength of another contract's tiers
     verification_step: 1
@@ -200,6 +211,11 @@ test_obligations:
     verification_step: 1
     test_selector: tests/persona_hosts/local_container/test_adapter.py::test_a_refused_base_url_variable_names_the_key_rows
     red_green_expectation: before, the text names default_model; green after
+  - source: docs/contracts/structural-assumptions.yaml
+    behavior: SA-13 names the blocks the resolver reads, in a valid row with one amendment_log entry
+    verification_step: 4
+    test_selector: tests/checks/contracts/test_ports_verdict_chain_records.py::test_sa11_and_sa13_keep_their_pinned_phrases_and_cite_their_plans
+    waiver_reason: Notice text that no code reads; this test holds the phrases other work relies on, and step 3 runs the check that owns the rows.
 constraints:
   - >-
     The chosen models, thinking and effort stay as they are, and the keyed_run.py change only removes the unused helper and its import. If the
@@ -225,6 +241,22 @@ context:
   - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:91123465233a31bf3545d73762a06d757ac690708a358d2e1a4b70d9d7316b48"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164116039272"
+    blocking: 0
+    nits: 8
+    category_consistency: []
+    findings:
+      - {id: "5d:scope[scripts/llm/tier_selection.py].purpose", severity: nit, origin: mechanical, anchor: "scope[scripts/llm/tier_selection.py].purpose", subject: "Counted again with the check's own branch types: 20 on main, not 18; the plan now gives the parts", disposition: fixed}
+      - {id: "5d:scope[tests/test_llm_tier_selection.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/test_llm_tier_selection.py].purpose", subject: "The purpose says which rule refuses which mistake", disposition: fixed}
+      - {id: "5c:verification_plan[1]", severity: nit, origin: mechanical, anchor: "verification_plan[1]", subject: "Step 2 asks the wrapper for its interpreter and names no .venv path", disposition: fixed}
+      - {id: "5c:scripts/llm/tier_selection.py", severity: nit, origin: judgement, anchor: "scope[scripts/llm/tier_selection.py].purpose", subject: "The lookup is by str(billing_shape), as today", disposition: fixed}
+      - {id: "11:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "The test makes the mutated cases itself; the criterion says so", disposition: fixed}
+      - {id: "12c-1:test_obligations", severity: nit, origin: judgement, anchor: "test_obligations", subject: "Rows added for first_role, for join and for SA-13", disposition: fixed}
+      - {id: "9:context[0]", severity: nit, origin: judgement, anchor: "context[0]", subject: "The first execution step confirms PR 4204", disposition: fixed}
+      - {id: "12n:scope[scripts/personas/keyed_run.py].purpose", severity: nit, origin: mechanical, anchor: "scope[scripts/personas/keyed_run.py].purpose", subject: "The purpose gives the size", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -232,6 +264,7 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
+  - Confirm that PR 4204 is on main (tier_selection.py no longer imports from scripts.paths) and take main in; until then do not start.
   - tier_selection.py with its tests, then the two checks, keyed_run.py, the adapter's text and SA-13 with their tests.
   - The graduation shard of step 1 and the two weakening dispositions.
   - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
