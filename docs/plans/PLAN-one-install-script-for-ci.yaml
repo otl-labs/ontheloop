@@ -23,28 +23,34 @@ scope:
       requirements-fast.txt line at its recorded version) and then the ontheloop package from the checkout the script is in with --no-deps, naming
       [aws,github] in each set that has a requirements file (Decision 292 cl.4). When both compiled
       files carry hashes it adds --require-hashes, and for the package --require-build-hashes with requirements-dev.txt as the build constraints.
+      The package is installed editable. hashed(root) says whether both compiled files record hashes, and every reader that depends on it asks
+      this function. pinned(requirement, root) gives a requirement at its recorded version, and tests use it too. The script finds its checkout by
+      asking git for the top folder of the checkout its own file is in (`git -C <its folder> rev-parse --show-toplevel`), so it climbs no root
+      from __file__ and needs no exemption from validate_file_location_roots. That check keeps an installed build from reading project data in its
+      own folder; this script never ships and runs only in a checkout, where git gives the right answer from any folder (step 3).
   - file: scripts/ci/recorded_versions.py
     action: Modify
     new_imports: [scripts.ci.install_python]
-    purpose: "INSTALLER_RE reads a call of the script: its checkout, its --venv and its set. unrecorded_installs counts each call as an install and names one whose set is missing or unknown, or that has an option after the set. unchecked_installs names each pip install without --require-hashes, and finds nothing while requirements.txt records no hashes."
+    purpose: "INSTALLER_RE reads a call of the script: its checkout, its --venv and its set. INSTALLED_RE matches only a call whose set is written out and holds packages: not uv, an unknown set, one in a variable, or --venv written with =. unrecorded_installs counts each call as an install and names one whose set is missing or unknown, or that has an option after the set. unchecked_installs names each pip install without --require-hashes, and finds nothing until install_python.hashed."
   - file: scripts/checks/ci_guards/_package_install.py
     action: Modify
     new_imports: [scripts.ci.recorded_versions]
-    purpose: "A call of the script installs the ontheloop package, in the virtual environment and the checkout it names; the set uv does not. --venv .venv creates the virtual environment."
+    purpose: "A call that INSTALLED_RE matches installs the ontheloop package, in the checkout it names and either the virtual environment .venv or, without --venv, the job's own Python. A call with any other --venv, one in a variable included, installs it for no step. `--venv .venv` creates the virtual environment."
   - file: scripts/checks/ci_guards/validate_sandbox_runner_test_deps.py
     action: Modify
     new_imports: [scripts.ci.install_python, scripts.ci.recorded_versions]
     purpose: "A set that holds requirements-fast.txt counts as its install, and the message names the script's call. The pip form still counts."
   - file: scripts/checks/ci_guards/validate_workflow_dependency_install.py
     action: Modify
-    purpose: "_INSTALL_SHAPES gains the script's call, and check_recorded_versions reports unchecked_installs too."
+    purpose: "_INSTALL_SHAPES gains INSTALLED_RE, so a call with the set uv, an unknown set or one in a variable is no install, and check_recorded_versions reports unchecked_installs too."
   - file: scripts/checks/ci_guards/validate_persona_verdict_chain.py
     action: Modify
     new_imports: [scripts.checks.misc.validate_persona_verdict_egress]
     purpose: "The override's render job must hold one install line, exactly what light_install returns; the approve job may hold none, a call of the script included."
   - file: scripts/checks/misc/validate_persona_verdict_egress.py
     action: Modify
-    purpose: "light_install(root) gives the one install line of a job that needs pyyaml: today's pip line while requirements.txt records no hashes, and exactly `python3 -I scripts/ci/install_python.py light` once it does. The egress probe's control job must hold that line."
+    new_imports: [scripts.ci.install_python]
+    purpose: "light_install(root) gives the one install line of a job that needs pyyaml: today's pip line until install_python.hashed, and exactly `python3 -I scripts/ci/install_python.py light` from then on. The egress probe's control job must hold that line."
   - file: scripts/verify_ci_workflow/_shared.py
     action: Modify
     purpose: "_assert_runtime_lock takes the script's set full, or both pip lines as today. It no longer asks for a pip download cache whose key names the compiled files (the operator's choice, see context)."
@@ -53,7 +59,7 @@ scope:
     purpose: "Without uv, pip installs from copies of the files that leave out the hashes, because pip refuses an unhashed or editable requirement beside a hashed one."
   - file: scripts/import_governance.py
     action: Modify
-    purpose: "_parse_compiled_pins reads a pin whose line ends in a backslash, the form with hashes; the advice points to the command in the compiled file's header."
+    purpose: "_parse_compiled_pins drops the backslash at the end of a pin's line and reads the line alone; the --hash lines under it are skipped, so none reaches Requirement; the advice points to the command in the compiled file's header."
   - file: scripts/checks/misc/validate_ducklake_version_lockstep.py
     action: Modify
     purpose: "A pin with a line continuation and hashes under it is read. The error names the command in the compiled file's header instead of spelling it."
@@ -62,10 +68,10 @@ scope:
     purpose: "Step 3 of the module's text points to the command in the header of requirements.txt."
   - file: scripts/checks/ci_guards/_manifest.py
     action: Modify
-    purpose: "The sandbox rule's entry also runs when the script, its reader or the package-path module they import changes, and the persona chain's entry when requirements.txt does."
+    purpose: "The sandbox rule's entry also runs when the script, its reader or the package-path module they import changes, and the persona chain's entry when the script or a compiled file does."
   - file: scripts/checks/misc/_manifest.py
     action: Modify
-    purpose: "The persona egress entry also runs when requirements.txt changes."
+    purpose: "The persona egress entry also runs when the script, the module it loads or a compiled file changes."
   - file: requirements-dev.in
     action: Modify
     purpose: "uv>=0.14.0, beside pip-tools, so its version is recorded and Dependabot moves it."
@@ -83,28 +89,28 @@ scope:
     purpose: "test_a_call_of_the_installer_names_a_set_it_knows and test_an_install_without_a_hash_check_is_named_once_the_versions_carry_hashes."
   - file: tests/checks/ci_guards/test__package_install.py
     action: Modify
-    purpose: "Calls of the script join the passing and the refused cases: the set uv, another virtual environment, another checkout and a call after the need. test_every_set_with_a_requirements_file_records_what_both_extras_need."
+    purpose: "Calls of the script join the passing and the refused cases: the set uv, a set in a variable, another virtual environment, one in a variable, --venv written with =, another checkout and a call after the need. test_every_set_with_a_requirements_file_records_what_both_extras_need."
   - file: tests/checks/ci_guards/test__manifest.py
     action: Modify
-    purpose: "test_sandbox_runner_entry_wakes_on_the_install_script_and_its_reader, and requirements.txt joins test_persona_verdict_chain_entry_wakes_on_the_settings_package."
+    purpose: "test_sandbox_runner_entry_wakes_on_the_install_script_and_its_reader, and the script and both compiled files join test_persona_verdict_chain_entry_wakes_on_the_settings_package."
   - file: tests/checks/ci_guards/test_validate_sandbox_runner_test_deps.py
     action: Modify
     purpose: "test_an_installer_set_counts_when_it_holds_the_test_packages."
   - file: tests/checks/ci_guards/test_validate_workflow_dependency_install.py
     action: Modify
-    purpose: "test_the_install_script_in_a_preceding_step."
+    purpose: "test_the_install_script_in_a_preceding_step, and test_a_script_call_that_names_no_set_of_packages_is_no_install: uv, an unknown set, one in a variable and --venv=.venv."
   - file: tests/checks/ci_guards/test_validate_persona_verdict_chain.py
     action: Modify
-    purpose: "The copied tree gains requirements.txt; three refused cases expect the new wording."
+    purpose: "The copied tree gains both compiled files; three refused cases expect the new wording."
   - file: tests/checks/misc/test_validate_persona_verdict_egress.py
     action: Modify
-    purpose: "The copied tree gains requirements.txt."
+    purpose: "The copied tree gains both compiled files."
   - file: tests/checks/misc/test__manifest.py
     action: Modify
-    purpose: "requirements.txt joins the inputs of the persona egress entry."
+    purpose: "The script, the module it loads and both compiled files join the inputs of the persona egress entry, which _covered reads through path roles."
   - file: tests/checks/misc/test__persona_verdict_container.py
     action: Modify
-    purpose: "The copied tree gains requirements.txt."
+    purpose: "The copied tree gains both compiled files."
   - file: tests/checks/misc/test_validate_ducklake_version_lockstep.py
     action: Modify
     purpose: "test_a_pin_with_hashes_is_read: a hashed pin at the floor's version passes, one below it is refused."
@@ -125,7 +131,7 @@ scope:
     purpose: "The compiled pin is read through install_python.pinned, which also reads a pin with hashes."
   - file: tests/verify_ci_workflow/test_ci_data_guards.py
     action: Modify
-    purpose: "The set full passes, another set is refused, the pip lines still pass, and the cases on the cache key go."
+    purpose: "The set full passes, another set is refused, the pip lines still pass (test_runtime_lock_reads_pip_lines_too, new), and the cases on the cache key go."
   - file: tests/verify_ci_workflow/test_ci_rca_and_canary.py
     action: Modify
     purpose: "The canary fixture installs with the set full and has no cache step."
@@ -147,9 +153,10 @@ acceptance_criteria:
     other commands on a line, in the workflows, the local composite actions and scripts/ci shell scripts; a missing set, an unknown one, one held in
     a variable, an option other than --venv, and --venv written with = or after the set are named. Not covered: a script path held in a variable; and
     a call from Python code or from a shell script outside scripts/ci (all rec-7628)."
+  - Every reader of the compiled files reads them with and without hashes.
   - No workflow and no action changes, and every install line there passes each guard as before.
-  - Once requirements.txt records hashes, a pip install in a workflow, an action or a scripts/ci shell script that does not ask for them is named.
-  - The two persona guards accept exactly one install line each at any time, as today, and requirements.txt alone decides which. The other line, and the right one with anything added, is refused.
+  - Once both compiled files record hashes, a pip install in a workflow, an action or a scripts/ci shell script that does not ask for them is named.
+  - The two persona guards accept exactly one install line each at any time, as today, and the compiled files alone decide which. The other line, and the right one with anything added, is refused.
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -176,10 +183,11 @@ verification_plan:
       tests/ci/test_install_python.py::test_compiled_files_without_hashes_hold_the_versions_only
       tests/ci/test_recorded_versions.py::test_a_call_of_the_installer_names_a_set_it_knows
       tests/ci/test_recorded_versions.py::test_an_install_without_a_hash_check_is_named_once_the_versions_carry_hashes
+      tests/checks/ci_guards/test__package_install.py::test_a_missing_install_is_named
       tests/checks/ci_guards/test__package_install.py::test_an_installed_or_unneeded_package_passes
       tests/checks/ci_guards/test__package_install.py::test_every_set_with_a_requirements_file_records_what_both_extras_need
       tests/checks/ci_guards/test_validate_sandbox_runner_test_deps.py::TestSandboxRunnerTestDeps::test_an_installer_set_counts_when_it_holds_the_test_packages
-      tests/checks/ci_guards/test_validate_workflow_dependency_install.py::TestInstallShapesAndPositions::test_the_install_script_in_a_preceding_step
+      tests/checks/ci_guards/test_validate_workflow_dependency_install.py::TestInstallShapesAndPositions
       tests/checks/ci_guards/test__manifest.py::TestGatedEntryInputClosures tests/checks/misc/test__manifest.py::TestPromotedGateClosures
       tests/checks/ci_guards/test_persona_verdict_installs.py::test_the_override_and_the_control_job_take_the_one_line_the_versions_call_for
       tests/checks/ci_guards/test_validate_persona_verdict_chain.py::test_green_on_an_unedited_copy
@@ -232,6 +240,18 @@ verification_plan:
     expected_literals: []
     graduation: waive
     graduation_waiver_reason: It needs the package index; tests/ci/test_install_python.py holds the flags for both states of the files.
+  - step: 5
+    phase: pre-deploy
+    action: The script climbs no root from its own path, and every file is within its size limit. It passes on main too; it is here because this change could break either.
+    command: |-
+      set -e; bin/venv-python -m scripts.checks.hygiene.validate_file_location_roots
+      bin/venv-python -c "from scripts.checks.sloc.sloc_limits import validate_sloc_limits as check; found = []; check(found); raise SystemExit(bool(found))"
+    expected: exit 0 from both.
+    fix_if: a root is counted, then ask git as the purpose says; a file is over 500, then use the relief the execution steps name
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Both checks run on every pull request.
 test_obligations:
   - source: scripts/ci/install_python.py
     behavior: a set installs its files and names at recorded versions, with the hash flags when the files carry hashes
@@ -244,9 +264,9 @@ test_obligations:
     test_selector: tests/ci/test_recorded_versions.py::test_a_call_of_the_installer_names_a_set_it_knows
     red_green_expectation: red before (the call is not read), green after
   - source: scripts/checks/ci_guards/_package_install.py
-    behavior: a call of the script installs the package where its --venv and checkout say, and nowhere else
+    behavior: a call of the script installs the package for its own checkout and environment (test_an_installed_or_unneeded_package_passes) and for no other
     verification_step: 2
-    test_selector: tests/checks/ci_guards/test__package_install.py::test_an_installed_or_unneeded_package_passes
+    test_selector: tests/checks/ci_guards/test__package_install.py::test_a_missing_install_is_named
     red_green_expectation: the new cases are red before, green after
   - source: scripts/checks/ci_guards/validate_sandbox_runner_test_deps.py
     behavior: only a set that holds the test packages satisfies the sandbox jobs' rule
@@ -254,10 +274,10 @@ test_obligations:
     test_selector: tests/checks/ci_guards/test_validate_sandbox_runner_test_deps.py::TestSandboxRunnerTestDeps::test_an_installer_set_counts_when_it_holds_the_test_packages
     red_green_expectation: the acceptance case is red before, green after
   - source: scripts/checks/ci_guards/validate_workflow_dependency_install.py
-    behavior: a call of the script before a step that needs packages satisfies the rule
+    behavior: a call of the script before a step that needs packages satisfies the rule only when it names a set that holds packages
     verification_step: 2
-    test_selector: tests/checks/ci_guards/test_validate_workflow_dependency_install.py::TestInstallShapesAndPositions::test_the_install_script_in_a_preceding_step
-    red_green_expectation: red before (no install shape matches), green after
+    test_selector: tests/checks/ci_guards/test_validate_workflow_dependency_install.py::TestInstallShapesAndPositions
+    red_green_expectation: the case that passes with the set light is red before (no install shape matches), green after
   - source: scripts/checks/ci_guards/_manifest.py
     behavior: a pull request that changes only the script or its reader runs the sandbox rule
     verification_step: 2
@@ -274,7 +294,7 @@ test_obligations:
     test_selector: tests/checks/ci_guards/test_persona_verdict_installs.py::test_the_override_and_the_control_job_take_the_one_line_the_versions_call_for
     red_green_expectation: red before (light_install does not exist), green after
   - source: scripts/checks/misc/_manifest.py
-    behavior: a pull request that changes requirements.txt runs the persona egress check
+    behavior: a pull request that changes a compiled file or the script runs the persona egress check
     verification_step: 2
     test_selector: tests/checks/misc/test__manifest.py::TestPromotedGateClosures
     red_green_expectation: red before (no glob matches), green after
@@ -333,15 +353,32 @@ context:
   - "Weakening, for the build's dispositions: the operator chose on 2026-12-31 14:05Z (project thread, decision card 'Remove CI's pip download cache once uv does the installs?', option 'Remove steps and check') to drop the four cache steps and the assertion that asks for them. The assertion goes here, the steps with rec-7597. validate_weakening_candidates lists six tests on the prototype. By that choice: test_rejects_missing_main_validate_compiled_contract (now test_rejects_a_main_validate_that_installs_another_set), test_fails_when_main_validate_compiled_install_is_missing and test_runtime_lock_ignores_fast_path_install. As strict in the new form: test_pip_fallback_path, test_the_package_is_installed_last_from_its_own_checkout and test_pytz_is_a_direct_requirement_not_a_transitive_survivor, which read copies without hashes or skip hash lines."
   - "The comment in config/lambda/ducklake/version.yaml that spells the old pip-compile command stays: the file is packaged in the Lambdas, so an edit would deploy them. docs/runbooks/ducklake-catalog-operations.md changes with rec-7597."
   - "Neighbours, whichever builds second takes main in: pull request 4184 (PLAN-provider-choices-in-project-settings: _manifest.py, test_validate_persona_verdict_egress.py), pull request 4187 (PLAN-gate-code-loads-listed-files: validate_persona_verdict_chain.py), pull request 2585 (Dependabot, duckdb in requirements.txt), and the unbuilt PLAN-ci-rca-taxonomy-split and PLAN-persona-host-onto-resolver (_manifest.py). Read 2026-12-31."
-  - "Room: validate_persona_verdict_chain.py and the test files of both persona guards and of import_governance are within 20 SLOC of 500. The new persona test sits in test_persona_verdict_installs.py, which has room; never raise a budget. tests/test_sync_ducklake_version.py kept."
+  - "Room, measured on the prototype in SLOC of 500: validate_persona_verdict_chain.py 483, test_validate_persona_verdict_chain.py 498, test_validate_persona_verdict_egress.py 492, test_import_governance.py 491. All fit; the execution steps name the relief if main has grown. No budget is raised. tests/test_sync_ducklake_version.py kept."
   - "Kept graduated records, whose nodes all pass on the prototype: ci-installs-take-recorded-versions, every-pull-request-checks-install-versions, ghas-probe-dependency-install, dependabot-config-guard-is-pre-tier-on-config-edits, requirements-lines-are-packages, sandbox-runner-test-deps-guard, ci-rca-authority-anchor, ci-rca-bounded-retrieval-envelope, ci-rca-fetch-classification-guard-rejects-log-body-grep, ci-rca-filter-guard-full-required-set, fast-tier-dependency-parity-declared, fast-tier-env-child-env, fast-tier-env-install-matches-ci, fast-tier-env-reexec-decision, fast-tier-installs-python-ulid, fast-tier-parity-guard-selected-by-requirements-diff, full-ci-runtime-lock-parity, full-tier-checkout-depth-rule, lockfile-sync-commented-absurd-bump-fails, lockfile-sync-hash-without-whitespace-not-comment, lockfile-sync-live-declarations-all-parsed, lockfile-sync-unparseable-declaration-fails, mcp-declaration-caps-next-major, mcp-declaration-test-has-no-pinned-1x-literal, mcp-lock-major-compatibility, persona-verdict-chain-shape, persona-verdict-fallback-run-guards, persona-verdict-wake-shape, reviewer-installs-check-hashes, ducklake-lockstep-reports-requirements-exception, ducklake-lockstep-reports-unreadable-surface, ducklake-version-lockstep-exact-pin, persona-run-staging-egress, persona-verdict-fixture-run-guards, rec-autoclose-merge-leg-refusal-end-to-end, rec-autoclose-trailer-gate-read-oserror, trailer-acceptance-evaluator-job-is-credential-free, trailer-junit-job-credential-free-and-same-run, trailer-range-ci-yml-shape."
-  - "Prototype: /mnt/project-files/hash-checked-installs/PROTOTYPE-1-script.diff (outside the repository), on 97f19c7b. Steps 1 to 4 pass on it."
+  - "Prototype: /mnt/project-files/hash-checked-installs/PROTOTYPE-1-script.diff (outside the repository), on 97f19c7b. Steps 1 to 5 pass on it."
   - "red_overlap: verdict clear, reds [] (2026-12-31 15:12Z)."
   - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:10d176520645a41619510f0ddb1a18ecdb0e331019a2f93187b0bdecc08944f2'}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:1187766d5998c5e195e87d17e3eda40d4f20758ee067aa76ac45e75ec770e2ef'}
   - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: 'v1:a05ebea8e3bd2e94d0f9ad2428ac06ba40f298b22d4725eeaa46592796f2de3e'}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 3
+    nits: 7
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/164072802464
+    findings:
+      - {id: "5d:scope[scripts/ci/install_python.py].purpose", severity: blocking, origin: judgement, anchor: "scope[scripts/ci/install_python.py].purpose", subject: "the purpose names the mechanism, git's top folder of the checkout the file is in, and why it needs no exemption; step 5 runs the check", disposition: fixed}
+      - {id: "5c:scope[scripts/checks/ci_guards/validate_workflow_dependency_install.py].purpose", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/ci_guards/validate_workflow_dependency_install.py].purpose", subject: "INSTALLED_RE counts only a written-out set that holds packages, and a call with any other --venv installs for no step; a red case per form", disposition: fixed}
+      - {id: "12n:scope[scripts/checks/ci_guards/validate_persona_verdict_chain.py]", severity: blocking, origin: mechanical, anchor: "scope[scripts/checks/ci_guards/validate_persona_verdict_chain.py]", subject: "prototype sizes are stated, an execution step names a relief inside the scope for each file, and step 5 measures", disposition: fixed}
+      - {id: "5d:verification_plan[step=2].command", severity: nit, origin: mechanical, anchor: "verification_plan[step=2].command", subject: "the scope row names test_runtime_lock_reads_pip_lines_too as new", disposition: fixed}
+      - {id: "5d:scope[tests/validate/test_pytest_diff_runtime_dep_artifact.py].purpose", severity: nit, origin: mechanical, anchor: "scope[tests/validate/test_pytest_diff_runtime_dep_artifact.py].purpose", subject: "the script's purpose names pinned and hashed", disposition: fixed}
+      - {id: "5d:scope[scripts/ci/install_python.py].purpose#editable", severity: nit, origin: judgement, anchor: "scope[scripts/ci/install_python.py].purpose", subject: "the purpose says the package is installed editable", disposition: fixed}
+      - {id: "5d:scope[scripts/ci/recorded_versions.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/ci/recorded_versions.py].purpose", subject: "one function, install_python.hashed, decides for the script and all guards", disposition: fixed}
+      - {id: "5d:scope[scripts/import_governance.py].purpose", severity: nit, origin: mechanical, anchor: "scope[scripts/import_governance.py].purpose", subject: "the reader takes the pin's line without its backslash and skips the --hash lines, so nothing is joined", disposition: fixed}
+      - {id: "12c-1:test_obligations[scripts/checks/ci_guards/_package_install.py]", severity: nit, origin: mechanical, anchor: "test_obligations[scripts/checks/ci_guards/_package_install.py]", subject: "the obligation names test_a_missing_install_is_named, and step 2 runs both nodes", disposition: fixed}
+      - {id: "8:scope[scripts/checks/deps/fast_tier_env.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/fast_tier_env.py]", subject: "a new criterion, every reader reads the compiled files with and without hashes, covers these rows; they stay here because rec-7597's test budget cannot take them", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -351,6 +388,7 @@ pre_implementation_checklist:
 execution_steps:
   - uv in requirements-dev.in, then `pip-compile --strip-extras --output-file=requirements-dev.txt requirements-dev.in`; the diff adds uv and the header's command alone. Then the same header fix in requirements.txt.
   - The script and its tests, then the guards and readers with their tests, then the graduation shard of step 1.
+  - "Size relief, once main is taken in and before the tests: count the four files the Room line names. One that would pass 500 is relieved inside this scope, never by a budget: persona test cases move to tests/checks/ci_guards/test_persona_verdict_installs.py (109), test_pins_with_hashes_are_read to tests/ci/test_recorded_versions.py (281), and what validate_persona_verdict_chain.py gains to validate_persona_verdict_egress.py (469). Count again and run step 5."
   - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
   - Merge per git-ops.yaml with the Resolves trailer for rec-7952; read it back as closed. Tell the coordinator the merge SHA, rec-7597's build waits for it.
   - 'Report: what was implemented, verification results'
