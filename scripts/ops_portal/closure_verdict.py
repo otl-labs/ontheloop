@@ -17,7 +17,7 @@ import yaml
 
 from scripts.ops_portal import closure_gate
 from scripts.ops_portal.closure_basis import MAX_REF, attested_record_for, valid_approval_ref
-from scripts.paths import contract
+from scripts.paths import contract_schema
 
 _CONTRACT = "recommendation-relevance.yaml"
 _DECLINED_ONLY = "operator_declined"
@@ -32,7 +32,7 @@ class CloseBasis:
 def close_verdicts() -> list[str]:
     """The allowed --closure-verdict values: the close_proposed verdicts by reference plus operator_declined."""
     try:
-        doc = yaml.safe_load(contract(_CONTRACT).read_text(encoding="utf-8"))
+        doc = yaml.safe_load(contract_schema(_CONTRACT).read_text(encoding="utf-8"))
         verdicts = list(doc["closure_split"]["close_proposed"]["verdicts"])
         extra = list(doc["cli_close_basis"]["extra_verdicts"])
     except (OSError, yaml.YAMLError, KeyError, TypeError) as exc:
