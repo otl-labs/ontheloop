@@ -6,7 +6,7 @@ new or changed split or candidate row names a rec that already owns a same-kind 
 repository_only row that overrides a shipping directory default carries one checked reason on the row (rec-6020), and (8)
 destinations: every tracked config/ file has exactly one home in the destinations ledger, whose home names are read
 from destinations.homes, and a setting's current_home under config/ sits in a home that holds settings (rec-6108), and (9)
-ships: every contract whose row is release_schema_defaults has a shipped form that names nothing of this repository's own,
+ships: every contract, skill and command whose row is release_schema_defaults ships nothing that names this repository's own,
 and (10) demoted: a base row of any other kind (a shipping bucket, a split or a candidate) does not leave a path to
 repository_only unless a new amendment_log row names that base row and the rec, plan or Decision behind it (rec-6029). Leg 10
 does not see a file that moves to another folder or a path that falls under an override row that states its reason, and it does
@@ -29,7 +29,7 @@ from scripts.checks import _common, registry
 from scripts.checks.contracts import _amendment_retention, release_table
 from scripts.checks.contracts.release_table import REASONED, Row, Table
 from scripts.paths import PathRoleError, role
-from scripts.release import shipped_contract
+from scripts.release import shipped_contract, shipped_prose
 from scripts.settings import SettingsError
 from scripts.settings.current_homes import ROLE as CURRENT_HOMES_ROLE
 from scripts.settings.current_homes import read_current_homes
@@ -513,7 +513,7 @@ def validate_release_classification(
     for finding in _destinations_leg(table, listed, current_homes_path):
         failed.append(f"{name}: destinations: {finding}")
         detail.append("destinations")
-    for finding in shipped_contract.unshippable(table, listed):
+    for finding in [*shipped_contract.unshippable(table, listed), *shipped_prose.unshippable_prose(table, listed)]:
         failed.append(f"{name}: ships: {finding} (say it for any deployment, or move it to a comment beside the key)")
         detail.append("ships")
     base, why = _base_table(base_text)
