@@ -348,7 +348,8 @@ acceptance_criteria:
 - In this repository an absent file stays a failure for all sixteen, because ontheloop/paths/roles.yaml lists them under required; a new
   optional contract role fails a test until its reader has a case.
 - 'The verdict personas: their inputs and every plan fingerprint are identical before and after; the three files are found by the base checkout''s
-  role table, never the pull request''s; a missing file still fails the input; the image pinned today works on the new tree.'
+  role table, never the pull request''s; a missing file still fails the input; the pinned image, built before the new roles, needs none of
+  them.'
 - 'Covers: a contract check is accepted as reading its contract when its module, or a scripts module it imports, calls role, role_rel or
   role_table and holds as a string constant the name of a role whose file has the contract''s name. Not covered: a role name built at run
   time, a name only in a docstring or comment, a module that calls no role accessor. Every evaluator that resolves today still resolves,
@@ -463,8 +464,9 @@ verification_plan:
   graduation_waiver_reason: A comparison with the code this change replaces, which is gone once it merges.
 - step: 5
   phase: pre-deploy
-  action: 'The persona image pinned on main keeps working on the new tree: the code it carries is laid out from its own commit and reads
-    this tree''s settings and contracts, and none of it asks for a path role.'
+  action: 'The persona image pinned on main keeps working without the new roles. The files it carries are laid out alone from the commit
+    it was built from: its entry point loads, it picks the models of the three verdict personas from its own settings, it loads nothing of
+    this tree, and none of its code outside the resolver asks for a path role.'
   command: |
     bin/venv-python - <<'EOF'
     import io
@@ -478,31 +480,35 @@ verification_plan:
 
     import yaml
 
-    here = Path.cwd()
-    commit = yaml.safe_load((here / "config/persona_image.yaml").read_text(encoding="utf-8"))["source_commit"]
+    commit = yaml.safe_load(Path("config/persona_image.yaml").read_text(encoding="utf-8"))["source_commit"]
     listed = yaml.safe_load(subprocess.check_output(["git", "show", f"{commit}:config/persona_image.yaml"]))["build"]["copy"]
+    RUN = """
+    import runpy, sys
+    from pathlib import Path
+    home = Path.cwd()
+    runpy.run_path("scripts/run_persona.py", run_name="probe")
+    import yaml
+    from scripts.llm import tier_selection
+    docs = [yaml.safe_load((home / f"docs/contracts/{n}.yaml").read_text(encoding="utf-8")) for n in ("inference-provider", "project-configuration")]
+    for persona in ("plan_critic", "code_reviewer", "decision_scout"):
+        assert tier_selection.resolve(persona, "primary", inference_provider=docs[0], project_configuration=docs[1])
+    ours = [m.__file__ for n, m in sys.modules.items() if n.split(".")[0] in ("scripts", "src", "ontheloop") and getattr(m, "__file__", None)]
+    assert ours and all(Path(f).resolve().is_relative_to(home) for f in ours), ours
+    """
     with tempfile.TemporaryDirectory() as tmp:
-        old = Path(tmp)
-        tarfile.open(fileobj=io.BytesIO(subprocess.check_output(["git", "archive", commit, *listed]))).extractall(old, filter="data")
-        code = [p for p in old.rglob("*.py") if "/paths/" not in p.as_posix()]
+        image = Path(tmp).resolve()
+        tarfile.open(fileobj=io.BytesIO(subprocess.check_output(["git", "archive", commit, *listed]))).extractall(image, filter="data")
+        code = [p for p in image.rglob("*.py") if "/paths/" not in p.as_posix()]
         asks = [p for p in code if re.search(r"\b(role|role_rel|role_table|contract|contract_rel)\(", p.read_text(encoding="utf-8"))]
         assert len(code) > 10 and not asks, asks
-        run = (
-            "import sys, yaml; from pathlib import Path; from scripts.settings import loader; from scripts.llm import tier_selection as t;"
-            "new = Path(sys.argv[1]); s = loader.load(new); d = [yaml.safe_load((new / f'docs/contracts/{n}.yaml').read_text())"
-            " for n in ('inference-provider', 'project-configuration')];"
-            "print([str(t.resolve(p, 'primary', inference_provider=d[0], project_configuration=d[1]))"
-            " for p in ('plan_critic', 'code_reviewer', 'decision_scout')], bool(s), t.__file__)"
-        )
-        env = {**os.environ, "PYTHONPATH": f"{old}{os.pathsep}{old}/packages/ontheloop-py/src", "OTL_PROJECT_ROOT": str(here)}
-        done = subprocess.run([sys.executable, "-c", run, str(here)], cwd=old, env=env, capture_output=True, text=True)
-        assert done.returncode == 0 and str(old) in done.stdout, done.stderr[-1500:]
-        print(done.stdout.strip()[:300])
-    print("the pinned image's code reads this tree")
+        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "OTL_PROJECT_ROOT")}
+        done = subprocess.run([sys.executable, "-I", "-c", RUN], cwd=image, env=env, capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr[-1500:]
+    print("the pinned image needs nothing of this tree and asks for no role")
     EOF
-  expected: 'exit 0 and the last line reads the pinned image''s code reads this tree. It passes before the build too: it holds what the change
-    must not break'
-  fix_if: 'the pinned code asks for a role this change adds: stop and report it, because the merge would then need the image first'
+  expected: 'exit 0 and the last line reads the pinned image needs nothing of this tree and asks for no role. It passes before the build
+    too: it holds what the change must not break'
+  fix_if: 'the pinned code asks for a role or reaches this tree: stop and report it, because the merge would then need the image first'
   hermetic: false
   graduation: waive
   graduation_waiver_reason: One-time evidence for the image pinned at this merge; the next pin carries the new code.
