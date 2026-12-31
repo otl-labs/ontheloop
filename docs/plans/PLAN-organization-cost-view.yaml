@@ -30,7 +30,7 @@ scope:
     purpose: The operator group's right to switch to that one role.
   - file: terraform/organization/policies/cost_view_admin.json.tftpl
     action: Create
-    purpose: What OrganizationAdmin needs to create and refresh the role, the budget and the anomaly alert; no IAM or anomaly delete and no trust change. AWS's one budget write verb, ModifyBudget, also covers deleting that budget.
+    purpose: What OrganizationAdmin needs to create and refresh the role, the budget and the anomaly alert; no IAM or anomaly delete and no trust change. AWS's one IAM action for creating, changing and deleting a budget is budgets:ModifyBudget, so the grant can delete that budget too.
   - file: terraform/organization/management_admin.tf
     action: Modify
     purpose: Its header comment says the user can only assume OrganizationAdmin; it names the cost role too. No resource changes.
@@ -65,7 +65,7 @@ acceptance_criteria:
     policy attached to the role in this root's .tf files, a changed trust, and a third group policy. Not covered: a
     policy attached in the console, which the next plan of this root shows only for the inline policies it declares; a verb AWS
     later adds under ce:Get*, ce:List* or ce:Describe*."
-  - "OrganizationAdmin gains exactly four Sids: it cannot delete the role or the anomaly alert or change the role's trust, budgets:ModifyBudget on the one budget also allows deleting that budget, and its inline policies stay under IAM's 10,240-character limit (VP 2)."
+  - "OrganizationAdmin gains exactly four Sids: it cannot delete the role or the anomaly alert or change the role's trust, budgets:ModifyBudget on the one budget also allows deleting that budget, and its inline policies stay under IAM's 10,240-character limit (VP 2). AWS has no IAM action budgets:DeleteBudget: its service authorization reference maps the API operation DeleteBudget to budgets:ModifyBudget (https://servicereference.us-east-1.amazonaws.com/v1/budgets/budgets.json, Operations entry DeleteBudget; https://docs.aws.amazon.com/service-authorization/latest/reference/list_awsbudgetservice.html, API operations table; both read 2026-12-31)."
   - "The budget and the anomaly monitor carry no account or service filter, so an account is covered from the day it joins, and no spend figure is committed (VP 2)."
   - "The Decision 252 Update equals the approved sidecar (VP 4)."
   - "Production's and SIT's cost history, December 2026 final, is in a private bucket of the production account before SIT moves (VP 6)."
@@ -107,7 +107,7 @@ verification_plan:
     fix_if: A name-family or literal-id rule fails; rename the resource, never the rule.
     hermetic: false
     graduation: waive
-    graduation_waiver_reason: Whole-file runs of existing files; the full tier and the terraform-validate job run them on every PR.
+    graduation_waiver_reason: Whole-file runs of existing files; the fast tier runs them on every PR that touches this root, the terraform-validate job validates it, and main's full tier covers the merge.
   - step: 4
     phase: pre-deploy
     action: The gated words equal the approved sidecar, the inventory passes its own check, and the fast tier passes.
@@ -202,7 +202,8 @@ verification_plan:
       WRONG_SIGN_IN or WRONG_ACCOUNT: nothing was written; sign in to production as user/platform-breakglass and paste again. A
       final flag at no: AWS has not closed the month; paste again two days later, before SIT moves. EXPORT_FAILED,
       UPLOAD_FAILED or READBACK_FAILED: the operator reads /tmp/cost-history.err in CloudShell only and says which call
-      failed; SIT does not move until EXPORT_OK is recorded.
+      failed (the first Cost Explorer read comes before any write; AccessDenied there or on s3 means the break-glass user's own
+      grants, which no file declares, and the planning thread brings the fix); SIT does not move until EXPORT_OK is recorded.
     hermetic: false
     graduation: not-applicable
   - step: 7
@@ -214,7 +215,7 @@ verification_plan:
       access to Billing information"; open Cost Explorer once; in Cost Anomaly Detection delete the subscription and
       monitor AWS made by default, if listed (AWS allows one service monitor per account and VP 9 creates ours); in Parameter
       Store, project region, add the line monthly_budget_usd = N to /secret/agent-platform-terraform-organization-tfvars,
-      keeping its other lines (production's budget amount unless the operator prefers another). Then paste the
+      keeping its other lines (the operator chooses N). Then paste the
       same block again and sign out of root. The root alarm e-mail is expected.
     command: >-
       ( set -o pipefail; H=__PR_HEAD_SHA__; case "$H" in *__*) echo BLOCK_NOT_FILLED; exit 1 ;; esac; D=$(mktemp -d);
@@ -229,7 +230,9 @@ verification_plan:
     fix_if: >-
       An account line other than ACCOUNT_OK: change nothing, check which account the console is signed in to, then paste again. BUDGET_LINES
       0: the line is missing or not a plain number. SERVICE_MONITORS 1 or more: delete AWS's default and paste again.
-      SERVICE_MONITORS empty: Cost Explorer is still being prepared; paste again the next day.
+      SERVICE_MONITORS empty: Cost Explorer is still being prepared; paste again the next day. CloudShell does not open for root (it did on 2026-12-30, rec-7724's
+      VP 6 on PR 4064): compare the account in the console's menu before any change, read the parameter's line and the
+      anomaly page there, and record the two counts as read by eye; VP 8 re-checks the account by script.
     hermetic: false
     graduation: not-applicable
   - step: 8
@@ -357,8 +360,8 @@ context:
   - "Checked in AWS's documentation on 2026-12-31: a management account sees a member's costs from its join day; opening Cost Explorer makes a default service monitor, limit one per account; IAM access to billing is a root switch; an account that changes Organization can lose its earlier history."
   - "UNPROVEN until VP 8 to VP 10, since no session can read the management account: that the four Sids are all the provider needs, and that the read list opens every page in VP 10."
   - "The 30-second wait resource: the apply runs as the role that gains the grant, and a new inline policy takes some seconds to reach a live session. The lock file does not change."
-  - "Order with rec-7725 (draft PR 4157, unbuilt): either may build first; the second merges main and re-runs its pre-merge plan, and their applies never overlap. It edits variables.tf, test_organization_admin_grant.py, Decision 252's Updates and the inventory too. If it has split the test file, the two-policy edit goes where group_problems then lives."
-  - "Sizes: test_organization_admin_grant.py is NEAR_CAP (496 of 500 SLOC) and gains no net line; if main has grown past the cap by build time, move group_problems and its red cases to test_organization_cost_view.py. docs/DECISIONS.md is shared with unbuilt plans; the second to build merges by hand."
+  - "Order with rec-7725 (draft PR 4157, unbuilt): either may build first; the second merges main and re-runs its pre-merge plan, and their applies never overlap. SIT's move waits for VP 6's EXPORT_OK whoever builds first; rec-7725's planning thread was told so on 2026-12-31. It edits variables.tf, test_organization_admin_grant.py, Decision 252's Updates and the inventory too. If it has split the test file, the two-policy edit goes where group_problems then lives."
+  - "Sizes: test_organization_admin_grant.py is NEAR_CAP (execution_steps[1]). docs/DECISIONS.md is shared with unbuilt plans; the second to build merges by hand."
   - "Graduated shards whose test files this plan edits or extends, kept and unedited: organization-sittings-account-check, organization-baseline."
   - "Decided with notice: no alarm on a switch to the cost role (it reads only); the budget line is typed in the console in the root sitting; the export is a pasted block, because sittings/ scripts run only in the management account; VP 7 and VP 10 run the folder's account check or a sign-in check, then a few inline reads, since one-off reads need no script."
   - "Approvals at build start: none for the build session. It runs no secret read, admin credential or terraform command beyond fmt; VP 6 to VP 10 are the operator's own sittings."
@@ -386,6 +389,25 @@ gate_rounds:
   - {gate: decision-scout, round: 6, verdict: NO_FLAGS, scout_input_fingerprint: "v1:331e07830ad1b12e33248aa2156b612bd1d268a7383c8cfb9ae8c7c2095abe4d"}  # pragma: allowlist secret
   - {gate: wording-check, round: 1, verdict: PASS, digest: af247619078d80792f18dcda7901cdc4bdece87a5ab791a75544481cb062cc2a, base: d132ec1024ebc4d3d987fcecc18137a0dcb3295c, selection: complete}  # pragma: allowlist secret
   - {gate: wording-check, round: 2, verdict: PASS, digest: c7680dc1de5d9d1eafde6bca779cef6ad5ecceb9405dceb3a784838a7caeaa43, base: 9fecfbeef37c707b8bb7449500c6b86e09cb2993, selection: complete}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 7
+    escalated: true
+    escalation_choice: one more round
+    escalation_decider: consult
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/164023685117
+    category_consistency: []
+    findings:
+      - {id: "5d:acceptance_criteria[2]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[2]", subject: "claims budgets:DeleteBudget is an IAM action; the consult ruled it does not hold, AWS's reference is quoted at the anchor", disposition: disputed}
+      - {id: "5c:verification_plan[6]", severity: nit, origin: judgement, anchor: "verification_plan[6]", subject: "no fallback if CloudShell will not open for root", disposition: fixed}
+      - {id: "5c:verification_plan[5]", severity: nit, origin: judgement, anchor: "verification_plan[5]", subject: "the break-glass user's grants cannot be traced; fix_if names AccessDenied", disposition: fixed}
+      - {id: "10:context[5]", severity: nit, origin: judgement, anchor: "context[5]", subject: "rec-7725 may move SIT before the export; the hold is stated", disposition: fixed}
+      - {id: "12o:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "the waiver misstated where the full tier runs", disposition: fixed}
+      - {id: "12c-1:verification_plan[0]", severity: nit, origin: mechanical, anchor: "verification_plan[0]", subject: "the registry entry's path and sanction are named in execution_steps[3]", disposition: fixed}
+      - {id: "12n:context[6]", severity: nit, origin: mechanical, anchor: "context[6]", subject: "the size measure moves into execution_steps[1]", disposition: fixed}
+      - {id: "11:verification_plan[6]", severity: nit, origin: judgement, anchor: "verification_plan[6]", subject: "production's budget amount is named nowhere; the operator chooses", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -395,9 +417,9 @@ pre_implementation_checklist:
   - "Start condition: this plan merged with its approved wording, and no other apply of terraform/organization is between its pre-merge plan and its read-back."
 execution_steps:
   - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan. Check whether rec-7725's build has merged (context, Order)."
-  - "Tests first: the prototype's tests/ half, seen red on main's root. Post: VP 1 to VP 3 fail on the absent files and the group's second policy."
+  - "Measure test_organization_admin_grant.py with plan_obligations (496 of 500 SLOC on 2026-12-31; this plan adds no net line): at 500, first move group_problems and its red cases to test_organization_cost_view.py. Then tests first: the prototype's tests/ half, seen red on main's root. Post: VP 1 to VP 3 fail on the absent files and the group's second policy."
   - "cost_view.tf, the three templates and the variable from the prototype, read line by line against the scope rows. Post: VP 1 to VP 3 pass."
-  - "The sidecar's block with the build day as {{DATE}}; the inventory rows with one compaction; the graduated record organization-cost-reader; the decisions index through its own generator. Post: VP 4 passes."
+  - "The sidecar's block with the build day as {{DATE}}; the inventory rows with one compaction; the graduated record ontheloop/verification_registry/entries/organization-cost-reader.yaml (allowed outside scope by the graduated_registry_shard sanction); the decisions index through its own generator. Post: VP 4 passes."
   - "Commit; push; PR; CI green and the code_reviewer check's PROCEED on the final head; the operator's GitHub review (CODEOWNERS)."
   - "Read VP 6's lines on the plan PR; if they are absent, ask the planning thread. Post VP 7 to the operator with the account and user to sign in as, then VP 8. Record the returned lines on the PR. A new head re-runs VP 8."
   - "Merge with scripts.session.merge_pr, with no Resolves trailer (the plan is proof-gated); in the same sitting post VP 9 with M and VP 8's three values, then VP 10. Record each in a PR comment naming M."
