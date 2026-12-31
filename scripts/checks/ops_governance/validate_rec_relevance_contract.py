@@ -28,8 +28,8 @@ def validate_rec_relevance_contract(failed: list[str]) -> None:
     try:
         import yaml as _yaml
 
-        contract_path = paths.contract("recommendation-relevance.yaml")
-        if not contract_path.exists():
+        contract_path = paths.contract_schema("recommendation-relevance.yaml")
+        if not contract_path.is_file():
             failed.append("rec-relevance contract: docs/contracts/recommendation-relevance.yaml not found")
             return
 

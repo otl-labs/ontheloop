@@ -1,11 +1,13 @@
 """Loader and bucket lookup for docs/contracts/release-classification.yaml (rec-5563) and its rows file (rec-6719).
 
 The sole read path for consumers of the release classification table. A lookup, not Decision 292 cl.5's path
-resolver (rec-5564's role-to-path seam). Never raises at import; load() raises ValueError on a bad table.
+resolver (rec-5564's role-to-path seam). Never raises at import; load() raises ValueError on a table that is bad or cannot
+be read, and no other error.
 
 The contract holds the rules and ROWS_REL the path tables (ROW_KEYS). A table is read from one place only: where a rows
 file stands beside the contract it holds all three keys and the contract none, and a contract that holds none of them
-needs the rows file, so a lost file never reads as an empty table.
+needs the rows file. The rows file is looked for only beside a contract that stands at CONTRACT_REL, so load() refuses a
+contract without rows at any other path: neither a lost file nor a copied contract reads as an empty table.
 
 CLI: python -m scripts.checks.contracts.release_table --path P | --list KIND
 """
@@ -138,21 +140,24 @@ def loads(text: str, label: str = "release classification", rows_text: str | Non
     return Table(data, directories, files, tuple(exact), rows_text is not None)
 
 
-def holds_rows(text: str) -> bool:
-    """Whether a contract text still carries the path tables itself, as every version before rec-6719 does."""
-    data = _mapping(text, CONTRACT_REL)
-    return any(k in data for k in ROW_KEYS)
-
-
 def load(path: Path | None = None) -> Table:
     target = path if path is not None else _common.ROOT / CONTRACT_REL
-    text, full = target.read_text(encoding="utf-8"), target.absolute()
-    if full.parts[-3:] != Path(CONTRACT_REL).parts:
-        return loads(text, str(target))
-    rows = full.parents[2] / ROWS_REL
-    if not rows.is_file() and holds_rows(text):
-        return loads(text, str(target))
-    return loads(text, str(target), rows.read_text(encoding="utf-8"))
+    full, rows = target.absolute(), None
+    reading = target
+    try:
+        text = target.read_text(encoding="utf-8")
+        if full.parts[-3:] == Path(CONTRACT_REL).parts and (beside := full.parents[2] / ROWS_REL).is_file():
+            reading = beside
+            rows = beside.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"{reading} cannot be read: {exc}") from exc
+    try:
+        table = loads(text, str(target), rows)
+    except RecursionError as exc:
+        raise ValueError(f"{target}: nested too deeply to read") from exc
+    if not any(key in table.data for key in ROW_KEYS):
+        raise ValueError(f"{target}: holds no {', '.join(ROW_KEYS)}, and no {ROWS_REL} stands beside it")
+    return table
 
 
 def _listed(root: Path | None, *options: str) -> set[str]:

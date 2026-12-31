@@ -4,12 +4,11 @@ Split from the former tests/test_session_postflight.py monolith: TestAutoMode,
 TestRetiredDrainBlocks, TestRunAutoCompactAll. Imports MODULE_PATH from the shared loader for the
 source-text assertion.
 
-PLAN-handoff-validates-committed-tree: run_auto's order is now close -> evidence -> metrics ->
-commit -> rebase -> validate -> verify-head -> push -> portal sync. The package conftest's
-autouse `_fail_closed_real_git_seams` fixture stubs session_postflight.run_rebase and
-.run_verify_head to RAISE unless a test overrides them, and wraps scripts.postflight._common._run
-so a mutating git verb (add/commit/fetch/rebase/push) also raises if reached for real -- every
-test below that drives run_auto past the commit leg patches run_rebase/run_verify_head itself.
+run_auto's order is close -> evidence -> metrics -> commit -> rebase -> push -> portal sync. The
+package conftest's autouse `_fail_closed_real_git_seams` fixture stubs session_postflight.run_rebase
+to RAISE unless a test overrides it, and wraps scripts.postflight._common._run so a mutating git verb
+(add/commit/fetch/rebase/push) also raises if reached for real -- every test below that drives
+run_auto past the commit leg patches run_rebase itself.
 """
 
 from __future__ import annotations
@@ -67,8 +66,6 @@ class TestAutoMode:
             patch("scripts.postflight.housekeeping.run_metrics", return_value=0),
             patch("session_postflight.run_commit", return_value=0),
             patch("session_postflight.run_rebase", return_value="ok"),
-            patch("session_postflight.run_validate", return_value=0),
-            patch("session_postflight.run_verify_head", return_value=0),
             patch("scripts.postflight.remote.run_push", side_effect=fake_push),
             patch("scripts.ops_data_portal.sync", return_value={"pulled": {}}),
             patch("scripts.postflight.housekeeping._stage_document_derived_tables"),
@@ -79,44 +76,22 @@ class TestAutoMode:
         captured = capsys.readouterr()
         assert '"merged"' in captured.out
 
-    def test_auto_commits_before_full_tier_and_pushes_only_after_pass(self, capsys: pytest.CaptureFixture) -> None:
-        """VP step 2 (graduated): commit < rebase < validate < verify-head < push, and no
-        log-commit step exists for it to call (rec-6935)."""
+    def test_auto_pushes_after_commit_and_rebase_without_full_tier(self, capsys: pytest.CaptureFixture) -> None:
+        """commit < rebase < push with no full tier between them, and no log-commit step exists for
+        it to call (rec-6935)."""
         calls: list[str] = []
-        push_out = self._push_output("merged")
-
-        def fake_close() -> int:
-            print(self._close_output("PASS"))
-            return 0
-
-        def fake_commit(message: str) -> int:
-            calls.append("commit")
-            return 0
-
-        def fake_rebase() -> str:
-            calls.append("rebase")
-            return "ok"
-
-        def fake_validate() -> int:
-            calls.append("validate")
-            return 0
-
-        def fake_verify_head() -> int:
-            calls.append("verify_head")
-            return 0
 
         def fake_push() -> int:
             calls.append("push")
-            print(push_out)
+            print(self._push_output("merged"))
             return 0
 
         with (
-            patch("session_postflight.run_close", side_effect=fake_close),
+            patch("session_postflight.run_close", side_effect=lambda: print(self._close_output()) or 0),
             patch("scripts.postflight.housekeeping.run_metrics", return_value=0),
-            patch("session_postflight.run_commit", side_effect=fake_commit),
-            patch("session_postflight.run_rebase", side_effect=fake_rebase),
-            patch("session_postflight.run_validate", side_effect=fake_validate),
-            patch("session_postflight.run_verify_head", side_effect=fake_verify_head),
+            patch("session_postflight.run_commit", side_effect=lambda message: calls.append("commit") or 0),
+            patch("session_postflight.run_rebase", side_effect=lambda: calls.append("rebase") or "ok"),
+            patch("session_postflight.run_validate", side_effect=lambda: calls.append("validate") or 0),
             patch("scripts.postflight.remote.run_push", side_effect=fake_push),
             patch("scripts.ops_data_portal.sync", return_value={"pulled": {}}),
             patch("scripts.postflight.housekeeping._stage_document_derived_tables"),
@@ -124,37 +99,9 @@ class TestAutoMode:
             rc = _postflight.run_auto("feat: test")
 
         assert rc == 0
-        assert calls == ["commit", "rebase", "validate", "verify_head", "push"]
+        assert calls == ["commit", "rebase", "push"]
+        assert not hasattr(_postflight, "run_verify_head")
         assert not hasattr(housekeeping, "run_log_housekeeping")
-
-    def test_push_never_called_when_validate_fails(self) -> None:
-        with (
-            patch("session_postflight.run_close", side_effect=lambda: print(self._close_output()) or 0),
-            patch("scripts.postflight.housekeeping.run_metrics", return_value=0),
-            patch("session_postflight.run_commit", return_value=0),
-            patch("session_postflight.run_rebase", return_value="ok"),
-            patch("session_postflight.run_validate", return_value=1),
-            patch("session_postflight.run_verify_head") as verify_head,
-            patch("scripts.postflight.remote.run_push") as push,
-        ):
-            rc = _postflight.run_auto("feat: test")
-        assert rc == 1
-        verify_head.assert_not_called()
-        push.assert_not_called()
-
-    def test_push_never_called_when_verify_head_fails(self) -> None:
-        with (
-            patch("session_postflight.run_close", side_effect=lambda: print(self._close_output()) or 0),
-            patch("scripts.postflight.housekeeping.run_metrics", return_value=0),
-            patch("session_postflight.run_commit", return_value=0),
-            patch("session_postflight.run_rebase", return_value="ok"),
-            patch("session_postflight.run_validate", return_value=0),
-            patch("session_postflight.run_verify_head", return_value=1),
-            patch("scripts.postflight.remote.run_push") as push,
-        ):
-            rc = _postflight.run_auto("feat: test")
-        assert rc == 1
-        push.assert_not_called()
 
     def test_evidence_mode_writes_and_renders_record(self, tmp_path, monkeypatch, capsys) -> None:
         from scripts.session.postflight_evidence import CATEGORIES
@@ -167,25 +114,6 @@ class TestAutoMode:
         write.assert_called_once()
         assert "Observed Fact" not in capsys.readouterr().out
 
-    def test_validate_failure_stops_early(self, capsys: pytest.CaptureFixture) -> None:
-        """If --validate fails, auto stops and returns validate_failed. Close now precedes
-        validate (close/evidence/metrics/commit/rebase all run first), so this asserts push is
-        never reached rather than that close was skipped."""
-        with (
-            patch("session_postflight.run_close", return_value=0),
-            patch("scripts.postflight.housekeeping.run_metrics", return_value=0),
-            patch("session_postflight.run_commit", return_value=0),
-            patch("session_postflight.run_rebase", return_value="ok"),
-            patch("session_postflight.run_validate", return_value=1),
-            patch("scripts.postflight.remote.run_push") as mock_push,
-        ):
-            rc = _postflight.run_auto("feat: test")
-
-        assert rc == 1
-        mock_push.assert_not_called()
-        captured = capsys.readouterr()
-        assert '"validate_failed"' in captured.out
-
     def test_rebase_conflict_returns_rebase_failed_without_validating(self, capsys: pytest.CaptureFixture) -> None:
         with (
             patch("session_postflight.run_close", side_effect=lambda: print(self._close_output()) or 0),
@@ -193,10 +121,12 @@ class TestAutoMode:
             patch("session_postflight.run_commit", return_value=0),
             patch("session_postflight.run_rebase", return_value="rebase_failed"),
             patch("session_postflight.run_validate") as validate,
+            patch("scripts.postflight.remote.run_push") as push,
         ):
             rc = _postflight.run_auto("feat: test")
         assert rc == 1
         validate.assert_not_called()
+        push.assert_not_called()
         assert '"rebase_failed"' in capsys.readouterr().out
 
     def test_fetch_failure_returns_fetch_failed_without_validating(self, capsys: pytest.CaptureFixture) -> None:
@@ -206,10 +136,12 @@ class TestAutoMode:
             patch("session_postflight.run_commit", return_value=0),
             patch("session_postflight.run_rebase", return_value="fetch_failed"),
             patch("session_postflight.run_validate") as validate,
+            patch("scripts.postflight.remote.run_push") as push,
         ):
             rc = _postflight.run_auto("feat: test")
         assert rc == 1
         validate.assert_not_called()
+        push.assert_not_called()
         assert '"fetch_failed"' in capsys.readouterr().out
 
     def test_missing_evidence_stops_before_commit(self, monkeypatch, capsys) -> None:
@@ -261,8 +193,6 @@ class TestAutoMode:
             patch("scripts.postflight.housekeeping.run_metrics", return_value=0),
             patch("session_postflight.run_commit", return_value=0),
             patch("session_postflight.run_rebase", return_value="ok"),
-            patch("session_postflight.run_validate", return_value=0),
-            patch("session_postflight.run_verify_head", return_value=0),
             patch("scripts.postflight.remote.run_push", side_effect=fake_push),
             patch("scripts.ops_data_portal.sync", return_value={"pulled": {}}),
             patch("scripts.postflight.housekeeping._stage_document_derived_tables"),
@@ -302,8 +232,6 @@ class TestAutoMode:
             patch("scripts.postflight.housekeeping.run_metrics", return_value=0),
             patch("session_postflight.run_commit", return_value=0),
             patch("session_postflight.run_rebase", return_value="ok"),
-            patch("session_postflight.run_validate", return_value=0),
-            patch("session_postflight.run_verify_head", return_value=0),
             patch("scripts.postflight.remote.run_push", side_effect=fake_push),
             patch("scripts.ops_data_portal.sync", return_value={"pulled": {"ops_recommendations": 3}}) as mock_sync,
             patch("scripts.postflight.housekeeping._stage_document_derived_tables"),
@@ -357,23 +285,6 @@ class TestRebaseSeam:
         assert status == "ok"
 
 
-class TestVerifyHeadSeam:
-    """Direct tests of the ORIGINAL run_verify_head() body, reached via postflight_seams."""
-
-    def test_passes_through_zero(self, postflight_seams) -> None:
-        result = MagicMock(returncode=0, stdout="ok", stderr="")
-        with patch("scripts.postflight._common._run", return_value=result) as mock_run:
-            rc = postflight_seams["run_verify_head"]()
-        assert rc == 0
-        mock_run.assert_called_once_with([_common.PYTHON, "-m", "scripts.checks.validation_result", "--verify-head"])
-
-    def test_passes_through_nonzero(self, postflight_seams) -> None:
-        result = MagicMock(returncode=1, stdout="tree_mismatch", stderr="")
-        with patch("scripts.postflight._common._run", return_value=result):
-            rc = postflight_seams["run_verify_head"]()
-        assert rc == 1
-
-
 class TestMutatingGitGuard:
     """Guard self-test (conftest._guarded_run): a mis-targeted patch must not leave the
     fail-closed _common._run guard silently inert."""
@@ -423,8 +334,6 @@ class TestRetiredDrainBlocks:
             patch("scripts.postflight.housekeeping.run_metrics", return_value=0),
             patch("session_postflight.run_commit", return_value=0),
             patch("session_postflight.run_rebase", return_value="ok"),
-            patch("session_postflight.run_validate", return_value=0),
-            patch("session_postflight.run_verify_head", return_value=0),
             patch("scripts.postflight.remote.run_push", side_effect=fake_push),
             patch("scripts.ops_data_portal.sync", return_value={"pulled": {}}),
             patch("scripts.postflight.housekeeping._stage_document_derived_tables"),
@@ -461,8 +370,6 @@ class TestRunAutoCompactAll:
             patch("scripts.postflight.housekeeping.run_metrics", return_value=0),
             patch("session_postflight.run_commit", return_value=0),
             patch("session_postflight.run_rebase", return_value="ok"),
-            patch("session_postflight.run_validate", return_value=0),
-            patch("session_postflight.run_verify_head", return_value=0),
             patch("scripts.postflight.remote.run_push", return_value=0),
             patch("scripts.ops_data_portal.sync", mock_sync),
         ):
@@ -483,8 +390,6 @@ class TestRunAutoCompactAll:
             patch("scripts.postflight.housekeeping.run_metrics", return_value=0),
             patch("session_postflight.run_commit", return_value=0),
             patch("session_postflight.run_rebase", return_value="ok"),
-            patch("session_postflight.run_validate", return_value=0),
-            patch("session_postflight.run_verify_head", return_value=0),
             patch("scripts.postflight.remote.run_push", side_effect=fake_push),
             patch("scripts.ops_data_portal.sync", side_effect=RuntimeError("sync failed!")),
         ):
@@ -505,8 +410,6 @@ class TestRunAutoCompactAll:
             patch("scripts.postflight.housekeeping.run_metrics", return_value=0),
             patch("session_postflight.run_commit", return_value=0),
             patch("session_postflight.run_rebase", return_value="ok"),
-            patch("session_postflight.run_validate", return_value=0),
-            patch("session_postflight.run_verify_head", return_value=0),
             patch("scripts.postflight.remote.run_push", side_effect=fake_push),
             patch("scripts.ops_data_portal.sync", side_effect=ImportError("ops_data_portal not found")),
         ):

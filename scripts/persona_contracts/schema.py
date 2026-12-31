@@ -14,8 +14,10 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict
 
+from scripts.personas import persona_index
+
 ROOT = Path(__file__).resolve().parents[2]
-INDEX_REL = "docs/contracts/executor-personas.yaml"
+INDEX_REL = persona_index.INDEX_REL
 _ROADMAP_REL = "docs/ROADMAP-PLATFORM.yaml"
 _NAMED_READS_REL = "src/common/ducklake_named_reads.py"
 _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
@@ -89,6 +91,12 @@ class FixtureKind(_Strict):
     rules: list[str]
 
 
+class InstancePart(_Strict):
+    role: str
+    fields: dict[str, str]
+    rule: str
+
+
 class GuidanceSlot(_Strict):
     home: str
     provider_seam: str
@@ -117,6 +125,7 @@ class PersonaIndex(_Strict):
     declared_subtree: dict[str, Any]
     implementation_binding: dict[str, Any]
     personas_row: dict[str, Any]
+    instance_part: InstancePart
     fixture_kind: FixtureKind
     apply_verdict_personas: list[str] = []
     guidance_slot: GuidanceSlot
@@ -155,7 +164,8 @@ def load_yaml(path: Path) -> Any:
 
 
 def load_index(root: Path | None = None) -> PersonaIndex:
-    return PersonaIndex.model_validate(load_yaml((root or ROOT) / INDEX_REL))
+    """The joined index: the contract with this project's own part."""
+    return PersonaIndex.model_validate(persona_index.load(root or ROOT))
 
 
 def load_contract(path: Path) -> PersonaContract:

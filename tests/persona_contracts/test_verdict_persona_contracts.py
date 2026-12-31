@@ -7,7 +7,7 @@ from pathlib import Path
 
 import yaml
 
-from scripts.personas import scout_input
+from scripts.personas import persona_index, scout_input
 from scripts.roadmap import plan_fingerprint
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -94,7 +94,7 @@ STEP_MAP = {
 
 
 def test_three_verdict_personas_registered_pending() -> None:
-    rows = {r["persona"]: r for r in _load(INDEX)["personas"]}
+    rows = {r["persona"]: r for r in persona_index.load(ROOT)["personas"]}
     for persona, (contract, rendered, _skill, add, _enum) in PERSONAS.items():
         row = rows[persona]
         assert row["kind"] == "verdict"

@@ -6,7 +6,8 @@ neither installs whatever is newest that minute, and so does `--upgrade`. The lo
 the packages its pyproject.toml asks for, extras included, follow the rule.
 
 Read: the run: bodies of every workflow job and every .github/actions manifest, and the scripts/ci/*.sh files. An argument
-that cannot be read as one of the forms above (a variable, a URL, a path) is refused, not skipped.
+that cannot be read as one of the forms above (a variable, a URL, a path) is refused, not skipped, and so are an option
+line inside a requirements file and a workflow or manifest that does not parse.
 """
 
 from __future__ import annotations
@@ -34,7 +35,8 @@ _REDIRECT_RE = re.compile(
 )
 # A line that is only a comment: a `#` later in a line may sit inside quotes, and reading an install there only over-reports.
 _COMMENT_RE = re.compile(r"^[ \t]*#.*$", re.MULTILINE)
-_PINNED_LINE_RE = re.compile(r"(?P<name>[A-Za-z0-9][\w.-]*)(?:\[[^\]]*\])?==[^\s;*]+")
+# One exact version and nothing else: a wildcard, a second clause or an environment marker leaves the version open.
+_PINNED_LINE_RE = re.compile(r"(?P<name>[A-Za-z0-9][\w.-]*)(?:\[[^\]]*\])?==[^\s;*,]+(?:\s+--hash=\S+)*")
 _NAME_RE = re.compile(r"[A-Za-z0-9][\w.-]*")
 _LOCAL_RE = re.compile(re.escape(PACKAGE) + r"(?P<extras>\[[\w,-]+\])?")
 # Only a checkout folder named after the workspace variable is dropped; any other folder is part of the file's path.
@@ -102,10 +104,10 @@ def _pins(root: Path, written: str) -> tuple[frozenset[str], frozenset[str]] | N
     pinned: set[str] = set()
     loose: set[str] = set()
     for line in path.read_text(encoding="utf-8").replace("\\\n", " ").splitlines():
-        text = line.split(" #", 1)[0].strip()
+        text = re.split(r"\s#", line, maxsplit=1)[0].strip()
         if not text or text.startswith(("#", "--hash")):
             continue
-        match = _PINNED_LINE_RE.match(text)
+        match = _PINNED_LINE_RE.fullmatch(text)
         if match:
             pinned.add(_normal(match["name"]))
         else:
@@ -113,11 +115,14 @@ def _pins(root: Path, written: str) -> tuple[frozenset[str], frozenset[str]] | N
     return frozenset(pinned), frozenset(loose)
 
 
-def _local_needs(root: Path, extras: str) -> list[str]:
-    """The distributions the local package's own metadata asks for, with the extras written as `[aws,github]`."""
+def _local_needs(root: Path, extras: str) -> list[str] | None:
+    """The distributions the local package's own metadata asks for, with the extras written as `[aws,github]`; None when
+    it has no such extra."""
     project = tomllib.loads((root / PACKAGE / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     wanted = list(project["dependencies"])
     for extra in filter(None, extras.strip("[]").split(",")):
+        if extra not in project.get("optional-dependencies", {}):
+            return None
         wanted.extend(project["optional-dependencies"][extra])
     return [_normal(match[0]) for need in wanted if (match := _NAME_RE.match(need))]
 
@@ -126,6 +131,8 @@ def gaps(arguments: str, root: Path) -> list[str]:
     """What one pip install would take at a version no tracked file records."""
     install = parse(arguments)
     found = [f"{word} is not a form this check reads" for word in install.unread]
+    if not (install.files or install.editables or install.names or install.unread):
+        found.append("an install that names no package or file takes them from somewhere this check does not read")
     recorded: set[str] = set()
     for written in install.constraints:
         pins = _pins(root, written)
@@ -141,31 +148,48 @@ def gaps(arguments: str, root: Path) -> list[str]:
             continue
         recorded |= pins[0]
         ranges |= {_normal(match[0]): written for line in pins[1] if (match := _NAME_RE.match(line))}
+        found.extend(f"{line} in {written} is not a form this check reads" for line in sorted(pins[1]) if line.startswith("-"))
     found.extend(f"{name} from {written}" for name, written in sorted(ranges.items()) if name not in recorded)
     found.extend(name for name in install.names if name not in recorded)
     for written in install.editables:
         local = _LOCAL_RE.fullmatch(_CHECKOUT_RE.sub("", written, count=1))
+        needs = None if local is None else _local_needs(root, local["extras"] or "")
         if local is None:
             found.append(f"-e {written} is not the local package")
+        elif needs is None:
+            found.append(f"-e {written} names an extra the local package does not have")
         else:
-            found.extend(
-                f"{name} from {written}" for name in _local_needs(root, local["extras"] or "") if name not in recorded
-            )
+            found.extend(f"{name} from {written}" for name in needs if name not in recorded)
     return found
 
 
-def _bodies(root: Path) -> Iterator[tuple[str, str]]:
-    """(where, shell text) of every step of every workflow job and local composite action, and of every scripts/ci/*.sh."""
+def _steps(path: Path) -> list[tuple[str, str]] | None:
+    """(job::step, shell text) of every run: step of one workflow or action manifest; None when it is not in that shape."""
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        jobs = data.get("jobs") or {"runs": data.get("runs") or {}}
+        return [
+            (f"{job_id}::{step.get('name') or f'#{index}'}", step["run"] + "")
+            for job_id, job in jobs.items()
+            for index, step in enumerate(job.get("steps") or [])
+            if step.get("run") is not None
+        ]
+    except (yaml.YAMLError, UnicodeDecodeError, AttributeError, TypeError):
+        return None
+
+
+def _bodies(root: Path) -> Iterator[tuple[str, str | None]]:
+    """(where, shell text) of every step of every workflow job and local composite action, and of every scripts/ci/*.sh;
+    the text is None for a workflow or manifest that cannot be read."""
     for path in [
         *sorted((root / ".github").glob("workflows/*.y*ml")),
         *sorted((root / ".github" / "actions").rglob("action.y*ml")),
     ]:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        jobs = data.get("jobs") or {"runs": data.get("runs") or {}}
-        for job_id, job in jobs.items():
-            for index, step in enumerate(job.get("steps") or []):
-                if step.get("run") is not None:
-                    yield f"{path.relative_to(root)}::{job_id}::{step.get('name') or f'#{index}'}", step["run"]
+        steps = _steps(path)
+        if steps is None:
+            yield str(path.relative_to(root)), None
+        for step, text in steps or []:
+            yield f"{path.relative_to(root)}::{step}", text
     for path in sorted((root / "scripts" / "ci").glob("*.sh")):
         yield str(path.relative_to(root)), path.read_text(encoding="utf-8")
 
@@ -175,6 +199,9 @@ def unrecorded_installs(root: Path) -> tuple[list[str], int]:
     found: list[str] = []
     installs = 0
     for where, text in _bodies(root):
+        if text is None:
+            found.append(f"{where}: is not a file this check can read")
+            continue
         shell = _COMMENT_RE.sub("", text).replace("\\\n", "  ")
         shell = _REDIRECT_RE.sub(lambda match: match["quoted"] or " ", shell)
         for match in _INSTALL_RE.finditer(shell):

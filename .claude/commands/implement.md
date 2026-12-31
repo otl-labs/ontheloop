@@ -61,7 +61,7 @@ Produce the VP Compliance Table. If ANY row is FAIL, fix and re-verify. If BLOCK
 ### Break step (code that matches its input)
 Applies when the plan has a `Covers:` acceptance criterion, or when the diff does what plan.md Step 5 names under "Code that matches its input" and the plan has none; its promises about that code then stand in for `Covers:`. Otherwise it is a no-op.
 
-Once the plan's other verification steps pass, and before the full tier and the first push, stop building and try to get a wrong answer out of the code you changed. Run the code on each input; reading it does not count. Look both ways: what it should catch and lets pass, and what it should pass and refuses. Take inputs from outside your own picture of the format: from the tool or data that defines it (mypy, Terraform, the tracked files, stored rows), and from other forms of the same thing (another spelling, an alias, a comment or quotes around it, a prefix, suffix or wildcard, a longer name that contains it, an empty or malformed value). Keep them outside the checkout. This is one round, with no second one after the fixes.
+Once the plan's other verification steps pass, and before the first push, stop building and try to get a wrong answer out of the code you changed. Run the code on each input; reading it does not count. Look both ways: what it should catch and lets pass, and what it should pass and refuses. Take inputs from outside your own picture of the format: from the tool or data that defines it (mypy, Terraform, the tracked files, stored rows), and from other forms of the same thing (another spelling, an alias, a comment or quotes around it, a prefix, suffix or wildcard, a longer name that contains it, an empty or malformed value). Keep them outside the checkout. This is one round, with no second one after the fixes.
 - **A covered form got through:** fix it inside the plan's scope, with a test case that fails without the fix, and re-run the verification steps the fix touches. Never narrow `Covers:` instead (Decision 235 cl.1). A fix the scope cannot hold is a plan defect (your `implement` skill's Deviation trigger, branch b).
 - **A form in neither list got through:** fix it the same way when the scope holds it; else file one recommendation for all of them together.
 
@@ -73,7 +73,7 @@ Run `git fetch origin main` and read gates.code_reviewer.verdict_source from ori
 **You MUST trigger the code-review immediately after verification passes. Do not wait for the human to ask.** Dispatch per the **Code Review Protocol** in your `implement` skill (fresh-context anti-bias gate; `subagent_type: "general-purpose"` invoking the `code-review` skill via the `Skill` tool).
 
 Read the findings output. You MUST implement fixes for all **Critical** and **High** priority findings before proceeding.
-Medium and Low findings should be filed as recommendations using `bin/venv-python -m scripts.ops_data_portal --file-rec ...`.
+Medium and Low findings should be filed as recommendations using `bin/venv-python -m scripts.ops_data_portal --file-rec ...`, not fixed on the spot. Why: we're still building the MVP, and fixing them at once brought a new review with new findings, without end. Reconsider before the loop works on them by itself, or once a fix clearly brings fewer findings than it settles.
 
 ## Step 6: Bookkeeping Re-check (fast tier)
 Step 5's tier_item bookkeeping, verification-graduation, and CD-ratification walks write tracked

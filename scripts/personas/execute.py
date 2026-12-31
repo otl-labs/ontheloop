@@ -17,8 +17,10 @@ from typing import Any
 
 import yaml
 
+from scripts.personas import persona_index
+
 ROOT = Path(__file__).resolve().parents[2]
-INDEX = "docs/contracts/executor-personas.yaml"
+INDEX = persona_index.INDEX_REL
 CONTRACTS = "docs/contracts/personas"
 AGENT_KEY = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 LOCATION = re.compile(r"scripts/personas/(?:[a-z][a-z0-9_]*/)*[a-z][a-z0-9_]*\.py")
@@ -32,15 +34,22 @@ def _load(path: Path) -> Any:
         return None
 
 
+def _index(root: Path) -> Any:
+    try:
+        return persona_index.load(root)
+    except (OSError, ValueError):
+        return None
+
+
 def fixture_personas(root: Path) -> list[str]:
-    doc = _load(root / INDEX)
+    doc = _index(root)
     block = doc.get("fixture_kind") if isinstance(doc, dict) else None
     names = block.get("personas") if isinstance(block, dict) else None
     return [str(n) for n in names] if isinstance(names, list) else []
 
 
 def registry_key(root: Path, persona: str) -> str | None:
-    doc = _load(root / INDEX)
+    doc = _index(root)
     rows = doc.get("personas") if isinstance(doc, dict) else None
     for row in rows if isinstance(rows, list) else []:
         if isinstance(row, dict) and row.get("persona") == persona:
@@ -52,7 +61,7 @@ def registry_key(root: Path, persona: str) -> str | None:
 def keyed_personas(root: Path) -> list[str]:
     """The fixture_kind personas plus every verdict or apply_verdict row whose implementation status is implemented."""
     names = list(fixture_personas(root))
-    doc = _load(root / INDEX)
+    doc = _index(root)
     rows = doc.get("personas") if isinstance(doc, dict) else None
     for row in rows if isinstance(rows, list) else []:
         impl = row.get("implementation") if isinstance(row, dict) else None
@@ -69,7 +78,7 @@ def keyed_personas(root: Path) -> list[str]:
 
 def bound_module(root: Path, persona: str) -> str | None:
     """The module an implemented verdict or apply_verdict row names as its location; None for any other row or place."""
-    doc = _load(root / INDEX)
+    doc = _index(root)
     rows = doc.get("personas") if isinstance(doc, dict) else None
     if persona in fixture_personas(root) or persona not in keyed_personas(root):
         return None
