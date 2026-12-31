@@ -178,7 +178,7 @@ class TestValidateRootScopedDiffBase:
     def test_live_tree_reports_zero_violations(self) -> None:
         """Dogfood: the real repository's scripts/checks/**/*.py tree must be clean after this
         plan's fixes (validate_graduation_completeness, validate_vp_replay,
-        validate_handoff_full_tier, validate_decisions_size)."""
+        validate_decisions_size)."""
         checks_dir = _common.ROOT / "scripts" / "checks"
         paths = sorted(checks_dir.glob("**/*.py"))
         violations, scanned = _scan_tree(paths)
