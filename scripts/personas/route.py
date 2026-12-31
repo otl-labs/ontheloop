@@ -21,6 +21,7 @@ from scripts.personas import (
     empty_run,
     execute,
     gate_check,
+    github_client,
     move_listing,
     persona_index,
     plan_critic_carry,
@@ -136,15 +137,7 @@ def bound_personas(root: Path) -> set[str]:
 
 
 def _fetch_text(repo: str, path: str, ref: str, token: str | None) -> str | None:
-    status, raw = resolve_pr.request(
-        "GET", f"/repos/{repo}/contents/{urllib.parse.quote(path)}?ref={ref}", token, accept="application/vnd.github.raw+json"
-    )
-    if status != 200:
-        return None
-    try:
-        return raw.decode("utf-8")
-    except UnicodeDecodeError:
-        return None
+    return github_client.raw_text(repo, path, ref, token, resolve_pr.request)
 
 
 def _persona_set(klass: str) -> set[str]:
@@ -352,28 +345,21 @@ def is_keyed(routes: list[str], upstream: str | None, root: Path) -> bool:
     return upstream == "ci" and routes[0] in code_personas()
 
 
-def _gate_doc(
-    repo: str, token: str | None, root: Path, head_sha: str, files: list[dict[str, Any]], unknown: bool, routes: list[str]
-) -> dict[str, Any]:
-    try:
-        base_text: str | None = (root / CONFIG).read_text(encoding="utf-8")
-    except OSError:
-        return gate_check.inputs(None, None, None, routes)
-    changed = None if unknown else path_set(files)
-    head_text = _fetch_text(repo, CONFIG, head_sha, token) if changed is None or CONFIG in changed else None
-    return gate_check.inputs(base_text, head_text, changed, routes)
+def _gate_doc(files: list[dict[str, Any]], unknown: bool, routes: list[str]) -> dict[str, Any]:
+    """What the gate's own step is told: the personas routed for the head and its changed paths, null when unknown."""
+    return {"routes": routes, "changed": None if unknown else sorted(path_set(files))}
 
 
 def _override_gate(repo: str, token: str | None, root: Path, resolution: dict[str, Any]) -> dict[str, Any]:
     base_ref, head_sha = resolution.get("base_ref"), resolution.get("head_sha")
     if not base_ref or not head_sha:
-        return {"applicable": [], "refusal": "the override resolution has no base or head"}
+        return {"refusal": "the override resolution has no base or head"}
     try:
         files, unknown, merge_base = changed_files(repo, str(base_ref), str(head_sha), token)
         unfiltered = route(files, unknown, bool(resolution.get("draft")), repo, str(head_sha), merge_base, token)
     except (RuntimeError, OSError, ValueError) as exc:
-        return {"applicable": [], "refusal": f"the override diff is unreadable: {type(exc).__name__}"}
-    return _gate_doc(repo, token, root, str(head_sha), files, unknown, unfiltered)
+        return {"refusal": f"the override diff is unreadable: {type(exc).__name__}"}
+    return _gate_doc(files, unknown, unfiltered)
 
 
 def _judged_by_result(
@@ -435,7 +421,7 @@ def work_out(resolution: dict[str, Any], repo: str, token: str | None, ran: froz
         upstream = UPSTREAM_PATHS.get(path)
         files, unknown, merge_base = changed_files(repo, resolution["base_ref"], resolution["head_sha"], token)
         routes = route(files, unknown, bool(resolution["draft"]), repo, resolution["head_sha"], merge_base, token)
-        gate = _gate_doc(repo, token, main_root, resolution["head_sha"], files, unknown, routes)
+        gate = _gate_doc(files, unknown, routes)
         routes, fixture_ok = filter_upstream(
             upstream, str(wr.get("conclusion") or ""), routes, path, main_root, repo, token, resolution["head_sha"], ran
         )
