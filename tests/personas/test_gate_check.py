@@ -395,6 +395,29 @@ def test_a_document_that_already_holds_the_gate_is_refused(
     assert "PERSONA-VERDICT FAIL ValueError" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("status", [403, 404, 429, 502, None])
+def test_the_gate_verb_fails_when_the_head_configuration_read_fails(
+    status: int | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def answer(*args: Any) -> tuple[int, bytes]:
+        if status is None:
+            raise OSError("no network")
+        return status, b""
+
+    monkeypatch.chdir(_work(tmp_path, gate=_facts(CODE, changed=None)))
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setattr(github_client, "_answer", answer)
+    monkeypatch.setattr(gate_check, "_main_text", lambda: ACT)
+    held = json.dumps({"app_id": APP, "bodies": [_body(CRITIC, "success")]})
+    Path("to-post.json").write_text(held)
+    code, said = gate_check.main([]), capsys.readouterr().out
+    if status == 404:
+        assert code == 0 and "PERSONA-VERDICT gate=failure" in said, said
+    else:
+        assert code == 1 and "PERSONA-VERDICT FAIL RuntimeError" in said, said
+        assert Path("to-post.json").read_text() == held
+
+
 def _rows(state: dict[str, str]) -> str:
     """ACT with an advisory_runs row per named persona."""
     data = yaml.safe_load(ACT)

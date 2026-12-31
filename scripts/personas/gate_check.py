@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import urllib.parse
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -252,7 +253,11 @@ def main(argv: list[str]) -> int:
     """Add the gate's body to the document the step before this one left; the posting step reads the result."""
     try:
         repo, read_token = os.environ["GITHUB_REPOSITORY"], os.environ.get("GH_TOKEN")
+        before = len(github_client.FAILED_READS)
         doc = added(json.loads(TO_POST.read_text(encoding="utf-8")), Path.cwd(), repo, read_token)
+        # a head read that failed, unlike a 404, says nothing about the change, so no gate is concluded from it
+        if any(urllib.parse.quote(CONFIG) in url for url in github_client.FAILED_READS[before:]):
+            raise RuntimeError("the head configuration read failed")
         TO_POST.write_text(json.dumps(doc), encoding="utf-8")
     except Exception as exc:  # noqa: BLE001 - reported by class only
         print(f"PERSONA-VERDICT FAIL {type(exc).__name__}", flush=True)
