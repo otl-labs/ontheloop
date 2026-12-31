@@ -132,6 +132,17 @@ RED = [
         "post step env",
         lambda d: _named(d, "Post the check runs")["env"].update({"GH_TOKEN": "${{ github.token }}"}),
     ),
+    ("no-gate-step", "steps are not exactly", lambda d: _post(d)["steps"].remove(_named(d, "Work out the gate"))),
+    (
+        "gate-before-the-work-out",
+        "steps are not exactly",
+        lambda d: _move_after(d, "Work out what to post", "Work out the gate"),
+    ),
+    (
+        "app-account-in-the-gate-step",
+        "gate step env is not exactly",
+        lambda d: _named(d, "Work out the gate")["env"].update({"AWS_ACCOUNT_ID": "${{ secrets.AWS_ACCOUNT_ID }}"}),
+    ),
     ("no-pull-request-read", "permissions are not exactly", lambda d: _post(d)["permissions"].pop("pull-requests")),
     (
         "results-without-an-attempt",
