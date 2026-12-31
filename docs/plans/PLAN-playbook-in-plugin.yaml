@@ -23,7 +23,8 @@ scope:
     action: Create
     purpose: >-
       Prints one UserPromptSubmit JSON object naming the playbook's version and absolute path, or nothing. Version = first 12
-      hex digits of the sha256 of the plugin's coordinator/*.yaml in C order. A state file under HOME/.claude changes the word
+      hex digits of the sha256 of the plugin's coordinator/*.yaml in C order, from sha256sum or, in a shell without it, from
+      python3's hashlib; with neither, no line. A state file under HOME/.claude changes the word
       version to NEW VERSION once per change. Silent with no playbook, when any of its files cannot be read, or when the path
       holds a quote, a backslash or anything outside printable ASCII; exits 0 always.
   - file: .claude/hooks/locate_checkout.bash
@@ -86,7 +87,7 @@ acceptance_criteria:
   - "The plugin's copies equal docs/contracts/coordinator.yaml and the harness profile, and a pull request that edits either source alone fails (step 1)."
   - "A session with a checkout, or a plugin with no playbook, gets no line; the hook never blocks a prompt (step 1)."
   - "Covers: a session whose start directory holds no ontheloop checkout, coordinator or not. Not covered: whether the coordinator then reads the file, and a session that never restarts its claude process and so keeps the plugin version it started with (step 6 measures it)."
-  - "Step 6 measures, for a coordinator that was already running, how long a changed version takes to reach it and whether its claude process restarted first."
+  - "Step 6's proof row names, for a coordinator that was already running, the minutes a changed version took to reach it and whether its claude process or container restarted first."
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -97,10 +98,13 @@ verification_plan:
       tests/hooks/test_playbook_notice.py::test_a_changed_file_is_a_new_version_once_and_the_line_stays
       tests/hooks/test_playbook_notice.py::test_a_home_that_cannot_hold_the_state_still_gets_the_line
       tests/hooks/test_playbook_notice.py::test_a_plugin_without_the_playbook_says_nothing
+      tests/hooks/test_playbook_notice.py::test_a_shell_without_sha256sum_gets_the_same_version
+      tests/hooks/test_playbook_notice.py::test_a_path_the_shell_or_printf_could_expand_is_printed_as_it_is
       tests/hooks/test_playbook_notice.py::test_a_path_that_could_break_the_json_says_nothing
       tests/hooks/test_playbook_notice.py::test_a_playbook_file_that_cannot_be_read_says_nothing
       tests/hooks/test_playbook_notice.py::test_a_session_with_a_checkout_is_told_nothing
       tests/test_session_coordinator_copy.py::test_plugin_copies_the_working_tree_and_drops_an_orphan
+      tests/test_session_coordinator_copy.py::test_the_shared_store_modes_need_a_directory
       tests/test_session_coordinator_copy.py::test_the_plugin_carries_the_playbook_of_this_tree -q
     expected: exit 0. Red before - the test file does not exist on main, so pytest exits 4.
     fix_if: a case fails; correct the hook or rerun coordinator_copy plugin, never the expected text
@@ -217,7 +221,9 @@ test_obligations:
     test_selector: tests/test_session_coordinator_copy.py::test_the_plugin_carries_the_playbook_of_this_tree
     red_green_expectation: red before, green after
   - source: ontheloop/roadmap/plan_obligations.yaml
-    behavior: a plan that edits a playbook source without its copy gets a finding, for every file the plugin carries
+    behavior: >-
+      a plan that edits a playbook source without its copy gets a finding, for every file the plugin carries and any harness
+      profile added later; the set of this repository's rules is asserted whole and gains this one
     verification_step: 2
     test_selector: tests/roadmap/plan_obligations/test_project_rows.py::test_a_plan_that_edits_a_playbook_source_lists_the_plugins_copy
     red_green_expectation: red before the rule, green after
@@ -229,7 +235,7 @@ test_obligations:
 weakening_dispositions:
   - candidate: "[assertion-changed] tests/roadmap/plan_obligations/test_project_rows.py::test_this_repositorys_rows_are_the_ones_it_has"
     disposition: planned-change
-    cite: "test_obligations[7]"
+    cite: "scope[12]"
 constraints:
   - "The hook never exits 2 and never writes to stderr: a UserPromptSubmit exit 2 blocks the prompt."
   - "The hook makes no network call and touches only the plugin's own folder and its state file under HOME/.claude, so it works for a private repository."
@@ -249,7 +255,7 @@ context:
   - "Same file, other keys: PLAN-ways-of-working-in-playbook (PR 4106), PLAN-folder-agents-md (PR 3858), PLAN-telemetry-alarm-stop, PLAN-ci-rca-taxonomy-split (mechanical-conflicts and its test). Whichever merges second takes main in and reruns coordinator_copy plugin; the first three then need the copy in their scope, one row each, which the coordinator routes to their planners. coordinator.yaml grows by 731 bytes to 41,363; with PR 4106 about 47,900 of 49,152. If main leaves less than those 731 bytes, the build stops and reports; it neither raises the limit nor cuts another rule."
   - "validate_weakening_candidates on the rehearsed diff lists one candidate, recorded above; neither CLAUDE_TOP nor the locator's quiet case is one."
   - "Kept, unchanged (their tests gain cases or list entries only): code-reviewer-dual-run-units, decision-scout-dual-run-units, instruction-surface-boundary, mechanical-conflicts-check-tests, plugin-locator-picks-one-checkout, plugin-notice-says-repo-hooks-not-loaded, session-reads-through-resolver, missing-listing-place-is-a-finding, release-row-rule-agrees-with-the-table, new-path-names-release-classification-table."
-  - "Rehearsed 2026-12-31 on main b24b6ed7: every test step 1 and step 2 name passed; validate --pre failed only on the disposition recorded above, which a diff without a plan cannot carry."
+  - "Rehearsed 2026-12-31 on main b24b6ed7, on a scratch diff that no head here holds: every test step 1 and step 2 name passed; validate --pre failed only on the disposition recorded above, which a diff without a plan cannot carry. The build reruns both steps on its own head."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:13c076ffb972c7db8dc409ea0c476208acf35a54743a9b0aaa2e1fc108edd05e"}
   - gate: plan-critique
@@ -283,6 +289,22 @@ gate_rounds:
       - {id: "5d:constraints[2]", severity: nit, origin: judgement, anchor: "constraints[2]", disposition: fixed, subject: "The constraint separates the release from the synced plugin"}
       - {id: "5d:verification_plan[4]", severity: nit, origin: judgement, anchor: "verification_plan[4]", disposition: fixed, subject: "python3 hashlib is the fallback and step 5 is named as the first proof the path can be read"}
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:e89f9dbfd3b4506deb5cc1672cb1d0210f2813828a6dfdb82dea3583cfa56be0"}
+  - gate: plan-critique
+    round: 3
+    verdict: REVISE
+    blocking: 1
+    nits: 8
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/163985374582
+    findings:
+      - {id: "5c:scope[0].purpose", severity: blocking, origin: judgement, anchor: "scope[0].purpose", disposition: fixed, subject: "A new finding, not round 1's path guard: the hook falls back to python3's hashlib without sha256sum; a step 1 node holds the two equal"}
+      - {id: "5d:test_obligations[7].behavior", severity: nit, origin: judgement, anchor: "test_obligations[7].behavior", disposition: fixed, subject: "The trigger matches any harness profile name"}
+      - {id: "5d:weakening_dispositions[0].cite", severity: nit, origin: mechanical, anchor: "weakening_dispositions[0].cite", disposition: fixed, subject: "The cite is scope[12], and the obligation names the set assertion too"}
+      - {id: "5d:execution_steps[1]", severity: nit, origin: judgement, anchor: "execution_steps[1]", disposition: fixed, subject: "The step fixes printf's format string and a step 1 node builds a path with all three characters"}
+      - {id: "5d:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", disposition: fixed, subject: "Step 1 names the node for write and check without a directory"}
+      - {id: "5d:context[11]", severity: nit, origin: judgement, anchor: "context[11]", disposition: fixed, subject: "The line says the rehearsal is a scratch diff and the build reruns both steps"}
+      - {id: "11:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", disposition: fixed, subject: "The criterion is what step 6's proof row names"}
+      - {id: "6:scope[14].purpose", severity: nit, origin: judgement, anchor: "scope[14].purpose", disposition: fixed, subject: "As asked, rec-7921 stays open for the boundary patterns of the playbook and its copy"}
+      - {id: "12c:verification_plan[4].expected", severity: nit, origin: judgement, anchor: "verification_plan[4].expected", disposition: fixed, subject: "No plan change, as the critic asks; the proof row keeps its linked comment"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -290,13 +312,13 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - "tests/hooks/test_playbook_notice.py and the new cases in tests/test_session_coordinator_copy.py first; see step 1 fail. Cases: version and path; NEW VERSION once per change of either file, then version; an unwritable HOME still gets the line; no playbook, a playbook file that cannot be read (a folder named like one), a checkout and a path with a quote, backslash, newline, other control character or non-ASCII letter each give nothing. The equality test spells out both source paths, so an edit to either selects it."
+  - "tests/hooks/test_playbook_notice.py and the new cases in tests/test_session_coordinator_copy.py first; see step 1 fail. Cases: version and path; NEW VERSION once per change of either file, then version; an unwritable HOME still gets the line; no playbook, a playbook file that cannot be read (a folder named like one), a checkout and a path with a quote, backslash, newline, other control character or non-ASCII letter each give nothing. A PATH that holds only bash, cat and python3 gives the same version, and a path with a percent sign, a dollar sign and backticks is printed as it is. write and check without a directory exit with a usage error. The equality test spells out both source paths, so an edit to either selects it."
   - >-
     .claude/hooks/playbook_notice.bash -- the line, one JSON object: "[playbook] version <12 hex>: <absolute plugin
     path>/coordinator/coordinator.yaml. If you coordinate a workspace and this is not the version you last read, or you cannot
     tell, read that file before you start a worker, make a ruling or call a halt. Any other session ignores this line." The
     script sets LC_ALL=C and pipefail; the 12 digits are `cat coordinator/*.yaml | sha256sum` in glob order, as step 5's command
-    computes them, and nothing prints unless every file was read. The word version is NEW VERSION when HOME/.claude/coordinator-playbook-version is missing or holds another value; write it then.
+    computes them, or python3's hashlib over the same bytes when command -v finds no sha256sum. printf '%s\n' prints the object, never as the format string, and nothing prints unless every file was read. The word version is NEW VERSION when HOME/.claude/coordinator-playbook-version is missing or holds another value; write it then.
   - ".claude/hooks/locate_checkout.bash -- in notice(), UserPromptSubmit with COUNT 0 runs bash on playbook_notice.bash beside it, stderr dropped, || :. hooks.json does not change."
   - "scripts/session/coordinator_copy.py -- the plugin mode."
   - >-
@@ -318,7 +340,7 @@ execution_steps:
     and its additionalContext reaches the coordinator's turn.
   - >-
     ontheloop/roadmap/plan_obligations.yaml -- registration_surfaces.coordinator_playbook_copy: file_pattern
-    ^docs/contracts/(?P<name>coordinator|coordinator-harness-claude-projects)\.yaml$, action Modify, requires
+    ^docs/contracts/(?P<name>coordinator(?:-harness-[a-z0-9-]+)?)\.yaml$, action Modify, requires
     .claude/coordinator/{name}.yaml; one amendment_log row. Then docs/contracts/mechanical-conflicts.yaml and the edited test
     files, as their scope rows say.
   - "Run coordinator_copy plugin after the last edit to either source, and commit the copies with it."
