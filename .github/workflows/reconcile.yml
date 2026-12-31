@@ -20,7 +20,8 @@ name: reconcile
 # second, dispatch-ref-pinned checkout (path: .dispatch-tooling) because the RED_SHA checkout's copy
 # predates them: the artifact-fetch step ("Fetch reviewed DuckLake lambda packages", which loads the NEW
 # scripts.ci.ducklake_artifacts --mode fetch path and is exactly what was stuck), neon_api_key.sh, the gated
-# job's reviewer-approval check (scripts/ci/environment_reviewer_preflight.py) and the two wake delegates
+# job's reviewer-approval check (scripts/ci/environment_reviewer_preflight.py), apply-reconcile's re-check of
+# the record (scripts/ci/install_python.py, then scripts.ci.reconcile_target) and the two wake delegates
 # (scripts.ci.apply_wake).
 #
 # Guard-PASS -> the apply-reconcile job below re-applies after its tf-gated-apply approval, behind the SAME
@@ -140,7 +141,7 @@ jobs:
       - name: Install reconcile_target's runtime deps
         # This runner has no .venv (CC-web-only convention); install the minimal import-time deps
         # scripts/ci/reconcile_target.py and its src.common.ducklake_reader_client chain need directly.
-        run: pip install boto3 requests -c requirements.txt -e packages/ontheloop-py
+        run: python3 -I scripts/ci/install_python.py clients
 
       - name: Resolve reconcile target (optional rec-id OPEN validation + convergence record read)
         id: target
@@ -270,9 +271,10 @@ jobs:
         # Reconcile's target was resolved in a separate job/step; re-check immediately before
         # spending any apply-side work in case another run already cleared (or re-reded at a
         # DIFFERENT commit) the record in between. Never overwrites anything itself -- read-only.
+        working-directory: .dispatch-tooling
         run: |
           set -euo pipefail
-          pip install boto3 requests -c requirements.txt -e packages/ontheloop-py
+          python3 -I scripts/ci/install_python.py clients
           OUT=$(python3 -m scripts.ci.reconcile_target --profile "")
           echo "$OUT"
           CURRENT_SHA=$(printf '%s\n' "$OUT" | sed -n 's/^commit_sha=//p')
@@ -371,7 +373,7 @@ jobs:
         id: persona_gate
         if: success() && steps.guard.outputs.routed != 'true'
         env: {GH_TOKEN: "${{ github.token }}"}
-        run: pip install -q pyyaml -c "$GITHUB_WORKSPACE/.dispatch-tooling/requirements.txt" && PYTHONPATH="$GITHUB_WORKSPACE/.dispatch-tooling" python3 "$GITHUB_WORKSPACE/.dispatch-tooling/scripts/ci/persona_dispatch_gate.py" --root "$GITHUB_WORKSPACE/.dispatch-tooling"
+        run: python3 -I "$GITHUB_WORKSPACE/.dispatch-tooling/scripts/ci/install_python.py" light && PYTHONPATH="$GITHUB_WORKSPACE/.dispatch-tooling" python3 "$GITHUB_WORKSPACE/.dispatch-tooling/scripts/ci/persona_dispatch_gate.py" --root "$GITHUB_WORKSPACE/.dispatch-tooling"
 
       - name: Subagent plan review (digest-fed, JSON-classified) -- saved plan
         # IDENTICAL contract to terraform-apply-sandbox.yml's review step (T2.39): digest on
@@ -480,7 +482,7 @@ jobs:
         id: persona_gate_fresh
         if: success() && steps.route.outputs.needs_fresh_plan == 'true' && steps.guard_fresh.outputs.routed != 'true'
         env: {GH_TOKEN: "${{ github.token }}"}
-        run: pip install -q pyyaml -c "$GITHUB_WORKSPACE/.dispatch-tooling/requirements.txt" && PYTHONPATH="$GITHUB_WORKSPACE/.dispatch-tooling" python3 "$GITHUB_WORKSPACE/.dispatch-tooling/scripts/ci/persona_dispatch_gate.py" --root "$GITHUB_WORKSPACE/.dispatch-tooling"
+        run: python3 -I "$GITHUB_WORKSPACE/.dispatch-tooling/scripts/ci/install_python.py" light && PYTHONPATH="$GITHUB_WORKSPACE/.dispatch-tooling" python3 "$GITHUB_WORKSPACE/.dispatch-tooling/scripts/ci/persona_dispatch_gate.py" --root "$GITHUB_WORKSPACE/.dispatch-tooling"
 
       - name: Subagent plan review (digest-fed, JSON-classified) -- fresh re-plan
         # Re-runs the SAME digest-fed review gate against the FRESH plan -- guard-PASS never
@@ -854,8 +856,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m venv .venv
-          .venv/bin/pip install -r requirements.txt -e "packages/ontheloop-py[aws,github]"
+          python3 -I scripts/ci/install_python.py --venv .venv runtime
 
       - name: File reconcile_starved rec (Decision 55 anti-masking observability)
         env:

@@ -85,7 +85,7 @@ def test_function_urls_are_resolved_masked_and_the_module_is_run() -> None:
     assert "for role in writer reader telemetry_writer" in runs and "::add-mask::${URL}" in runs
     assert "DUCKLAKE_${role^^}_URL=${URL}" in runs
     assert ".venv/bin/python -m scripts.ducklake_smoke.lambda_telemetry_golden_gates" in runs
-    assert "pip install -r requirements.txt" in runs
+    assert "install_python.py --venv .venv runtime" in runs
 
 
 def test_it_never_applies_deploys_or_dispatches() -> None:

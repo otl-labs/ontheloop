@@ -129,9 +129,9 @@ class TestWorkflow:
         assert '--expect-approved "$DIGEST"' in run and '--fingerprint "$FINGERPRINT"' in run
         assert '>> "$GITHUB_STEP_SUMMARY"' in run
 
-    def test_both_python_jobs_install_exactly_the_two_packages_under_the_requirements_pins(self) -> None:
+    def test_both_python_jobs_install_the_light_set(self) -> None:
         for job in ("render", "wake"):
-            assert "pip install pyyaml pydantic -c requirements.txt" in _runs(job).splitlines()
+            assert "python3 -I scripts/ci/install_python.py light" in _runs(job).splitlines()
         assert re.search(r"^pyyaml==", (ROOT / "requirements.txt").read_text(encoding="utf-8"), re.M | re.I)
 
     def test_every_action_is_sha_pinned_and_checkouts_persist_no_credentials(self) -> None:

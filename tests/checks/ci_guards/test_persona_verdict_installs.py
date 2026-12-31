@@ -61,7 +61,7 @@ def _named_in(run: str) -> list[str]:
     [
         'pip install pyyaml -c "$GITHUB_WORKSPACE/main/requirements.txt"',
         f"pip install -r {_HELD}",
-        "pip install --require-hashes -r requirements.txt",
+        "pip install --require-hashes -r requirements-fast.txt",
         "pip3.12 install pyyaml",
         "pip --quiet install pyyaml",
         "pip --timeout 5 install pyyaml",

@@ -141,7 +141,7 @@ def workflow_problems(text: str) -> list[str]:
     steps = _steps(doc)
     problems = _trigger_problems(doc) + _assume_problems(steps)
     runs = "\n".join(str(s.get("run", "")) for s in steps)
-    if "pip install -r requirements.txt" not in runs:
+    if "install_python.py --venv .venv runtime" not in runs:
         problems.append("does not install the venv")
     if not re.search(r"-m scripts\.ci\.security_detector_probe --file-on-transition", runs):
         problems.append("does not run the probe with --file-on-transition")

@@ -7,7 +7,6 @@ TestConsoleScriptsRunFromFinalPath, which creates a real (offline) venv.
 from __future__ import annotations
 
 import os
-import re
 import runpy
 import subprocess
 import sys
@@ -24,6 +23,8 @@ import yaml
 from scripts.checks.deps import fast_tier_env as fte
 from scripts.checks.deps.fast_tier_harness_support import requirement_rels
 from scripts.checks.deps.package_install import EXTRAS, PACKAGE
+from scripts.ci.install_python import DEV, RUNTIME, SETS
+from scripts.ci.recorded_versions import INSTALLER_RE
 from scripts.paths import release_root
 from tests.fixtures.project_root import fixture_project  # noqa: F401
 
@@ -501,13 +502,9 @@ class TestInstallSequenceMatchesCi:
         steps = workflow["jobs"]["pr-validate"]["steps"]
         step = next(s for s in steps if s.get("name") == "Install fast-tier dependencies only")
 
-        installed = [
-            m.group(1) for line in step["run"].splitlines() if "pip install" in line for m in re.finditer(r"-r\s+(\S+)", line)
-        ]
-
-        assert installed == list(requirement_rels())
-        assert re.findall(r"-c\s+(\S+)", step["run"]) == list(fte.constraint_rels())
-        assert re.findall(r"-e\s+\"(\S+)\"", step["run"]) == [PACKAGE + EXTRAS]
+        (call,) = INSTALLER_RE.finditer(step["run"])
+        assert SETS[call["set"]].files == requirement_rels()
+        assert (RUNTIME, DEV) == fte.constraint_rels()
 
     @pytest.mark.parametrize("uv", [True, False])
     def test_the_package_is_installed_last_from_its_own_checkout(
