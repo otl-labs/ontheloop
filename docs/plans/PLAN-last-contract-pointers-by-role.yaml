@@ -1,0 +1,230 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: last-contract-pointers-by-role
+intent: >-
+  The last three pointers from a shipped contract to a contract that does not ship name it by its role, in wording the operator approves, so an
+  adopter is never sent to a file they do not have, and the list of pointers waiting for that approval is empty (rec-7288).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-last-contract-pointers-by-role.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7288 (Medium), one part of rec-6993. No criterion is claimed.
+closes_criteria: []
+cites: [dec:235, dec:246, dec:279, dec:282, dec:325]
+amends: []
+introduces: []
+scope:
+  - file: docs/plans/approved/last-contract-pointers-by-role.yaml
+    action: Create
+    purpose: >-
+      The approved-text sidecar, landed with this plan; the build does not edit it. It binds every edit below word for word. The two contracts are
+      gated wording; release-classification.yaml and the two test files are bound beside them because the wording check runs the checks on the new
+      sentences, and they fail while the pending list still holds the old pointers.
+  - file: docs/contracts/decision-kind.yaml
+    action: Modify
+    purpose: >-
+      semantics says "kind routes approvals through the project's approval routing" and "north stars live in the project's north star contract".
+      The two file names stand in one comment above semantics. One terse amendment_log row, last in the log, whose order is oldest first.
+  - file: docs/contracts/decision-entry.yaml
+    action: Modify
+    purpose: >-
+      significance.routing.cd_state_flip says "the batch-wave ratified form in the project's candidate decision ratification contract". The file
+      name stands in the comment above it. One terse amendment_log row, first in the log. No routing row or bar changes.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: >-
+      pending_pointers is the empty list, with one terse amendment_log row. The rule in scripts/release/shipped_contract.py that reads it stays,
+      so a stale or unreadable entry is still refused. Step 1's test keeps the list empty: a later pointer can wait there only when the
+      operator approves the change to that test (Decision 235 cl.1).
+  - file: tests/release/test_shipped_contract_pointers.py
+    action: Modify
+    purpose: >-
+      test_no_pointer_is_left_pending, the rec's acceptance, replaces test_the_pending_list_only_gets_shorter: it wants no entry where the old
+      test allowed up to three.
+  - file: tests/checks/contracts/test_approval_routing_contract.py
+    action: Modify
+    purpose: >-
+      test_kind_routes_wording_approvals requires the new sentence in semantics and the file name in the comment above it. Its other assertions stay.
+bundled_recommendations: [rec-7288]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Three sentences and one list change; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - pending_pointers is empty, and no contract that ships whole names a contract file that does not.
+  - The three sentences keep their meaning, and each names by role what it named by file.
+  - Each of the three file names stands in the comment above the key whose value it leaves.
+  - Every edit to the five bound files is the approved sidecar's, word for word.
+  - >-
+    A test that allowed three pending pointers allows none, and one that required a file name in a value requires it in the comment above the same
+    key; no other assertion of a present test changes.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The rec's own acceptance.
+    command: bin/venv-python -m pytest -q tests/release/test_shipped_contract_pointers.py::test_no_pointer_is_left_pending
+    expected: exit 0; red before (no such test).
+    fix_if: pending_pointers holds an entry; move that pointer, never the test
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: >-
+      A moment claim (Decision 244 cl.4): an entry the operator approves later makes the empty list false. The registered
+      shipped-contracts-name-only-contracts-that-ship is the lasting guard, and this test stays in the suite every full tier runs.
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Both contracts ship, their shipped forms hold the three new sentences and none of the three file names, and each file name stands in the
+      comment above its key in the source.
+    command: |-
+      bin/venv-python - <<'EOF'
+      from pathlib import Path
+
+      import yaml
+
+      from scripts.release import shipped_contract as sc
+      from tests.fixtures.contract_comments import comment_above
+
+      FLIP = ("significance", "routing", "cd_state_flip")
+      ROLES = (
+          ("decision-kind.yaml", ("semantics",), "the project's approval routing", "approval-routing.yaml"),
+          ("decision-kind.yaml", ("semantics",), "the project's north star contract", "north-star.yaml"),
+          ("decision-entry.yaml", FLIP, "the project's candidate decision ratification contract", "candidate-decision-ratification.yaml"),
+      )
+      for name, keys, role, file in ROLES:
+          form = sc.shipped_contract(name)
+          value = yaml.safe_load(form)
+          for key in keys:
+              value = value[key]
+          assert role in " ".join(value.split()), (name, role)
+          assert file not in form, (name, file)
+          source = Path("docs/contracts", name).read_text(encoding="utf-8")
+          assert f"docs/contracts/{file}" in comment_above(source, *keys), (name, file)
+      print("all", len(ROLES), "pointers name a role")
+      EOF
+    expected: exit 0 and the literal printed; red before (the shipped forms hold the file names).
+    fix_if: a sentence or a comment differs; correct the file from the sidecar, never the sidecar
+    hermetic: true
+    expected_literals: ["all 3 pointers name a role"]
+    graduation: waive
+    graduation_waiver_reason: >-
+      Step 1 and the registered shipped-contracts-name-only-contracts-that-ship already fail when a file name comes back; the exact words are bound by
+      the sidecar.
+  - step: 3
+    phase: pre-deploy
+    action: The words of the five bound files are the approved ones. Run it on the committed build.
+    command: bin/venv-python -m scripts.roadmap.approved_text verify --slug last-contract-pointers-by-role --base origin/main
+    expected: exit 0
+    fix_if: a file differs from the sidecar; correct the file, never the sidecar
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A claim about this branch's own diff.
+  - step: 4
+    phase: pre-deploy
+    action: The suites of what changes pass.
+    command: |-
+      set -e
+      bin/venv-python -m pytest tests/release/test_shipped_contract_form.py tests/release/test_shipped_contract_pointers.py tests/checks/contracts/test_validate_release_classification.py tests/checks/contracts/test_release_classification_headroom.py -q
+      bin/venv-python -m pytest tests/checks/contracts/test_approval_routing_contract.py tests/checks/contracts/validate_contract_drift/test_real_population.py tests/checks/decisions/validate_decision_entry_conformance tests/test_plan_decision_drafts.py tests/test_serves_claim_verification.py -q
+    expected: both commands pass
+    fix_if: a test fails; correct the file from the sidecar, never the assertion
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Suites every full tier already runs.
+  - step: 5
+    phase: pre-deploy
+    action: >-
+      The full tier, met by main's full run that covers the merge (Decision 325 cl.5). The build runs validate --pre before the push and never
+      this step; its row reads expected until that run has ended, then names the run. handoff_policy above stays while the plan template
+      holds it; Decision 325 governs.
+    command: bin/venv-python -m scripts.validate
+    expected: exit 0 on main's covering run
+    fix_if: any failure; fix the changed files, never the check
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      A whole full-tier run; graduate steps may not invoke scripts.validate. The registered shipped-contracts-name-only-contracts-that-ship
+      carries the durable regression.
+test_obligations:
+  - source: docs/contracts/release-classification.yaml
+    behavior: no pointer waits for an approval any more
+    verification_step: 1
+    test_selector: tests/release/test_shipped_contract_pointers.py::test_no_pointer_is_left_pending
+    red_green_expectation: red before (three entries), green after
+  - source: docs/contracts/decision-kind.yaml
+    behavior: semantics names the approval routing by role and its file in the comment above
+    verification_step: 4
+    test_selector: tests/checks/contracts/test_approval_routing_contract.py::test_kind_routes_wording_approvals
+    red_green_expectation: red before (the file name stands in the value), green after
+  - source: docs/contracts/decision-entry.yaml
+    behavior: it ships with an empty pending list, so cd_state_flip names no file that does not ship
+    verification_step: 4
+    test_selector: tests/release/test_shipped_contract_pointers.py::test_no_contract_that_ships_whole_names_one_that_does_not
+    red_green_expectation: red with the empty list and the old sentence, green after
+weakening_dispositions:
+  - candidate: "[assertion-changed] tests/checks/contracts/test_approval_routing_contract.py::test_kind_routes_wording_approvals"
+    disposition: planned-change
+    cite: "acceptance_criteria[4]"
+  - candidate: "[test-removed] tests/release/test_shipped_contract_pointers.py::test_the_pending_list_only_gets_shorter"
+    disposition: planned-change
+    cite: "acceptance_criteria[4]"
+constraints:
+  - Nothing is loosened (Decision 235). A file name that leaves a value stands in the comment above the same key, as in rec-7287's build.
+  - The five bound files change only by the approved sidecar (the declared gated set, Decision 279).
+  - Each changed contract gets one terse amendment row (Decision 282) that names rec-7288; no version number or rule changes.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Origin: rec-6993, split once on 2026-12-26 after a blind consult; advice and measurements in /mnt/project-files/project-config/rec-6993/advisor-brief/ (outside the repo). rec-7287 (1f6c519f) built the rule and left these three pointers in a pending list, because only an approval run may change their wording."
+  - "Order: rec-7833 (PLAN-pending-pointers-are-data, e879dcde) came first and moved that list from scripts/release/shipped_contract.py to pending_pointers in release-classification.yaml. With the list in code the wording check could not be complete: 872 test modules reach that file through its imports, and the fast tier defers all but 35 of the indirect ones. A blind consult on 2026-12-30 chose the move over changing the wording check (advice in /mnt/project-files/project-config/rec-7288/advisor-brief/, outside the repo)."
+  - "Operator's part: one approval run for the sidecar. This plan PR cannot merge before it. No file here is in .github/CODEOWNERS, so the build needs no GitHub review by the operator (read 2026-12-30)."
+  - "Why the roles read as they do: each keeps its sentence whole and says that the file is the project's own, which is true here and for an adopter. decision-entry.yaml already calls north-star.yaml the project's north star contract."
+  - "Independent of PLAN-scope-and-compaction-contracts-ship (rec-7290, PR 4122), which adds a row to release-classification.yaml's amendment_log and edits other lines of shipped_contract.py, which this plan does not touch. approved_text verify reads the base's words, so either may merge first; the second takes main in and keeps both rows."
+  - "Nothing deploys: no changed path is in the ducklake deploy channel's pathspecs."
+  - "Unbuilt work on release-classification.yaml (read on 5e1c95b8): several plans and PRs 4122 and 2731 add amendment_log entries or other keys. No open PR touches the other four bound files. The approved blocks stand as long as nobody else edits pending_pointers or its comment."
+  - "Graduated shards kept as they are: pending-contract-pointers-only-get-fewer and a-broken-pending-pointer-list-excuses-nothing run tests that set their own list, shipped-contracts-name-only-contracts-that-ship reads the live contracts, and approval-routing-map-integrity runs test_approval_routing_contract.py whole, the changed test included."
+  - "red_overlap 2026-12-31: clear, no red. The build re-runs it before it starts."
+  - "Prototype: /mnt/project-files/project-config/rec-7288/PROTOTYPE-5e1c95b8.diff (outside the repo; it applies on 5e1c95b8). Steps 1, 2 and 4 pass on it, alone and together with PR 4122, and its words verify against this plan's sidecar; step 3 reads the sidecar from main, so it can run only once this plan has merged."
+  - "Decision-scout round 1 (cf667383): FLAGS_FOUND, one NOTE. CITE 235, 246, 279, 282, 325. Decisions triaged: 279 of 279. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2 (T2.54, T4.23). NOTE on Decision 244 cl.4: say whether the list stays empty or may fill again. Settled: step 1 is waived as a moment claim, and its test, which stays, lets no entry in without the operator's approval. Serves: NS.7 2/5 -- Shipped contracts stop sending an adopter to files only this repository has, which supports an adopter-owned core. The effect is three sentences and no capability."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: wording-check, round: 1, verdict: PASS, digest: bdcbac75563e5fa7747aca4f4ad2f50a87e5ba276d3c230224c692b1fa2b04ff, base: 5e1c95b8673a0d08017dec87a81fbcb0b9af76b6, selection: complete}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:71b65c226e87db5950e3a8f6a35b3dac3d6d11751ba3e204054b25e6c3d79ce3"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 2
+    category_consistency: []
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/163684935526
+    findings:
+      - {id: "12o:verification_plan[step=1].graduation", severity: blocking, origin: judgement, anchor: "verification_plan[0].graduation", subject: "step 1 is waived as a moment claim (Decision 244 cl.4); step 5's reason, the scope row and the execution steps follow", disposition: fixed}
+      - {id: "11:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "Read off the sidecar's before and after words that the three sentences keep their meaning; no step tests it.", disposition: build-note}
+      - {id: "5d:context[12]", severity: nit, origin: judgement, anchor: "context[12]", subject: "Run red_overlap again before the build starts; the prototype lies outside the repo.", disposition: build-note}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    category_consistency: []
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/163690555303
+    findings:
+      - {id: "5d:execution_steps[0]", severity: nit, origin: judgement, anchor: "execution_steps[0]", subject: "The sidecar has three amendment rows, not two: fill today's date in all three.", disposition: build-note}
+      - {id: "11:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "Read the before and after words of the three sentences and confirm that only the file name's phrase moved.", disposition: build-note}
+      - {id: "5d:context[4]", severity: nit, origin: judgement, anchor: "context[4]", subject: "Run red_overlap again and read origin/main for the five bound files right before applying the sidecar.", disposition: build-note}
+      - {id: "5d:verification_plan[step=1].expected", severity: nit, origin: judgement, anchor: "verification_plan[0].expected", subject: "Step 1 is red because the test is missing; once the test file is in, it is red on the three entries. Both count.", disposition: build-note}
+      - {id: "10:context[3]", severity: nit, origin: judgement, anchor: "context[3]", subject: "Confirm that the approval run for the sidecar's words has succeeded before step 3 relies on the sidecar on main.", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The five bound files from the sidecar's blocks, with today's date in the two amendment rows; the test files first, to see them fail.
+  - Execute Verification Plan -- run each step but step 5, which main's covering run meets (Decision 325); loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-7288; read it back as closed.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.
