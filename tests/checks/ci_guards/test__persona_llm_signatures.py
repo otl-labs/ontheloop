@@ -60,6 +60,13 @@ def test_non_matches(step: dict[str, Any]) -> None:
     assert not _llm(step)
 
 
+def test_token_wrapper_step_is_a_model_step() -> None:
+    assert _llm({"run": "bash scripts/ci/claude_token.sh run -- bash scripts/ci/subagent_review_smoke.sh"})
+    assert not _llm({"run": "echo hi  # claude_token.sh is only named here"})
+    smoke = yaml.safe_load((LIVE / ".github/workflows/subagent-review-smoke.yml").read_text(encoding="utf-8"))
+    assert [s.get("id") for s in smoke["jobs"]["smoke"]["steps"] if _llm(s)] == ["run-smoke"]
+
+
 def test_quoted_hash_is_not_a_comment() -> None:
     assert sig.strip_comments("echo 'a # b' # c") == "echo 'a # b' "
 

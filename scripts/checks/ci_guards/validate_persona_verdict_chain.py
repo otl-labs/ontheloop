@@ -54,6 +54,7 @@ VERBS = frozenset(
         "review-context",
         "materialise",
         "work-out",
+        "gate",
         "post",
         "wake",
         "inference-smoke",
