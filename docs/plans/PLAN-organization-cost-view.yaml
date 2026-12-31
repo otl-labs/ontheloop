@@ -31,6 +31,9 @@ scope:
   - file: terraform/organization/policies/cost_view_admin.json.tftpl
     action: Create
     purpose: What OrganizationAdmin needs to create and refresh the role, the budget and the anomaly alert; no IAM or anomaly delete and no trust change. AWS's one budget write verb, ModifyBudget, also covers deleting that budget.
+  - file: terraform/organization/management_admin.tf
+    action: Modify
+    purpose: Its header comment says the user can only assume OrganizationAdmin; it names the cost role too. No resource changes.
   - file: terraform/organization/variables.tf
     action: Modify
     purpose: monthly_budget_usd, sensitive, no default, read from the tfvars parameter, so no figure is committed.
@@ -270,10 +273,11 @@ verification_plan:
       changed, 0 destroyed; APPLY_OK; AFTER PLAN_EXIT 0; TRAIL_LOGGING True; ALARMS 5; MERGE_SHA M.
     fix_if: >-
       TREE_MISMATCH, TFVARS_VERSION_CHANGED or APPLY_SKIPPED: nothing was applied; re-run VP 8's block at M and re-post this
-      one with its lines. APPLY_FAILED with a limit error on the anomaly monitor: root deletes AWS's default monitor. With an
-      access-denied error: wait five minutes, since a new grant can be slow to take effect. Then finish the partial apply
-      with the same pair of blocks at M, never with -target or a console edit; a second denial of the same call is a grant defect:
-      stop and report.
+      one with its lines. APPLY_FAILED: the operator stops and says which call was refused and why, never a value. A limit error on
+      the anomaly monitor: root deletes AWS's default monitor. A refused verb that cost_view_admin.json.tftpl does grant:
+      the new grant had not taken effect yet. In both cases the build then re-posts VP 8 and this block at M, expecting only the COUNT
+      lines still missing, never -target or a console edit. Any other refused verb is a grant defect: stop and report a
+      plan defect.
     hermetic: false
     graduation: not-applicable
     after_merge: true
@@ -325,6 +329,11 @@ test_obligations:
     verification_step: 2
     test_selector: tests/checks/iam_tf/test_organization_cost_view.py::test_real_tree
     red_green_expectation: red before (no file), green after
+  - source: terraform/organization/management_admin.tf
+    behavior: Its resources and three guarded templates stay as they are; only a comment changes.
+    verification_step: 3
+    test_selector: tests/checks/iam_tf/test_organization_admin_grant.py
+    waiver_reason: A comment-only edit changes no behaviour; the file's existing tests must stay green.
   - source: terraform/organization/variables.tf
     behavior: The budget amount is sensitive and has no default, so a plan without the tfvars line fails.
     verification_step: 2
@@ -346,7 +355,7 @@ context:
   - "Operator sign-off: 'Write the plan', 2026-12-31 12:34Z, on a card listing the four permission and test changes. Stopgap until On The Loop's own dashboard (T2.51), which this plan does not depend on. It is part of T2.57 because the Organization's consolidated billing is Decision 252 cl.2's."
   - "Prototype: the whole code half, built and tested on 2026-12-31 (every test under tests/checks/iam_tf passed, terraform validate succeeded): /mnt/project-files/cost-view/PROTOTYPE.diff, for the build to start from; notes in HANDOFF.md beside it."
   - "Checked in AWS's documentation on 2026-12-31: a management account sees a member's costs from its join day; opening Cost Explorer makes a default service monitor, limit one per account; IAM access to billing is a root switch; an account that changes Organization can lose its earlier history."
-  - "UNPROVEN until VP 8 to VP 10, since no session can read the management account: that the four Sids are all the provider needs, and that the read list opens every page named in VP 10."
+  - "UNPROVEN until VP 8 to VP 10, since no session can read the management account: that the four Sids are all the provider needs, and that the read list opens every page in VP 10."
   - "The 30-second wait resource: the apply runs as the role that gains the grant, and a new inline policy takes some seconds to reach a live session. The lock file does not change."
   - "Order with rec-7725 (draft PR 4157, unbuilt): either may build first; the second merges main and re-runs its pre-merge plan, and their applies never overlap. It edits variables.tf, test_organization_admin_grant.py, Decision 252's Updates and the inventory too. If it has split the test file, the two-policy edit goes where group_problems then lives."
   - "Sizes: test_organization_admin_grant.py is NEAR_CAP (496 of 500 SLOC) and gains no net line; if main has grown past the cap by build time, move group_problems and its red cases to test_organization_cost_view.py. docs/DECISIONS.md is shared with unbuilt plans; the second to build merges by hand."
@@ -357,13 +366,12 @@ context:
   - "Later: rec-7933 retires production's hand-made alerts a month after rec-5065; rec-5065 repeats VP 6's block just before production joins. Red overlap: clear, no reds (2026-12-31)."
   - "Residual: the saved history sits in the data-lake bucket, which is closed to the public but readable by the CI and agent roles that already read all of it; accepted: amounts by service, no personal data."
   - >-
-    Decision-scout round 1 FLAGS_FOUND, folded: 252 (WARN: the export leaves sittings/; the Update records role, grant and export
-    check). Round 2 FLAGS_FOUND, no BLOCK, folded: 100 (WARN: the reason for the block), 252 (NOTE: VP 7 checks the
-    account first; the Update names the budget line's exception and the rollback).
-    Round 3 FLAGS_FOUND, no BLOCK, folded: 181 (WARN: ModifyBudget also deletes a budget, now said), 252 (NOTE: the folder's
-    CLAUDE.md stays out of scope; it is at its byte cap and rec-7725's build rewrites its set-up steps). CITE 100, 181, 235, 237, 252, 256, 283, 290. Decisions triaged: 280 of 280. Roadmap items intersected: 5;
-    CONFLICT: 0; RELATED: 5. Serves: NS.9 2/5 -- It gives the operator, as arbiter of acceptable cost, one place to read
-    spend; it adds no approval gate, so the link is indirect.
+    Decision-scout rounds 1 to 4 FLAGS_FOUND, no BLOCK, folded: 252 (the export leaves sittings/; the Update records role,
+    grant, export check, budget-line exception and rollback; VP 7 checks the account first; VP 9 stops on a refused verb;
+    management_admin.tf's header corrected; the folder's CLAUDE.md, at its byte cap, is left to rec-7725's rewrite of its
+    set-up steps), 100 (why a pasted block), 181 (ModifyBudget also deletes a budget). CITE 100, 181, 235, 237, 252, 256, 283, 290.
+    Decisions triaged: 280 of 280. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.9 2/5 -- It gives the operator, as arbiter of
+    acceptable cost, one place to read spend; it adds no approval gate, so the link is indirect.
 item_outcomes:
   pipeline: false
   not_pipeline_reason: >-
@@ -373,6 +381,7 @@ gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:90516761071ae82fea41f9f067f097b11be1a8a3e987aefd4e8ae4575a80721a"}  # pragma: allowlist secret
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:7e8b8463ffdb5c00a226dfb0bf55018fd575293bf19a44fc0f1fd2db321b2384"}  # pragma: allowlist secret
   - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:430ef03bb140ae631d42347b10b8732e3f0b4bf850ed0682923cf181c1509eff"}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 4, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:a1048074992a25ee6af3a1841d0d0afcad744f6057c85e061f84de57bfac4cdc"}  # pragma: allowlist secret
   - {gate: wording-check, round: 1, verdict: PASS, digest: af247619078d80792f18dcda7901cdc4bdece87a5ab791a75544481cb062cc2a, base: d132ec1024ebc4d3d987fcecc18137a0dcb3295c, selection: complete}  # pragma: allowlist secret
 pre_implementation_checklist:
   - Branch confirmed not on main
