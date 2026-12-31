@@ -64,9 +64,16 @@ def test_with_no_root_the_loader_and_the_differential_use_the_active_project(tmp
 
 
 def test_the_probe_names_a_wrapper_with_the_folder_the_command_names_it_in() -> None:
-    commands = (["bash", "-c", "tools/venv-python -m x"], ["$ROOT/bin/venv-python"], ["venv-python", "a.py"])
-    assert [vg._probed_interpreter_tokens(command) for command in commands] == [
-        ["bash", "tools/venv-python"],
-        ["bin/venv-python"],
-        ["venv-python"],
-    ]
+    expected = {
+        "bash -c 'tools/venv-python -m x'": ["bash", "tools/venv-python"],
+        "$ROOT/bin/venv-python": ["bin/venv-python"],
+        "venv-python a.py": ["venv-python"],
+        "./venv-python": ["./venv-python"],
+        "../venv-python": ["../venv-python"],
+        ".venv/venv-python": [".venv/venv-python"],
+        "node@20/venv-python": ["node@20/venv-python"],
+        "x=a+b/venv-python": ["a+b/venv-python"],
+        "~/venv-python": ["~/venv-python"],
+        "bin//venv-python": ["bin//venv-python"],
+    }
+    assert {command: vg._probed_interpreter_tokens([command]) for command in expected} == expected

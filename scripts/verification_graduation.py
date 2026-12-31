@@ -301,7 +301,7 @@ def materialize_check(row: dict) -> BaseCheck:
 
 # Interpreter tokens the environment probe recognises, longest first so a virtualenv wrapper, with the folder it is named
 # in, is found before the "python" at its end -- see _probed_interpreter_tokens for why order alone isn't the whole story.
-_INTERPRETER_TOKEN_RE = re.compile(r"\b(?:(?:[\w.-]+/)?venv-python|python3|python|bash|sh)\b")
+_INTERPRETER_TOKEN_RE = re.compile(r"(?<![\w.+@~-])[\w.+@~-]+/+venv-python\b|\b(?:venv-python|python3|python|bash|sh)\b")
 
 # Slots whose materialized check carries a `.command` list a subprocess actually execs.
 # test_selector always runs via sys.executable (verification_checks.py's TestSelectorCheck),
