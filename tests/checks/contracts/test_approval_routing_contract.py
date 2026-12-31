@@ -8,6 +8,9 @@ from pathlib import Path, PurePosixPath
 import pytest
 import yaml
 
+from scripts.paths.roles import role_rel
+from scripts.roadmap import approval_routing
+
 ROOT = Path(__file__).resolve().parents[3]
 MAP_REL = "docs/contracts/approval-routing.yaml"
 _MAP = yaml.safe_load((ROOT / MAP_REL).read_text(encoding="utf-8"))
@@ -80,6 +83,10 @@ def test_the_notice_surfaces_are_directories_of_this_repository() -> None:
     for surface in _MAP["notice"]["surfaces"]:
         assert (ROOT / PurePosixPath(surface)).is_dir(), surface
     assert all(s.startswith(".") for s in _MAP["notice"]["wording_suffixes"])
+
+
+def test_the_agent_surface_list_stays_notice_class() -> None:
+    assert approval_routing.in_surfaces(_MAP, role_rel("agents")), role_rel("agents")
 
 
 @pytest.mark.parametrize("rel", sorted(_GATED["yaml_keys"]))

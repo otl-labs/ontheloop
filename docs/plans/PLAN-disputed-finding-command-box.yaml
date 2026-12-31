@@ -1,0 +1,227 @@
+schema_version: 7
+slug: disputed-finding-command-box
+intent: >-
+  Code can run one command in a throwaway copy of a commit and get back its exit code and output, with a guarantee about what
+  the command could touch, in a cloud session and on a GitHub runner. Two recs import it: rec-7914, a job that records what a
+  disputed plan-review command does, and rec-7851, the probe that runs commands written in recs.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-disputed-finding-command-box.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7848 (Medium, ws-agents-in-github). No tier_item criterion is claimed.
+closes_criteria: []
+cites: ["dec:117", "dec:201", "dec:279", "dec:287"]
+amends: []
+introduces: []
+scope:
+  - file: scripts/session/command_box.py
+    action: Create
+    purpose: >-
+      The box, one importable module. run(command, repo, commit, timeout_s) returns the outcome (ran, timed_out or
+      box_unavailable), the resolved commit, the exit code, the output and, when nothing ran, the reason. It builds the box as
+      root, or through sudo when sudo asks for no password, and refuses otherwise.
+    new_imports: [scripts.checks._source_roots, scripts.checks._testpaths]
+  - file: tests/test_session_command_box.py
+    action: Create
+    purpose: >-
+      Runs commands in real boxes and reads each guarantee from inside. Outside Linux it skips; on Linux a box that cannot be
+      built fails the test, so the pull request's own checks prove the box on a GitHub runner.
+  - file: config/agent/executor/capabilities.yaml
+    action: Modify
+    purpose: >-
+      boundary_patterns gains the module and its test file as its last two entries, so no agent change to them counts as routine.
+      A pure append needs no wording approval (Decision 279), so no other line changes.
+bundled_recommendations: [rec-7848]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One function that runs one command; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - >-
+    The command runs in a fresh checkout of the given commit, /tmp/copy, where HEAD and origin/main are that commit. It can write
+    there, in /tmp/home (its HOME) and in /tmp/tmp (its TMPDIR), and nowhere else. The box's own /tmp, which holds the three, and
+    /proc are the only mounts that are not read-only.
+  - >-
+    The command runs as uid and gid 65534 with no extra group, every capability set empty and the no-new-privileges flag set.
+  - >-
+    The command reaches no network but its own loopback, which is up; /home, /root, /run, /mnt, /media, /srv, /var/tmp and
+    /dev/shm are empty; nothing of the caller's environment arrives. Its environment is exactly PATH, HOME, TMPDIR, LANG and
+    PYTHONPATH, besides PWD, SHLVL and _, which bash adds.
+  - >-
+    The repository's own packages load from the copy, not from the checkout the caller's Python environment was made in. The
+    folders come from the commit's own pyproject.toml, as tree_env reads them. The copy's root is not added, so a script run by its
+    path finds what it finds in a checkout; the shared environment holds no other package of the repository.
+  - >-
+    The caller gets the command's own exit code and up to 64 KiB of its output, marked when more was cut. A command that runs
+    past timeout_s is stopped with everything it started and reported as timed_out, never as an exit code. Processes are limited
+    to 512 and the copy to 1 GiB.
+  - >-
+    Nothing runs, and the outcome is box_unavailable with the reason, when timeout_s is anything but a whole number from 1 to 3600
+    (inf, nan, None, a fraction, a text and True included); when the commit is unknown, empty or looks like an option; when repo is
+    missing or no git checkout; when the command or the commit holds a NUL character; when the caller is neither root nor has sudo
+    without a password; or when any step that sets up a protection fails.
+  - >-
+    The tests run every line of the module whichever user runs them: the choice between root, sudo and refusal, and the choice
+    between a virtual environment and a plain Python, are each tested with every answer.
+  - "Covers: a full, shallow or borrowed-object checkout, a caller in a virtual environment or not, as long as its interpreter lives outside the emptied folders of criterion 3. Not covered: a command that needs network, a login or files outside the repository; changes that are not committed; an interpreter installed under one of those folders; submodules and Git LFS files; a memory limit; anything the command can read outside those folders, which reaches the caller as output."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The rec's own test, a real box whose command can write only in its copy.
+    command: >-
+      bin/venv-python -m pytest -q --no-cov
+      tests/test_session_command_box.py::test_the_command_can_write_only_in_its_copy
+    expected: exit 0. Red before - the test file does not exist, so pytest exits 4.
+    fix_if: a folder outside the copy is writable, a mount other than /tmp and /proc is not read-only, or the box is not built
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The test itself runs in every fast tier whose diff touches the module and in every full run; a registry row would add no run.
+  - step: 2
+    phase: pre-deploy
+    action: Every other guarantee, each read from inside a real box or forced to fail.
+    command: >-
+      bin/venv-python -m pytest -q --no-cov
+      tests/test_session_command_box.py::test_the_command_has_no_privileges
+      tests/test_session_command_box.py::test_the_command_sees_no_network_home_or_environment
+      tests/test_session_command_box.py::test_processes_and_disk_are_limited
+      tests/test_session_command_box.py::test_the_repository_package_loads_from_the_copy
+      tests/test_session_command_box.py::test_borrowed_and_shallow_checkouts_work
+      tests/test_session_command_box.py::test_exit_code_output_and_timeout_are_reported
+      tests/test_session_command_box.py::test_nothing_runs_when_a_protection_fails
+      tests/test_session_command_box.py::test_each_kind_of_caller_gets_its_way_to_root
+      tests/test_session_command_box.py::test_the_box_uses_the_callers_python
+      tests/test_session_command_box.py::test_nothing_runs_without_root_or_sudo
+      tests/test_session_command_box.py::test_nothing_runs_without_a_time_limit
+      tests/test_session_command_box.py::test_nothing_runs_without_a_repository
+      tests/test_session_command_box.py::test_nothing_runs_for_a_command_with_a_nul_character
+      tests/test_session_command_box.py::test_nothing_runs_for_an_unknown_commit
+      tests/test_session_command_box.py::test_the_box_and_its_tests_are_boundary_files
+    expected: exit 0. Red before - the test file does not exist, so pytest exits 4.
+    fix_if: a node fails; fix the module, never the node
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: These tests run in every fast tier whose diff touches the module and in every full run; a registry row would add no run.
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      The module's own tests run all its lines. The full run on main requires that of a new file (validate_test_coverage); a pull
+      request reports only which changed lines ran (validate_diff_coverage).
+    command: bin/venv-python -m pytest -q tests/test_session_command_box.py --cov=scripts.session.command_box --cov-fail-under=100
+    expected: exit 0 and 100% for the module. Red before - the test file does not exist, so pytest exits 4.
+    fix_if: a line is missed; test it with the answer given to it, so that it also runs for the runner's user, or remove it
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The full run measures the same floor for every changed file (validate_test_coverage).
+test_obligations:
+  - source: scripts/session/command_box.py
+    behavior: the command can write only in its copy
+    verification_step: 1
+    test_selector: tests/test_session_command_box.py::test_the_command_can_write_only_in_its_copy
+    red_green_expectation: red before (no module, no test), green after
+  - source: scripts/session/command_box.py
+    behavior: nothing runs when a protection cannot be set up
+    verification_step: 2
+    test_selector: tests/test_session_command_box.py::test_nothing_runs_when_a_protection_fails
+    red_green_expectation: red before (no module, no test), green after
+  - source: scripts/session/command_box.py
+    behavior: the command has no privileges
+    verification_step: 2
+    test_selector: tests/test_session_command_box.py::test_the_command_has_no_privileges
+    red_green_expectation: red before (no module, no test), green after
+  - source: scripts/session/command_box.py
+    behavior: the command reaches no network, home folder or environment of the caller
+    verification_step: 2
+    test_selector: tests/test_session_command_box.py::test_the_command_sees_no_network_home_or_environment
+    red_green_expectation: red before (no module, no test), green after
+  - source: scripts/session/command_box.py
+    behavior: the exit code, the output and a passed time limit are reported as they were
+    verification_step: 2
+    test_selector: tests/test_session_command_box.py::test_exit_code_output_and_timeout_are_reported
+    red_green_expectation: red before (no module, no test), green after
+  - source: scripts/session/command_box.py
+    behavior: processes and disk are limited
+    verification_step: 2
+    test_selector: tests/test_session_command_box.py::test_processes_and_disk_are_limited
+    red_green_expectation: red before (no module, no test), green after
+  - source: scripts/session/command_box.py
+    behavior: the repository packages load from the copy
+    verification_step: 2
+    test_selector: tests/test_session_command_box.py::test_the_repository_package_loads_from_the_copy
+    red_green_expectation: red before (no module, no test), green after
+  - source: config/agent/executor/capabilities.yaml
+    behavior: the box and its tests are boundary files
+    verification_step: 2
+    test_selector: tests/test_session_command_box.py::test_the_box_and_its_tests_are_boundary_files
+    red_green_expectation: red before (no entry), green after
+constraints:
+  - No caller is added or changed. scripts/backlog_health/ and every workflow file stay as they are (rec-7851, rec-7914).
+  - The consult and the plan critic get no shell; Decision 287 clause 1 stands unchanged.
+  - The box refuses rather than runs with a protection missing, and no option turns one off.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator sign-off, 2026-12-31 12:15Z: the consult keeps no shell, this plan shrinks to the box, and rec-7914's job follows it. Row 1 of gate_rounds judged the earlier, wider draft of this plan."
+  - "Rehearsed on f8deb2bf with a trial module: all tests pass with 100% of its lines run, as root in a cloud session and as a user with only password-free sudo, made in a private mount namespace here; one box takes 0.6 s. UNPROVEN on a real GitHub runner until the build's own pr-validate, which runs steps 1 and 2 as the runner's user; merge needs it green. No job of ci.yml turns sudo off."
+  - "Checks that shape the two files: no root derived from __file__ and no repository path literal in the module (tests/session/test_session_reads_through_resolver.py, validate_file_location_roots), so pyproject.toml's name comes from scripts.checks._testpaths; the test's Linux skip gives a reason that starts with env: (validate_test_skip_citations); no integration marker; at most 500 SLOC each (the trial has 180 and 221 lines)."
+  - "Why the package folders come from pyproject.toml: a virtual environment installs the packages of the checkout it was made in, so without them a command in the copy tests the session's code (scripts/checks/_source_roots.py tree_env, same reason)."
+  - "red_overlap on f8deb2bf, 2026-12-31: verdict blocked by rec-7630 alone, on its age. That red is fixed and awaits its proof, shares no file with this plan, and does not block it."
+  - "Until rec-7851 moves the backlog-health probe onto the box, main holds two command sandboxes. probe.run_all stays the only way to run a command written in a rec (Decision 201 cl.4); the box returns an exit code and output, never an acceptance verdict."
+  - "The box returns raw output. Whoever posts it filters it first (Decision 290 cl.2); that is rec-7914's part."
+  - "Decision-scout round 2 on 3b348ee6: NO_FLAGS. CITE: 117, 201, 279, 287. Decisions triaged: 280 of 280. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.6 3/5 -- The box lets a claim about what a command does rest on an actual run instead of an assertion, and its paths sit outside the loop's routine edits. It is an enabling layer: nothing uses it until rec-7914 or rec-7851 lands."
+  - "selection_budget: within_budget."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:cad4a12990faeba61929345390f29dbb858e2299359c8e237079967aff0807a7"}
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, scout_input_fingerprint: "v1:069cf773649be4164faf921220514c647f5751a9a8e961052daa57d671e4008d"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/163994231272
+    findings:
+      - {id: "10:scope[0].purpose", severity: blocking, origin: judgement, anchor: "scope[0].purpose", disposition: fixed, subject: "Lines that depend on who runs the tests would miss the per-file coverage floor, which is first checked on main; a criterion and step 3 now require and measure every line before the push."}
+      - {id: "11:acceptance_criteria", severity: nit, origin: judgement, anchor: acceptance_criteria, disposition: fixed, subject: "The writable places and the exact environment are named once, and step 1 agrees."}
+      - {id: "5c:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", disposition: fixed, subject: "A time limit below 1 and a commit that looks like an option are refused with a reason."}
+      - {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", disposition: fixed, subject: "The context names the checks that shape the two files."}
+      - {id: "12c-1:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", disposition: fixed, subject: "The obligation is split, one test for each behaviour."}
+      - {id: "12o:verification_plan[1]", severity: nit, origin: judgement, anchor: "verification_plan[1]", disposition: fixed, subject: "Step 2 states its own waiver reason."}
+      - {id: "12n:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", disposition: fixed, subject: "The context gives the line limit and the trial's size."}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/163999733941
+    findings:
+      - {id: "5c:acceptance_criteria", severity: blocking, origin: judgement, anchor: acceptance_criteria, disposition: fixed, subject: "A time limit of inf passed the lower bound and never fired; now only a whole number from 1 to 3600 is accepted, and the bad forms of every input are listed, refused and tested."}
+      - {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", disposition: fixed, subject: "The criterion says why the copy's root stays off the import path; the shared environment's only link to the repository is packages/ontheloop-py/src."}
+      - {id: "5d:context", severity: nit, origin: judgement, anchor: context, disposition: build-note, subject: "Take the trial's sizes and times as this planner's own measurements; nothing in the build depends on them."}
+      - {id: "12c-1:test_obligations", severity: nit, origin: judgement, anchor: test_obligations, disposition: fixed, subject: "Each guarantee has its own obligation and test."}
+      - {id: "11:acceptance_criteria", severity: nit, origin: judgement, anchor: acceptance_criteria, disposition: fixed, subject: "The emptied folders are the ones criterion 3 lists."}
+  - gate: plan-critique
+    round: 3
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/164006167261
+    findings:
+      - {id: "5c:scope[2].purpose", severity: nit, origin: judgement, anchor: "scope[2].purpose", disposition: build-note, subject: "Write the two boundary entries without .py, as scripts/session/command_box and tests/test_session_command_box, so that every form of a rec's file field matches."}
+      - {id: "5c:acceptance_criteria[5]", severity: nit, origin: judgement, anchor: "acceptance_criteria[5]", disposition: build-note, subject: "Return box_unavailable with the reason, never an exception, when command or commit is not text, when repo is not a Path and when repo holds a NUL character; test each."}
+      - {id: "5d:verification_plan[2].action", severity: nit, origin: mechanical, anchor: "verification_plan[2].action", disposition: applied-wording, subject: "Step 3 names the check that main requires and the one that a pull request reports."}
+      - {id: "5d:context", severity: nit, origin: judgement, anchor: context, disposition: build-note, subject: "Before the push, run bin/venv-python -m scripts.checks.deps.selection_budget --paths with the three scope files; a breach changes how the build is delivered, never its scope."}
+      - {id: "12c-1:test_obligations[7]", severity: nit, origin: judgement, anchor: "test_obligations[7]", disposition: build-note, subject: "Let test_the_box_and_its_tests_are_boundary_files read the list through validate_executor_boundary's _load_boundary_patterns and match paths as that guard does."}
+      - {id: "5d:verification_plan[1].hermetic", severity: nit, origin: judgement, anchor: "verification_plan[1].hermetic", disposition: build-note, subject: "Let test_the_command_can_write_only_in_its_copy also assert that the command's mount namespace is not the caller's, so nothing the box mounts or writes reaches the host's /tmp."}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/test_session_command_box.py -- write the tests and see them fail without the module.
+  - scripts/session/command_box.py -- write the module and see them pass.
+  - config/agent/executor/capabilities.yaml -- append the two entries after the list's last item on main at build time.
+  - Commit on the session branch and push, then Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says; the squash body carries the Resolves trailer for rec-7848.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the merge commit; nothing imports the module until rec-7851 or rec-7914 is built.
