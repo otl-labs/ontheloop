@@ -50,13 +50,8 @@ def test_no_contract_that_ships_whole_names_one_that_does_not() -> None:
     assert sc.unshippable(table, listed) == []
 
 
-def test_the_pending_list_only_gets_shorter() -> None:
-    listed = release_table.load(current().project_root / "docs/contracts/release-classification.yaml").data[sc.PENDING]
-    assert {(row["contract"], row["at"], row["target"]) for row in listed} <= {
-        ("decision-entry.yaml", "significance.routing.cd_state_flip", "candidate-decision-ratification.yaml"),
-        ("decision-kind.yaml", "semantics", "approval-routing.yaml"),
-        ("decision-kind.yaml", "semantics", "north-star.yaml"),
-    }
+def test_no_pointer_is_left_pending() -> None:
+    assert release_table.load(current().project_root / "docs/contracts/release-classification.yaml").data[sc.PENDING] == []
 
 
 @pytest.mark.parametrize(
