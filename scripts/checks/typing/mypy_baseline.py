@@ -6,9 +6,9 @@ Collocates the baseline's semantics (load/parse/seed/update) with its enforcemen
 (`validate_mypy_ratchet`, `validate_mypy_baseline_edits`) in one file (AGENTS.md collocation
 rule), following the shape of the closest in-repo sibling scripts/checks/misc/coverage_baseline.py.
 
-A file with NO config/mypy_baseline.yaml entry carries DEFAULT_ERROR_COUNT -- any mypy
+A file with NO ontheloop/checks/mypy_baseline.yaml entry carries DEFAULT_ERROR_COUNT -- any mypy
 error above it on an unregistered file fails the ratchet (mirrors SLOC_LIMIT for
-config/sloc_budgets.yaml and DEFAULT_COVERAGE_PCT for config/coverage_baseline.yaml). A file WITH
+ontheloop/checks/sloc_budgets.yaml and DEFAULT_COVERAGE_PCT for ontheloop/checks/coverage_baseline.yaml). A file WITH
 an entry passes iff its measured error count is at or below that entry.
 
 Marker token is `raise-approved`, the one spelling every raised-ceiling guard uses; authorization
@@ -33,8 +33,8 @@ import yaml
 
 from scripts.checks import _common, _marker_guard, registry
 from scripts.checks._source_roots import declared_source_roots, import_env, prefixes
+from scripts.paths import role_rel
 
-_BASELINE_REL_PATH = "config/mypy_baseline.yaml"
 DEFAULT_ERROR_COUNT = 0
 
 _ERROR_LINE_RE = re.compile(r"^([^:]+):\d+: error: ")
@@ -43,8 +43,8 @@ _SUCCESS_RE = re.compile(r"Success: no issues found")
 
 
 def load_baseline(path: Optional[Path] = None) -> dict[str, int]:
-    """Load {repo-relative path: baseline error count} from config/mypy_baseline.yaml."""
-    p = path or (_common.ROOT / _BASELINE_REL_PATH)
+    """Load {repo-relative path: baseline error count} from ontheloop/checks/mypy_baseline.yaml."""
+    p = path or (_common.ROOT / role_rel("mypy_baseline"))
     if not p.exists():
         return {}
     data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
@@ -74,8 +74,8 @@ def _parse_error_counts(stdout: str, governed: tuple[str, ...]) -> dict[str, int
     return counts
 
 
-def _run_mypy(failed: list[str]) -> Optional[dict[str, int]]:
-    """Run mypy over every declared source root and parse its stdout into {path: count}.
+def mypy_stdout(failed: list[str], only: Optional[list[str]] = None, tree: Optional[Path] = None) -> Optional[str]:
+    """Run mypy over every declared source root, or over the project-relative files in `only`, and return its stdout.
 
     Invoked as [sys.executable, "-m", "mypy", ...] -- never a bare "mypy" executable -- so a
     missing mypy surfaces as a normal non-zero run with no terminator (the guard below fires)
@@ -84,31 +84,33 @@ def _run_mypy(failed: list[str]) -> Optional[dict[str, int]]:
     cwd=_common.ROOT so the relative root paths on argv resolve and mypy discovers the
     pyproject.toml [tool.mypy] block from the repo root. Undeclared roots fail before mypy runs.
 
+    With `only`, --follow-imports=silent keeps the report to the named files; mypy still reads what they import. `tree`
+    is another copy of the project to run in.
+
     PROOF-OF-EXECUTION GUARD, mandatory and load-bearing (Decision 55 fail-loud): requires a
     recognizable terminator line in stdout -- either "Found N errors in M files" or "Success:
     no issues found". When NEITHER is present (mypy absent, crashed, misinvoked, or a future
     output-format change), this appends a distinct, loudly-worded failure to `failed` and
-    returns None -- never a silently-empty {} that would make every baseline comparison
-    vacuously pass. A genuinely clean run ("Success: no issues found") is a real, distinct
-    result and returns {} (every file measures zero errors) -- that is NOT the same outcome as
-    None, and callers must not conflate the two.
+    returns None -- never an empty text that would make every baseline comparison vacuously pass.
     """
-    declared = declared_source_roots(_common.ROOT)
+    root = tree or _common.ROOT
+    declared = declared_source_roots(root)
     if declared.state != "declared":
         failed.append(f"mypy: {declared.reason}")
         return None
+    targets = [r.directory for r in declared.roots] if only is None else ["--follow-imports=silent", *only]
     result = _common.run(
-        [_common.PYTHON, "-m", "mypy", *(r.directory for r in declared.roots)],
-        env=import_env(_common.ROOT, declared.roots, "MYPYPATH"),
+        [_common.PYTHON, "-m", "mypy", *targets],
+        env=import_env(root, declared.roots, "MYPYPATH"),
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
-        cwd=_common.ROOT,
+        cwd=root,
     )
     stdout = result.stdout or ""
     if _FOUND_ERRORS_RE.search(stdout) or _SUCCESS_RE.search(stdout):
-        return _parse_error_counts(stdout, prefixes(declared.roots))
+        return stdout
 
     failed.append(
         "mypy proof-of-execution guard: stdout carried neither 'Found N errors in M files' nor "
@@ -118,8 +120,16 @@ def _run_mypy(failed: list[str]) -> Optional[dict[str, int]]:
     return None
 
 
+def _run_mypy(failed: list[str]) -> Optional[dict[str, int]]:
+    """The whole tree's {path: error count}. A clean run is {}; None means the run failed and is not the same."""
+    stdout = mypy_stdout(failed)
+    if stdout is None:
+        return None
+    return _parse_error_counts(stdout, prefixes(declared_source_roots(_common.ROOT).roots))
+
+
 _SPEC = _marker_guard.RegistrySpec(
-    rel_path=_BASELINE_REL_PATH,
+    role="mypy_baseline",
     token="raise-approved",
     gated_direction="up",
     extractor=_marker_guard.make_flat_extractor("raise-approved", value_type=int),
@@ -178,7 +188,7 @@ def validate_mypy_baseline_edits(
     failed: list[str],
     base_reader: Optional[Callable[[str], Optional[str]]] = None,
 ) -> None:
-    """BOTH TIERS. The cheap tamper guard: fails an unauthorized config/mypy_baseline.yaml
+    """BOTH TIERS. The cheap tamper guard: fails an unauthorized ontheloop/checks/mypy_baseline.yaml
     increase, new registration, or a currently-committed marker that no longer authorizes its
     entry -- unless the entry line carries an inline `# raise-approved: dec-NNN <reason>`
     marker naming a real `## Decision NNN:` header whose body actually authorizes it (or, the
@@ -197,7 +207,7 @@ def validate_mypy_baseline_edits(
     else:
         print("No unauthorized mypy baseline raises or new registrations.")
 
-    current_path = _common.ROOT / _SPEC.rel_path
+    current_path = _common.ROOT / _marker_guard.registry_rel(_SPEC)
     entries_examined = len(_SPEC.extractor(current_path.read_text(encoding="utf-8"))) if current_path.exists() else 0
     registry.examined(entries_examined, unit="baseline_entries")
 
@@ -222,12 +232,12 @@ def _write_baseline(path: Path, entries: dict[str, int]) -> None:
 
 def _seed() -> int:
     """ONE-TIME initial roster creation: writes an entry for every file measuring >=1 error.
-    REFUSES (non-zero exit, no write) when config/mypy_baseline.yaml already exists, so it can
+    REFUSES (non-zero exit, no write) when ontheloop/checks/mypy_baseline.yaml already exists, so it can
     never be repurposed to launder new debt into the roster.
     """
-    baseline_path = _common.ROOT / _BASELINE_REL_PATH
+    baseline_path = _common.ROOT / role_rel("mypy_baseline")
     if baseline_path.exists():
-        print(f"REFUSING to seed: {_BASELINE_REL_PATH} already exists. Delete it first, or use --update.")
+        print(f"REFUSING to seed: {role_rel('mypy_baseline')} already exists. Delete it first, or use --update.")
         return 1
 
     failed: list[str] = []
@@ -250,10 +260,10 @@ def _update() -> int:
     Run against an absent or empty roster, this writes nothing -- that is the precise behaviour
     that makes the separate --seed mode necessary.
     """
-    baseline_path = _common.ROOT / _BASELINE_REL_PATH
+    baseline_path = _common.ROOT / role_rel("mypy_baseline")
     existing = load_baseline(baseline_path)
     if not existing:
-        print(f"{_BASELINE_REL_PATH} is absent or empty -- nothing to update. Use --seed first.")
+        print(f"{role_rel('mypy_baseline')} is absent or empty -- nothing to update. Use --seed first.")
         return 0
 
     failed: list[str] = []

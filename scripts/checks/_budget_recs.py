@@ -2,7 +2,7 @@
 
 Decision 128 decomposition: extracted from scripts/checks/_scaffolding.py, which sat at 485/500
 SLOC and would have breached the 500-line budget once the VTS-20 dedupe (below) was added --
-decompose-don't-raise, not a config/sloc_budgets.yaml raise. _scaffolding.py re-exports both
+decompose-don't-raise, not an ontheloop/checks/sloc_budgets.yaml raise. _scaffolding.py re-exports both
 public names as a facade (Decision 80/104/124 pattern) so `patch("validate._file_budget_breach_rec")`
 / `patch("validate._file_budget_bypass_rec")` and `from scripts.checks._scaffolding import
 _file_budget_breach_rec` keep resolving unchanged; scripts/validate.py's own facade re-export of

@@ -29,7 +29,7 @@ from src.common.ducklake_content_read_verbs import (
     utc_now,
 )
 from src.common.ducklake_metrics import log_invocation
-from src.lambdas.ducklake_telemetry_content_reader import access_log, masked, search, window_search
+from src.lambdas.ducklake_telemetry_content_reader import access_log, kept_files, last_rows, masked, search, window_search
 from src.lambdas.ducklake_telemetry_content_reader import slice as slicing
 
 FUNCTION = "telemetry_content_reader"
@@ -39,8 +39,10 @@ SESSION_VERB = "session_transcript_masked"
 SLICE_VERB = "transcript_slice_masked"
 SEARCH_VERB = "transcript_search_masked"
 WINDOW_VERB = window_search.VERB
+LAST_ROWS_VERB = last_rows.VERB
 MAX_RESPONSE_BYTES = 6_000_000
 _REFUSED_KEYS = ("deadline_ms", "window", "window_days", "limit")
+_SIZE_HINT = "use a smaller max_rows or max_bytes"
 
 
 def _dsn_parameter() -> str:
@@ -63,6 +65,8 @@ def _describe() -> dict[str, Any]:
             params_schema["properties"]["case_insensitive"] = {"type": "boolean"}
         if name == WINDOW_VERB:
             params_schema["properties"]["producers"] = {"type": "array", "items": {"type": "string"}}
+        if name == LAST_ROWS_VERB:
+            params_schema["properties"]["session_ids"] = {"type": "array", "items": {"type": "string"}}
         verbs[name] = {
             "table": entry.tables[0],
             "description": entry.description,
@@ -112,7 +116,7 @@ def _guard_response_size(response: dict[str, Any], payload: dict[str, Any], meta
             "action": "named_read",
             "bytes": size,
             "cap": MAX_RESPONSE_BYTES,
-            "hint": "use a smaller max_rows or max_bytes",
+            "hint": "use fewer session_ids or a smaller last_rows" if meta.get("verb") == LAST_ROWS_VERB else _SIZE_HINT,
         },
     )
 
@@ -144,18 +148,23 @@ def _reads(meta: dict[str, Any], remaining_ms: Callable[[], float] | None) -> Ca
         settings=CONTENT_READER_SETTINGS,
     )
     under_deadline = deadline.runner(remaining_ms, None, lambda: ev._INTERRUPTED_SLOTS.add(ev.TELEMETRY_SLOT))
+    keep = kept_files.keeps(meta["verb"], meta["session_id"])
+
+    def prepared(con: Any, query: Callable[[Any], Any]) -> Any:
+        kept_files.prepare(con, keep)
+        return query(con)
 
     def run(query: Callable[[Any], Any]) -> Any:
         con, conn_meta = acquire()
         meta.update(connect_ms=conn_meta["connect_ms"], connect_reused=conn_meta["reused"])
         try:
-            return under_deadline(con, lambda: query(con))
+            return under_deadline(con, lambda: prepared(con, query))
         except Exception as exc:  # noqa: BLE001 -- narrowed immediately to the dead-connection case
             if not rt.is_dead_connection_error(exc):
                 raise
             con, conn_meta = acquire(force_reopen=True)
             meta.update(connect_ms=conn_meta["connect_ms"], connect_reused=conn_meta["reused"], reopened=True)
-            return under_deadline(con, lambda: query(con))
+            return under_deadline(con, lambda: prepared(con, query))
 
     return run
 
@@ -203,6 +212,8 @@ def _named_read(payload: dict[str, Any], meta: dict[str, Any], remaining_ms: Cal
         result = (
             window_search.read_window(entry, params, meta, lambda: _reads(meta, remaining_ms), utc_now)
             if verb == WINDOW_VERB
+            else last_rows.read_sessions(entry, params, meta, lambda: _reads(meta, remaining_ms), utc_now, remaining_ms)
+            if verb == LAST_ROWS_VERB
             else _session_read(entry, params, meta, remaining_ms)
         )
         if result is None:
@@ -269,6 +280,7 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "verb": "unknown",
         "session_id": None,
         "days": (None, None),
+        "session_ids": None,
         "served": masked.Served(0, 0, {}),
         "caller_present": access_log.caller_fields(event) is not None,
     }
@@ -312,7 +324,9 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
                 served.mask_counts,
                 meta["request_id"],
                 meta["session_id"],
-                *meta["days"],
+                day_from=meta["days"][0],
+                day_to=meta["days"][1],
+                session_ids=meta["session_ids"],
             )
         log_invocation(
             FUNCTION,

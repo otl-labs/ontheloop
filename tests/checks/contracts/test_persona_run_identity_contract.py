@@ -18,13 +18,13 @@ from scripts.checks.ops_governance.validate_reconcile_pending_gate import _pendi
 from scripts.contracts import load_contract
 from scripts.ops_portal import source_registry
 from scripts.paths import role
+from scripts.personas import persona_index
 from src.row_rules.rules import RowRuleError, RowRules, check_row
 
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACTS = ROOT / "docs" / "contracts"
 AGENTS = CONTRACTS / "telemetry_agents.yaml"
 OBSERVATIONS = CONTRACTS / "telemetry_observations.yaml"
-PERSONAS = CONTRACTS / "executor-personas.yaml"
 CREATED = datetime(2026, 11, 12, tzinfo=UTC)
 GOOD_HASH = hashlib.sha256(b"persona definition").hexdigest()
 VERDICT_KEYS = {"code-review", "plan-critique", "decision-scout"}
@@ -66,7 +66,7 @@ def test_definition_sha256_is_declared_and_write_enforced() -> None:
 
 
 def test_persona_registry_keys_are_registered_and_tethered() -> None:
-    rows = _yaml(PERSONAS)["personas"]
+    rows = persona_index.load(ROOT)["personas"]
     keys = [r["registry_key"] for r in rows]
     assert len(keys) == len(set(keys))
     registered = {e["canonical_id"] for e in source_registry.load_entries(ROOT)}

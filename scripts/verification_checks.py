@@ -17,6 +17,9 @@ import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
+from pathlib import Path
+
+from scripts.checks._source_roots import tree_env
 
 
 class CheckStatus(Enum):
@@ -52,6 +55,10 @@ class BaseCheck:
 # ---------------------------------------------------------------------------
 
 
+def _env_of(cwd: str | None) -> dict[str, str] | None:
+    return None if cwd is None else tree_env(Path(cwd))
+
+
 @dataclass
 class CommandExitZeroCheck(BaseCheck):
     """Assert that a shell command exits with status 0."""
@@ -64,6 +71,7 @@ class CommandExitZeroCheck(BaseCheck):
         result = subprocess.run(
             self.command,
             cwd=self.cwd,
+            env=_env_of(self.cwd),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -97,6 +105,7 @@ class CommandOutputMatchesCheck(BaseCheck):
         result = subprocess.run(
             self.command,
             cwd=self.cwd,
+            env=_env_of(self.cwd),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -226,6 +235,7 @@ class TestSelectorCheck(BaseCheck):
         result = subprocess.run(
             [sys.executable, "-m", "pytest", self.node_id, "-v", "--tb=short"],
             cwd=self.cwd,
+            env=_env_of(self.cwd),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -261,6 +271,7 @@ class MetricUnderThresholdCheck(BaseCheck):
         result = subprocess.run(
             self.command,
             cwd=self.cwd,
+            env=_env_of(self.cwd),
             capture_output=True,
             text=True,
             encoding="utf-8",

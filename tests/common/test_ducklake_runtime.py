@@ -122,6 +122,14 @@ def test_libpq_conninfo_honours_connect_timeout_env(monkeypatch):
     assert "connect_timeout=30" in out
 
 
+def test_libpq_options_pass_channel_binding_on_only_when_the_dsn_carries_it():
+    assert "channel_binding" not in rt.libpq_conninfo(_DSN)
+    assert "channel_binding" not in rt._libpq_options(_DSN)
+    bound = {**_DSN, "channel_binding": "require"}
+    assert rt.libpq_conninfo(bound).endswith(" channel_binding=require")
+    assert rt._libpq_options(bound).endswith(" channel_binding=require")
+
+
 def _patch_duckdb(monkeypatch, con, version=None):
     fake_duckdb = types.SimpleNamespace(connect=lambda: con, __version__=version or pinned_duckdb_version())
     monkeypatch.setattr(rt.ducklake_spike, "_require_duckdb", lambda: fake_duckdb)
@@ -139,6 +147,29 @@ def test_open_connection_dev_mode_installs(monkeypatch):
     assert any("META_SCHEMA 'ducklake_ops'" in s for s in sqls)
     assert any("ducklake_default_data_inlining_row_limit=0" in s for s in sqls)
     assert any(s == "SET threads=1" for s in sqls)
+
+
+def test_open_connection_signs_in_with_a_duckdb_secret(monkeypatch):
+    """The login is bound to one DuckDB secret created before the ATTACH, whose path carries the libpq options."""
+    monkeypatch.delenv("DUCKLAKE_CONNECT_TIMEOUT_S", raising=False)
+    con = FakeCon()
+    _patch_duckdb(monkeypatch, con)
+    rt.open_connection(dsn=_DSN, data_path="s3://x/y/")
+    secret, attach = con.executed[-2:]
+    assert secret == (
+        "CREATE SECRET (TYPE postgres, HOST ?, DATABASE ?, USER ?, PASSWORD ?)",
+        [_DSN["host"], _DSN["dbname"], _DSN["username"], _DSN["password"]],
+    )
+    assert attach[0].startswith(f"ATTACH 'ducklake:postgres:sslmode=require connect_timeout=10' AS {rt.CATALOG_ALIAS} (")
+
+
+def test_open_connection_attaches_with_channel_binding_when_the_dsn_carries_it(monkeypatch):
+    monkeypatch.delenv("DUCKLAKE_CONNECT_TIMEOUT_S", raising=False)
+    con = FakeCon()
+    _patch_duckdb(monkeypatch, con)
+    rt.open_connection(dsn={**_DSN, "channel_binding": "require"}, data_path="s3://x/y/")
+    attach = con.executed[-1][0]
+    assert attach.startswith("ATTACH 'ducklake:postgres:sslmode=require connect_timeout=10 channel_binding=require' AS ")
 
 
 def test_open_connection_pins_utc_timezone(monkeypatch):

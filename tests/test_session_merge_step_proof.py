@@ -90,7 +90,8 @@ def test_premerge_refuses_an_undeclared_gated_build(tmp_path, monkeypatch, capsy
     fx.write(repo, "src.py", "x = 1\n")
     pr.commit(repo, "code without declaring")
     assert _premerge(repo, tmp_path, "build\n") == 1
-    assert "PREMERGE UNDECLARED demo" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "PREMERGE UNDECLARED demo" in out and "('Before the first push' item 3)" in out
 
 
 def test_premerge_of_a_gated_declaring_diff_requires_open_bundled_recs(tmp_path, monkeypatch, capsys):

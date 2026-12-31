@@ -12,6 +12,7 @@ import yaml
 from scripts.checks import registry
 from scripts.checks.roadmap import _manifest
 from scripts.checks.roadmap import validate_plan_amendment_provenance as module
+from tests.fixtures.contract_comments import comment_above
 
 _REPO = Path(__file__).resolve().parents[3]
 _CONTRACT = "docs/contracts/implement-scope-boundary.yaml"
@@ -230,8 +231,12 @@ def test_the_check_runs_in_both_tiers_whatever_the_diff_holds() -> None:
 
 
 def test_the_contract_states_the_line_the_check_reads() -> None:
-    row = yaml.safe_load((_REPO / _CONTRACT).read_text(encoding="utf-8"))["sanction_rows"]["implementing_plan_bookkeeping"]
-    provenance = row["amendment_provenance"]
+    text = (_REPO / _CONTRACT).read_text(encoding="utf-8")
+    keys = ("sanction_rows", "implementing_plan_bookkeeping", "amendment_provenance")
+    provenance = yaml.safe_load(text)[keys[0]][keys[1]][keys[2]]
     assert provenance["enforced_by"] == "validate_plan_amendment_provenance"
     assert provenance["handover_line"] == module.HANDOVER.strip()
-    assert all(rec in provenance["not_enforced"] for rec in ("rec-6050", "rec-6264", "rec-3360"))
+    gaps = ("missing or wrong trailer", "plan moved to a new name", "neither permitted nor prohibited")
+    assert all(gap in provenance["not_enforced"] for gap in gaps)
+    owners = comment_above(text, *keys, "not_enforced")
+    assert all(rec in owners for rec in ("rec-6050", "rec-6264", "rec-3360"))

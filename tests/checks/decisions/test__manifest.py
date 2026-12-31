@@ -77,7 +77,7 @@ class TestRequiredEntryMembership:
 
     def test_entry_conformance_pre_globs_cover_both_corpus_files(self) -> None:
         entry = next(e for e in _manifest.ENTRIES if e.name == "validate_decision_entry_conformance")
-        assert {"docs/DECISIONS.md", "docs/DECISIONS_ARCHIVE.md"} <= set(entry.pre_globs)
+        assert {"docs/DECISIONS.md", "docs/DECISIONS_ARCHIVE.md"} <= set(registry.entry_globs(entry) or ())
 
 
 class TestGatedEntryInputClosures:
@@ -87,7 +87,7 @@ class TestGatedEntryInputClosures:
 
     @staticmethod
     def _globs(name: str) -> set[str]:
-        return set(next(e for e in _manifest.ENTRIES if e.name == name).pre_globs or ())
+        return set(registry.entry_globs(next(e for e in _manifest.ENTRIES if e.name == name)) or ())
 
     def test_decision_entry_conformance_covers_its_contract_and_grammar_sources(self) -> None:
         """It parses docs/contracts/decision-entry.yaml for required_markers and the significance
@@ -112,7 +112,7 @@ class TestGatedEntryInputClosures:
             (verification_manifest, "validate_admin_root_premerge_gate"),
             (roadmap_manifest, "validate_plan_scope_closure"),
         ):
-            assert measures <= set(next(e for e in manifest.ENTRIES if e.name == name).pre_globs)
+            assert measures <= set(registry.entry_globs(next(e for e in manifest.ENTRIES if e.name == name)) or ())
 
     def test_delegated_key_changes_is_ungated_in_pre_and_in_the_full_tier(self) -> None:
         entry = next(e for e in _manifest.ENTRIES if e.name == "validate_delegated_key_changes")
@@ -125,7 +125,7 @@ class TestGatedEntryInputClosures:
         assert {
             "docs/DECISIONS.md",
             "docs/DECISIONS_ARCHIVE.md",
-            "config/decision_supersession_waivers.yaml",
+            "ontheloop/decisions/supersession_waivers.yaml",
             "scripts/decisions_md.py",
             "scripts/checks/decisions/**",
         } <= self._globs("validate_supersession_annotations")
@@ -164,7 +164,7 @@ _CLOSURE_INPUTS: dict[str, tuple[str, ...]] = {
     "validate_supersession_annotations": (
         "docs/DECISIONS.md",
         "docs/DECISIONS_ARCHIVE.md",
-        "config/decision_supersession_waivers.yaml",
+        "ontheloop/decisions/supersession_waivers.yaml",
         "scripts/decisions_md.py",
         "scripts/checks/decisions/validate_supersession_annotations.py",
         "scripts/checks/_common.py",
@@ -197,7 +197,7 @@ class TestClosureMembersAreCovered:
 
     @staticmethod
     def _covered(name: str, path: str) -> bool:
-        globs = next(e for e in _manifest.ENTRIES if e.name == name).pre_globs or ()
+        globs = registry.entry_globs(next(e for e in _manifest.ENTRIES if e.name == name)) or ()
         return any(fnmatch(path, glob) for glob in globs)
 
     @pytest.mark.parametrize(

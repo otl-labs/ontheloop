@@ -488,8 +488,8 @@ def _report(tmp_path: Path, plan: dict, *, gating: dict[str, bool] | None = None
         return plan_obligations.build_report(path)
 
 
-def test_near_cap_structural_scope_row_is_reported(tmp_path: Path) -> None:
-    fx.write_structural_registry(tmp_path, limit=10)
+def test_near_cap_structural_scope_row_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fx.write_structural_registry(tmp_path, 10, monkeypatch)
     fx.write(tmp_path, "docs/contracts/c.yaml", "a: 1\n" * 10)
     with patch.object(_common, "ROOT", tmp_path):
         report = _report(tmp_path, fx.make_plan(("docs/contracts/c.yaml", "Modify", "p")))
@@ -521,7 +521,7 @@ def test_scoped_import_edge_and_baselined_check_obligate_companions(tmp_path: Pa
     with patch.object(registry, "_ALL_ENTRIES", {fake.name: fake}):
         report = _report(tmp_path, plan)
     assert "scripts/checks/fake/_manifest.py is required in scope" in report
-    assert "config/check_accounting_baseline.yaml is required in scope" in report
+    assert "ontheloop/checks/accounting_baseline.yaml is required in scope" in report
 
 
 def test_undecidable_bundled_rec_acceptance_is_reported(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

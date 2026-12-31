@@ -36,7 +36,7 @@ tree before anything is committed (ambient resolution would see no flip yet, sin
 ``implementation_declared`` is set only at the commit-flow step).
 
 The scope_file_is_prose_gated sanction kind (prose_budgets_ratchet_down) sanctions
-config/prose_budgets.yaml only when a prose-gated surface is in declared scope AND the registry's
+ontheloop/checks/prose_budgets.yaml only when a prose-gated surface is in declared scope AND the registry's
 base-to-working diff is decrease-only (every entry value <= base, every other byte identical); it
 is inert when the plan declares the registry itself, and never appends to ``failed`` -- a diff it
 declines to sanction falls through to the ordinary out-of-scope STOP.

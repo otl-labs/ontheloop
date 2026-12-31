@@ -6,7 +6,7 @@ by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 
 from __future__ import annotations
 
-from scripts.checks._schema import COMMON_GLOBS, Entry
+from scripts.checks._schema import COMMON_GLOBS, REGISTRY_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -15,10 +15,10 @@ ENTRIES: tuple[Entry, ...] = (
         pre=True,
         pre_globs=(
             "logs/.recommendations-log.jsonl",
-            "config/agent/executor/capabilities.yaml",
+            "role:executor_capabilities",
             "scripts/checks/executor/**",
             *COMMON_GLOBS,
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),

@@ -26,6 +26,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts import contract_rules
+
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SCRIPTS_DIR = _REPO_ROOT / "scripts"
 
@@ -102,6 +104,9 @@ def _scripts_frames(scripts_dir: Path) -> tuple[str, ...]:
 
 
 def install(monkeypatch: pytest.MonkeyPatch) -> YamlParseLog:
+    # A remembered text constructs no loader: off for this test, so it counts every parse its calls ask for.
+    contract_rules.clear_parse_memory()
+    monkeypatch.setattr(contract_rules, "PARSE_MEMORY_ON", False)
     log = YamlParseLog()
     real_reader_init = yaml.reader.Reader.__init__
     real_csafe_init = yaml.CSafeLoader.__init__

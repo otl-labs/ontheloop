@@ -197,16 +197,32 @@ def test_class_and_head_rule_come_from_merge_checks(bound_root: Path, monkeypatc
 
 
 def test_changed_files_paginates_and_marks_a_300_file_list_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
-    pages = {
-        1: {"files": [_f(f"a{i}") for i in range(100)], "merge_base_commit": {"sha": "m"}},
-        2: {"files": [_f(f"b{i}") for i in range(100)]},
-        3: {"files": [_f(f"c{i}") for i in range(100)]},
-    }
-    monkeypatch.setattr(resolve_pr, "get_json", lambda path, token: pages[int(path.rsplit("page=", 1)[1])])
+    page = {"files": [_f(f"a{i}") for i in range(300)], "merge_base_commit": {"sha": "m"}}
+    monkeypatch.setattr(resolve_pr, "get_json", lambda path, token: page)
     files, unknown, merge_base = route.changed_files("o/r", "main", "h", "t")
     assert len(files) == 300 and unknown is True and merge_base == "m"
     monkeypatch.setattr(resolve_pr, "get_json", lambda path, token: {"merge_base_commit": {"sha": "m"}})
     assert route.changed_files("o/r", "main", "h", "t")[1] is True
+
+
+def test_a_compare_listing_over_one_page_is_known(monkeypatch: pytest.MonkeyPatch) -> None:
+    """GitHub puts every changed file, up to 300, on page 1 and no files key on later pages."""
+    seen: list[str] = []
+    size = [0]
+
+    def fake(path: str, token: Any) -> Any:
+        seen.append(path)
+        if path.endswith("page=1"):
+            return {"files": [_f(f"a{i}") for i in range(size[0])], "merge_base_commit": {"sha": "m"}, "commits": [{}] * 3}
+        return {"merge_base_commit": {"sha": "m"}, "commits": []}
+
+    monkeypatch.setattr(resolve_pr, "get_json", fake)
+    for count in (100, 172, 299):
+        size[0] = count
+        seen.clear()
+        files, unknown, merge_base = route.changed_files("o/r", "main", "h", "t")
+        assert (len(files), unknown, merge_base) == (count, False, "m")
+        assert len(seen) == 1 and seen[0].endswith("page=1")
 
 
 def test_main_logs_routes_and_writes_the_routes_file(
@@ -364,7 +380,9 @@ def _workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, advisory: str | 
     """A main checkout under GITHUB_WORKSPACE whose advisory_runs row defaults line is replaced by `advisory`."""
     main = tmp_path / "ws" / "main"
     (main / "docs/contracts").mkdir(parents=True)
-    (main / route.PERSONAS_CONTRACT).write_text((ROOT / route.PERSONAS_CONTRACT).read_text(encoding="utf-8"))
+    (main / "ontheloop/agents").mkdir(parents=True)
+    for rel in route.persona_index.rels():
+        (main / rel).write_text((ROOT / rel).read_text(encoding="utf-8"))
     text = (ROOT / route.CONFIG).read_text(encoding="utf-8")
     if advisory is not None:
         row = "  - id: gates.code_reviewer.advisory_runs\n"

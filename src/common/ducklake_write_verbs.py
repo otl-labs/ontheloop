@@ -26,6 +26,11 @@ class WriteVerb:
     params_schema: dict[str, Any]
 
 
+_CLOSING: dict[str, dict[str, Any]] = {
+    "closure_record": {"type": "object"},
+    "closing_sha": {"type": ["string", "null"]},
+}
+
 VERB_REGISTRY: dict[str, WriteVerb] = {
     wv.verb: wv
     for wv in (
@@ -33,11 +38,12 @@ VERB_REGISTRY: dict[str, WriteVerb] = {
             verb="write_ops",
             description=(
                 "Raw SCD2 upsert into an ops_* table (history MERGE-on-ULID append + current "
-                "write-through, schema-gated, bounded-OCC-retried). No id allocation, no require_exists."
+                "write-through, schema-gated, bounded-OCC-retried). No id allocation, no require_exists. Over a stored "
+                "row, the closure_record rule of update_ops applies."
             ),
             params_schema={
                 "type": "object",
-                "properties": {"table": {"type": "string"}, "record": {"type": "object"}},
+                "properties": {"table": {"type": "string"}, "record": {"type": "object"}, **_CLOSING},
                 "required": ["table", "record"],
             },
         ),
@@ -46,11 +52,13 @@ VERB_REGISTRY: dict[str, WriteVerb] = {
             description=(
                 "Update an existing ops_* record (record is the FULL merged row). Loud-fails "
                 "(ReferentialError) if the merge key is absent, or (StatusTransitionError) if the "
-                "update would silently reactivate a resolved rec."
+                "update would silently reactivate a resolved rec. A move of a stored rec into a resolved status needs "
+                "closure_record (a holds verdict with its closing_sha, a closure basis or an attested approval), checked "
+                "against the stored row; an absent or unfit one is refused 422 closure_record."
             ),
             params_schema={
                 "type": "object",
-                "properties": {"table": {"type": "string"}, "record": {"type": "object"}},
+                "properties": {"table": {"type": "string"}, "record": {"type": "object"}, **_CLOSING},
                 "required": ["table", "record"],
             },
         ),

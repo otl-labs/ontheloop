@@ -13,6 +13,7 @@ from scripts.checks import _common, registry
 from scripts.checks.contracts import release_table
 from scripts.ops_portal import source_registry
 from scripts.paths import contract_rel, role_rel
+from scripts.personas import persona_index
 
 _LIVE_ID = re.compile(r"[a-z0-9]+(?:[-_][a-z0-9]+)*")
 
@@ -37,6 +38,7 @@ SCANNED_PATHS: tuple[str, ...] = (
     "scripts/backlog_health/escalate.py",
     "scripts/telemetry_verify/alarms.py",
     "scripts/ci/actions_capacity_alarm.py",
+    "scripts/ci/batch_alarm.py",
     "scripts/convergence_health/dispatch_integrity.py",
     "scripts/preflight/reversal_reviews.py",
     "scripts/checks/decisions/append_only_census_recs.py",
@@ -162,13 +164,11 @@ def _persona_part_findings(root: Path, rows: release_table.Table | None, shipped
     executor-personas.yaml names every persona, so standing there is no proof that an adopter gets the id: the persona's
     contract is. _reference_findings reports an index that cannot be read.
     """
-    import yaml  # noqa: PLC0415
-
     index = contract_rel("executor-personas.yaml")
     try:
-        personas = yaml.safe_load((root / index).read_text(encoding="utf-8"))["personas"]
+        personas = persona_index.load(root)["personas"]
         named = [(row["registry_key"], row.get("contract")) for row in personas if "registry_key" in row]
-    except (OSError, UnicodeDecodeError, yaml.YAMLError, KeyError, TypeError, AttributeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return []
     own = {e.get("canonical_id") for e in instance if isinstance(e, dict)}
     by_index = {e.get("canonical_id") for e in shipped if isinstance(e, dict) and e.get("shipped_by") == index}
@@ -186,6 +186,24 @@ def _persona_part_findings(root: Path, rows: release_table.Table | None, shipped
             findings.append(
                 f"{shipped_rel} '{cid}' is a persona whose contract {contract} does not ship; it belongs in {instance_rel}"
             )
+    return findings
+
+
+def _persona_row_findings(root: Path, rows: release_table.Table | None) -> list[str]:
+    """Hold each personas row in the part of the index that its contract's release class decides."""
+    try:
+        parts = persona_index.load_parts(root)
+        persona_index.join(*parts)
+    except (OSError, ValueError):
+        return []  # _reference_findings reports an index that cannot be read, and one with a single part has no choice
+    if rows is None:
+        return []
+    findings = []
+    for ships, part, rel, other in zip((True, False), parts, persona_index.rels(), reversed(persona_index.rels())):
+        for row in part["personas"]:
+            if _ships(rows, str(row.get("contract"))) is not ships:
+                does = "does not ship" if ships else "ships"
+                findings.append(f"{rel} persona '{row.get('persona')}': its contract {does}, so its row belongs in {other}")
     return findings
 
 
@@ -234,10 +252,13 @@ def _reference_findings(root: Path, live: set[str], legacy: dict[str, str | None
         if not path.exists():
             continue
         try:
-            names = list(read(yaml.safe_load(path.read_text(encoding="utf-8"))))
+            data = (
+                persona_index.load(root) if read is _persona_references else yaml.safe_load(path.read_text(encoding="utf-8"))
+            )
+            names = list(read(data))
             if not all(isinstance(name, str) for name in names):
                 raise TypeError(f"a {what} is not a string")
-        except (OSError, UnicodeDecodeError, yaml.YAMLError, KeyError, TypeError, AttributeError) as exc:
+        except (OSError, ValueError, yaml.YAMLError, KeyError, TypeError, AttributeError) as exc:
             findings.append(f"{rel} could not be read for its {what} references: {type(exc).__name__}: {exc}")
             continue
         counts[rel] = len(names)
@@ -280,6 +301,7 @@ def check_source_registry(failed: list[str]) -> None:
     violations += _partition_findings(_common.ROOT, rows, shipped, instance)
     entries = [e for e in (*shipped, *instance) if isinstance(e, dict)]
     violations += _persona_part_findings(_common.ROOT, rows, shipped, instance)
+    violations += _persona_row_findings(_common.ROOT, rows)
     live, legacy = source_registry.registry_ids(entries)
     shipped_ids = {e.get("canonical_id") for e in shipped if isinstance(e, dict)}
     valid_ids = live | legacy.keys()

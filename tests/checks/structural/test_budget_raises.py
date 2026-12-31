@@ -9,6 +9,8 @@ import io
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from scripts.checks import registry
 from scripts.checks._marker_guard import registry_rel
 from scripts.checks.structural import _byte_raises
@@ -18,12 +20,17 @@ from scripts.checks.structural.budget_raises import (
     frozen_base_violations,
     validate_structural_size_budget_raises,
 )
+from scripts.paths import role_rel, use_project
+from tests.fixtures.project_root import make_fixture_project, with_own_roles
+from tests.fixtures.structural_registry import write_registry
+
+_REG = role_rel("structural_size_budgets")
 
 
 def _write_current(tmp_path: Path, body: str) -> None:
-    config_dir = tmp_path / "config"
-    config_dir.mkdir(exist_ok=True)
-    (config_dir / "structural_size_budgets.yaml").write_text(body, encoding="utf-8")
+    path = tmp_path / _REG
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body, encoding="utf-8")
 
 
 def _write_decisions(tmp_path: Path, decision_numbers: list[int], mentions: dict[int, str] | None = None) -> None:
@@ -59,7 +66,7 @@ class TestTheCriticalSeam:
         _write_current(tmp_path, body)
         _write_decisions(tmp_path, [])
 
-        text = (tmp_path / "config" / "structural_size_budgets.yaml").read_text(encoding="utf-8")
+        text = (tmp_path / _REG).read_text(encoding="utf-8")
         budgets = _BUDGET_SPEC.extractor(text)
         long_line = _LONG_LINE_SPEC.extractor(text)
 
@@ -69,7 +76,7 @@ class TestTheCriticalSeam:
     def test_sections_do_not_cross_leak(self, tmp_path: Path) -> None:
         body = _BASE_CLASSES_BLOCK + "budgets:\n  config/heavy.yaml: 800\nlong_line_budgets:\n  config/long.yaml: 2200\n"
         _write_current(tmp_path, body)
-        text = (tmp_path / "config" / "structural_size_budgets.yaml").read_text(encoding="utf-8")
+        text = (tmp_path / _REG).read_text(encoding="utf-8")
         budgets = _BUDGET_SPEC.extractor(text)
         long_line = _LONG_LINE_SPEC.extractor(text)
 
@@ -308,6 +315,32 @@ class TestFrozenBaseViolations:
         assert len(failed) == 1
         assert "is frozen in the base config" in buf.getvalue()
 
+    @pytest.mark.parametrize("base_is_split", [False, True])
+    def test_a_frozen_file_newly_deferred_in_the_rosters_reds_the_gate(self, tmp_path: Path, base_is_split: bool) -> None:
+        """The base is one file on the change that split the registry and two files after it."""
+        base, head = tmp_path / "base", with_own_roles(make_fixture_project(tmp_path))
+        if base_is_split:
+            write_registry(base, _FROZEN_BASE)
+        else:
+            (base / _REG).parent.mkdir(parents=True)
+            (base / _REG).write_text(_FROZEN_BASE, encoding="utf-8")
+        added = _PLATFORM_DEFERRAL + (
+            "      docs/ROADMAP-SEMANTO.yaml:\n        incumbent: validate_platform_roadmap\n        authorized_by: dec-166\n"
+        )
+        write_registry(head, _FROZEN_BASE.replace(_PLATFORM_DEFERRAL, added))
+        _write_decisions(head, [166], mentions={166: "docs/ROADMAP-SEMANTO.yaml"})
+
+        def base_reader(rel: str) -> str | None:
+            path = base / rel
+            return path.read_text(encoding="utf-8") if path.is_file() else None
+
+        failed: list[str] = []
+        buf = io.StringIO()
+        with use_project(head), contextlib.redirect_stdout(buf):
+            validate_structural_size_budget_raises(failed, base_reader=base_reader)
+        assert len(failed) == 1
+        assert "NEWLY deferred" in buf.getvalue()
+
 
 class TestBaseUnreachableContract:
     def test_unreachable_base_skips_and_evaluates_no_frozen_leg(self, tmp_path: Path) -> None:
@@ -389,7 +422,7 @@ class TestExaminedDeclaration:
         assert failed == []
         assert decl is not None
         assert decl.kind == "skipped"
-        assert decl.reason == "config/structural_size_budgets.yaml not found"
+        assert decl.reason == f"{_REG} not found"
 
     def test_unreachable_base_declares_skipped(self, tmp_path: Path) -> None:
         _write_current(tmp_path, _TWO_SECTION_BODY)
@@ -456,16 +489,16 @@ class TestExaminedDeclaration:
 
         with patch("scripts.checks._common.ROOT", tmp_path), contextlib.redirect_stdout(io.StringIO()):
             validate_structural_size_budget_raises([], base_reader=_recording_reader)
-        assert calls.count("config/structural_size_budgets.yaml") == 1
+        assert calls.count(_REG) == 1
         assert set(calls) <= {
-            "config/structural_size_budgets.yaml",
+            _REG,
             "docs/DECISIONS.md",
             "docs/DECISIONS_ARCHIVE.md",
-            "docs/contracts/path-roles.yaml",
+            "scripts/paths/roles.yaml",
         }
 
     def test_live_registry_examines_every_entry(self) -> None:
-        live = (Path(__file__).resolve().parents[3] / "config" / "structural_size_budgets.yaml").read_text(encoding="utf-8")
+        live = (Path(__file__).resolve().parents[3] / _REG).read_text(encoding="utf-8")
         registry.pop_declaration()
         failed: list[str] = []
         with contextlib.redirect_stdout(io.StringIO()):

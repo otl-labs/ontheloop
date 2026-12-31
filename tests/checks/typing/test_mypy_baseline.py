@@ -12,7 +12,7 @@ from scripts.checks import registry
 from scripts.checks.typing import mypy_baseline
 from scripts.checks.typing.mypy_baseline import _SPEC
 from tests.fixtures.declared_testpaths import declare_source_roots
-from tests.fixtures.project_root import fixture_project  # noqa: F401
+from tests.fixtures.project_root import fixture_project, with_own_roles  # noqa: F401
 
 
 @pytest.fixture(autouse=True)
@@ -35,9 +35,9 @@ class TestLoadBaseline:
         assert mypy_baseline.load_baseline(p) == {}
 
     def test_uses_common_root_when_path_omitted(self, tmp_path: Path) -> None:
-        config_dir = tmp_path / "config"
-        config_dir.mkdir()
-        (config_dir / "mypy_baseline.yaml").write_text("entries:\n  scripts/x.py: 3\n", encoding="utf-8")
+        checks_dir = tmp_path / "ontheloop/checks"
+        checks_dir.mkdir(parents=True, exist_ok=True)
+        (checks_dir / "mypy_baseline.yaml").write_text("entries:\n  scripts/x.py: 3\n", encoding="utf-8")
         with patch("scripts.checks._common.ROOT", tmp_path):
             assert mypy_baseline.load_baseline() == {"scripts/x.py": 3}
 
@@ -80,6 +80,15 @@ def test_invocation_pins_name_the_declared_folders_literally(tmp_path: Path, mon
     assert called_args[0] == [mypy_baseline._common.PYTHON, "-m", "mypy", "scripts", "packages/x/src/pkg"]
     assert called_kwargs["env"]["MYPYPATH"].split(os.pathsep) == [str(project), f"{project}/packages/x/src", "/own"]
     assert called_kwargs["cwd"] == project
+
+
+def test_named_files_replace_the_source_roots_and_silence_their_imports() -> None:
+    stdout = "Success: no issues found in 1 source file\n"
+    with patch("scripts.checks._common.run", return_value=MagicMock(stdout=stdout)) as mock_run:
+        failed: list[str] = []
+        assert mypy_baseline.mypy_stdout(failed, ["scripts/a.py", "src/b.py"]) == stdout
+    assert failed == []
+    assert mock_run.call_args.args[0][1:] == ["-m", "mypy", "--follow-imports=silent", "scripts/a.py", "src/b.py"]
 
 
 class TestRunMypy:
@@ -138,10 +147,10 @@ class TestRunMypy:
 
 class TestValidateMypyRatchet:
     def _write_baseline(self, tmp_path: Path, entries: dict[str, int]) -> None:
-        config_dir = tmp_path / "config"
-        config_dir.mkdir(exist_ok=True)
+        checks_dir = tmp_path / "ontheloop/checks"
+        checks_dir.mkdir(parents=True, exist_ok=True)
         lines = ["entries:"] + [f"  {k}: {v}" for k, v in entries.items()]
-        (config_dir / "mypy_baseline.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (checks_dir / "mypy_baseline.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def test_measured_equals_baseline_passes(self, tmp_path: Path) -> None:
         self._write_baseline(tmp_path, {"scripts/x.py": 5})
@@ -233,9 +242,9 @@ class TestValidateMypyRatchet:
 
 class TestValidateMypyBaselineEdits:
     def _write_current(self, tmp_path: Path, body: str) -> None:
-        config_dir = tmp_path / "config"
-        config_dir.mkdir(exist_ok=True)
-        (config_dir / "mypy_baseline.yaml").write_text(body, encoding="utf-8")
+        checks_dir = tmp_path / "ontheloop/checks"
+        checks_dir.mkdir(parents=True, exist_ok=True)
+        (checks_dir / "mypy_baseline.yaml").write_text(body, encoding="utf-8")
 
     def _write_decisions(self, tmp_path: Path, decision_numbers: list[int], mentions: dict[int, str] | None = None) -> None:
         docs_dir = tmp_path / "docs"
@@ -370,8 +379,9 @@ class TestValidateMypyBaselineEdits:
 
 class TestAccountingDeclaration:
     def test_edits_guard_declares_entry_count(self, fixture_project: Path) -> None:  # noqa: F811
-        (fixture_project / "config").mkdir(exist_ok=True)
-        (fixture_project / "config" / "mypy_baseline.yaml").write_text(
+        with_own_roles(fixture_project)
+        (fixture_project / "ontheloop/checks").mkdir(parents=True, exist_ok=True)
+        (fixture_project / "ontheloop/checks/mypy_baseline.yaml").write_text(
             "entries:\n  scripts/x.py: 5\n  scripts/y.py: 2\n", encoding="utf-8"
         )
         (fixture_project / "docs").mkdir(exist_ok=True)
@@ -383,8 +393,9 @@ class TestAccountingDeclaration:
         assert (declaration.kind, declaration.count, declaration.unit) == ("examined", 2, "baseline_entries")
 
     def test_ratchet_declares_union_count(self, fixture_project: Path) -> None:  # noqa: F811
-        (fixture_project / "config").mkdir(exist_ok=True)
-        (fixture_project / "config" / "mypy_baseline.yaml").write_text("entries:\n  scripts/x.py: 5\n", encoding="utf-8")
+        with_own_roles(fixture_project)
+        (fixture_project / "ontheloop/checks").mkdir(parents=True, exist_ok=True)
+        (fixture_project / "ontheloop/checks/mypy_baseline.yaml").write_text("entries:\n  scripts/x.py: 5\n", encoding="utf-8")
         registry.pop_declaration()
         mypy_baseline.validate_mypy_ratchet([], measured={"scripts/x.py": 5, "scripts/z.py": 0})
         declaration = registry.pop_declaration()
@@ -396,7 +407,7 @@ class TestSeed:
     def test_seed_writes_initial_roster_for_files_with_at_least_one_error(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        (tmp_path / "config").mkdir()
+        (tmp_path / "ontheloop/checks").mkdir(parents=True)
         with (
             patch("scripts.checks._common.ROOT", tmp_path),
             patch(
@@ -405,16 +416,16 @@ class TestSeed:
             ),
         ):
             rc = mypy_baseline._seed()
-            result = mypy_baseline.load_baseline(tmp_path / "config" / "mypy_baseline.yaml")
+            result = mypy_baseline.load_baseline(tmp_path / "ontheloop/checks/mypy_baseline.yaml")
 
         assert rc == 0
         assert result == {"scripts/x.py": 3}
         assert "Seeded 1 entries totalling 3 errors" in capsys.readouterr().out
 
     def test_seed_refuses_when_baseline_already_exists(self, tmp_path: Path) -> None:
-        config_dir = tmp_path / "config"
-        config_dir.mkdir()
-        (config_dir / "mypy_baseline.yaml").write_text("entries:\n  scripts/x.py: 1\n", encoding="utf-8")
+        checks_dir = tmp_path / "ontheloop/checks"
+        checks_dir.mkdir(parents=True, exist_ok=True)
+        (checks_dir / "mypy_baseline.yaml").write_text("entries:\n  scripts/x.py: 1\n", encoding="utf-8")
 
         with (
             patch("scripts.checks._common.ROOT", tmp_path),
@@ -437,15 +448,15 @@ class TestSeed:
             rc = mypy_baseline._seed()
 
         assert rc == 1
-        assert not (tmp_path / "config" / "mypy_baseline.yaml").exists()
+        assert not (tmp_path / "ontheloop/checks/mypy_baseline.yaml").exists()
 
 
 class TestUpdate:
     def _write_baseline(self, tmp_path: Path, entries: dict[str, int]) -> None:
-        config_dir = tmp_path / "config"
-        config_dir.mkdir(exist_ok=True)
+        checks_dir = tmp_path / "ontheloop/checks"
+        checks_dir.mkdir(parents=True, exist_ok=True)
         lines = ["entries:"] + [f"  {k}: {v}" for k, v in entries.items()]
-        (config_dir / "mypy_baseline.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (checks_dir / "mypy_baseline.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def test_lowers_improved_entry(self, tmp_path: Path) -> None:
         self._write_baseline(tmp_path, {"scripts/x.py": 10})
@@ -454,7 +465,7 @@ class TestUpdate:
             patch("scripts.checks.typing.mypy_baseline._run_mypy", return_value={"scripts/x.py": 4}),
         ):
             rc = mypy_baseline._update()
-            result = mypy_baseline.load_baseline(tmp_path / "config" / "mypy_baseline.yaml")
+            result = mypy_baseline.load_baseline(tmp_path / "ontheloop/checks/mypy_baseline.yaml")
 
         assert rc == 0
         assert result == {"scripts/x.py": 4}
@@ -466,7 +477,7 @@ class TestUpdate:
             patch("scripts.checks.typing.mypy_baseline._run_mypy", return_value={"scripts/x.py": 0}),
         ):
             mypy_baseline._update()
-            result = mypy_baseline.load_baseline(tmp_path / "config" / "mypy_baseline.yaml")
+            result = mypy_baseline.load_baseline(tmp_path / "ontheloop/checks/mypy_baseline.yaml")
 
         assert "scripts/x.py" not in result
 
@@ -477,7 +488,7 @@ class TestUpdate:
             patch("scripts.checks.typing.mypy_baseline._run_mypy", return_value={}),
         ):
             mypy_baseline._update()
-            result = mypy_baseline.load_baseline(tmp_path / "config" / "mypy_baseline.yaml")
+            result = mypy_baseline.load_baseline(tmp_path / "ontheloop/checks/mypy_baseline.yaml")
 
         assert result == {}
 
@@ -488,7 +499,7 @@ class TestUpdate:
             patch("scripts.checks.typing.mypy_baseline._run_mypy", return_value={"scripts/x.py": 9}),
         ):
             mypy_baseline._update()
-            result = mypy_baseline.load_baseline(tmp_path / "config" / "mypy_baseline.yaml")
+            result = mypy_baseline.load_baseline(tmp_path / "ontheloop/checks/mypy_baseline.yaml")
 
         assert result == {"scripts/x.py": 5}
 
@@ -502,7 +513,7 @@ class TestUpdate:
             ),
         ):
             mypy_baseline._update()
-            result = mypy_baseline.load_baseline(tmp_path / "config" / "mypy_baseline.yaml")
+            result = mypy_baseline.load_baseline(tmp_path / "ontheloop/checks/mypy_baseline.yaml")
 
         assert "scripts/newly_dirty.py" not in result
 
@@ -514,7 +525,7 @@ class TestUpdate:
             rc = mypy_baseline._update()
 
         assert rc == 0
-        assert not (tmp_path / "config" / "mypy_baseline.yaml").exists()
+        assert not (tmp_path / "ontheloop/checks/mypy_baseline.yaml").exists()
         mock_run_mypy.assert_not_called()
 
     def test_against_empty_roster_writes_nothing(self, tmp_path: Path) -> None:
@@ -540,7 +551,7 @@ class TestUpdate:
             patch("scripts.checks.typing.mypy_baseline._run_mypy", side_effect=fake_run_mypy),
         ):
             rc = mypy_baseline._update()
-            result = mypy_baseline.load_baseline(tmp_path / "config" / "mypy_baseline.yaml")
+            result = mypy_baseline.load_baseline(tmp_path / "ontheloop/checks/mypy_baseline.yaml")
 
         assert rc == 1
         assert result == {"scripts/x.py": 5}  # untouched

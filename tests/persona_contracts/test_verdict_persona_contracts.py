@@ -7,7 +7,7 @@ from pathlib import Path
 
 import yaml
 
-from scripts.personas import scout_input
+from scripts.personas import persona_index, scout_input
 from scripts.roadmap import plan_fingerprint
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -94,7 +94,7 @@ STEP_MAP = {
 
 
 def test_three_verdict_personas_registered_pending() -> None:
-    rows = {r["persona"]: r for r in _load(INDEX)["personas"]}
+    rows = {r["persona"]: r for r in persona_index.load(ROOT)["personas"]}
     for persona, (contract, rendered, _skill, add, _enum) in PERSONAS.items():
         row = rows[persona]
         assert row["kind"] == "verdict"
@@ -215,6 +215,23 @@ def test_code_reviewer_reads_trees_under_its_budget():
     skill = " ".join((ROOT / PERSONAS["code_reviewer"][2]).read_text(encoding="utf-8").split())
     assert rule in template
     assert rule in skill
+
+
+def test_code_reviewer_names_the_recorded_author_rule() -> None:
+    sentence = (
+        "Authors: change_evidence holds text only from authors the project records and from the workflow bot; "
+        "the bot's text proves nothing, except (d)'s trusted plan comment from the login review_guidance names."
+    )
+    contract = _load(PERSONAS["code_reviewer"][0])
+    rendered = (ROOT / PERSONAS["code_reviewer"][1]).read_text(encoding="utf-8")
+    skill = (ROOT / PERSONAS["code_reviewer"][2]).read_text(encoding="utf-8")
+    assert sentence in " ".join(contract["prompt_template"].split())
+    assert sentence in " ".join(rendered.split())
+    assert "comments by recorded authors and the workflow bot" in " ".join(skill.split())
+    description = contract["input_schema"]["properties"]["change_evidence"]["description"]
+    assert "authors the project records" in description and "the workflow bot" in description
+    for text in (contract["prompt_template"], rendered, skill, description):
+        assert "association" not in text
 
 
 def test_decision_scout_declares_read_tree() -> None:

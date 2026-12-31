@@ -112,12 +112,8 @@ class TestResolveBehaviour:
 
         passed = re.search(r'"\$ROOT/(ontheloop/[^"]+)"', RESOLVE_SH.read_text(encoding="utf-8"))
         assert passed is not None
-        assert (
-            passed.group(1)
-            == yaml.safe_load((ROOT / "docs/contracts/project-configuration.yaml").read_text(encoding="utf-8"))["files"][
-                "project_file"
-            ]
-        )
+        table = yaml.safe_load((ROOT / "scripts/paths/files.yaml").read_text(encoding="utf-8"))
+        assert passed.group(1) == table["files"]["project_file"]
 
     def test_missing_file_fails_closed(self, tmp_path: Path) -> None:
         action_dir = _make_repo_tree(tmp_path, None)

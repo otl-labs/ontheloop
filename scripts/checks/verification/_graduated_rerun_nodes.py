@@ -5,13 +5,19 @@ Pure ast: no pytest import, no collection. A node id "path.py[::Class[::Nested]]
 when the file exists and the Class/function segments are found by an ast walk (a "[...]" parameter suffix is
 stripped, so a stale parameter id still resolves -- a declared residual). Flags are skipped, and the value
 of a flag that takes one (-k, -m, ...) is skipped with it.
+
+pytest_arg_lists classifies a record as suite-covered. It reads a test_selector, a plain pytest argv, a bash -c
+script of plain pytest calls, and a command_output_matches over a plain pytest argv that looks only for a passed
+count. A bash -c pytest call with no path argument counts as covered, because the suite runs the whole tree.
 """
 
 from __future__ import annotations
 
 import ast
 import re
-from pathlib import Path
+import shlex
+from fnmatch import fnmatchcase
+from pathlib import Path, PurePosixPath
 
 _VALUED_FLAGS = frozenset(
     {
@@ -32,6 +38,11 @@ _VALUED_FLAGS = frozenset(
         "--timeout",
     }
 )
+_WRAPPED_FLAGS = frozenset({"-q", "--no-cov"})
+# An output pattern that says only that pytest reported passes: "3 passed", "\d+ passed", " passed" or "passed".
+_PASSED_COUNT_RE = re.compile(r"(?:[0-9]+ | |\\d\+ )?passed")
+# Anything bash reads differently from shlex: a script holding one is executed, never read.
+_SHELL_CHARS = frozenset("&|<>$`;(){}*?~#\\\r")
 _TRIVIAL_BASES = frozenset({"object", "TestCase", "unittest.TestCase"})
 _SUMMARY_BANNER_RE = re.compile(r"^=+ short test summary info =+$")
 _COUNT_LINE_RE = re.compile(r"^(?:=+ )?((?:\d+ [a-z ]+(?:, )?)+|no tests ran) in [\d.]+s\b")
@@ -75,6 +86,70 @@ def failure_summary(output: str) -> str:
     if counts:
         parts.append(counts[-1])
     return "; ".join(parts)
+
+
+def _argv_pytest_args(argv: list[str], heads: tuple[str, ...]) -> list[str] | None:
+    if len(argv) >= 3 and argv[0] in heads and argv[1:3] == ["-m", "pytest"]:
+        return argv[3:]
+    return None
+
+
+def _suite_path(arg: str, root: Path) -> bool:
+    """Whether the full tier's unit run covers this argument: tests under tests/ that pytest collects by name."""
+    file_part, names = _split(arg)
+    path = PurePosixPath(file_part)
+    if not file_part.startswith("tests/") or ".." in path.parts or "[" in file_part:
+        return False
+    # A helper or an empty directory fails when run by name, so it is run rather than resolved.
+    if names and not (names[-1].startswith(("test_", "Test")) and all(n.startswith("Test") for n in names[:-1])):
+        return False
+    return fnmatchcase(path.name, "test_*.py") or any((root / path).rglob("test_*.py"))
+
+
+def _suite_args(argv: list[str], root: Path, heads: tuple[str, ...]) -> list[str] | None:
+    """The arguments of a pytest argv that uses only -q and --no-cov and only paths the suite runs, else None."""
+    args = _argv_pytest_args(argv, heads)
+    if args is None or not all(a in _WRAPPED_FLAGS if a.startswith("-") else _suite_path(a, root) for a in args):
+        return None
+    return args
+
+
+def _segment_args(segment: str, root: Path, heads: tuple[str, ...]) -> list[str] | None:
+    if _SHELL_CHARS.intersection(segment):
+        return None
+    try:
+        return _suite_args(shlex.split(segment), root, heads)
+    except ValueError:
+        return None
+
+
+def _script_arg_lists(script: str, root: Path, heads: tuple[str, ...]) -> list[list[str]] | None:
+    """One argument list per pytest command of a bash -c script that holds nothing else."""
+    # A line ending in && continues on the next; any other empty side of && is a bash syntax error.
+    joined = re.sub(r"&&[ \t]*\n[ \t\n]*(?=[^ \t\n])", "&& ", script)
+    lists = [_segment_args(s, root, heads) for line in joined.split("\n") if line.strip(" \t") for s in line.split("&&")]
+    found = [args for args in lists if args is not None]
+    return found if found and len(found) == len(lists) else None
+
+
+def pytest_arg_lists(row: dict, root: Path, heads: tuple[str, ...]) -> list[list[str]] | None:
+    """The pytest argument lists of a suite-covered record, else None; `heads` are the interpreters that count."""
+    spec = row.get("check_spec") or {}
+    slot = row.get("primitive_slot")
+    if slot == "test_selector":
+        return [[str(spec.get("node_id", ""))]]
+    argv = [str(a) for a in spec.get("command") or []]
+    if slot == "command_output_matches" and spec.get("use_regex") is True:
+        expected = spec.get("expected")
+        counted = isinstance(expected, str) and _PASSED_COUNT_RE.fullmatch(expected)
+        args = _suite_args(argv, root, heads) if counted else None
+        return [args] if args and node_arguments(args) else None
+    if slot != "command_exit_zero":
+        return None
+    if len(argv) == 3 and argv[:2] == ["bash", "-c"]:
+        return _script_arg_lists(argv[2], root, heads)
+    args = _argv_pytest_args(argv, heads)
+    return None if args is None else [args]
 
 
 def node_arguments(args: list[str]) -> list[str]:

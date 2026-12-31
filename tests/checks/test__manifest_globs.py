@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ast
+from typing import cast
 
 from scripts.checks import _manifest_globs as mg
 from scripts.checks import registry
+from scripts.paths import role_rel
 
 _IMPORT = "from scripts.checks._schema import Entry, CORE\n"
 _SCHEMA = 'CORE = ("a/**", "b/**")\nOTHER = ("c/**",)\n'
@@ -174,6 +176,29 @@ def test_resolve_unknown_name_is_unresolvable() -> None:
     assert mg.resolve(unresolvable, {}) is unresolvable
 
 
+_TO_GLOB = registry.expander(role_rel)
+
+
+def test_role_token_resolves_to_role_path() -> None:
+    """The live registry: a role: pattern reaches the fast tier as the role's own path, never as the token."""
+    tokens = [g for e in registry._ALL_ENTRIES.values() for g in e.pre_globs or () if registry.role_name(g) is not None]
+    assert "role:decisions" in tokens and "role:plans/**" in tokens
+    assert mg.resolve(("role:decisions", "role:plans/**"), {}, _TO_GLOB) == (
+        role_rel("decisions"),
+        role_rel("plans") + "**",
+    )
+    steps = [glob for step in registry.pre_sequence() for glob in step.pre_globs or ()]
+    assert {role_rel("decisions"), role_rel("plans") + "**"} <= set(steps)
+    assert not [glob for glob in steps if registry.role_name(glob) is not None]
+
+
+def test_role_pattern_without_a_path_is_unresolvable() -> None:
+    assert "no role table" in cast(mg.Unresolvable, mg.resolve(("role:decisions",), {})).reason
+    assert mg.resolve(("a/**",), {}) == ("a/**",)
+    assert "nowhere" in cast(mg.Unresolvable, mg.resolve(("a/**", "role:nowhere"), {}, _TO_GLOB)).reason
+    assert mg.resolve((mg.Splat("CORE"),), {"CORE": ("role:decisions",)}, _TO_GLOB) == (role_rel("decisions"),)
+
+
 def test_tier_field_violations_names_each_field() -> None:
     def violations(source: str, tuples: dict[str, tuple[str, ...]] | None = None) -> str:
         call, bindings = _call(source)
@@ -207,10 +232,10 @@ def test_runtime_entries_match_ast_view() -> None:
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) == "Entry":
                 kw = {k.arg: k.value for k in node.keywords}
-                globs = mg.resolve(mg.pre_globs_view(kw.get("pre_globs"), bindings), tuples)
+                globs = mg.resolve(mg.pre_globs_view(kw.get("pre_globs"), bindings), tuples, _TO_GLOB)
                 assert not isinstance(globs, mg.Unresolvable), manifest
                 pre = isinstance(kw.get("pre"), ast.Constant) and bool(kw["pre"].value)
                 seg = kw["full_segment"].value if isinstance(kw.get("full_segment"), ast.Constant) else None
                 ast_entries[ast.literal_eval(kw["name"])] = (pre, seg, globs)
-    runtime = {e.name: (e.pre, e.full_segment, e.pre_globs) for e in registry._ALL_ENTRIES.values()}
+    runtime = {e.name: (e.pre, e.full_segment, registry.entry_globs(e)) for e in registry._ALL_ENTRIES.values()}
     assert runtime == ast_entries

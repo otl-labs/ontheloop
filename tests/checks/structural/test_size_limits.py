@@ -18,6 +18,7 @@ from scripts.checks import registry
 from scripts.checks.structural import _classify
 from scripts.checks.structural import size_limits as sl
 from scripts.checks.structural.size_limits import escape_violations, validate_structural_size_limits
+from tests.fixtures.structural_registry import write_registry
 
 _REGISTRY_TEMPLATE = """\
 schema_version: 1
@@ -61,7 +62,7 @@ def _write_registry(tmp_path: Path, budgets: str = "", long_line_budgets: str = 
     config_dir = tmp_path / "config"
     config_dir.mkdir(exist_ok=True)
     body = _REGISTRY_TEMPLATE.format(budgets=budgets or "  {}", long_line_budgets=long_line_budgets or "  {}")
-    (config_dir / "structural_size_budgets.yaml").write_text(body, encoding="utf-8")
+    write_registry(tmp_path, body)
 
 
 def _clear_cache() -> None:
@@ -217,7 +218,7 @@ class TestValidateStructuralSizeLimits:
             "budgets: {}\n"
             "long_line_budgets: {}\n"
         )
-        (config_dir / "structural_size_budgets.yaml").write_text(registry_text, encoding="utf-8")
+        write_registry(tmp_path, registry_text)
         (config_dir / "big.yaml").write_text("key: value\n" * 501, encoding="utf-8")
 
         _clear_cache()
@@ -515,7 +516,7 @@ class TestBudgetsEntryCapsOverClassCeiling:
             "budgets:\n  docs/ROADMAP-FROZEN.yaml: 400\n"
             "long_line_budgets: {}\n"
         )
-        (config_dir / "structural_size_budgets.yaml").write_text(registry_text, encoding="utf-8")
+        write_registry(tmp_path, registry_text)
         docs = tmp_path / "docs"
         docs.mkdir(exist_ok=True)
         (docs / "ROADMAP-FROZEN.yaml").write_text("key: value\n" * 401, encoding="utf-8")
@@ -565,7 +566,7 @@ class TestRegressionGuardsThatPassOnTheUnmodifiedTree:
             "    max_line_chars: 2000\n"
             "budgets: {}\nlong_line_budgets: {}\n"
         )
-        (config_dir / "structural_size_budgets.yaml").write_text(registry_text, encoding="utf-8")
+        write_registry(tmp_path, registry_text)
         docs = tmp_path / "docs"
         docs.mkdir(exist_ok=True)
         (docs / "ROADMAP-JOINED.yaml").write_text("key: value\n" + ("x" * 2001) + "\n", encoding="utf-8")

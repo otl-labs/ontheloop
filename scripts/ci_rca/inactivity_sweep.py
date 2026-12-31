@@ -7,7 +7,7 @@ Decision 88 -- scripts.ops_portal.ci_rca_lifecycle.list_open_ci_rca_recs; no ad-
 closes those satisfying the purely TIMESTAMP-based deterministic inactivity predicate
 (ci_rca_lifecycle.is_inactive) through the ops portal (update_rec, resolution=stale_no_recurrence,
 with the last_seen + age proof recorded in the closure). Each close passes the closure-basis record
-{rec_id, basis: stale_no_recurrence} as acceptance_verdict; update_rec's gate (closure_gate.assert_closure_basis)
+{rec_id, basis: stale_no_recurrence} as acceptance_verdict; update_rec's gate (closing_record_gate.py)
 recomputes the basis from the stored row, and a refused close leaves the rec open, is listed under "refused" and
 turns the run red. Portal-only writes (Decision 84); never re-stages from a read cache.
 
@@ -25,7 +25,8 @@ from typing import Any
 
 from scripts.ops_portal import inactivity_predicate
 from scripts.ops_portal.ci_rca_lifecycle import is_inactive, list_open_ci_rca_recs
-from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused, basis_record_for, closure_stamps_applicable
+from scripts.ops_portal.closure_basis import basis_record_for
+from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused, closure_stamps_applicable
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")

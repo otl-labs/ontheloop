@@ -14,7 +14,7 @@ def _shrink(repo: Path, line: int) -> None:
     lines = [f"line {i}\n" for i in range(10)]
     lines[line] = "x\n"
     fx.write(repo, "AGENTS.md", "".join(lines))
-    fx.write(repo, "config/prose_budgets.yaml", "s1: 16951\n")
+    fx.write(repo, "ontheloop/checks/prose_budgets.yaml", "s1: 16951\n")
     fx.git(repo, "add", "-A")
     fx.git(repo, "commit", "-m", "shrink")
 
@@ -22,7 +22,7 @@ def _shrink(repo: Path, line: int) -> None:
 def test_second_identical_shrink_merge_is_refused_until_updated(tmp_path: Path) -> None:
     f = fx.Fixture(tmp_path)
     fx.write(f.work, "AGENTS.md", "".join(f"line {i}\n" for i in range(10)))
-    fx.write(f.work, "config/prose_budgets.yaml", _BUDGETS)
+    fx.write(f.work, "ontheloop/checks/prose_budgets.yaml", _BUDGETS)
     fx.git(f.work, "add", "-A")
     fx.git(f.work, "commit", "-m", "base")
     fx.git(f.work, "push", "origin", "main")
@@ -44,9 +44,9 @@ def test_second_identical_shrink_merge_is_refused_until_updated(tmp_path: Path) 
 
     f.fetch_refs(f.work, 2)
     verdict = mo.overlap(f.work, "refs/pr/2", "refs/remotes/origin/main")
-    assert verdict.kind == mo.OVERLAP and verdict.files == ("AGENTS.md", "config/prose_budgets.yaml")
+    assert verdict.kind == mo.OVERLAP and verdict.files == ("AGENTS.md", "ontheloop/checks/prose_budgets.yaml")
     denied = fx.run_shim(project, fx.merge_payload(2), cwd=tmp_path)
-    assert denied.returncode == 2 and "AGENTS.md" in denied.stderr and "config/prose_budgets.yaml" in denied.stderr
+    assert denied.returncode == 2 and "AGENTS.md" in denied.stderr and "ontheloop/checks/prose_budgets.yaml" in denied.stderr
 
     fx.git(f.work, "checkout", "-q", "b")
     fx.git(f.work, "merge", "-q", "--no-edit", "-X", "theirs", "main")

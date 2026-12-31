@@ -35,7 +35,7 @@ DISALLOWED_IDS = {"plan", "guard", "review", "replan", "guard_fresh", "review_fr
 JOBS = [
     ("apply-sandbox", SANDBOX_WORKFLOW, frozenset({"apply"})),
     ("gated-apply", SANDBOX_WORKFLOW, frozenset({"apply"})),
-    ("apply-reconcile", RECONCILE_WORKFLOW, frozenset({"apply", "apply_fresh"})),
+    ("apply-reconcile", RECONCILE_WORKFLOW, frozenset({"apply"})),
     ("gated-apply-reconcile", RECONCILE_WORKFLOW, frozenset({"apply"})),
 ]
 

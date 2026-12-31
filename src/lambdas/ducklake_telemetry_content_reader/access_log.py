@@ -71,6 +71,7 @@ def write(
     session_id: str | None,
     day_from: str | None = None,
     day_to: str | None = None,
+    session_ids: list[str] | None = None,
 ) -> None:
     """Print the line; never raises (it runs in the entrypoint's finally and must not replace the typed answer)."""
     try:
@@ -82,6 +83,7 @@ def write(
             "session_id": session_id,
             "day_from": day_from,
             "day_to": day_to,
+            "session_ids": session_ids,
             "rows": rows,
             "masked_bytes": masked_bytes,
             "mask_counts": mask_counts,

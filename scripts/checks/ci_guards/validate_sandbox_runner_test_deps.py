@@ -37,7 +37,7 @@ full-line and trailing unquoted `#` comments before either marker or install reg
 
 Declares examined()/skipped() (Decision 170): examined(n, unit="jobs") over the ARMED job
 population on the non-vacuous branch; skipped(reason) when no job in the corpus carries either
-marker today -- this check is absent from config/check_accounting_baseline.yaml (Decision 165,
+marker today -- this check is absent from ontheloop/checks/accounting_baseline.yaml (Decision 165,
 shrink-only, frozen _BASELINE_SEED) and cannot be added there, so the declaration is mandatory on
 both branches from its first commit.
 """

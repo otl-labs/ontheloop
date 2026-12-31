@@ -66,5 +66,7 @@ def test_shared_globs_carry_resolver() -> None:
         "scripts/checks/_testpaths.py",
         "scripts/paths/**",
     )
-    assert _schema.CHECKS_TOP_GLOBS == ("scripts/checks/*.py", "scripts/paths/**", "scripts/settings/**")
-    assert _schema.CHECKS_TREE_GLOBS == ("scripts/checks/**", "scripts/paths/**")
+    package = "packages/ontheloop-py/src/**"
+    assert _schema.REGISTRY_GLOBS == ("scripts/checks/registry.py", package)
+    assert _schema.CHECKS_TOP_GLOBS == ("scripts/checks/*.py", package, "scripts/paths/**", "scripts/settings/**")
+    assert _schema.CHECKS_TREE_GLOBS == ("scripts/checks/**", package, "scripts/paths/**")

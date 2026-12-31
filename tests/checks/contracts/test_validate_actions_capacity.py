@@ -59,11 +59,8 @@ def _run(root: Path) -> list[str]:
 def test_real_contract_passes_and_declares_examined(tmp_path: Path) -> None:
     failed: list[str] = []
     validate_actions_capacity(failed)
-    assert (
-        failed == []
-        and registry._CURRENT_DECLARATION.kind == "examined"
-        and registry._CURRENT_DECLARATION.count == _real_row_count()
-    )
+    declaration = registry.pop_declaration()
+    assert failed == [] and declaration.kind == "examined" and declaration.count == _real_row_count()
     assert _run(_tree(tmp_path)) == []
 
 
@@ -73,7 +70,7 @@ def test_rejects_unknown_unit(tmp_path: Path) -> None:
 
 
 def test_rejects_missing_analog_job(tmp_path: Path) -> None:
-    assert _run(_tree(tmp_path, lambda r: r["ledger"]["rows"][1].__setitem__("analog", []))) == [LABEL]
+    assert _run(_tree(tmp_path, lambda r: r["ledger"]["rows"][2].__setitem__("analog", []))) == [LABEL]
     assert _run(_tree(tmp_path / "b", lambda r: r["ledger"]["rows"][0].__setitem__("job_minutes_per_unit", None))) == [LABEL]
 
 
@@ -85,7 +82,7 @@ def test_rejects_missing_workflow_or_job(tmp_path: Path, capsys: pytest.CaptureF
     root = _tree(tmp_path / "c")
     ci = root / ".github/workflows/ci.yml"
     doc = yaml.safe_load(ci.read_text(encoding="utf-8"))
-    doc["jobs"]["main-validate"]["name"] = "Main validate"
+    doc["jobs"]["pr-validate"]["name"] = "PR validate"
     ci.write_text(yaml.safe_dump(doc), encoding="utf-8")
     capsys.readouterr()
     assert _run(root) == [LABEL] and "display name" in capsys.readouterr().out
@@ -134,7 +131,7 @@ def test_unloadable_contract_fails_and_declares_skipped(tmp_path: Path) -> None:
     root = _tree(tmp_path)
     (root / "docs/contracts/actions-capacity.yaml").write_text("cap: {surprise: 1}\n", encoding="utf-8")
     assert _run(root) == [LABEL]
-    assert registry._CURRENT_DECLARATION.kind == "skipped"
+    assert registry.pop_declaration().kind == "skipped"
 
 
 def test_added_ledger_row_passes_and_is_counted(tmp_path: Path) -> None:
@@ -153,4 +150,5 @@ def test_added_ledger_row_passes_and_is_counted(tmp_path: Path) -> None:
     }
     root = _tree(tmp_path, lambda r: r["ledger"]["rows"].append(row))
     assert _run(root) == []
-    assert registry._CURRENT_DECLARATION.kind == "examined" and registry._CURRENT_DECLARATION.count == base + 1
+    declaration = registry.pop_declaration()
+    assert declaration.kind == "examined" and declaration.count == base + 1

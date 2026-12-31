@@ -27,7 +27,7 @@ import yaml
 
 from scripts.ops_portal.acceptance_lint import lint_acceptance_command
 from scripts.ops_portal.writer_transport import _project_ops_record
-from scripts.paths import contract, role
+from scripts.paths import contract, current, role
 from src.common.ducklake_scd2_schema import SchemaGateError, resolve_table_spec, schema_gate
 from src.common.ducklake_write_rules import (
     WRITER_REFERENCE_KINDS,
@@ -124,15 +124,14 @@ def _rec_exists(rec_id: str, reader: object | None = None) -> bool:
 
 
 @functools.lru_cache(maxsize=None)
-def _producer_params(table: str) -> dict[tuple[str, str], dict[str, Any]]:
-    """(column, kind) -> the declared leg's params, from the contract the projection ships from."""
+def _producer_params(table: str, project_root: Path) -> dict[tuple[str, str], dict[str, Any]]:
+    """(column, kind) -> the declared leg's params, from the contract the projection ships from.
+
+    A rule may take values from the active project's rows, so each project is its own entry. Rules that can't be read
+    refuse the write: with no params a declared rule would run in another form than its contract states."""
     from scripts.contract_rules import declared_rules  # noqa: PLC0415
 
-    try:
-        rules = declared_rules(table)
-    except ValueError:
-        return {}
-    return {(r.column, r.kind): dict(r.params) for r in rules}
+    return {(r.column, r.kind): dict(r.params) for r in declared_rules(table)}
 
 
 def _acceptance_lint(column: str, value: object, params: dict[str, Any]) -> None:
@@ -141,6 +140,19 @@ def _acceptance_lint(column: str, value: object, params: dict[str, Any]) -> None
     )
     if not ok:
         raise ValueError(msg)
+
+
+class _AcceptanceClosable:
+    """acceptance_closable for one write: the merge closer must be able to read a verdict from the command (rec-6322)."""
+
+    def __init__(self, source: str, source_changes: bool = False) -> None:
+        self._source, self._source_changes = source, source_changes
+
+    def __call__(self, column: str, value: object, params: dict[str, Any]) -> None:
+        ok, msg = lint_acceptance_command(str(value) if value else "", closable_for_source=self._source)
+        if not ok:
+            hint = " This update changes source, so send a closable acceptance with it." if self._source_changes else ""
+            raise ValueError(f"{msg}{hint}")
 
 
 class _ElementReference:
@@ -204,8 +216,15 @@ class _GlossaryLint:
                 )
 
 
-def _producer_handlers(existing: dict[str, Any] | None) -> dict[str, Callable[[str, object, dict[str, Any]], None]]:
+# A producer leg whose verdict also depends on another column is re-run when that column changes.
+_ALSO_READS = {"acceptance_closable": "source"}
+
+
+def _producer_handlers(
+    existing: dict[str, Any] | None, source: str = ""
+) -> dict[str, Callable[[str, object, dict[str, Any]], None]]:
     return {
+        "acceptance_closable": _AcceptanceClosable(source, bool(existing and source != str(existing.get("source") or ""))),
         "acceptance_lint": _acceptance_lint,
         "array_element_reference": _ElementReference(),
         "glossary_lint": _GlossaryLint(existing),
@@ -265,14 +284,18 @@ def _run_producer_rules(
     targets = [*RowRules.from_projection(fields).producer_exemptions, *references]
     if not targets:
         return ()
-    params, handlers = _producer_params(table), _producer_handlers(existing)
+    stored = existing or {}
+    source = str(projected.get("source", stored.get("source")) or "")
+    params, handlers = _producer_params(table, current().project_root), _producer_handlers(existing, source)
     results: list[LintResult] = []
     for column, kind in targets:
         handler = handlers.get(kind)
         if handler is None:
             raise ValueError(f"{table}.{column}: producer-side rule {kind!r} has no portal handler (fails closed)")
         value = projected.get(column)
-        if not (insert or existing is None or value != existing.get(column)):
+        also = _ALSO_READS.get(kind, column)
+        moved = value != stored.get(column) or projected.get(also, stored.get(also)) != stored.get(also)
+        if not (insert or existing is None or moved):
             results.append(LintResult(column, kind, "skipped"))
             continue
         leg = params.get((column, kind), {})

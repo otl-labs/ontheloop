@@ -75,3 +75,17 @@ def test_implement_reads_build_notes() -> None:
     assert "any `gate: plan-critique` row" in text
     assert "skipped and named in the handoff" in text
     assert "only when the build cannot finish without it" in text
+
+
+def test_an_outside_tool_nit_is_tried_before_it_is_recorded() -> None:
+    plan_cmd = _flat(_PLAN_CMD)
+    start = plan_cmd.index('A nit titled "Outside tool, not traced:" is tried before its disposition is recorded')
+    rule = plan_cmd[start : plan_cmd.index("Escalation (an oscillation interrupt", start)]
+    for phrase in (
+        "run the command it names (read-only, or in a scratch copy)",
+        "fix the plan, record the nit `fixed` and run one more round, a PROCEED included",
+        'record `build-note` with a subject that begins "Outside tool:"',
+        "or that it was not tried",
+    ):
+        assert phrase in rule, phrase
+    assert 'try an "Outside tool, not traced:" nit first (plan.md Step 9)' in _step9()

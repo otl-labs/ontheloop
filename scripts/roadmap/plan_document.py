@@ -370,8 +370,6 @@ class PlanDocument(BaseModel):
 
     def _validate_handoff_policy(self) -> None:
         if self.schema_version in {3, 4, 5, 6, 7}:
-            if self.plan_type == "IMPLEMENTATION" and self.handoff_policy is None:
-                raise ValueError(f"schema_version {self.schema_version} IMPLEMENTATION plans require handoff_policy")
             if self.plan_type != "IMPLEMENTATION" and self.handoff_policy is not None:
                 raise ValueError(f"handoff_policy is only valid on schema_version {self.schema_version} IMPLEMENTATION plans")
         elif self.handoff_policy is not None:

@@ -121,6 +121,29 @@ def test_attach_failure_classifies_to_attach():
 
 
 # ---------------------------------------------------------------------------
+# Error form
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("failing", ["dns", "tcp", "auth", "attach"])
+def test_error_is_the_phase_and_the_exception_class(failing):
+    """`error` has one fixed form in every phase."""
+
+    def outcome(phase):
+        return {"side_effect": ValueError("detail")} if phase == failing else {"return_value": MagicMock()}
+
+    with (
+        patch("src.common.ducklake_connect_probe.socket.getaddrinfo", **outcome("dns")),
+        patch("src.common.ducklake_connect_probe.socket.create_connection", **outcome("tcp")),
+        patch("psycopg2.connect", **outcome("auth")),
+        patch("src.common.ducklake_runtime.open_connection", **outcome("attach")),
+    ):
+        result = probe.probe_connection(_DSN, **_PROBE_KWARGS)
+    assert result["failed_phase"] == failing
+    assert result["error"] == f"{failing.upper()}: ValueError"
+
+
+# ---------------------------------------------------------------------------
 # Full success path
 # ---------------------------------------------------------------------------
 

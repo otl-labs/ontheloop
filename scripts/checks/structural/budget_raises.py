@@ -1,14 +1,13 @@
 """Structural-size budget-raise guardrail (Decision 166) -- the SIXTH CONSUMER of
 scripts/checks/_marker_guard.py, never a sixth copy.
 
-config/structural_size_budgets.yaml mixes an ordered `classes:` table (carrying scalar
-keys like `limit`/`max_line_chars`) with two flat per-file rosters (`budgets:` and
-`long_line_budgets:`), so this module declares TWO section-scoped RegistrySpecs over the
-SAME registry -- THE CRITICAL SEAM: make_section_extractor anchors each spec on its own
-top-level section and ends it at the next column-0 non-comment line, so neither
-extraction ever captures a `classes:` block scalar as a budget entry (a flat extractor
-would). Contains no local Decision-header regex, no local base reader, and no local
-entry parser -- scripts.checks._marker_guard owns all of that.
+The structural_size_budgets role's file holds several rosters, two of them flat per-file
+integers (`budgets:` and `long_line_budgets:`), so this module declares TWO section-scoped
+RegistrySpecs over the SAME file -- THE CRITICAL SEAM: make_section_extractor anchors each
+spec on its own top-level section and ends it at the next column-0 non-comment line, so
+neither extraction ever captures another section's scalar as a budget entry (a flat
+extractor would). Contains no local Decision-header regex, no local base reader, and no
+local entry parser -- scripts.checks._marker_guard owns all of that.
 
 Also carries frozen_base_violations() -- the BASE-AWARE half of the SGE-05 escape legs. It
 lives here rather than in size_limits.py because all three of its legs read frozen-ness
@@ -50,11 +49,12 @@ def _mapping(value: object) -> dict[str, Any]:
 
 
 def _sections(text: str) -> tuple[dict[str, Any], dict[str, Any], set[str]]:
-    """(budgets, budget_notes, deferred paths) parsed from one registry text."""
+    """(budgets, budget_notes, deferred paths) parsed from one rosters text. A base from before the class table had its
+    own file holds the deferrals in its class rows, so both places are read."""
     data = yaml.safe_load(text) or {}
     if not isinstance(data, dict):
         return {}, {}, set()
-    deferred: set[str] = set()
+    deferred = {path for entry in _mapping(data.get("defer_to_incumbent")).values() for path in _mapping(entry)}
     for row in data.get("classes") or []:
         if isinstance(row, dict):
             deferred |= set(_mapping(row.get("defer_to_incumbent")))
@@ -137,7 +137,7 @@ def validate_structural_size_budget_raises(
     failed: list[str],
     base_reader: Optional[Callable[[str], Optional[str]]] = None,
 ) -> None:
-    """Fail on an unauthorized config/structural_size_budgets.yaml `budgets:` or
+    """Fail on an unauthorized structural_size_budgets role `budgets:` or
     `long_line_budgets:` increase, new >limit registration, or a currently-committed
     marker that no longer authorizes its entry -- over BOTH sections, each via its own
     section-scoped extractor.

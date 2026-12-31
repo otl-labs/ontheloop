@@ -8,7 +8,7 @@ name: persona-verdict
 # than GITHUB_TOKEN, hold id-token: write or name an Environment. smoke, in the persona-verdict Environment, first assumes
 # the persona-verdict role and runs each tier role's cold start; refusal shows the role refuses a job outside the
 # Environment. The post job (PLAN-persona-verdict-app-post) is the only App-token holder: in the persona-verdict-app
-# Environment it builds every check body first, then mints one verdict App installation token and posts with it.
+# Environment one step works out every check body, then the next mints one verdict App installation token and posts them.
 on:
   workflow_run:
     workflows: [persona-verdict-trigger, persona-verdict-override, CI, terraform-plan-trusted]
@@ -32,6 +32,7 @@ jobs:
       fixture: ${{ steps.route.outputs.fixture }}
       fallback_drill: ${{ steps.route.outputs.fallback_drill }}
       keyed: ${{ steps.route.outputs.keyed }}
+      nothing_to_post: ${{ steps.route.outputs.nothing_to_post }}
     steps:
       - name: Check out main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,7 +50,7 @@ jobs:
           python-version-file: 'main/.python-version'
 
       - name: Install dependencies
-        run: pip install pyyaml pydantic -c "$GITHUB_WORKSPACE/main/requirements.txt"
+        run: 'pip install --require-hashes --no-deps --only-binary :all: -r "$GITHUB_WORKSPACE/main/docker/persona/requirements-persona.txt"'
 
       - name: Resolve the pull request
         id: resolve
@@ -294,7 +295,7 @@ jobs:
 
   keyprep:
     needs: prepare
-    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.nothing_to_post != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: {contents: read}
@@ -459,11 +460,11 @@ jobs:
 
   post:
     needs: [prepare, run, run-fallback, keyprep]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.prepare.outputs.nothing_to_post != 'true' }}
     environment: persona-verdict-app
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions: {checks: read, contents: read, actions: read, id-token: write}
+    permissions: {checks: read, contents: read, pull-requests: read, actions: read, id-token: write}
     steps:
       - name: Harden the runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -510,13 +511,6 @@ jobs:
         run: |
           pip install --no-index --find-links "$RUNNER_TEMP/work/wheels" --require-hashes --no-deps --only-binary :all: -r "$GITHUB_WORKSPACE/main/docker/persona/requirements-persona.txt"
 
-      - name: Download prepared inputs
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: persona-verdict-prepared
-          path: ${{ runner.temp }}/work/prepared
-
       - name: Download verdict results
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -531,14 +525,21 @@ jobs:
           name: persona-verdict-results-fallback-${{ needs.run-fallback.outputs.results_attempt }}
           path: ${{ runner.temp }}/work/results-fallback
 
+      - name: Work out what to post
+        id: post-work-out
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PERSONA_SNAPSHOT: ${{ runner.temp }}/snapshot
+          PERSONA_FALLBACK_RESULT: ${{ needs.run-fallback.result }}
+        working-directory: ${{ runner.temp }}/work
+        run: python3 -I "$GITHUB_WORKSPACE/main/scripts/personas/run.py" work-out
+
       - name: Post the check runs
         id: post-post
         env:
-          GH_TOKEN: ${{ github.token }}
           AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
           PERSONA_AWS_REGION: ${{ needs.keyprep.outputs.aws_region }}
           PERSONA_SNAPSHOT: ${{ runner.temp }}/snapshot
-          PERSONA_FALLBACK_RESULT: ${{ needs.run-fallback.result }}
         working-directory: ${{ runner.temp }}/work
         run: python3 -I "$GITHUB_WORKSPACE/main/scripts/personas/run.py" post
 
@@ -549,7 +550,7 @@ jobs:
 
   wake:
     needs: [prepare, post]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.prepare.outputs.nothing_to_post != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {contents: read, actions: read, checks: read, pull-requests: write}
@@ -572,7 +573,7 @@ jobs:
 
       - name: Install dependencies
         id: wake-install
-        run: pip install pyyaml -c "$GITHUB_WORKSPACE/main/requirements.txt"
+        run: 'pip install --require-hashes --no-deps --only-binary :all: -r "$GITHUB_WORKSPACE/main/docker/persona/requirements-persona.txt"'
 
       - name: Download prepared inputs
         continue-on-error: true

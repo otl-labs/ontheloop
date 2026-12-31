@@ -17,7 +17,7 @@ from scripts.checks import _marker_guard
 from scripts.checks.ci_guards import _workflow_shell_bodies as wsb
 
 _MODULE = "scripts.checks.ci_guards._workflow_shell_bodies"
-_BASELINE_REL = "config/composite_action_body_baseline.yaml"
+_BASELINE_REL = "ontheloop/checks/composite_action_body_baseline.yaml"
 
 _TWO_LINE_BODY = "        run: |\n          echo one\n          echo two\n"
 
@@ -29,7 +29,7 @@ def _write_workflow(tmp_path: Path, name: str, text: str) -> None:
 
 
 def _write_baseline(tmp_path: Path, text: str) -> None:
-    (tmp_path / "config").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "ontheloop/checks").mkdir(parents=True, exist_ok=True)
     (tmp_path / _BASELINE_REL).write_text(text, encoding="utf-8")
 
 
@@ -62,7 +62,7 @@ class TestWorkflowBodyRatchet:
         violations = _check(tmp_path)
         assert len(violations) == 1, violations
         assert ".github/workflows/w.yml::job::do-thing" in violations[0]
-        assert "no config/composite_action_body_baseline.yaml r3_workflows entry" in violations[0]
+        assert "no ontheloop/checks/composite_action_body_baseline.yaml r3_workflows entry" in violations[0]
 
     def test_missing_baseline_file_still_fails_an_unregistered_body(self, tmp_path: Path) -> None:
         """The baseline file's absence is not an escape hatch -- the roster is simply empty."""
@@ -177,7 +177,7 @@ class TestWorkflowBodyRatchet:
         assert wsb._R3_WORKFLOWS_SPEC.token == "raise-approved"
         assert wsb._R3_WORKFLOWS_SPEC.gated_direction == "up"
         assert wsb._R3_WORKFLOWS_SPEC.reason_required is True
-        assert wsb._R3_WORKFLOWS_SPEC.rel_path == _BASELINE_REL
+        assert _marker_guard.registry_rel(wsb._R3_WORKFLOWS_SPEC) == _BASELINE_REL
         assert wsb._R3_WORKFLOWS_SPEC.mention_candidates is wsb.workflow_mention_candidates
         assert wsb._R3_WORKFLOWS_SPEC.gates_new_entry(1) is True
 

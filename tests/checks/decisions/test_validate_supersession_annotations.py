@@ -38,9 +38,9 @@ def _write_waivers(
     waivers: list[dict] | None = None,
     raw_text: str | None = None,
 ) -> None:
-    config_dir = root / "config"
-    config_dir.mkdir(parents=True, exist_ok=True)
-    path = config_dir / "decision_supersession_waivers.yaml"
+    decisions_dir = root / "ontheloop/decisions"
+    decisions_dir.mkdir(parents=True, exist_ok=True)
+    path = decisions_dir / "supersession_waivers.yaml"
     if raw_text is not None:
         path.write_text(raw_text, encoding="utf-8")
         return
@@ -354,7 +354,7 @@ class TestWaiverFileLoading:
         failed: list[str] = []
         validate_supersession_annotations(failed, root=tmp_path)
         assert len(failed) == 1
-        assert "decision_supersession_waivers.yaml" in failed[0]
+        assert "supersession_waivers.yaml" in failed[0]
 
     def test_malformed_yaml_fails(self, tmp_path: Path) -> None:
         _write_decisions(tmp_path, live="## Decision 1: Something (Decided)\n\n**Status:** Decided\n")
@@ -362,7 +362,7 @@ class TestWaiverFileLoading:
         failed: list[str] = []
         validate_supersession_annotations(failed, root=tmp_path)
         assert len(failed) == 1
-        assert "decision_supersession_waivers.yaml" in failed[0]
+        assert "supersession_waivers.yaml" in failed[0]
 
     def test_non_dict_top_level_fails(self, tmp_path: Path) -> None:
         _write_decisions(tmp_path, live="## Decision 1: Something (Decided)\n\n**Status:** Decided\n")
@@ -370,7 +370,7 @@ class TestWaiverFileLoading:
         failed: list[str] = []
         validate_supersession_annotations(failed, root=tmp_path)
         assert len(failed) == 1
-        assert "decision_supersession_waivers.yaml" in failed[0]
+        assert "supersession_waivers.yaml" in failed[0]
 
     def test_empty_waivers_file_treated_as_no_waivers(self, tmp_path: Path) -> None:
         _write_decisions(tmp_path, live="## Decision 1: Something (Decided)\n\n**Status:** Decided\n")

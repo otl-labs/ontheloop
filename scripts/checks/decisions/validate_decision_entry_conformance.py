@@ -192,7 +192,7 @@ def _load_grammar_config(root: Path) -> dict:
         "change_rules": [str(r) for r in delegates.get("change_rules") or []],
         "kind": "kind" in required,
         "closed_keys": required + optional if cfg.get("closed_key_set") else None,
-        "serves_target": str(serves["resolves_against"]) if serves.get("resolves_against") else None,
+        "serves_target": contract_rel(f"{serves['resolves_against']}.yaml") if serves.get("resolves_against") else None,
         "number": bool(cfg.get("number_assignment")),
     }
 

@@ -27,7 +27,10 @@ contract:
     check: validate_environment_taxonomy
 
 amendment_log:
-  - {date: "2026-12-27", semantic_break: false, change_class: prose_improvement, summary: "PLAN-ducklake-layers-side-by-side (rec-4253): conformance.ducklake_detail says how a layer version is published. No gating changes."}
+  - {date: "2026-12-31", semantic_break: false, change_class: prose_improvement, summary: "PLAN-ducklake-layers-side-by-side (rec-4253): conformance.ducklake_detail says how a layer version is published. No gating changes."}
+  - {date: "2026-12-30", semantic_break: true, change_class: correction, summary: "PLAN-automatic-promotion-decision (Decision 330): a promotion to PROD needs no operator approval."}
+  - {date: "2026-12-30", semantic_break: false, change_class: correction, summary: "PLAN-applies-wait-for-approval (Decision 329)"}
+  - {date: "2026-12-28", semantic_break: false, change_class: correction, summary: "PLAN-ci-role-trust-as-code (rec-7543)"}
   - {date: "2026-12-26", semantic_break: true, change_class: correction, summary: "PLAN-drift-check-reads-plan (rec-4255, rec-4631): only acting drift is out_of_band_drift; other drift alerts the operator instead of turning the record red."}
   - {date: "2026-12-25", semantic_break: false, change_class: governance_note_add, summary: "PLAN-pull-request-package-prefix (rec-6662)"}
   - {date: "2026-12-23", semantic_break: false, change_class: correction, summary: "PLAN-dispatch-plan-private-handoff (rec-4230): axis_a.sandbox_gated_apply hands a routed dispatch's plan over through the private bucket."}
@@ -77,7 +80,8 @@ rationale: >-
   an environment is a deploy tier (sandbox / SIT / PROD), a promotion is a gated deploy between
   tiers -- so that a doc, config, or workflow cannot quietly reuse those words for something else
   and re-open the conflation Decision 77 closed. Decision 252 replaces the sandbox -> SIT -> PROD
-  train Decisions 24/73 affirmed as future-state with merges deploying to SIT and a gated PROD promotion;
+  train Decisions 24/73 affirmed as future-state with merges deploying to SIT and a PROD promotion, whose gate is
+  the batch's own checks (Decision 330);
   this contract reserves the words those tiers use, and carries the apply-model / guard classification.
 
 # Axis A -- PLATFORM environment axis (infrastructure). Table keyed by environment name; each row
@@ -119,25 +123,27 @@ axis_a:
     money_real: "no capital (no trading code remains); hosts the operator deployment's production workload, e.g. the production telemetry catalog (Decision 249)"
     code_vs_infra: same code path, real externals
     apply_gating: >-
-      auto-apply on push to main behind the deterministic guard (Decision 77); fail-closed set
-      (IAM/trust/destroy) routes to gated-apply job requiring tf-gated-apply Environment reviewer
-      approval (CD.35 Wave 3 / T2.22); a subagent plan-review REVISE on a push routes there too
-      (Decision 265)
+      every apply waits for the tf-gated-apply Environment reviewer before its job holds the apply role (Decision 329).
+      The deterministic guard (Decision 77) and the plan review inform it and never replace it: a plan the guard blocks
+      (IAM/trust/destroy), a pushed plan the reviewer answers REVISE (Decision 265) and a plan made fresh in the run are
+      applied only by the gated-apply job, after its own approval (CD.35 Wave 3 / T2.22)
     code_deploy_gating: "governed code-deploy channels ship only the newest main commit whose full tier passed (Decision 249; mechanism in build-lambda.yaml deploy_channels)"
     account: current personal account
   SIT:
-    money_real: "no capital; holds a reset copy of PROD data (Decision 252 cl.4)"
+    money_real: "no capital; holds a copy of PROD data, refreshed from PROD (Decision 330 cl.4)"
     code_vs_infra: same code path
     apply_gating: >-
-      auto-apply on push to main behind the deterministic guard, its fail-closed set routed to a human (Decision 252
-      cl.6); in force once SIT is stood up
+      auto-apply once for each batch of main behind the deterministic guard, its fail-closed set routed to a human
+      (Decision 252 cl.6, Decision 330 cl.3); in force once SIT is stood up
     account: SIT member account of the company Organization (Decision 252); not yet stood up
   PROD:
     money_real: "no capital; hosts the operator deployment's production workload (Decision 249)"
     code_vs_infra: same code path
     apply_gating: >-
-      promote-only: receives only the artifact that ran on SIT, behind one operator approval in a reviewer-gated
-      Environment (Decision 252 cl.6); until that gate lands, the sandbox row's gating applies to this account
+      promote-only: receives only the artifact that ran on SIT, with no operator approval, once its batch has passed
+      the full tier and SIT's checks (Decision 330 cl.1); a batch that changes terraform/personal first waits for one
+      operator approval in a reviewer-gated Environment (cl.2). Until rec-5033 builds promotion, the sandbox row's
+      gating applies to this account
     account: today's account, joining the company Organization as its PROD member (Decision 252)
   mock_vs_real_note: >-
     The deploy-tier split is mock-vs-real at ONE code version, not version-skew tiers: the same code path runs in
@@ -149,12 +155,15 @@ axis_a:
     reach widened by Decision 183): when the deterministic guard exits 2 (IAM/trust/destroy diff),
     the apply-sandbox job sets routed=true and exits green (routing is not a failure). This is
     reachable from EITHER heal verb: a push to main (T2.21 apply-the-saved-plan), or a
-    workflow_dispatch acknowledge-and-retry (plans fresh at main HEAD) whose fresh plan the guard
-    also routes. A gated-apply job (needs: apply-sandbox, environment: tf-gated-apply) then blocks
+    workflow_dispatch acknowledge-and-retry, whose plan is made fresh at main HEAD and is
+    routed whatever the guard says, unless the reviewer stops it (Decision 329). apply-sandbox itself waits for the same
+    Environment before it holds the apply role; its approval lets the run read, plan and check, and a
+    routed plan needs a second one, given with the plan's names in the run summary. A gated-apply
+    job (needs: apply-sandbox, environment: tf-gated-apply) blocks
     until benjamin-blake approves in GitHub Actions -- the SOLE authorization boundary on BOTH
     routes, no second approval mechanism. On approval, it applies the SAME plan.bin the guard
     inspected (no re-plan, Decision 77 no-TOCTOU): on push, the digest-verified saved plan.bin
-    fetched from S3 (DEP-07); on a routed workflow_dispatch, the run's own fresh plan.bin handed
+    fetched from S3 (DEP-07); on a workflow_dispatch, the run's own fresh plan.bin handed
     over as SANDBOX_FRESH_PLAN_ARTIFACT, one create-only object per run attempt under
     tfplan/dispatch/ in the same private bucket (the apply role's existing grants, no new IAM; a
     lifecycle rule expires it), with a symmetric sha256 EMIT (apply-sandbox) / VERIFY
@@ -179,13 +188,12 @@ axis_a:
     the required reviewer gates JOB EXECUTION. Because the gated-apply job declares
     environment: tf-gated-apply, GitHub sets its OIDC sub to
     repo:OWNER/REPO:environment:tf-gated-apply (the env claim REPLACES the ref claim), so
-    github_ci_apply's trust lists BOTH refs/heads/main (routine path) and the environment sub
-    (gated path); trusting the environment sub is safe (Decision 94 corrects the original "sub
-    stays refs/heads/main" claim, which VP9 disproved). This gates the apply JOB, NOT a PR status
+    github_ci_apply's trust lists the environment sub and no branch subject (Decision 277 clause 1
+    and its 2026-12-28 update). This gates the apply JOB, NOT a PR status
     check (adding it to required checks would wedge autonomous fix-merges, Decision 83). The
     bootstrap root (CD.35 Wave 4 / T2.23) owns github_ci_apply's own IAM + authority budget
-    (permissions boundary + propagation condition keys) in terraform/bootstrap/. In-budget IAM
-    auto-apply (guard-consumption) landed in T2.25 -- see guard_classification below. Decision
+    (permissions boundary + propagation condition keys) in terraform/bootstrap/. The guard's
+    pass for in-budget IAM landed in T2.25 -- see guard_classification below. Decision
     265 adds a second route into the same job, on the push path only: a subagent plan-review
     REVISE on a guard-PASS saved plan sets routed the same way, the record keeps its status with
     a pending_gated marker, and gated-apply applies the saved plan.bin after the same approval. The dispatch and both reconcile.yml review sites
@@ -205,7 +213,7 @@ convergence_marker_vocabulary:
     route_reason:
       meaning: who sent the change for approval; a marker without the key reads as guard
       values:
-        guard: the deterministic guard blocked the plan
+        guard: the deterministic guard blocked the plan, or the run made the plan fresh (Decision 329)
         reviewer_revise: the plan reviewer answered REVISE on a plan the guard passed (Decision 265 clause 1)
       source: the action's review-outcome input, never the review step itself
       after_apply: >-
@@ -220,7 +228,7 @@ convergence_marker_vocabulary:
       (resource_changes non-empty, no acting drift) -- state ahead of code (e.g. an
       operator-sanctioned split-apply), never out-of-band infra drift
     status_effect: "none while fresh -- status is read-modify-written UNCHANGED; first_seen is WRITE-ONCE (never refreshed) so measured age keeps growing across repeated writes"
-    written_by: terraform-drift.yml's Handle-drift step (plan_ec==2 branch)
+    written_by: terraform-drift.yml's Handle-drift step (plan_ec==2 branch), never while an apply run of main is unfinished (Decision 329)
     bounded_age_hours: 2.0
     escalation: >-
       a marker whose measured age (now - first_seen) reaches bounded_age_hours escalates to
@@ -236,8 +244,8 @@ convergence_marker_vocabulary:
       containing it would make a genuine self-clear look permanently unresolved.
   stale_gated_approval:
     meaning: >-
-      the pending_codification escalation fired while a routed gated change (pending_gated, routed
-      at or before the marker's first_seen) still awaited approval -- an unapproved gated change, not
+      the pending_codification escalation fired for a routed gated change (pending_gated, routed at or
+      before the marker's first_seen) whose run ended with no apply -- an unapproved gated change, not
       out-of-band infra drift
     status_effect: >-
       set with status=red by that escalation; red_cause still derives out_of_band_drift (Decision 190
@@ -267,7 +275,7 @@ convergence_drift_route_exhaustiveness:
     criteria: >-
       no acting drift AND resource_changes non-empty; other drift is never red, and scripts.ci.unexpected_drift emails
       the operator once for each difference no routine change explains (operator rulings 2026-12-21 and 2026-12-24)
-    record_effect: "pending_codification marker merged; status unchanged"
+    record_effect: "pending_codification marker merged, or nothing while an apply run of main is unfinished (Decision 329); status unchanged"
   - verdict: converged
     criteria: "no acting drift and resource_changes empty"
     record_effect: "no-op"
@@ -288,7 +296,7 @@ guard_classification:
       resource type in in_budget_resource_types, every action in in_budget_actions
       (["create","update"], subset-matched), target role name matches
       in_budget_managed_role_prefix ("agent-platform-") with the apply role self-excluded
-    guard_verdict: "exit 0 (auto-apply, still subject to subagent review)"
+    guard_verdict: "exit 0 (on a push, applied by the approved apply-sandbox job, still subject to subagent review)"
   out_of_budget:
     criteria: any IAM-sensitive type+action not matching all three in-budget criteria
     guard_verdict: "exit 2 -> tf-gated-apply Environment"
@@ -306,7 +314,7 @@ guard_classification:
       aws_lambda_permission change whose principal == events.amazonaws.com (exact) AND action ==
       lambda:InvokeFunction (exact) AND function_name starts with agent-platform-, ALL THREE
       conjunctively -- the routine EventBridge-rule-invokes-Lambda wiring pattern
-    guard_verdict: "exit 0 (auto-apply, still subject to subagent review)"
+    guard_verdict: "exit 0 (on a push, applied by the approved apply-sandbox job, still subject to subagent review)"
   resource_policy_blocked:
     criteria: >-
       any non-inert change on aws_lambda_permission, aws_s3_bucket_policy, aws_sns_topic_policy,
@@ -322,7 +330,7 @@ guard_classification:
     terraform/bootstrap/github_ci_apply.tf.
   budget_v2: >-
     Budget v2 (Decision 144 / T2.48): in_budget_actions is ["create","update"] (a NEW inline
-    policy/attachment on a boundary-carrying agent-platform-* role now auto-applies; was
+    policy/attachment on a boundary-carrying agent-platform-* role now passes the guard; was
     update-only), and the managed-role set is the boundary-carrying agent-platform-* prefix
     (in_budget_managed_role_prefix), not the two-role enumeration -- extending Decision 129's
     per-service agent-platform-* read prefix to writes. The guard's in-budget predicate
@@ -352,7 +360,7 @@ guard_classification:
     types this repo has needed to date, not an exhaustive enumeration (e.g. aws_sqs_queue_policy and
     aws_kms_key_policy are outside this list today) -- introducing one requires a deliberate guard
     extension (add it to RESOURCE_POLICY_TYPES plus, if it needs one, its own allow-shape); until
-    extended, an unclassified type fails open to whatever the pre-T2.45 posture was (auto-apply on
+    extended, an unclassified type fails open to whatever the pre-T2.45 posture was (a guard pass on
     a non-IAM, non-neon, non-trust-diff change).
 
 # Vocabulary reservation (RESERVED -- enforced by lint). Table keyed by term; each row uses the
@@ -430,7 +438,7 @@ conformance:
     non-reproducible zip bytes no longer surface as a layer create+delete (replace) diff on the
     guarded auto-apply path. A published layer row is never edited: a new engine or a changed pin adds rows beside the live
     ones, each under the key scripts.build_lambda_config.ducklake_layer_key gives (engine and digest of the pins), and the
-    ducklake_engine_version locals in ducklake_lambdas.tf move the functions to them (Decision 322, rec-4253;
+    ducklake_engine_version locals in ducklake_lambdas.tf move the functions to them (Decision 332, rec-4253;
     validate_ducklake_layer_rows). Decision 154 / rec-2862's fetch_reviewed() route
     (scripts/ci/ducklake_artifacts.py): the human-gated apply paths (gated-apply, both
     Reconcile jobs) fetch the per-sha artifacts the push or dispatch run built, or the merge commit's

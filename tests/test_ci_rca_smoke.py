@@ -286,7 +286,7 @@ def test_select_imports_only_the_declared_third_party_set() -> None:
     root = Path(__file__).resolve().parents[1]
     code = (
         "import sys\n"
-        "allowed = set(sys.stdlib_module_names) | {'scripts', 'src', 'yaml', 'networkx', '__future__'}\n"
+        "allowed = set(sys.stdlib_module_names) | {'scripts', 'src', 'yaml', 'networkx', 'ontheloop', '__future__'}\n"
         "class Guard:\n"
         "    def find_spec(self, name, path=None, target=None):\n"
         "        if name.split('.')[0] not in allowed:\n"
@@ -347,8 +347,10 @@ def test_guidance_sources_are_declared_or_left_out_by_name() -> None:
         "docs/contracts/glossary.yaml",
         "config/agents/source_registry.yaml",
         "ontheloop/agents/source_registry.yaml",
-        "docs/contracts/path-roles.yaml",
         "docs/contracts/project-configuration.yaml",
+        "scripts/paths/files.yaml",
+        "scripts/paths/roles.yaml",
+        "ontheloop/paths/roles.yaml",
     }
     declared = coverage.load().declared("rca::rca_agent")
     assert declared <= opened

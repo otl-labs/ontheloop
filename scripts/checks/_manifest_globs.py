@@ -1,10 +1,11 @@
 """One reading of a check-manifest Entry's tier fields, shared by the tier-demotion gate and the Class D evaluator.
 
 Pure AST over text: nothing here imports, executes or evaluates manifest or _schema source, nothing raises, and
-no first-party module is imported. A `pre_globs` value is read as None, a tuple of string literals and
+the only first-party import is scripts.paths. A `pre_globs` value is read as None, a tuple of string literals and
 `Splat` references (starred names of single-binding all-string tuples in scripts/checks/_schema.py), or an
-`Unresolvable` value. A name counts as bound wherever it is bound in the file, at any depth, so a shadow
-or a rebinding anywhere unproves it.
+`Unresolvable` value. resolve() also turns a literal that names a path role into that role's path, through the
+caller's registry.expander() over one tree's role tables; the form is the registry's. A name counts as bound wherever
+it is bound in the file, at any depth, so a shadow or a rebinding anywhere unproves it.
 
 A manifest is data: it holds a docstring, its imports from scripts.checks._schema and one ENTRIES tuple of Entry calls
 (manifest_shape_violations), and a file that can run anything else proves no splat. The proof covers the manifest's own
@@ -15,7 +16,10 @@ tests/checks/test__manifest_globs.py.
 from __future__ import annotations
 
 import ast
+from collections.abc import Callable
 from dataclasses import dataclass, field
+
+from scripts.paths.roles import PathRoleError
 
 _SCHEMA_MODULE = "scripts.checks._schema"
 _CHECKS_PACKAGE = "scripts.checks"
@@ -226,7 +230,16 @@ def pre_globs_view(value: ast.expr | None, bindings: Bindings) -> View:
     return tuple(elements)
 
 
-def resolve(view: View, tuples: dict[str, tuple[str, ...]]) -> tuple[str, ...] | Unresolvable | None:
+def no_roles(glob: str) -> str:
+    """The reading of a caller that gives none: a string with a colon is no plain path pattern, so it is refused."""
+    if ":" in glob:
+        raise PathRoleError(f"no role table for {glob!r}")
+    return glob
+
+
+def resolve(
+    view: View, tuples: dict[str, tuple[str, ...]], to_glob: Callable[[str], str] = no_roles
+) -> tuple[str, ...] | Unresolvable | None:
     if view is None or isinstance(view, Unresolvable):
         return view
     resolved: list[str] = []
@@ -237,7 +250,10 @@ def resolve(view: View, tuples: dict[str, tuple[str, ...]]) -> tuple[str, ...] |
             resolved.extend(tuples[element.name])
         else:
             resolved.append(element)
-    return tuple(resolved)
+    try:
+        return tuple(map(to_glob, resolved))
+    except PathRoleError as exc:
+        return Unresolvable(str(exc))
 
 
 def _kwargs(call: ast.Call) -> dict[str, ast.expr]:
@@ -252,7 +268,9 @@ def _is_bool(node: ast.expr) -> bool:
     return isinstance(node, ast.Constant) and isinstance(node.value, bool)
 
 
-def tier_field_violations(call: ast.Call, bindings: Bindings, tuples: dict[str, tuple[str, ...]]) -> list[str]:
+def tier_field_violations(
+    call: ast.Call, bindings: Bindings, tuples: dict[str, tuple[str, ...]], to_glob: Callable[[str], str] = no_roles
+) -> list[str]:
     """One message per breach of the tier-field rule for an Entry call; the one definition both consumers use."""
     messages: list[str] = []
     if call.args:
@@ -270,7 +288,7 @@ def tier_field_violations(call: ast.Call, bindings: Bindings, tuples: dict[str, 
         if tier_field in kwargs and not _is_bool(kwargs[tier_field]):
             messages.append(f"`{tier_field}=` is not a bool literal")
     view = pre_globs_view(kwargs.get("pre_globs"), bindings)
-    resolved = resolve(view, tuples)
+    resolved = resolve(view, tuples, to_glob)
     if isinstance(resolved, Unresolvable):
         messages.append(f"`pre_globs=` is unresolvable: {resolved.reason}")
     return messages

@@ -50,17 +50,10 @@ resource "aws_iam_role" "github_ci_apply" {
   description          = "GitHub Actions sandbox apply (Decisions 77, 94): refs/heads/main and environment:tf-gated-apply via OIDC"
   permissions_boundary = aws_iam_policy.github_ci_apply_boundary.arn
 
-  # CD.35 Wave 3 / T2.22 (Decision 92, CORRECTED post-VP9):
-  # This role is assumed by TWO apply paths in terraform-apply-sandbox.yml:
-  #   1. Routine auto-apply (apply-sandbox job, guard PASS): no job-level environment, so GitHub
-  #      mints sub = repo:<OWNER/REPO or OWNER@ID/REPO@ID>:ref:refs/heads/main.
-  #   2. Gated apply (gated-apply job, guard fail-closed set: IAM/trust/destroy): the job declares
-  #      environment: tf-gated-apply, and GitHub then OVERRIDES the sub to
-  #      repo:<OWNER/REPO or OWNER@ID/REPO@ID>:environment:tf-gated-apply (the env claim REPLACES
-  #      the ref claim in sub). (Decision 172: post-2026-07-15-rename repos mint ONLY the
-  #      immutable OWNER@ID/REPO@ID shape -- the name-only OWNER/REPO shape is legacy and no
-  #      longer minted for this repository and is not in the list.)
-  # Decision 94 (VP9 regression guard): trust MUST keep BOTH subs or the gated-apply path breaks.
+  # Decision 277 cl.1 as updated: only a job in the tf-gated-apply Environment assumes this role, after its required
+  # reviewer approves. GitHub sets such a job's sub to repo:<OWNER@ID/REPO@ID>:environment:tf-gated-apply (the env claim
+  # REPLACES the ref claim); a repository renamed after 2026-07-15 mints only the immutable OWNER@ID/REPO@ID shape
+  # (Decision 172). A job on main without that Environment is refused.
   # The OIDC provider stays in terraform/personal/; trust references its ARN as a literal
   # (no cross-root resource reference).
   assume_role_policy = jsonencode({
@@ -76,16 +69,10 @@ resource "aws_iam_role" "github_ci_apply" {
           StringEquals = {
             "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
             # Exact-match list (StringEquals with an array = OR of exact values; NOT a wildcard).
-            # agent/* and pull/* still cannot assume this role.
-            #   - refs/heads/main          : the routine auto-apply path (no job environment).
-            #   - environment:tf-gated-apply: the gated-apply job (GitHub overrides sub to the env
-            #     claim when a job declares environment:; approval-gated by the required reviewer).
-            # Flatten over local.github_repos so BOTH Decision 94 sub forms are trusted for EVERY
-            # segment (current and pre-staged target) -- never drop either form for either
-            # segment (see the module-level warning above).
+            # Flatten over local.github_repos so the Environment subject is trusted for EVERY segment (current and
+            # pre-staged target). No branch, tag or pull request subject belongs here.
             "token.actions.githubusercontent.com:sub" = flatten([
               for repo in local.github_repos : [
-                "repo:${repo}:ref:refs/heads/main",
                 "repo:${repo}:environment:tf-gated-apply"
               ]
             ])

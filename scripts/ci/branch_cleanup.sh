@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Body of branch-cleanup.yml's cleanup step, extracted per Decision 162 R1/R3 so the workflow step
 # stays a one-line delegate registered as a 1-line body in
-# config/composite_action_body_baseline.yaml.
+# ontheloop/checks/composite_action_body_baseline.yaml.
 #
 # THIN BY DESIGN: every decision, every hard guard and every gh/git call lives in
 # scripts/ci/branch_cleanup.py, so the delete/keep logic is unit-testable in-process

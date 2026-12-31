@@ -32,9 +32,9 @@ below instead of rebuilding at all. Every human-gated apply path (gated-apply, a
 gated-apply-reconcile) sits behind an unbounded approval wait; rebuilding after that wait can
 resolve a dependency to a version published during the wait, producing bytes that were never
 reviewed (the exact rec-2862 TOCTOU). fetch_reviewed() instead downloads the already-reviewed
-per-sha artifacts and server-side copies them onto the fixed key -- the push-path apply-sandbox
-job keeps mode='assert' as the reproducibility canary, since it runs immediately after the
-rebuild with no approval-wait exposure window.
+per-sha artifacts and server-side copies them onto the fixed key. The push-path apply-sandbox job
+waits for its approval first and rebuilds after it, with mode='assert': bytes that differ from the
+pull request's own upload fail closed, unless inputs moved on main explain them.
 
 rec-4372 (Decision 154 Update, 2026-10-17): the push-path assert's PR-time reference can go stale
 -- its window runs from the PR's last speculative plan to its own merge, with no upper bound, and

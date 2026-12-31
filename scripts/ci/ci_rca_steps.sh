@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # CI RCA step bodies moved out of .github/workflows/ci-rca.yml (rec-5500, Decision 162 cl.3).
-# Subcommands: prompt [BUNDLES_DIR], check [OUTPUT], mark [OUTPUT] [FALLBACK_FILED].
+# Subcommands: prompt [BUNDLES_DIR], reference [OUT_DIR], check [OUTPUT], mark [OUTPUT] [FALLBACK_FILED].
 # -e only: the runner runs these steps with its default `bash -e`, so pipefail and nounset stay off as they were inline.
 set -e
 
@@ -17,9 +17,30 @@ prompt() {
   printf '%s' "$PROMPT"
 }
 
+_capped() {
+  local limit="$1" out="$2"
+  head -c "$((limit + 1))" > "$out"
+  if [ "$(wc -c < "$out")" -gt "$limit" ]; then
+    truncate -s "$limit" "$out"
+    printf '\n[cut at %s bytes]\n' "$limit" >> "$out"
+  fi
+}
+
+reference() {
+  local out="${1:-/tmp}" head prev
+  head=$(git rev-parse --verify --quiet --end-of-options "${CI_RCA_RANGE_HEAD:-HEAD}^{commit}") || head=$(git rev-parse --verify HEAD)
+  prev="${CI_RCA_RANGE_PREV:-HEAD^}"
+  [ "$prev" != "HEAD^" ] || prev="${head}^"
+  prev=$(git rev-parse --verify --quiet --end-of-options "${prev}^{commit}") || prev=$(git rev-parse --verify "${head}^")
+  bin/venv-python -m scripts.ops_data_portal --guidance --source ci_rca > "$out/ci-rca-guidance.yaml"
+  test -s "$out/ci-rca-guidance.yaml"
+  git log -n 100 --date=iso-strict --format='%ncommit %H%n%ad %s' --name-only "$head" | _capped 200000 "$out/ci-rca-git-log.txt"
+  { git diff --stat=200 "$prev" "$head" && echo && git diff "$prev" "$head"; } | _capped 400000 "$out/ci-rca-range.patch"
+}
+
 check() {
-  local output="${1:-/tmp/ci-rca-output.json}" filed_pairs rec_id
-  cat "$output"
+  local output="${1:-/tmp/ci-rca-output.json}" filed_pairs rec_id id shown=""
+  bin/venv-python -m scripts.ci_rca.filing --summary "$output" || true
   filed_pairs=$(bin/venv-python -m scripts.ci_rca.filing --all "$output" || true)
   if [ -z "$filed_pairs" ]; then
     echo "::error::ci-rca agent filed no recommendation (no FILED: marker in output)"
@@ -30,6 +51,13 @@ check() {
     rec_id=$(echo "$filed_pairs" | tail -1 | cut -d, -f1)
   fi
   echo "rec_id=${rec_id}" >> "$GITHUB_OUTPUT"
+  while IFS=, read -r id _; do
+    if ! [[ "$id" =~ ^rec-[0-9]{1,7}$ ]] && [ "$id" != "$CI_RCA_SMOKE_ID" ]; then
+      id=unrecognised
+    fi
+    shown="$shown $id"
+  done <<< "$filed_pairs"
+  echo "ci-rca filed:$shown"
 }
 
 mark() {
@@ -49,13 +77,13 @@ mark() {
 }
 
 case "${1:-}" in
-  prompt | check | mark)
+  prompt | reference | check | mark)
     cmd="$1"
     shift
     "$cmd" "$@"
     ;;
   *)
-    echo "usage: ci_rca_steps.sh prompt [BUNDLES_DIR] | check [OUTPUT] | mark [OUTPUT] [FALLBACK_FILED]" >&2
+    echo "usage: ci_rca_steps.sh prompt [BUNDLES_DIR] | reference [OUT_DIR] | check [OUTPUT] | mark [OUTPUT] [FALLBACK_FILED]" >&2
     exit 2
     ;;
 esac

@@ -7,6 +7,8 @@ from pathlib import Path
 
 import yaml
 
+from scripts.personas import persona_index
+
 ROOT = Path(__file__).resolve().parents[2]
 
 INDEX = "docs/contracts/executor-personas.yaml"
@@ -66,7 +68,7 @@ def _template(persona: str) -> str:
 
 
 def test_two_compute_plane_personas_registered_pending() -> None:
-    rows = {r["persona"]: r for r in _load(INDEX)["personas"]}
+    rows = {r["persona"]: r for r in persona_index.load(ROOT)["personas"]}
     for persona, (contract, rendered, _cmd, owning, key, *_rest) in PERSONAS.items():
         row = rows[persona]
         assert row["kind"] == "compute_plane"

@@ -15,7 +15,7 @@ This BLOCKING gate assesses strategic soundness and bounds; formatting-only revi
 
 ### Phase 1: Load Context (MANDATORY - Do Not Skip)
 
-Reject a plan that invents a third validation tier, treats mapped coverage or readiness as authoritative, or permits required full validation to time out, remain incomplete, or become a warning/CI-only handoff. A schema-v3 IMPLEMENTATION plan must carry the exact blocking handoff policy.
+Reject a plan that invents a third validation tier, treats mapped coverage or readiness as authoritative, or counts a red, unfinished or unread full run on main as a pass. The full tier runs on main after the merge: a plan without a `handoff_policy` or a full-tier step is no finding.
 
 1. Read the ENTIRE plan file provided by the caller; absent a path, use the newest `PLAN-*.yaml` in `docs/plans/`.
 
@@ -153,7 +153,7 @@ Ask the following five questions against the plan's chosen approach. For each, w
 
 **Category Consistency (12p):** one line per drafted entry, title first: N/A -- no drafted Decision / PASS -- "[verbatim body quote]" supports claimed [row, kind, NS.n] / REVISE -- claimed [row, kind, NS.n] but body reads: "[verbatim quote]" or no sentence supports it
 
-**Finding-Origin Attribution and severity:** blocking only when the finding states what reaches main if left unfixed and which control fails first, and (a) wrong behaviour, a wrong guarantee or a wrong operator-read instruction would reach main, or the first control that could catch it runs only after merge; (b) the build could not finish inside the plan's scope, approved text or VP commands without a plan amendment; or (c) it needs an operator decision. A check above that says REVISE or FAIL raises a finding this rule grades; 5c and 12p findings stay blocking. Every other finding is a nit carried to the build as a note (closure-step restatement of the build skill is never blocking); a Frame Challenge contradiction is never a nit; mechanical (a deterministic check could catch it -- name it) / critic judgement -- tag each finding, with a stable anchor (plan field path or VP step id)
+**Finding-Origin Attribution and severity:** blocking only when the finding states what reaches main if left unfixed and which control fails first, and (a) wrong behaviour, a wrong guarantee or a wrong operator-read instruction would reach main, or the first control that could catch it runs only after merge; (b) the build could not finish inside the plan's scope, approved text or VP commands without a plan amendment; or (c) it needs an operator decision. A check that says REVISE or FAIL raises a finding this rule grades; 5c and 12p stay blocking, bar 5d's tool nits. Every other finding is a nit carried to the build as a note (closure-step restatement of the build skill is never blocking); a Frame Challenge contradiction is never a nit; mechanical (a deterministic check could catch it -- name it) / judgement -- tag each finding, with a stable anchor (plan field path or VP step id)
 
 **Recommendation:** PROCEED (no blocking finding; list nits) / REVISE (any blocking finding) [with specific suggestions if REVISE]
 

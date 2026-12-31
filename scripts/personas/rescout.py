@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from scripts.personas import override, resolve_pr, route
+from scripts.personas import override, resolve_pr, route, shown_text
 from scripts.roadmap import approved_words, plan_fingerprint
 from scripts.session import merge_checks
 
@@ -61,7 +61,7 @@ def render_input(
         "run_id": str(run_id),
         "carried_from": carried_from,
     }
-    return f"{INPUT_PREFIX}{json.dumps(body, sort_keys=True, separators=(',', ':'))} -->"
+    return f"{INPUT_PREFIX}{shown_text.machine_json(body, sort_keys=True, separators=(',', ':'))} -->"
 
 
 def _typed(rec: dict[str, Any]) -> bool:

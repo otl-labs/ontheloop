@@ -16,7 +16,10 @@ from pathlib import Path
 import yaml
 
 from scripts.checks import registry
+from scripts.paths import ProjectRootNotFound
 from scripts.paths import contracts_dir as _contracts_dir
+from scripts.paths.roots import TABLES_REL, files
+from scripts.personas import persona_index
 
 _CONTRACT_NAME = "inference-provider.yaml"
 
@@ -89,8 +92,8 @@ def _registry_personas(failed: list[str], target_dir: Path) -> list[str]:
     path = target_dir / "executor-personas.yaml"
     prefix = f"Inference-provider registry: capability_class leg: {path}"
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+        data = persona_index.load(target_dir.parent.parent)
+    except (OSError, ValueError) as exc:
         failed.append(f"{prefix} could not be read or parsed: {exc}")
         return []
     personas = data.get("personas") if isinstance(data, dict) else None
@@ -106,15 +109,14 @@ def _registry_personas(failed: list[str], target_dir: Path) -> list[str]:
     return names
 
 
-def _project_file_findings(failed: list[str], target_dir: Path, project_configuration: dict) -> None:
-    files = project_configuration.get("files")
-    rel = files.get("project_file") if isinstance(files, dict) else None
-    if not isinstance(rel, str) or not rel:
-        failed.append(
-            "Inference-provider registry: capability_class leg: project-configuration.yaml has no files.project_file"
-        )
+def _project_file_findings(failed: list[str], target_dir: Path) -> None:
+    root = target_dir.parent.parent
+    try:
+        rel = files(root / TABLES_REL).project_file
+    except ProjectRootNotFound as exc:
+        failed.append(f"Inference-provider registry: capability_class leg: {exc}")
         return
-    path = target_dir.parent.parent / rel
+    path = root / rel
     if not path.is_file():
         return
     try:
@@ -189,7 +191,7 @@ def _check_capability_class(failed: list[str], target_dir: Path, data: dict) -> 
     except tier_selection.TierSelectionError as exc:
         failed.append(f"{prefix} {config_path.name} unusable: {exc}")
         return
-    _project_file_findings(failed, target_dir, project_configuration)
+    _project_file_findings(failed, target_dir)
     _check_member_keys(failed, target_dir, project_configuration, personas)
     for finding in tier_selection.capability_class_findings(data, project_configuration, personas):
         failed.append(f"{prefix} {finding}")

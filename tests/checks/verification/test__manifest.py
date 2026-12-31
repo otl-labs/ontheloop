@@ -10,6 +10,12 @@ from scripts.checks import registry
 from scripts.checks.verification import _manifest
 
 
+def test_handoff_full_tier_check_is_retired() -> None:
+    """No plan needs a local full run (Decision 325 cl.1), so neither tier runs the check that asked for one."""
+    steps = [*registry.pre_sequence(), *registry.full_sequence()]
+    assert "validate_handoff_full_tier" not in {step.name for step in steps}
+
+
 class TestVerificationManifest:
     """Every verification Entry names a bare-literal module/attr pair resolving to the same-named
     registered check inside this package."""
@@ -47,13 +53,26 @@ class TestVerificationManifest:
         assert "validate_vp_replay" in full_names
 
 
+def test_post_merge_proof_wakes_on_the_author_rule_files():
+    entry = next(e for e in _manifest.ENTRIES if e.name == "validate_post_merge_proof")
+    for path in (
+        "scripts/personas/resolve_pr.py",
+        "scripts/personas/execute.py",
+        "scripts/personas/override.py",
+        "scripts/personas/shown_text.py",
+        "scripts/session/merge_checks.py",
+        "scripts/ci/push_scope.py",
+    ):
+        assert path in entry.pre_globs, path
+
+
 class TestGatedEntryInputClosures:
     """A gated check's pre_globs must cover EVERY path its implementation reads. Under-inclusion
     is a recall bug: a diff that touches an uncovered input silently skips the check in --pre."""
 
     @staticmethod
     def _globs(name: str) -> set[str]:
-        return set(next(e for e in _manifest.ENTRIES if e.name == name).pre_globs or ())
+        return set(registry.entry_globs(next(e for e in _manifest.ENTRIES if e.name == name)) or ())
 
     @pytest.mark.parametrize(
         "name",
@@ -78,9 +97,6 @@ class TestGatedEntryInputClosures:
     )
     def test_acceptance_lint_importers_cover_its_closure_imports(self, name: str) -> None:
         assert "scripts/rec_trailer_acceptance_junit.py" in self._globs(name)
-
-    def test_handoff_full_tier_covers_the_plan_document_schema(self) -> None:
-        assert {"scripts/roadmap/**", "scripts/checks/verification/**"} <= self._globs("validate_handoff_full_tier")
 
     def test_verification_registry_is_gated_on_its_full_closure(self) -> None:
         """Reads the entries/ shards and the retired flat file under

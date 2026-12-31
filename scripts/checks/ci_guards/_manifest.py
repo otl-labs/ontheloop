@@ -6,7 +6,7 @@ by scripts/checks/registry.py; never imported by scripts/validate.py directly.
 
 from __future__ import annotations
 
-from scripts.checks._schema import CHECKS_TOP_GLOBS, COMMON_GLOBS, PACKAGE_GLOBS, Entry
+from scripts.checks._schema import CHECKS_TOP_GLOBS, COMMON_GLOBS, PACKAGE_GLOBS, REGISTRY_GLOBS, Entry
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
@@ -20,7 +20,9 @@ ENTRIES: tuple[Entry, ...] = (
             *CHECKS_TOP_GLOBS,
             "scripts/ci/**",
             "scripts/ci_rca/**",
-            "ontheloop/ci_rca/taxonomy.yaml",
+            "role:ci_rca_taxonomy_instance",
+            "*/agents/source_registry.yaml",
+            "scripts/ops_portal/**",
         ),
         full_segment="full_after_lint",
     ),
@@ -101,6 +103,8 @@ ENTRIES: tuple[Entry, ...] = (
             ".github/actions/**",
             "docs/contracts/project-configuration.yaml",
             "docs/contracts/executor-personas.yaml",
+            "role:persona_index_instance",
+            "scripts/personas/persona_index.py",
             "scripts/checks/ci_guards/validate_persona_trigger_policy.py",
             "scripts/checks/ci_guards/_persona_llm_signatures.py",
             *CHECKS_TOP_GLOBS,
@@ -112,7 +116,7 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.ci_guards.validate_persona_github_agnosticism",
         pre=True,
         pre_globs=(
-            "config/persona_image.yaml",
+            "role:persona_image",
             "docker/persona/**",
             "src/persona_backends/**",
             "scripts/run_persona.py",
@@ -183,7 +187,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/_decision_chain.py",
             "scripts/checks/_marker_guard*.py",
             "scripts/checks/ci_guards/_workflow_shell_bodies.py",
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
             "scripts/decisions_md.py",
         ),
         full_segment="full_after_lint",
@@ -201,7 +205,7 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/checks/_decision_chain.py",
             "scripts/checks/_marker_guard*.py",
             "scripts/decisions_md.py",
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
         ),
         full_segment="full_after_lint",
     ),
@@ -241,7 +245,7 @@ ENTRIES: tuple[Entry, ...] = (
         pre_globs=(
             ".github/dependabot.yml",
             "scripts/ci/dependabot_auto_merge.sh",
-            "config/persona_verdict_egress.yaml",
+            "role:persona_verdict_egress",
             "scripts/checks/ci_guards/validate_dependabot_config.py",
             *CHECKS_TOP_GLOBS,
         ),
@@ -396,7 +400,7 @@ ENTRIES: tuple[Entry, ...] = (
             *COMMON_GLOBS,
             "scripts/checks/_decision_chain.py",
             "scripts/checks/_marker_guard*.py",
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
             "scripts/decisions_md.py",
         ),
         full_segment="full_after_lint",
@@ -433,7 +437,7 @@ ENTRIES: tuple[Entry, ...] = (
             *COMMON_GLOBS,
             "scripts/checks/_decision_chain.py",
             "scripts/checks/_marker_guard*.py",
-            "scripts/checks/registry.py",
+            *REGISTRY_GLOBS,
             "scripts/decisions_md.py",
             "scripts/dependency_graph.py",
             "scripts/extract_imports.py",

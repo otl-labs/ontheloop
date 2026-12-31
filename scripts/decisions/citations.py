@@ -11,6 +11,8 @@ point have no id form and stay as words after it.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
+from typing import NamedTuple
 
 from scripts import decisions_md
 from scripts.decisions.ids import DecisionId, load_id_grammar, parse_decision_id
@@ -20,10 +22,15 @@ _SEED = re.compile(r"\b(?:(?P<many>Decisions)[\s-]+|Decision[\s-]+|dec[-:])(?=\d
 _NUMBER = re.compile(r"(0*[1-9]\d*)(?!\w|\.\d|-\d\d-\d\d)")
 _ONE_CLAUSE = re.compile(r"\s+(?:clause|cl\.)\s*([1-9]\d*)(?![\w(]|\s*[-/]\s*\d)", re.IGNORECASE)
 _CLAUSES = re.compile(r"\s+" + _QUALIFIER, re.IGNORECASE)
-_NEXT = re.compile(r"(\s*,\s*and\s+|\s*,\s*|\s+and\s+|\s*[/&+]\s*|-)(?=\d+(?P<own>\s+" + _QUALIFIER + r")?)", re.IGNORECASE)
+# What joins two numbers: patterns, each of which tests/decisions/test_citations.py has to hold a case for. A list's are read
+# and written as they stand, a hyphen as "to"; the words and signs below are refused.
+_LIST = (r"\s*,\s*and\s+", r"\s*,\s*", r"\s+and\s+", r"\s*[/&+]\s*", "-")
+_NEXT = re.compile(rf"({'|'.join(_LIST)})(?=\d+(?P<own>\s+{_QUALIFIER})?)", re.IGNORECASE)
 _NO_DATE = r"(?!\d{4}-\d\d-\d\d)"
-_WORDS = r"to|through|thru|until|and/or|and|n?or|plus|as well as|up to|versus|vs\.?"
-_JOINED = rf"(?:[/&+;,\u2010-\u2015\u2212-]|\.\.+)\s*(?:(?:and|or|to)\s+)?|(?:{_WORDS})\s+"
+_WORDS = ("to", "through", "thru", "until", "and/or", "and", "n?or", "plus", "as well as", "up to", "versus", r"vs\.?")
+_SIGN = r"[/&+;,\u2010-\u2015\u2212-]|\.\.+"
+_AFTER_SIGN = ("and", "or", "to")
+_JOINED = rf"(?:{_SIGN})\s*(?:(?:{'|'.join(_AFTER_SIGN)})\s+)?|(?:{'|'.join(_WORDS)})\s+"
 _LEFT = re.compile(
     "|".join(
         (
@@ -41,6 +48,12 @@ _LEFT = re.compile(
         )
     )
 )
+
+
+class Citation(NamedTuple):
+    start: int
+    end: int
+    otl: str
 
 
 def _run(text: str, at: int, many: bool, grammar: re.Pattern[str]) -> tuple[str, int] | None:
@@ -62,17 +75,30 @@ def _run(text: str, at: int, many: bool, grammar: re.Pattern[str]) -> tuple[str,
     return (out, at) if out else None
 
 
-def by_otl_id(text: str, *, grammar: re.Pattern[str] | None = None) -> str:
-    """The text with each citation as its otl id. A caller with many texts passes the grammar, which is otherwise read here."""
+def citations(text: str, *, grammar: re.Pattern[str] | None = None) -> Iterator[Citation]:
+    """Each citation by_otl_id rewrites, in order. A caller with many texts passes the grammar, else it is read here."""
     ids = grammar if grammar is not None else load_id_grammar()
-    out, at = "", 0
+    at = 0
     for seed in _SEED.finditer(text):
         run = _run(text, seed.end(), bool(seed["many"]), ids) if seed.start() >= at else None
         if run:
-            out, at = out + text[at : seed.start()] + run[0], run[1]
+            at = run[1]
+            yield Citation(seed.start(), at, run[0])
+
+
+def by_otl_id(text: str, *, grammar: re.Pattern[str] | None = None) -> str:
+    """The text with each citation as its otl id."""
+    out, at = "", 0
+    for found in citations(text, grammar=grammar):
+        out, at = out + text[at : found.start] + found.otl, found.end
     return out + text[at:]
+
+
+def unread_places(text: str) -> Iterator[tuple[int, str]]:
+    """(start, text) of what still looks like a citation of a decision and has no otl form."""
+    return ((found.start(), found[0]) for found in _LEFT.finditer(text))
 
 
 def unread_citations(text: str) -> list[str]:
     """What still looks like a citation of a decision and has no otl form."""
-    return _LEFT.findall(text)
+    return [spelled for _, spelled in unread_places(text)]

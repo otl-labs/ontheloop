@@ -1,0 +1,428 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: closing-rule-shared-module
+implementation_declared: true
+intent: >-
+  The rule that decides whether a closing record holds has one home that both the ops client and the DuckLake writer can
+  import, and update_rec sends its record with the write. The writer's own check (rec-6733, the plan after this one) then
+  calls the same function instead of a second copy, and finds its callers already sending what it needs (Decision 210
+  clauses 3 and 5).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-closing-rule-shared-module.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7683 (Medium, ws-release-prep), the first of two ordered parts of rec-6733. One build
+  of both breaches the fast tier's time limit (context). No tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:103, dec:117, dec:128, dec:186, dec:201, dec:210, dec:247, dec:275, dec:279, dec:308, dec:316, dec:318, dec:79]
+scope:
+  - file: src/row_rules/closure_record.py
+    action: Create
+    purpose: >-
+      The closing rule as one stdlib-only module with no I/O: closure_refusal(stored, resulting, rec_id, closing_sha, record,
+      *, resolved, prefixes_for, now) returns a ClosureRefusal(reason, awaiting_proof) or None and never raises. It takes, by
+      move, the awaiting-proof test, verdict_refusal and holds_record_for from closure_gate.py; the bases, attested_refusal and
+      basis_refusal from closure_basis.py; the argv matcher and the reading of one registry entry's probes from
+      registered_probes.py; and is_inactive with its bounds from inactivity_predicate.py. The resolved statuses, a source's
+      monitor-closed prefixes and a registry entry are arguments, so it reads no file.
+      STORED_COLUMNS names the seven columns it reads. One rule is added: a holds verdict must be keyed to the STORED
+      acceptance as well as the resulting one, so a write can no longer bring the text its own verdict was measured on.
+      Every ClosureRefusal.reason is the sentence main raises today, moved word for word; only the double key's use of it is new.
+      Timestamps are read alike as a datetime (the writer) and as text (the client). The docstring names what stays the
+      caller's claim: that the verdict was measured, the closing sha, and that an operator gave the cited approval. About 350 lines.
+  - file: scripts/ops_portal/closing_record_gate.py
+    action: Create
+    new_imports: [scripts.ops_portal.closure_gate, scripts.ops_portal.registered_probes, src.row_rules.closure_record]
+    purpose: >-
+      assert_acceptance_verdict and assert_closure_basis, moved out of closure_gate.py, as callers of the rule that raise
+      AcceptanceVerdictRefused or AwaitingProofRefused with its reason; AWAITING_PROOF_TAG, awaits_proof and holds_record_for
+      stay importable beside them. A module of its own, because two glob-gated checks import closure_gate.py and would otherwise
+      reach the rule's file, which their globs do not name (context). About 70 lines.
+  - file: scripts/ops_portal/closure_gate.py
+    action: Modify
+    purpose: >-
+      Keeps the Decision 186 artifact obligation (it reads git, which the writer does not have), the verdict words, the two
+      refusal types and its own parse_context_json, and imports neither closure_basis.py nor the new module. The rule keeps its own copy of HOLDS and
+      parse_context_json, because a leaf bound for a Lambda bundle cannot import this module; a parity test holds them equal.
+  - file: scripts/ops_portal/closure_basis.py
+    action: Modify
+    purpose: >-
+      Keeps the two record builders and basis_refusal(basis, stored, ctx) bound to the source registry. It re-exports the names its
+      importers and tests use: the bases, OPERATOR_APPROVAL, CI_RCA_MONITOR_FILE, SYNTHETIC_PROBE_FINGERPRINT, attested_refusal, and
+      MAX_REF and valid_approval_ref, which closure_verdict.py imports.
+  - file: scripts/ops_portal/registered_probes.py
+    action: Modify
+    purpose: >-
+      Looks a source's entry up and hands it to the rule's functions. A new monitor_closed_prefixes(source) replaces
+      starts_with_monitor_closed_probe, which rec-6944's build put in this file and only closure_basis.py calls (context).
+      pytest_in_command_position stays here as it is; the rule does not use it. The file's other public names,
+      starts_with_registered_probe among them, keep working for their importers.
+  - file: scripts/ops_portal/closure_refusal.py
+    action: Modify
+    new_imports: [scripts.ops_portal.closing_record_gate]
+    purpose: Imports holds_record_for from its new module.
+  - file: scripts/ops_portal/awaiting_proof_tag.py
+    action: Modify
+    new_imports: [scripts.ops_portal.closing_record_gate]
+    purpose: Imports AWAITING_PROOF_TAG from its new module.
+  - file: scripts/ci_rca/inactivity_sweep.py
+    action: Modify
+    new_imports: [scripts.ops_portal.closure_basis]
+    purpose: Imports basis_record_for from the module that defines it; the docstring names the gate's module.
+  - file: scripts/ops_portal/inactivity_predicate.py
+    action: Modify
+    purpose: Re-exports is_inactive, its two bounds and _parse_ts; no importer changes.
+  - file: scripts/ops_portal/writer_transport.py
+    action: Modify
+    purpose: >-
+      _ducklake_write takes closure_record and closing_sha and puts both beside the row when a record is supplied, and neither
+      otherwise. A 422 whose error_type is closure_record raises AwaitingProofRefused when the body says awaiting_proof, else
+      AcceptanceVerdictRefused, with the writer's whole reason, so the monitors that report held keep working when the writer
+      refuses. Every other 422 stays the schema-gate ValueError. The writer on main sends no such answer and ignores both keys.
+  - file: scripts/ops_data_portal.py
+    action: Modify
+    purpose: >-
+      update_rec imports the gate from its new module and passes its acceptance_verdict and closing_sha to _ducklake_write. The
+      file is NEAR_CAP; 492 of 500 on main f6dc8e85, 499 on the prototype, so it fits with one line left. Measure it against main
+      at build time; if other builds have taken the room, that is a plan defect to report, never a raise.
+  - file: config/agent/executor/capabilities.yaml
+    action: Modify
+    purpose: >-
+      boundary_patterns lists the rule's module and its test beside registered_probes.py, whose matcher moves into it, so the
+      executor's leash follows the code (Decision 117). Both rows are appended after the list's last item on main at build time;
+      only appended rows need no wording approval (Decision 279).
+  - file: docs/contracts/git-ops.yaml
+    action: Modify
+    purpose: >-
+      trailer_acceptance_gate names closing_record_gate.py as the home of assert_acceptance_verdict; one terse amendment_log row
+      (correction). approved_text_binding is not touched. The file has 95 bytes left under its limit on main e9462527 and 9 on
+      the prototype, so the pointer is written
+      without its folder, the row holds the plan's name alone and three phrases of the same sentence are shortened with their
+      meaning kept; measured against main at build time. If main has taken the bytes by then, make an older amendment_log row
+      terse (Decision 275 cl.3).
+  - file: docs/contracts/ci-rca-lifecycle.yaml
+    action: Modify
+    purpose: >-
+      The stale_no_recurrence row names closing_record_gate.assert_closure_basis; one amendment_log row. NEAR_CAP; 491 of 500
+      lines and 47,199 of 49,152 bytes on main f6dc8e85, 492 and 47,400 on the prototype. Measure it against main at build time; if the row no
+      longer fits, make an older amendment_log row terse (contract-population.yaml amendment_log_retention).
+  - file: docs/contracts/post-merge-proof.yaml
+    action: Modify
+    purpose: The rec-5864 residual names closing_record_gate.awaits_proof; one amendment_log row.
+  - file: docs/contracts/recommendation-relevance.yaml
+    action: Modify
+    purpose: The comment above cli_close_basis.scope names closing_record_gate.py; no value changes. One terse amendment_log row (correction).
+  - file: tests/row_rules/test_closure_record.py
+    action: Create
+    purpose: >-
+      The module's own tests: the double-keyed verdict, an absent record refused only on a move, a basis decided by the stored
+      row, writer types and client types reaching one verdict, awaiting proof told apart from every other refusal, every record kind
+      and probe shape, and the parity of the verdict word and the context parser with closure_gate.py. It is the only suite the full
+      tier's coverage check maps to the new module, which must read 100% from this file alone, as it does on the prototype.
+  - file: tests/ops_data_portal/test_writer_transport.py
+    action: Modify
+    purpose: A TestClosingRecordTransport class; update_rec hands its record over, the payload carries it only when supplied, and the 422 mapping.
+  - file: tests/ops_portal/test_closure_basis.py
+    action: Modify
+    purpose: >-
+      The _BUILDERS pin follows the moved lines: closure_gate.py's row goes, closure_basis.py loses _attested_keys, and the new module
+      gets a row. The attested dispatch stays in closure_record.py, so closing_record_gate.py spells no pinned name and needs no
+      row. The test still refuses any builder that is not listed.
+  - file: tests/ops_data_portal/test_closure_gate.py
+    action: Modify
+    purpose: >-
+      Import lines only; the moved names come from closing_record_gate.py and closure_basis.py. No assertion changes. NEAR_CAP;
+      493 of 500 on main f6dc8e85, 497 on the prototype. Measure it against main at build time; if it no longer fits, import the two modules
+      by name instead of eight names, never raise the budget.
+  - file: tests/ops_data_portal/test_awaiting_proof_close_gate.py
+    action: Modify
+    purpose: Import lines only.
+  - file: tests/test_ci_rca_inactivity_sweep.py
+    action: Modify
+    purpose: >-
+      One new test of how --now is parsed, for its unreadable-time refusal and its accepted value, two lines no test reached; the full tier's coverage check asks for 100% of
+      inactivity_sweep.py once this build edits it. No existing line changes but the import.
+  - file: tests/test_machine_closer_census.py
+    action: Modify
+    purpose: Import lines only.
+  - file: tests/test_session_merge_step_closure.py
+    action: Modify
+    purpose: holds_record_for is imported from its new module; the assertion is the same.
+  - file: tests/ci/test_range_aware_consumers.py
+    action: Modify
+    purpose: Import line only.
+bundled_recommendations: [rec-7683]
+followon_recs: [rec-6733]
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "One function, src/row_rules/closure_record.py::closure_refusal, decides every closing-record refusal of update_rec, while Decision 186's artifact obligation stays beside it; no second copy of the bases, the attested shape, the matcher or the inactivity test is left in scripts/ops_portal."
+  - "Every refusal and every accepted close of the existing suites is unchanged, except that a verdict keyed only to an acceptance text the same write brings in is now refused."
+  - "update_rec sends its record and closing sha with the write, and a writer answer of 422 closure_record comes back as the gate's own error, AwaitingProofRefused included."
+  - "No Lambda bundle changes."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The rule in its new home.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/row_rules/test_closure_record.py::test_a_verdict_is_keyed_to_the_stored_acceptance_too"
+      "tests/row_rules/test_closure_record.py::test_an_absent_record_is_refused_only_on_a_move"
+      "tests/row_rules/test_closure_record.py::test_the_stored_row_decides_a_basis"
+      "tests/row_rules/test_closure_record.py::test_stored_values_read_alike_from_the_writer_and_the_client"
+      "tests/row_rules/test_closure_record.py::test_awaiting_proof_is_told_apart_from_every_other_refusal"
+      "tests/row_rules/test_closure_record.py::test_every_record_kind_is_judged"
+      "tests/row_rules/test_closure_record.py::test_the_client_and_the_rule_read_context_and_the_verdict_alike" -q
+    expected: exit 0; red before (the module is absent on main)
+    fix_if: a node fails; fix the module, never the expected refusal
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: closing-rule-shared-module
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      The record travels with the write, and the writer's refusal comes back as the gate's error. hermetic: false under rule (iii);
+      the test file is skipped without duckdb, which PR CI does not install, so the build session runs it red first, then green.
+    command: >-
+      bin/venv-python -m pytest
+      "tests/ops_data_portal/test_writer_transport.py::TestClosingRecordTransport::test_the_record_and_sha_are_sent_only_when_supplied"
+      "tests/ops_data_portal/test_writer_transport.py::TestClosingRecordTransport::test_update_rec_hands_its_record_to_the_writer"
+      "tests/ops_data_portal/test_writer_transport.py::TestClosingRecordTransport::test_a_refused_record_raises_the_gates_own_error"
+      "tests/ops_data_portal/test_writer_transport.py::TestClosingRecordTransport::test_any_other_422_stays_a_schema_rejection" -q
+    expected: exit 0; red before (the class is absent on main)
+    fix_if: a node fails; fix writer_transport.py or update_rec
+    hermetic: false
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: closing-record-sent-to-writer
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Nothing that closes a rec changed. hermetic: false under rule (v): the step needs whole files, because it guards every
+      existing node in them. The import contracts hold with .importlinter as it is on main, no shipped module gains an import
+      of code that does not ship, and every glob-gated check still names the files it can reach.
+    command: >-
+      git diff --quiet origin/main...HEAD -- .importlinter && bin/venv-python -m scripts.import_governance --check-contracts &&
+      bin/venv-python -c "from scripts.checks.contracts.release_import_boundary import validate_release_import_boundary as v; f = []; v(f); raise SystemExit(bool(f))" &&
+      bin/venv-python -c "from scripts.checks.deps.validate_pre_glob_closure import validate_pre_glob_closure as v; f = []; v(f); raise SystemExit(bool(f))" &&
+      bin/venv-python -m pytest tests/ops_data_portal tests/ops_portal tests/ci_rca tests/test_rec_trailer_acceptance.py
+      tests/ci/test_range_aware_consumers.py tests/test_ci_rca_inactivity_sweep.py tests/test_rec_episode.py
+      tests/test_ci_rca_probe_health.py tests/test_ci_rca_gauges.py tests/test_cost_reconciliation.py
+      tests/checks/decisions/test_append_only_census_recs.py tests/convergence_health tests/test_machine_closer_census.py
+      tests/test_session_merge_step_closure.py -q -n 4
+    expected: exit 0
+    fix_if: a contract, the release boundary or the glob audit breaks; fix the import, never .importlinter, a check or a check's globs. An existing node fails; fix the code, never an assertion
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: the full tier runs these suites; the graduated shards already guard the new nodes
+  - step: 4
+    phase: pre-deploy
+    action: No function's bundle changes, so the deploy this merge may start (src/row_rules is a watched folder) ships what is live already.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import subprocess
+      from scripts.lambda_manifest import compute_affected_artifacts
+      changed = subprocess.run(["git", "diff", "--name-only", "origin/main...HEAD"], capture_output=True, text=True, check=True).stdout.split()
+      affected = compute_affected_artifacts(changed)
+      print(len(changed), "files", affected)
+      raise SystemExit(1 if affected or "src/row_rules/closure_record.py" not in changed else 0)
+      EOF
+    expected: exit 0 and an empty set of artifacts
+    fix_if: an artifact is listed; a bundled file was edited, move that edit to the plan that adds the writer's check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: a one-time read of this diff; the manifest checks guard the lists themselves
+  - step: 5
+    phase: pre-deploy
+    action: The contracts and the executor's leash name the modules the code moved to.
+    command: >-
+      grep -qF "closing_record_gate.py::assert_acceptance_verdict" docs/contracts/git-ops.yaml &&
+      grep -qF "closing_record_gate.assert_closure_basis" docs/contracts/ci-rca-lifecycle.yaml &&
+      grep -qF "closing_record_gate.awaits_proof" docs/contracts/post-merge-proof.yaml &&
+      grep -qF "scripts/ops_portal/closing_record_gate.py" docs/contracts/recommendation-relevance.yaml &&
+      grep -qF "src/row_rules/closure_record.py" config/agent/executor/capabilities.yaml &&
+      ! grep -rqE "closure_gate(\.py)?(::|\.)(assert_|awaits_proof)" docs/contracts config/agent
+    expected: exit 0; red before (main names closure_gate.py in all four contracts)
+    fix_if: a grep fails; a pointer still names the old home
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: a one-time check of a rename; the names it greps are prose, and steps 1 and 3 guard the code they point at
+  - step: 6
+    phase: pre-deploy
+    action: Full tier, then HEAD attestation, after the build commit and the merge of origin/main and before the handoff (handoff_policy), backgrounded from the top-level session with a 2 h limit.
+    command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
+    expected: the full tier exits 0 and the validation result attests the current HEAD's tree
+    fix_if: any failure; fix and rerun what failed, then the full tier
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole full-tier run; graduate steps may not invoke scripts.validate (recursion).
+test_obligations:
+  - source: src/row_rules/closure_record.py
+    behavior: a verdict must match the stored acceptance as well as the resulting one
+    verification_step: 1
+    test_selector: tests/row_rules/test_closure_record.py::test_a_verdict_is_keyed_to_the_stored_acceptance_too
+    red_green_expectation: red before (module absent; on main the verdict keyed to the new text alone passes), green after
+  - source: scripts/ops_portal/closure_gate.py
+    behavior: update_rec's refusals keep their two exception types and their reasons
+    verification_step: 3
+    test_selector: tests/ops_data_portal/test_awaiting_proof_close_gate.py
+    waiver_reason: a move that keeps behaviour; the existing suites hold every refusal and only their import lines change
+  - source: scripts/ops_portal/closing_record_gate.py
+    behavior: update_rec's refusals keep their two exception types and their reasons
+    verification_step: 3
+    test_selector: tests/ops_data_portal/test_closure_gate.py
+    waiver_reason: a move that keeps behaviour; the existing suites hold every refusal and only their import lines change
+  - source: scripts/ops_portal/closure_refusal.py
+    behavior: a refused trailer close is still classed by the same record test
+    verification_step: 3
+    test_selector: tests/ops_portal
+    waiver_reason: one import line; the existing suite is not edited
+  - source: scripts/ops_portal/awaiting_proof_tag.py
+    behavior: the tag's one writer and the gate still use one tag
+    verification_step: 3
+    test_selector: tests/ops_portal
+    waiver_reason: one import line; the existing suite is not edited
+  - source: scripts/ci_rca/inactivity_sweep.py
+    behavior: the sweep still closes with a stale_no_recurrence record
+    verification_step: 3
+    test_selector: tests/test_ci_rca_inactivity_sweep.py
+    waiver_reason: one import line and no behaviour change; the sweep's existing tests are not edited, one new test covers two lines none reached
+  - source: scripts/ops_portal/closure_basis.py
+    behavior: only the CLI route builds an attested record, wherever the shape is defined
+    verification_step: 3
+    test_selector: tests/ops_portal
+    waiver_reason: a move that keeps behaviour; the pin is re-pointed at the module the lines moved to and refuses any other builder as before
+  - source: scripts/ops_portal/registered_probes.py
+    behavior: monitor_cleared accepts exactly the prefixes a monitor closes for the stored source
+    verification_step: 1
+    test_selector: tests/row_rules/test_closure_record.py::test_the_stored_row_decides_a_basis
+    red_green_expectation: red before (module absent), green after; test_registered_probes.py keeps guarding the registry side, unedited
+  - source: scripts/ops_portal/inactivity_predicate.py
+    behavior: the sweep and the basis use one inactivity test
+    verification_step: 3
+    test_selector: tests/test_ci_rca_inactivity_sweep.py
+    waiver_reason: a re-export; the sweep's existing tests import through it and none of them is edited
+  - source: scripts/ops_portal/writer_transport.py
+    behavior: a 422 closure_record answer raises the gate's own error with the whole reason and is not retried
+    verification_step: 2
+    test_selector: tests/ops_data_portal/test_writer_transport.py::TestClosingRecordTransport::test_a_refused_record_raises_the_gates_own_error
+    red_green_expectation: red before (it raises the schema-gate ValueError), green after
+  - source: scripts/ops_data_portal.py
+    behavior: update_rec hands its record and sha to the writer
+    verification_step: 2
+    test_selector: tests/ops_data_portal/test_writer_transport.py::TestClosingRecordTransport::test_update_rec_hands_its_record_to_the_writer
+    red_green_expectation: red before (the write carries the row alone), green after
+  - source: config/agent/executor/capabilities.yaml
+    behavior: the executor may not edit the closing rule, as it may not edit the matcher's home today
+    verification_step: 5
+    command: grep -qF "src/row_rules/closure_record.py" config/agent/executor/capabilities.yaml
+    red_green_expectation: red before, green after
+  - source: docs/contracts/git-ops.yaml
+    behavior: the trailer gate's pointer names the module that holds assert_acceptance_verdict
+    verification_step: 5
+    command: grep -qF "closing_record_gate.py::assert_acceptance_verdict" docs/contracts/git-ops.yaml
+    red_green_expectation: red before, green after
+  - source: docs/contracts/ci-rca-lifecycle.yaml
+    behavior: the inactivity close names the module that rechecks its basis
+    verification_step: 5
+    command: grep -qF "closing_record_gate.assert_closure_basis" docs/contracts/ci-rca-lifecycle.yaml
+    red_green_expectation: red before, green after
+  - source: docs/contracts/post-merge-proof.yaml
+    behavior: the residual row names the module whose awaits_proof later readers use
+    verification_step: 5
+    command: grep -qF "closing_record_gate.awaits_proof" docs/contracts/post-merge-proof.yaml
+    red_green_expectation: red before, green after
+  - source: docs/contracts/recommendation-relevance.yaml
+    behavior: the comment above cli_close_basis names the module that holds the gate
+    verification_step: 5
+    command: grep -qF "scripts/ops_portal/closing_record_gate.py" docs/contracts/recommendation-relevance.yaml
+    red_green_expectation: red before, green after
+weakening_dispositions:
+  - {candidate: "[assertion-changed] tests/test_session_merge_step_closure.py::test_artifact_resolves_in_agrees_with_resolve_closure_artifact", disposition: refactor, cite: "tests/test_session_merge_step_closure.py::test_artifact_resolves_in_agrees_with_resolve_closure_artifact"}
+constraints:
+  - Nothing is loosened (Decision 235). The one behaviour change refuses more.
+  - No Decision, .importlinter, check manifest, workflow or Lambda file changes, and no contract rule; four contracts re-point a module name, one of them in a comment. src/row_rules/__init__.py stays as it is, because every DuckLake function bundles it.
+  - No new basis or record kind; that would amend Decision 316, which is the operator's.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "rec-6944's build is on main (merge 866ad0d3) and its lines in registered_probes.py and closure_basis.py are this plan's base: move them as they stand on main and keep their behaviour. PR 3807 added pytest_in_command_position to registered_probes.py; it stays there."
+  - "Two plans, not one: `selection_budget --paths` predicts up to 1,737 s for the test half of one build of both, over the 1,110 s limit. This scope reads breadth_waived, up to 951.8 s (197 test files) on main f6dc8e85: the waiver is expected in CI. rec-6733 is itself a split of rec-6403, so Decision 247 cl.5 applies: the operator answered yes to this second split in the project chat on 2026-12-29, and rec-7683 is this part's own rec, which rec-6733 depends on."
+  - "Decision 210 cl.4 orders an accepted value: contract and writer first, producers after. Here the producers go first because the writer refuses what is absent; the writer on main reads only table and record from the event, so the two extra keys change nothing until its check is live. Deferred to rec-6733 under cl.4: ducklake_writer.yaml's envelope and typed-error rows and VERB_REGISTRY's params, which land with the check they describe."
+  - "The double key: on main a write may change the acceptance and close with a verdict on the new text. No closer in scripts does both; the CLI can, with --acceptance beside --verdict-run, and is refused from this build on. Decision 201 cl.2 keys a verdict to the rec's CURRENT acceptance; this reads CURRENT as the stored text, so correcting an acceptance and closing on it takes two writes."
+  - "Why closure_gate.py imports nothing new: validate_merge_step and validate_post_merge_proof reach it, their pre_globs do not name src/row_rules/closure_record.py, and an edit to their _manifest.py predicts up to 1,605 s for the test half."
+  - ".importlinter's src-row-rules-is-a-leaf contract covers the new file without an edit; mypy and the pre-commit hooks passed on the prototype."
+  - "Three rows import the rule's module and declare no new_imports, namely closure_basis.py, registered_probes.py and inactivity_predicate.py. The derivation adds declared edges to main's graph and cannot see that closure_gate.py drops its import of closure_basis.py, so it would ask for the manifest edit above. Step 3 runs the auditor on the built tree, where it passes."
+  - "Graduated shards kept, with every node they name: attested-builder-scan, ci-rca-confirmed-repair-track, close-waits-for-proof-gate, close-waits-for-proof-reconcile, closure-basis-gate-and-census, closure-record-kinds, closure-record-refusals, closure-stamp-containment, closure-stamp-contract-parity, every-close-carries-a-record-gate, every-closing-call-passes-a-record, every-close-carries-a-record, monitor-cleared-needs-a-closer, monitor-closes-list-shape, monitor-filings-pass-their-close, premerge-closure-artifact-leg, rec-pause-and-blockers, refused-close-ends-red, sweep-close-names-its-basis, trailer-acceptance-verdict-refuses-non-holds, trailer-gate-merge-leg-predicate, trailer-range-ci-yml-shape, trailer-range-neutral-when-parent-covered, trailer-range-non-covering-run-binds-nothing, trailer-range-three-merge-batch. Four name a moved symbol beside closure_gate.py and monitor-closes-list-shape names starts_with_monitor_closed_probe beside registered_probes.py; a metadata-only repoint is refused (verification-registry.yaml, rec-4047)."
+  - "Prototype: /mnt/project-files/closing-gaps/rec-7683/PROTOTYPE-on-46d8fe64.diff (outside the repo), rebuilt on main 46d8fe64. Steps 1 to 5 pass on it; the full tier was not run."
+  - "Design consult (blind): /mnt/project-files/project-config/rec-6733/advisor-brief/ADVICE.md (outside the repo)."
+  - "red_overlap on f6dc8e85: blocked on rec-7630 by slo_breached, shared paths none. Deferral: rec-7630 is a known failure this plan neither causes nor repairs, tracked by rec-7548, and the plan shares none of its files."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+  - "Decision-scout round 3 FLAGS_FOUND on 05324433, two NOTEs. Decision 201 cl.2: the double key reads 'current acceptance' as the stored text too, which only tightens and matches Decision 316 cl.1; rec-7691 owns a dated note on Decision 201 for that reading and the function's new module. Decision 210 cl.4: answered by its deferral above; cl.3: rec-6733's plan says why the closing rule is hand-written beside rules.py and not a contract-derived row rule, or declares it in the contract. Rounds 1 and 2 raised the same two and Decision 247 cl.5, since answered (above). CITE 79, 103, 117, 128, 186, 201, 210, 247, 275, 279, 308, 316, 318. Decisions triaged: 271 of 271. Roadmap items intersected: 14; CONFLICT: 0; RELATED: 14. Serves: NS.5 4/5 -- It gives the closing rule one importable home and sends the writer its inputs, removing the ground for the failure signal \"a verb whose rules live only in a client\"; the writer's own check is the next plan."
+  - "Decision 318 cl.1-2 govern the monitor_closes prefixes that monitor_closed_prefixes(source) re-homes, and cl.4's two nodes in tests/ops_portal/test_closure_basis.py (test_monitor_cleared_breadth_is_decided, test_each_monitor_filing_passes_monitor_cleared) are not edited."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:fd589a291e59ee01941cf7033cfc6fa0d308c88f90e1d2fee6bce208e9b4f092"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 9
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160774234864"
+    findings:
+      - {id: "5d:context[1]", severity: blocking, origin: judgement, anchor: "context[1]", subject: "the context no longer promises a pending answer or a rec of its own; it states that Decision 247 cl.5 applies", disposition: fixed}
+      - {id: "5d:scope[scripts/ops_portal/registered_probes.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/ops_portal/registered_probes.py].purpose", subject: "the replaced function is said to come from rec-6944's build, and starts_with_registered_probe stays", disposition: fixed}
+      - {id: "5d:scope[scripts/ops_portal/closure_basis.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/ops_portal/closure_basis.py].purpose", subject: "the re-export list names MAX_REF and valid_approval_ref and their importer", disposition: fixed}
+      - {id: "5d:scope[tests/ops_data_portal/test_awaiting_proof_close_gate.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/ops_data_portal/test_awaiting_proof_close_gate.py].purpose", subject: "closure_record.py's row says every reason is main's sentence word for word", disposition: fixed}
+      - {id: "5d:scope[tests/ops_portal/test_closure_basis.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/ops_portal/test_closure_basis.py].purpose", subject: "the dispatch stays in closure_record.py, so closing_record_gate.py needs no row", disposition: fixed}
+      - {id: "12n:scope[docs/contracts/ci-rca-lifecycle.yaml].purpose", severity: nit, origin: mechanical, anchor: "scope[docs/contracts/ci-rca-lifecycle.yaml].purpose", subject: "measured before and on the prototype, with the relief", disposition: fixed}
+      - {id: "12n:scope[tests/ops_data_portal/test_closure_gate.py].purpose", severity: nit, origin: mechanical, anchor: "scope[tests/ops_data_portal/test_closure_gate.py].purpose", subject: "measured before and on the prototype, with the relief", disposition: fixed}
+      - {id: "5d:scope[src/row_rules/closure_record.py].purpose", severity: nit, origin: judgement, anchor: "scope[src/row_rules/closure_record.py].purpose", subject: "the mirror test's row names the 100% floor; measured on the prototype, which also put one test for inactivity_sweep.py in scope", disposition: fixed}
+      - {id: "5d:constraints[1]", severity: nit, origin: mechanical, anchor: "constraints[1]", subject: "four contracts, one of them in a comment", disposition: fixed}
+      - {id: "5d:scope[scripts/ops_data_portal.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/ops_data_portal.py].purpose", subject: "the measured count replaces the unnamed relief", disposition: fixed}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:1fb06eb03e2f9106ff674b4c8cfb9724a5d4580aaf3a31a28e8d9c5c50204a7a"}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/160788993823"
+    findings:
+      - {id: "5d:scope[tests/test_ci_rca_inactivity_sweep.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/test_ci_rca_inactivity_sweep.py].purpose", subject: "the row names the two lines no test reached, the unreadable-time refusal and the accepted value; the prototype's one test brings the file to 100%", disposition: applied-wording}
+      - {id: "9:context[0]", severity: nit, origin: judgement, anchor: "context[0]", subject: "First re-read registered_probes.py and closure_basis.py as rec-6944's build left them; a name or shape that differs from the scope rows is a plan defect to report.", disposition: build-note}
+      - {id: "5d:acceptance_criteria[0]", severity: nit, origin: judgement, anchor: "acceptance_criteria[0]", subject: "the first criterion says closing-record refusal and names the artifact obligation that stays", disposition: applied-wording}
+      - {id: "10:scope[scripts/ops_portal/writer_transport.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/ops_portal/writer_transport.py].purpose", subject: "Spell closure_record (error_type and event key), closing_sha and awaiting_proof exactly so; PLAN-writer-checks-close-record puts the same names into the writer and its contract.", disposition: build-note}
+      - {id: "6:context[1]", severity: nit, origin: judgement, anchor: "context[1]", subject: "The build does not start before the operator's answer on the second split is known; the coordinator passes it on.", disposition: build-note}
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:033da0813efb9198faca8c858f8e67fb5ae0e87f0c651a435423f80dfd6ea6fb"}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 3
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/162801731396
+    findings:
+      - {id: "5d:scope[tests/test_ci_rca_inactivity_sweep.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/test_ci_rca_inactivity_sweep.py].purpose", subject: "the new test covers three statements: a malformed --now (exit 2), a valid past --now through main with the rec list patched (exit 0), and now reaching run_sweep", disposition: build-note}
+      - {id: "5d:scope[scripts/ops_portal/registered_probes.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/ops_portal/registered_probes.py].purpose", subject: "tests/ops_portal/test_registered_probes.py::test_acceptance_lint_keeps_the_moved_names pins nine names on this file; run that file before step 3", disposition: build-note}
+      - {id: "10:context[3]", severity: nit, origin: judgement, anchor: "context[3]", subject: "Decisions 201 cl.2 and 308 cl.1 name closure_gate.py for symbols that move; name rec-7691 in the build report and PR body", disposition: build-note}
+      - {id: "5d:scope[tests/row_rules/test_closure_record.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/row_rules/test_closure_record.py].purpose", subject: "the new suite must stay within 500 SLOC and reach 100% of the module alone; check validate_sloc_limits with validate --pre", disposition: build-note}
+      - {id: "10:context[7]", severity: nit, origin: judgement, anchor: "context[7]", subject: "treat the prototype's sizes and coverage as figures to measure again at build time", disposition: build-note}
+      - {id: "12c:verification_plan[step=2]", severity: nit, origin: judgement, anchor: "verification_plan[step=2]", subject: "PR CI skips step 2's file without duckdb; run its four nodes in the build session for the red-before evidence", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - rec-6944's build is on main (merge 866ad0d3)
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - tests/row_rules/test_closure_record.py and the new transport class first; see them fail.
+  - src/row_rules/closure_record.py by moving the lines, then the four portal modules as thin callers; run step 3 before touching anything else.
+  - writer_transport.py and update_rec, then capabilities.yaml and the _BUILDERS pin.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes and no function changes.
