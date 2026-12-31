@@ -242,7 +242,8 @@ IMPLEMENT = ".claude/commands/implement.md"
 JUDGE_DIR = "scripts/personas/dual_run"
 FINDINGS_READ = "scripts/persona_contracts/findings_read.py"
 INFERENCE = "docs/contracts/inference-provider.yaml"
-WATCHED = [CONFIG, INFERENCE, IMAGE, PROJECTION, IMPLEMENT, JUDGE_DIR, FINDINGS_READ, registration.PATH]
+PROJECT = "ontheloop/project.yaml"  # held to files.project_file by a test, so that an import reads no file
+WATCHED = [CONFIG, INFERENCE, PROJECT, IMAGE, PROJECTION, IMPLEMENT, JUDGE_DIR, FINDINGS_READ, registration.PATH]
 HEADING = "### Dual-run head review (T4.28 c5 trial)"
 DEFAULT_PROTOCOL = [registration.Section(path=IMPLEMENT, heading=HEADING)]
 _VERSION = re.compile(r"^PROJECTION_VERSION\s*=\s*(\d+)", re.M)
@@ -264,7 +265,9 @@ def selection_at(git: registration.Git, rev: str, persona: str) -> str:
         chosen = tier_selection.resolve(
             persona,
             "primary",
-            inference_provider=yaml_dict(show(git, rev, INFERENCE)),
+            inference_provider=tier_selection.join(
+                yaml_dict(show(git, rev, INFERENCE)), tier_selection.choices_in(yaml_dict(show(git, rev, PROJECT)))
+            ),
             project_configuration=yaml_dict(show(git, rev, CONFIG)),
         )
     except (tier_selection.TierSelectionError, KeyError, TypeError, ValueError, AttributeError):
