@@ -26,8 +26,8 @@ def _gate_has_nothing_new(prepared: Path, run: dict[str, Any], repo: str, token:
         # the post job works out no gate without this file
         trusted = resolve_pr.is_trusted_plan(run) and bool(resolution.get("resolved"))
         return trusted or (bool(run.get("event")) and run.get("event") not in PR_EVENTS)
-    gate = _read(prepared / gate_check.GATE_FILE)
     head_sha = str(resolution["head_sha"])
+    gate = gate_check.judged(_read(prepared / gate_check.GATE_FILE), repo, token, head_sha)
     app_id = override.app_id()
     runs, complete = gate_check.head_runs(repo, token, head_sha)
     if not complete:

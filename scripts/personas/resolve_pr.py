@@ -13,6 +13,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
+from scripts.personas import github_client
 from scripts.personas.github_client import API as API  # the other verbs read these through this module
 from scripts.personas.github_client import FAILED_READS as FAILED_READS
 from scripts.personas.github_client import OVERRIDE_WORKFLOW, request
@@ -24,10 +25,7 @@ BODY_CAP = 64 * 1024
 
 
 def get_json(path: str, token: str | None) -> Any:
-    status, raw = request("GET", path, token)
-    if status != 200:
-        raise RuntimeError(f"GET {path} returned {status}")
-    return json.loads(raw)
+    return github_client.get_json(path, token, request)
 
 
 def _unresolved(head_sha: str, reason: str) -> dict[str, Any]:

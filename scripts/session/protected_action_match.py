@@ -26,6 +26,7 @@ COARSE = (
     "materialise_tfvars",
     "sync-terraform-assets",
     "neon_api_key",
+    "claude_token",
     "agent_platform_admin",
 )
 EDIT_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})

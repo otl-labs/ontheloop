@@ -7,17 +7,20 @@ landing_dirs rule). The name sits outside the persona-verdict/ prefix that findi
 from __future__ import annotations
 
 import json
+import os
 import re
+import urllib.parse
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from scripts.paths import roots
-from scripts.personas import override, resolve_pr
+from scripts.paths import contract, roots
+from scripts.personas import github_client
 from scripts.session import merge_checks
 
 CHECK_NAME = merge_checks.GATE_CHECK
 GATE_FILE = "gate.json"
+TO_POST = Path("to-post.json")
 CONFIG = roots.CONTRACT_REL
 PAGE = 100
 # sorts after every real started_at, so the overlaid body outranks the runs read under merge_checks._newest_key
@@ -110,7 +113,7 @@ def _runs_of(runs: Iterable[dict[str, Any]], persona: str, head_sha: str, app_id
 
 def _held_note(held: list[str]) -> str:
     ways = "a new commit does"
-    if any(override.overridable(p) for p in held):
+    if any(merge_checks.PERSONA_CLASSES.get(p) == "plan" for p in held):
         ways += ", or the operator's override where the persona has one"
     return f"\nAn earlier failing verdict on this head stands for {', '.join(held)}: a later run does not clear it; {ways}."
 
@@ -146,7 +149,7 @@ def head_runs(repo: str, read_token: str | None, head_sha: str) -> tuple[list[di
     page = 1
     while True:
         try:
-            data = resolve_pr.get_json(
+            data = github_client.get_json(
                 f"/repos/{repo}/commits/{head_sha}/check-runs?filter=all&per_page={PAGE}&page={page}", read_token
             )
         except RuntimeError:
@@ -163,6 +166,25 @@ def head_runs(repo: str, read_token: str | None, head_sha: str) -> tuple[list[di
         page += 1
 
 
+def _main_text() -> str | None:
+    """The project configuration of the checkout run.py pins, main's in the workflow; None when unreadable."""
+    try:
+        return contract("project-configuration.yaml").read_text(encoding="utf-8")
+    except (OSError, ValueError, roots.ProjectRootNotFound):
+        return None
+
+
+def judged(facts: dict[str, Any], repo: str, read_token: str | None, head_sha: str) -> dict[str, Any]:
+    """The gate's inputs from the routing step's facts: the personas routed for the head and the paths it changes."""
+    if facts.get("refusal"):
+        return {"applicable": [], "refusal": str(facts["refusal"])}
+    routes, changed = facts.get("routes"), facts.get("changed")
+    if not isinstance(routes, list) or not isinstance(changed, list | None):
+        return {"applicable": [], "refusal": "the routing facts are malformed"}
+    head = github_client.raw_text(repo, CONFIG, head_sha, read_token) if changed is None or CONFIG in changed else None
+    return inputs(_main_text(), head, changed, routes)
+
+
 def _read(path: Path) -> Any:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -174,16 +196,16 @@ def planned(work: Path, repo: str, read_token: str | None, bodies: list[dict[str
     """The gate's check body in post_verdict's body shape, or None. Reads only; never raises."""
     try:
         resolution = _read(work / "prepared" / "resolution.json")
-        gate = _read(work / "prepared" / GATE_FILE)
-        if not isinstance(resolution, dict) or not isinstance(gate, dict):
+        facts = _read(work / "prepared" / GATE_FILE)
+        if not isinstance(resolution, dict) or not isinstance(facts, dict):
             return None
         head_sha = str(resolution.get("head_sha") or "")
         if not head_sha:
             return None
-        try:
-            app_id: Any = override.app_id()
-        except override.Refused:
+        app_id = merge_checks.verdict_app_id(_main_text() or "")
+        if not _positive(app_id):
             return None
+        gate = judged(facts, repo, read_token, head_sha)
         runs: list[dict[str, Any]] = []
         complete = True
         if not gate.get("refusal") and (gate.get("applicable") or gate.get("awaited")):
@@ -214,3 +236,31 @@ def planned(work: Path, repo: str, read_token: str | None, bodies: list[dict[str
         }
     except Exception:  # noqa: BLE001 - the persona bodies post as today
         return None
+
+
+def added(doc: dict[str, Any], work: Path, repo: str, read_token: str | None) -> dict[str, Any]:
+    """to-post.json's document with the gate's body last; a document that already holds one raises."""
+    bodies = doc["bodies"]
+    if any(body["name"] == CHECK_NAME for body in bodies):
+        raise ValueError("to-post.json already holds the gate's check")
+    gate = planned(work, repo, read_token, bodies)
+    if gate is None:
+        return doc
+    return {"app_id": merge_checks.verdict_app_id(_main_text() or ""), "bodies": [*bodies, gate]}
+
+
+def main(argv: list[str]) -> int:
+    """Add the gate's body to the document the step before this one left; the posting step reads the result."""
+    try:
+        repo, read_token = os.environ["GITHUB_REPOSITORY"], os.environ.get("GH_TOKEN")
+        before = len(github_client.FAILED_READS)
+        doc = added(json.loads(TO_POST.read_text(encoding="utf-8")), Path.cwd(), repo, read_token)
+        # a head read that failed, unlike a 404, says nothing about the change, so no gate is concluded from it
+        if any(urllib.parse.quote(CONFIG) in url for url in github_client.FAILED_READS[before:]):
+            raise RuntimeError("the head configuration read failed")
+        TO_POST.write_text(json.dumps(doc), encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001 - reported by class only
+        print(f"PERSONA-VERDICT FAIL {type(exc).__name__}", flush=True)
+        return 1
+    print(f"PERSONA-VERDICT gate={next((b['conclusion'] for b in doc['bodies'] if b['name'] == CHECK_NAME), 'none')}")
+    return 0
