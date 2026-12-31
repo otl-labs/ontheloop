@@ -293,7 +293,7 @@ rule. Do not re-author it here.
 
 This workflow runs on Claude Code on the web: the harness assigns this session its own branch and the container hibernates between turns. GitHub operations use the GitHub MCP tools (`mcp__github__*`) except the merge, `scripts.session.merge_pr` (Decision 76's Update); branch protection is LIVE. Git-ops flow: `docs/contracts/git-ops.yaml#push_pr_ci_merge_flow`.
 
-### Run the full gate locally first (in order)
+### Before the first push (in order)
 
 1. Run `bin/venv-python -m scripts.session.github_readiness`. States are independent: `unknown` is unproven, never PASS; fetch/API PASS never authorizes push/PR.
 2. Run `bin/venv-python -m scripts.test_coverage_checker --check-tests --check-coverage`; repair failures (diagnostic only).
