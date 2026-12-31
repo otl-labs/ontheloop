@@ -153,7 +153,7 @@ class _Sitting:
             "memory": prod["MemorySize"],
             "profile": self.args.profile,
         }
-        env = {"DUCKLAKE_RESTORE_REHEARSAL": self.token}
+        env = {"DUCKLAKE_RESTORE_REHEARSAL": self.token, "DUCKLAKE_DATA_PATH": f"s3://{aws.BUCKET}/ducklake/"}
         self.state.restore_fn = True
         sha_a = aws.create_function(
             self.admin,

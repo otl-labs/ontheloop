@@ -152,7 +152,7 @@ def validate_convergence_writer_isolation(failed: list[str]) -> None:
 
     registry.examined(len(personal_files), unit="personal_tf_files")
 
-    # (a) + (b): the planner's convergence-write must be exactly one, aws:userid-conditioned Allow.
+    # (a) + (b): the drift-check AWS role's convergence-write must be exactly one, aws:userid-conditioned Allow.
     planner_doc = role_policy.get("github_ci_planner")
     if not planner_doc:
         failed.append(f"{key} could not resolve github_ci_planner's policy document under {personal_dir}")
@@ -166,7 +166,7 @@ def validate_convergence_writer_isolation(failed: list[str]) -> None:
                     f"{key} github_ci_planner grants NO s3:PutObject Allow on convergence/personal/* -- expected "
                     "exactly one, aws:userid-conditioned to local.convergence_writer_session_name (c2 design)"
                 )
-                print("  FAIL: no convergence-write Allow found on the planner policy.")
+                print("  FAIL: no convergence-write Allow found on the drift-check AWS role's policy.")
             else:
                 unconditioned = [s for s in writes if not _has_reserved_session_userid_condition(s)]
                 if unconditioned:
