@@ -115,7 +115,6 @@ IN_SCOPE_PATHS = frozenset(
         "tests/checks/test_validation_result.py",
         "tests/checks/typing/test__manifest.py",
         "tests/checks/verification/test__manifest.py",
-        "tests/checks/verification/test_validate_handoff_full_tier.py",
         "tests/roadmap/plan_document/test_loader_cli.py",
         "tests/roadmap/plan_document/test_obligations.py",
         "tests/roadmap/plan_document/test_optional_fields.py",
