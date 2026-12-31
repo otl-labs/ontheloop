@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import pytest
@@ -50,7 +51,8 @@ def test_no_contract_that_ships_whole_names_one_that_does_not() -> None:
 
 
 def test_the_pending_list_only_gets_shorter() -> None:
-    assert sc.PENDING <= {
+    listed = release_table.load(current().project_root / "docs/contracts/release-classification.yaml").data[sc.PENDING]
+    assert {(row["contract"], row["at"], row["target"]) for row in listed} <= {
         ("decision-entry.yaml", "significance.routing.cd_state_flip", "candidate-decision-ratification.yaml"),
         ("decision-kind.yaml", "semantics", "approval-routing.yaml"),
         ("decision-kind.yaml", "semantics", "north-star.yaml"),
@@ -93,14 +95,36 @@ def test_what_ships_or_is_no_contract_is_not_found(value: str, project: Project)
     assert _found(value, project) == []
 
 
-def test_a_pending_pointer_passes_only_at_its_place_and_only_while_it_is_there(
-    project: Project, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(sc, "PENDING", frozenset({("c.yaml", "a.x", "ours.yaml")}))
+def test_a_pending_pointer_passes_only_at_its_place_and_only_while_it_is_there(project: Project) -> None:
+    paths, table = project
+    listed = [{"contract": "c.yaml", "at": "a.x", "target": "ours.yaml"}]
+    project = paths, dataclasses.replace(table, data={**table.data, sc.PENDING: listed})
     assert _found({"x": "ours.yaml"}, project, "c.yaml") == []
     assert _found({"x": "ours.yaml"}, project, "d.yaml") == ["a.x names a contract that does not ship (ours.yaml)"]
     both = _found({"y": "ours.yaml"}, project, "c.yaml")
     assert both == [
         "a.y names a contract that does not ship (ours.yaml)",
-        "a.x is in PENDING and names no such contract any more (ours.yaml)",
+        "a.x is in pending_pointers and names no such contract any more (ours.yaml)",
     ]
+
+
+@pytest.mark.parametrize(
+    "listed",
+    [
+        None,
+        {},
+        "c.yaml",
+        ["c.yaml"],
+        [{"contract": "c.yaml", "at": "a.x"}],
+        [{"contract": "c.yaml", "at": "a.x", "target": 1}],
+    ],
+)
+def test_a_pending_list_that_cannot_be_read_excuses_nothing(listed: object, project: Project) -> None:
+    paths, table = project
+    broken = dataclasses.replace(table, data={**table.data, sc.PENDING: listed})
+    with pytest.raises(sc.NotShippable, match="pending_pointers must be a list of"):
+        _found({"x": "ours.yaml"}, (paths, broken), "c.yaml")
+
+
+def test_a_table_without_the_list_excuses_nothing(project: Project) -> None:
+    assert _found({"x": "ours.yaml"}, project, "c.yaml") == ["a.x names a contract that does not ship (ours.yaml)"]

@@ -101,15 +101,10 @@ MENTIONED = frozenset(
     ("glossary.yaml", path, "this repository")
     for path in ("terms.this_repository.written", "terms.this_repository.do_not_use_for", "anti_patterns.2")
 )
-# Pointers to a contract that does not ship in wording only an approval can change (rec-7288): (contract, path, target). One
+# The release classification's list of pointers to a contract that does not ship, in wording only an approval can change. One
 # that is no longer there is refused, so the list only shrinks.
-PENDING = frozenset(
-    {
-        ("decision-entry.yaml", "significance.routing.cd_state_flip", "candidate-decision-ratification.yaml"),
-        ("decision-kind.yaml", "semantics", "approval-routing.yaml"),
-        ("decision-kind.yaml", "semantics", "north-star.yaml"),
-    }
-)
+PENDING = "pending_pointers"
+_POINTER_KEYS = ("contract", "at", "target")
 # What reads as the adopter's own, or as nothing, in an adopter's repository. A Decision is not here: it has an otl form.
 _OWN_NAMES = (
     ("a recommendation", re.compile(r"\brec-\d+\b")),
@@ -293,6 +288,17 @@ def _contract_names(value: str, table: release_table.Table, active: ProjectPaths
     return out
 
 
+def _pending(name: str, table: release_table.Table) -> set[tuple[str, str]]:
+    """The contract's pending pointers as (path, target). A table without the list excuses nothing."""
+    listed = table.data.get(PENDING, [])
+    if not isinstance(listed, list) or not all(
+        isinstance(entry, dict) and set(entry) == set(_POINTER_KEYS) and all(isinstance(v, str) for v in entry.values())
+        for entry in listed
+    ):
+        raise NotShippable(f"{release_table.CONTRACT_REL}: {PENDING} must be a list of {{{', '.join(_POINTER_KEYS)}}}")
+    return {(entry["at"], entry["target"]) for entry in listed if entry["contract"] == name}
+
+
 def own_names(text: str, table: release_table.Table, paths: ProjectPaths | None = None, *, name: str = "") -> list[str]:
     """Each place a shipped form still names something only this repository has, code that does not ship included, and
     each date in a rule (audit_invariants). A date is found as 2026-10-09, not as 2026-10-9 or 2026/10/09. name is the
@@ -301,7 +307,7 @@ def own_names(text: str, table: release_table.Table, paths: ProjectPaths | None 
     names = (*_OWN_NAMES, ("a deployed resource", _deployed(active)))
     code = _code_pattern(active.project_root)
     out = []
-    pending = {(at, target) for contract_name, at, target in PENDING if contract_name == name}
+    pending = _pending(name, table)
     for path, raw in _strings(yaml.safe_load(text)):
         value = " ".join(raw.split())
         asked = [(what, pattern) for what, pattern in names if (name, path, what) not in MENTIONED]
@@ -313,7 +319,7 @@ def own_names(text: str, table: release_table.Table, paths: ProjectPaths | None 
         out += [f"{path} names a contract that does not ship ({n})" for n in targets if (path, n) not in pending]
         pending -= {(path, n) for n in targets}
         out += [f"{path} names a check that does not ship ({n})" for n in _WORD.findall(value) if _own_check(n, table)]
-    return out + [f"{at} is in PENDING and names no such contract any more ({target})" for at, target in sorted(pending)]
+    return out + [f"{at} is in {PENDING} and names no such contract any more ({target})" for at, target in sorted(pending)]
 
 
 def _cited(name: str, text: str, at: str, ids: re.Pattern[str], sample: str | None = None) -> str:
