@@ -8,6 +8,10 @@ from pathlib import Path, PurePosixPath
 import pytest
 import yaml
 
+from scripts.paths.roles import role_rel
+from scripts.roadmap import approval_routing
+from tests.fixtures.contract_comments import comment_above
+
 ROOT = Path(__file__).resolve().parents[3]
 MAP_REL = "docs/contracts/approval-routing.yaml"
 _MAP = yaml.safe_load((ROOT / MAP_REL).read_text(encoding="utf-8"))
@@ -25,8 +29,10 @@ def _row_file(row: object) -> str | None:
 
 
 def test_kind_routes_wording_approvals() -> None:
-    semantics = yaml.safe_load(_text("docs/contracts/decision-kind.yaml"))["semantics"]
-    assert "approval-routing.yaml" in semantics
+    kind = _text("docs/contracts/decision-kind.yaml")
+    semantics = yaml.safe_load(kind)["semantics"]
+    assert "kind routes approvals through the project's approval routing" in semantics
+    assert "docs/contracts/approval-routing.yaml" in comment_above(kind, "semantics")
     assert "kind grants and gates nothing" not in semantics
     lane = _MAP["lane"]
     assert lane["rung"] == "sampled" and lane["rung"] in lane["rungs"]
@@ -80,6 +86,10 @@ def test_the_notice_surfaces_are_directories_of_this_repository() -> None:
     for surface in _MAP["notice"]["surfaces"]:
         assert (ROOT / PurePosixPath(surface)).is_dir(), surface
     assert all(s.startswith(".") for s in _MAP["notice"]["wording_suffixes"])
+
+
+def test_the_agent_surface_list_stays_notice_class() -> None:
+    assert approval_routing.in_surfaces(_MAP, role_rel("agents")), role_rel("agents")
 
 
 @pytest.mark.parametrize("rel", sorted(_GATED["yaml_keys"]))

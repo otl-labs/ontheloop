@@ -599,3 +599,13 @@ def test_a_changed_reason_alone_needs_a_new_log_row(tmp_path: Path, monkeypatch:
     )
     failed = judge_with_git(tmp_path, monkeypatch, base, head, base_apart=True)
     assert len(failed) == 1 and "logged: files changed" in failed[0]
+
+
+def test_a_shipping_command_that_names_our_contract_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    command = tmp_path / ".claude" / "commands" / "demo.md"
+    command.parent.mkdir(parents=True)
+    command.write_text("See docs/contracts/git-ops.yaml.\n", encoding="utf-8")
+    monkeypatch.setattr(mod.shipped_prose, "_project_root", lambda paths: tmp_path)
+    text = mk({"docs/": RO}, {".claude/commands/demo.md": RSD})
+    failed = run(tmp_path, text, [".claude/commands/demo.md", "docs/a.md"])
+    assert len(failed) == 1 and "ships: .claude/commands/demo.md:1 " in failed[0] and "git-ops.yaml" in failed[0]
