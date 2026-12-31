@@ -30,7 +30,7 @@ scope:
     purpose: The operator group's right to switch to that one role.
   - file: terraform/organization/policies/cost_view_admin.json.tftpl
     action: Create
-    purpose: What OrganizationAdmin needs to create and refresh the role, the budget and the anomaly alert; no delete and no trust change.
+    purpose: What OrganizationAdmin needs to create and refresh the role, the budget and the anomaly alert; no IAM or anomaly delete and no trust change. AWS's one budget write verb, ModifyBudget, also covers deleting that budget.
   - file: terraform/organization/variables.tf
     action: Modify
     purpose: monthly_budget_usd, sensitive, no default, read from the tfvars parameter, so no figure is committed.
@@ -62,7 +62,7 @@ acceptance_criteria:
     policy attached to the role in this root's .tf files, a changed trust, and a third group policy. Not covered: a
     policy attached in the console, which the next plan of this root shows only for the inline policies it declares; a verb AWS
     later adds under ce:Get*, ce:List* or ce:Describe*."
-  - "OrganizationAdmin gains exactly four Sids, with no delete and no trust change, and its inline policies stay under IAM's 10,240-character limit (VP 2)."
+  - "OrganizationAdmin gains exactly four Sids: it cannot delete the role or the anomaly alert or change the role's trust, budgets:ModifyBudget on the one budget also allows deleting that budget, and its inline policies stay under IAM's 10,240-character limit (VP 2)."
   - "The budget and the anomaly monitor carry no account or service filter, so an account is covered from the day it joins, and no spend figure is committed (VP 2)."
   - "The Decision 252 Update equals the approved sidecar (VP 4)."
   - "Production's and SIT's cost history, December 2026 final, is in a private bucket of the production account before SIT moves (VP 6)."
@@ -321,7 +321,7 @@ test_obligations:
     test_selector: tests/checks/iam_tf/test_organization_cost_view.py::test_cost_reader_sees_spend_and_changes_nothing
     red_green_expectation: red before (no file), green after
   - source: terraform/organization/policies/cost_view_admin.json.tftpl
-    behavior: Four Sids with exact verbs and resources, no delete and no trust change, within IAM's size limit.
+    behavior: Four Sids with exact verbs and resources, no IAM or anomaly delete and no trust change, within IAM's size limit.
     verification_step: 2
     test_selector: tests/checks/iam_tf/test_organization_cost_view.py::test_real_tree
     red_green_expectation: red before (no file), green after
@@ -351,15 +351,17 @@ context:
   - "Order with rec-7725 (draft PR 4157, unbuilt): either may build first; the second merges main and re-runs its pre-merge plan, and their applies never overlap. It edits variables.tf, test_organization_admin_grant.py, Decision 252's Updates and the inventory too. If it has split the test file, the two-policy edit goes where group_problems then lives."
   - "Sizes: test_organization_admin_grant.py is NEAR_CAP (496 of 500 SLOC) and gains no net line; if main has grown past the cap by build time, move group_problems and its red cases to test_organization_cost_view.py. docs/DECISIONS.md is shared with unbuilt plans; the second to build merges by hand."
   - "Graduated shards whose test files this plan edits or extends, kept and unedited: organization-sittings-account-check, organization-baseline."
-  - "Decided with notice: no alarm on a switch to the cost role (it reads only, and the admin-role alarm keeps its meaning); the budget line is typed in the console in the root sitting rather than waiting for rec-7725's script; the export is a pasted block, not a sittings/ script, because those run only in the management account."
+  - "Decided with notice: no alarm on a switch to the cost role (it reads only); the budget line is typed in the console in the root sitting; the export is a pasted block, because sittings/ scripts run only in the management account."
   - "Approvals at build start: none for the build session. It runs no secret read, admin credential or terraform command beyond fmt; VP 6 to VP 10 are the operator's own sittings."
   - "V3 resolution: VP 8's operator-run pre-merge plan at the PR head substitutes for pre-merge post-deploy evidence; behavioural acceptance is VP 9 and VP 10, recorded in comments on the merged PR naming the applied sha and cited by the proof rows."
   - "Later: rec-7933 retires production's hand-made alerts a month after rec-5065; rec-5065 repeats VP 6's block just before production joins. Red overlap: clear, no reds (2026-12-31)."
-  - "Residual: the saved history sits in the data-lake bucket, which is closed to the public but readable by the CI and agent roles that already read all of it; accepted, since it holds amounts by service and no personal data."
+  - "Residual: the saved history sits in the data-lake bucket, which is closed to the public but readable by the CI and agent roles that already read all of it; accepted: amounts by service, no personal data."
   - >-
     Decision-scout round 1 FLAGS_FOUND, folded: 252 (WARN: the export leaves sittings/; the Update records role, grant and export
     check). Round 2 FLAGS_FOUND, no BLOCK, folded: 100 (WARN: the reason for the block), 252 (NOTE: VP 7 checks the
-    account first; the Update names the budget line's exception and the rollback). CITE 100, 181, 235, 237, 252, 256, 283, 290. Decisions triaged: 280 of 280. Roadmap items intersected: 5;
+    account first; the Update names the budget line's exception and the rollback).
+    Round 3 FLAGS_FOUND, no BLOCK, folded: 181 (WARN: ModifyBudget also deletes a budget, now said), 252 (NOTE: the folder's
+    CLAUDE.md stays out of scope; it is at its byte cap and rec-7725's build rewrites its set-up steps). CITE 100, 181, 235, 237, 252, 256, 283, 290. Decisions triaged: 280 of 280. Roadmap items intersected: 5;
     CONFLICT: 0; RELATED: 5. Serves: NS.9 2/5 -- It gives the operator, as arbiter of acceptable cost, one place to read
     spend; it adds no approval gate, so the link is indirect.
 item_outcomes:
@@ -370,6 +372,8 @@ item_outcomes:
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:90516761071ae82fea41f9f067f097b11be1a8a3e987aefd4e8ae4575a80721a"}  # pragma: allowlist secret
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:7e8b8463ffdb5c00a226dfb0bf55018fd575293bf19a44fc0f1fd2db321b2384"}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 3, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:430ef03bb140ae631d42347b10b8732e3f0b4bf850ed0682923cf181c1509eff"}  # pragma: allowlist secret
+  - {gate: wording-check, round: 1, verdict: PASS, digest: af247619078d80792f18dcda7901cdc4bdece87a5ab791a75544481cb062cc2a, base: d132ec1024ebc4d3d987fcecc18137a0dcb3295c, selection: complete}  # pragma: allowlist secret
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -391,5 +395,5 @@ execution_steps:
 rollback: >-
   Before the merge nothing exists but the root switch, which the operator may turn off again, and the saved history, which
   stays. After the apply, the operator deletes the role, the budget and the alert in the console as root, the way
-  Decision 252's Update records, since OrganizationAdmin holds no delete, and a revert PR removes the text; no other
+  Decision 252's Update records, since OrganizationAdmin may delete only the budget, and a revert PR removes the text; no other
   resource depends on them.
