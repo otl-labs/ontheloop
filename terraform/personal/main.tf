@@ -166,6 +166,9 @@ resource "aws_s3_bucket_policy" "data_lake_https_only" {
 # telemetry_transcripts rows reference them by content_uri; orphans are rec-4033's. The window moves with
 # SNAPSHOT_RETAIN_DAYS if rec-3870 changes it.
 #
+# A fifth noncurrent-only rule (lambda-packages-noncurrent-reclaim, rec-4729) covers build packages: superseded build
+# output, not data, read by key only.
+#
 # Two rules expire current versions, each on a hand-off no catalog row references, so expiring them deletes no
 # referenced data: transcript-staging-expiry (Decision 303 cl.4) and dispatch-plan-expiry (Decision 158). A
 # PlatformAdmin purge of staging leaves a noncurrent version for about one day (no DeleteObjectVersion grant),
@@ -256,6 +259,32 @@ resource "aws_s3_bucket_lifecycle_configuration" "data_lake" {
 
     filter {
       prefix = "${local.ducklake_telemetry_data_prefix}/"
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = 30
+    }
+
+    expiration {
+      expired_object_delete_marker = true
+    }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 1
+    }
+  }
+
+  # Build packages (rec-4729): each main build overwrites the fixed keys under lambda-packages/, and the overwritten
+  # copy stays as a noncurrent version. Nothing reads a package by version id (no s3_object_version, no version listing),
+  # so those versions expire 30 days after they are overwritten. Current objects never expire here: the fixed keys
+  # Terraform's s3_key values name, the per-commit copies an approved apply fetches (rec-7720 owns their expiry) and
+  # pull-request uploads. The window is this rule's own and is pinned by test_lambda_packages_retention.py.
+  rule {
+    id     = "lambda-packages-noncurrent-reclaim"
+    status = "Enabled"
+
+    filter {
+      prefix = "${local.lambda_packages_data_prefix}/"
     }
 
     noncurrent_version_expiration {
