@@ -18,6 +18,7 @@ import yaml
 
 from scripts.personas import (
     critique_coupling,
+    empty_run,
     execute,
     gate_check,
     move_listing,
@@ -483,5 +484,9 @@ def work_out(resolution: dict[str, Any], repo: str, token: str | None, ran: froz
 
 def main(argv: list[str]) -> int:
     resolution = json.loads(resolve_pr.RESOLUTION.read_text(encoding="utf-8"))
-    work_out(resolution, os.environ["GITHUB_REPOSITORY"], os.environ.get("GH_TOKEN"))
+    repo, token = os.environ["GITHUB_REPOSITORY"], os.environ.get("GH_TOKEN")
+    work_out(resolution, repo, token)
+    if empty_run.nothing_to_post(Path.cwd(), _event(), repo, token):
+        resolve_pr.write_output(nothing_to_post="true")
+        print("PERSONA-VERDICT nothing to post: keyprep, post and wake are skipped")
     return 0
