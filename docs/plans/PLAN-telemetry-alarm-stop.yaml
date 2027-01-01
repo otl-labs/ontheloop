@@ -14,7 +14,7 @@ plan_path: docs/plans/PLAN-telemetry-alarm-stop.yaml
 phase: >-
   ad_hoc_rec (soft-warn exception category): rec-7436 (High, ws-agents-in-github). Depends on rec-6855, which files the alarm recs.
 closes_criteria: []
-cites: [dec:181, dec:210, dec:215, dec:226, dec:235, dec:246, dec:250, dec:254, dec:267, dec:276, dec:279, dec:293, dec:301, dec:307, dec:310, dec:84]
+cites: [dec:181, dec:210, dec:215, dec:226, dec:235, dec:246, dec:250, dec:254, dec:267, dec:276, dec:279, dec:293, dec:301, dec:307, dec:310, dec:325, dec:84]
 amends: []
 introduces: [telemetry-alarm-stop-decision]
 scope:
@@ -28,7 +28,12 @@ scope:
       REC TEXT (the ROOT CAUSE line with the newest firing it covers); repair REC|reads (a line on the rec first, then this
       clone's permission; a failed write grants nothing, Decision 84 I-4; repair reads is clause 3's in-thread declaration, allowed
       from the first failed read: no rec is written, the permission lasts a day and only while the reads fail, and the verb tells the
-      agent to declare it in its thread, which nothing checks); release (dispatches the run, or finds the one waiting).
+      agent to declare it in its thread, which nothing checks); release (starts the run, or finds the one waiting). It starts the run
+      with approved_text_github.http_post (the human_approval adapter's own GitHub client, return_run_details true) and reads the alarms
+      with telemetry_alarm_recs.aws_cli, so this new file holds no gh or aws call of its own, which vendor_cli_boundary now refuses.
+      A run that cannot be started ends in an error that says to tell the operator. The run list and the start use GH_TOKEN, which
+      every session sets and environment-reads.yaml already homes; an approval record is read by that client's own approvals(), which
+      needs no login on this public repository (tried 2027-01-01 on run 52147951337, 200 and "approved" without one).
       It reaches the contract through scripts.paths.contract and its cache through scripts.paths.role("logs"), and holds no root
       computation and no repository-path literal, so scripts/session keeps its zero counts of both (both counters' tests passed on the
       prototype, 2026-12-28).
@@ -49,7 +54,9 @@ scope:
       parse, a crash, a missing variable, a checkout without the file.
   - file: .claude/settings.json
     action: Modify
-    purpose: Register the hook on both events, its PreToolUse group before protected_action_gate's, which a test holds last.
+    purpose: >-
+      Register the hook on both events, its PreToolUse group before protected_action_gate's, which a test holds last. No statusMessage
+      on either entry and no matcher on the UserPromptSubmit group (test_capture_hook_registration.py pins both).
   - file: .claude/hooks/hooks.json
     action: Modify
     purpose: The plugin's rendered copy (plugin_hooks.py render), which project threads load.
@@ -70,9 +77,13 @@ scope:
     action: Modify
     purpose: >-
       One halts row, telemetry_alarm, and its amendment_log row, both from the sidecar. No compaction is needed: a full row is
-      neither terse (summary at most 160 characters) nor a semantic break (_amendment_retention.py:97-114), and the log holds five on
-      main (lines 28, 32, 37, 38, 39), five with the new terse row, and keep_full is 5. If main has gained a sixth by the build,
-      report it to this plan's owner.
+      neither terse (summary at most 160 characters) nor a semantic break (_amendment_retention.py full_rows), and the log holds five on
+      main (lines 31, 35, 40, 41, 42; measured 2027-01-01 on 8609ef578), five with the new terse row, and keep_full is 5. The file is
+      then 48,696 of 49,152 bytes. If main has gained a sixth full row or lost that room by the build, report it
+      to this plan's owner: the build has no relief of its own, since the halts words are approved and amendment_compact lists no row.
+  - file: .claude/coordinator/coordinator.yaml
+    action: Modify
+    purpose: The plugin's generated copy of coordinator.yaml, written by scripts.session.coordinator_copy plugin and never by hand.
   - file: docs/DECISIONS.md
     action: Modify
     purpose: The new direction Decision, from the sidecar.
@@ -85,16 +96,20 @@ scope:
   - file: ontheloop/contracts/population.yaml
     action: Modify
     purpose: The new contract's coverage row, whose trigger is the coordinator.yaml sentence, and the file's amendment_log row.
-  - file: docs/contracts/release-classification.yaml
+  - file: config/release/classification_rows.yaml
     action: Modify
     purpose: >-
-      The contract, the module and the hook stay out of the release (they serve this deployment's own alarms); amendment_log row. Long
-      why texts are shortened to make room (five on f3e34071), since test_release_classification_headroom keeps space for three
-      further rows.
-  - file: docs/contracts/ports.yaml
+      The contract's, the module's and the hook's rows, all kept out of the release (they serve this deployment's own alarms). The
+      contract's is a bare repository_only; the other two carry repository_only operator_deployment and a why of at most 120 characters.
+  - file: docs/contracts/release-classification.yaml
     action: Modify
-    purpose: PC-21 names the release workflow among those whose approvals are read; amendment_log row.
-  - file: config/composite_action_body_baseline.yaml
+    purpose: Only the amendment_log row for the three new rows, which live in the file above since PR 4078 (rec-6719).
+  - file: ontheloop/ports/build_status.yaml
+    action: Modify
+    purpose: >-
+      PC-21 names the release workflow among those whose approvals are read. The row moved here from ports.yaml (rec-7808); this file
+      keeps no amendment_log.
+  - file: ontheloop/checks/composite_action_body_baseline.yaml
     action: Modify
     purpose: The workflow's four inline run steps.
   - file: scripts/checks/ci_guards/validate_environment_reviewer_preflight.py
@@ -112,6 +127,9 @@ scope:
   - file: tests/hooks/test_capture_hook_registration.py
     action: Modify
     purpose: The pinned UserPromptSubmit list gains the hook, after the two it holds today.
+  - file: tests/hooks/test_hooks_read_project_dir.py
+    action: Modify
+    purpose: Its READERS set gains the hook, whose _project_dir is the one every hook holds.
   - file: tests/hooks/test_protected_action_gate.py
     action: Modify
     purpose: The pinned count of PreToolUse groups goes from 5 to 6.
@@ -196,6 +214,7 @@ verification_plan:
       bin/venv-python -m pytest -q --no-cov
       tests/test_session_telemetry_stop.py::test_release_workflow_waits_on_the_operators_environment_and_holds_no_credential
       tests/test_session_telemetry_stop.py::test_one_release_run_covers_every_agent
+      tests/test_session_telemetry_stop.py::test_a_release_that_cannot_start_says_so
       tests/checks/ci_guards/test_validate_environment_reviewer_preflight.py
     expected: All pass.
     fix_if: The approve job lacks its Environment or preflight, or a second agent opens a second run.
@@ -219,6 +238,8 @@ verification_plan:
       tests/checks/contracts/test_validate_release_classification.py::test_live_table_classifies_every_tracked_file
       tests/checks/contracts/test_release_classification_headroom.py::test_release_classification_has_byte_room_for_new_rows
       tests/checks/contracts/test_ports_human_approval.py::test_human_approval_port_names_github_environment_adapter
+      tests/test_session_coordinator_copy.py::test_the_plugin_carries_the_playbook_of_this_tree
+      tests/hooks/test_hooks_read_project_dir.py::test_project_dir_reader_is_identical
       tests/checks/ci_guards/test_validate_ci_rca_taxonomy.py::TestValidateCiRcaTaxonomy::test_complete_map_passes
       tests/checks/ci_guards/test__workflow_shell_bodies.py::TestWorkflowRatchetLiveSurface::test_every_live_workflow_body_is_registered
     expected: All pass.
@@ -241,7 +262,9 @@ verification_plan:
     graduation: not-applicable
   - step: 8
     phase: pre-deploy
-    action: Full validation, with no other suite running beside it. Local, no live identity; run in the background, limit two hours.
+    action: >-
+      The full tier, met by main's run that covers the merge and never run in the session (Decision 325 cl.5). Its row reads expected
+      until that run has ended, then names the run. handoff_policy above keeps its field until rec-7747.
     command: bin/venv-python -m scripts.validate && bin/venv-python -m scripts.checks.validation_result --verify-head
     expected: Exit 0 and a PASS verdict for HEAD.
     fix_if: Any check fails.
@@ -268,9 +291,10 @@ verification_plan:
     phase: post-deploy
     action: >-
       Prove that a project thread runs the hook. In a fresh thread on the merged main, run the command below from the checkout's root, which compares every
-      installed copy of the plugin with the checkout. Then the drill, which the thread's agent does by hand and reports: write a stop
+      installed copy of the plugin with the checkout. Then the drill, which the thread's agent does by hand and reports, all of it with Bash,
+      since an edit tool is refused inside the clone while the stop is on: write a stop
       dated now to ontheloop/.local/logs/.telemetry-stop.json (checked_at now, one entry in stops), try git commit --dry-run through the
-      Bash tool, delete the file, try again. No identity beyond the thread's own; under a minute. The plugin refreshes itself from main
+      Bash tool, rm the file, try again. No identity beyond the thread's own; under a minute. The plugin refreshes itself from main
       (coordinator-harness-claude-projects.yaml plugin-updates); if it still drifts a day after the merge, that recorded fact no longer
       holds: report it to the coordinator, to be verified again.
     command: >-
@@ -279,7 +303,7 @@ verification_plan:
     expected: >-
       For every copy "[plugin_hooks] plugin in sync", no WARNING, and a count of 2 (probed 2026-12-29 with this command, in sync, count 0
       before the build). In the drill the first try is refused with "HOOK-BLOCK v1 hook=telemetry_stop" and the second is not.
-      Evidence, a comment on the implementation PR with the command's output, both tries and the main commit.
+      Evidence, a comment on the implementation PR with the command's output, both tries' output quoted and the main commit.
     fix_if: >-
       No copy is listed; a "not compared" WARNING (CLAUDE_PROJECT_DIR is not set to the checkout, so run it again from there); any other
       WARNING or a count of 0 (the plugin has not refreshed); or the first try runs.
@@ -353,17 +377,27 @@ test_obligations:
     verification_step: 6
     test_selector: tests/checks/contracts/validate_contract_drift/test_declared_subtree.py::test_real_tree_passes
     red_green_expectation: red with the contract and no row (seen on the prototype), green after
-  - source: docs/contracts/release-classification.yaml
+  - source: config/release/classification_rows.yaml
     behavior: Every new file has a bucket.
     verification_step: 6
     test_selector: tests/checks/contracts/test_validate_release_classification.py::test_live_table_classifies_every_tracked_file
     red_green_expectation: red with the contract and no row (seen on the prototype), green after
-  - source: config/composite_action_body_baseline.yaml
+  - source: docs/contracts/release-classification.yaml
+    behavior: The table's contract still loads with its new amendment_log row.
+    verification_step: 6
+    test_selector: tests/checks/contracts/validate_contract_drift/test_real_population.py::TestRealPopulationRegression::test_real_population_passes_with_baseline_legs_enabled
+    waiver_reason: A log row changes no behaviour; the node guards the contract's shape and its log's retention and passes before and after.
+  - source: .claude/coordinator/coordinator.yaml
+    behavior: The plugin carries the playbook of this tree, the new halts row included.
+    verification_step: 6
+    test_selector: tests/test_session_coordinator_copy.py::test_the_plugin_carries_the_playbook_of_this_tree
+    red_green_expectation: red with the halts row in docs/contracts/coordinator.yaml and no new copy, green after
+  - source: ontheloop/checks/composite_action_body_baseline.yaml
     behavior: The workflow's inline steps are registered.
     verification_step: 6
     test_selector: tests/checks/ci_guards/test__workflow_shell_bodies.py::TestWorkflowRatchetLiveSurface::test_every_live_workflow_body_is_registered
     red_green_expectation: red with the workflow and no rows (seen on the prototype), green after
-  - source: docs/contracts/ports.yaml
+  - source: ontheloop/ports/build_status.yaml
     behavior: PC-21 names the release workflow among the approval records read.
     verification_step: 6
     test_selector: tests/test_session_telemetry_stop.py::test_the_human_approval_coupling_names_the_release_workflow
@@ -374,18 +408,22 @@ constraints:
   - Reader calls stay few (Decision 215); one call per clone per 30 minutes while clear
 context:
   - "Operator: approach approved 2026-12-27T14:51Z (card, 'Repair or you end it') and 'write the plan' 14:52Z. Gated wording approved 2026-12-29T15:33Z, run 52147951337."
-  - "Tested prototype of every row but the sidecar's two files: /mnt/project-files/telemetry-alarm-stop-rec-7436/prototype.patch, on main e70ef154 without rec-6855's own changes. The build starts from it and re-anchors it on what rec-6855 merged."
-  - "Needs from rec-6855 (scripts/ci/telemetry_alarm_recs.py): SOURCE, _HEADER (alarm= function= times=, newest last), _instant, _z, aws_cli, and that a later run replaces only the header line, so ROOT CAUSE and repair lines stay. Its --assert-settled accepts this plan's cause line unchanged. Its aws_cli runs the aws command and the module imports no AWS SDK, so no new edge meets Decision 293 (all read 2026-12-28 in PR 3839 at a476131d, with which the prototype's tests pass); if the merged module imports one, keep the aws call in telemetry_stop.py."
+  - "Tested prototype of every row but the sidecar's two files: /mnt/project-files/telemetry-alarm-stop-rec-7436/prototype.patch, on main fa5a10bde with rec-6855 in it (steps 1 to 6 passed there 2027-01-01; validate --pre had one finding left, the weakening_dispositions row that an execution step adds). The build starts from it."
+  - "Amended 2027-01-01 for what main changed since 2026-12-29: release rows and PC-21 moved home, the plugin gained a copy of coordinator.yaml, and a new file may hold no gh or aws call. The approach and the approved wording are unchanged. Earlier build notes in gate_rounds on shortening release-classification.yaml, and every mention there of ports.yaml, no longer apply."
+  - "How the approved wording is rehearsed: wording-check round 8 fails on one test only, the plugin's copy of coordinator.yaml, which that tool neither writes nor admits yet (rec-8116). The same rehearsal by hand with the copy written, as an execution step does, passed validate --pre on main 270ff5051 (2027-01-01). validate_plan_documents asks for a PASS row only when a diff adds or changes the sidecar; this amendment does not (the sidecar is main's, digest 63050762), and pr-validate passed on 8748d5d62 with the FAIL row in place (run 53167011488). The operator decided on 2027-01-01 that the FAIL row may stand and that they merge this amendment; rec-8116 is planned on its own."
+  - "rec-6855 is merged (PR 3839, e1984448f) and its scripts/ci/telemetry_alarm_recs.py holds every name the prototype borrows: SOURCE, _HEADER (alarm= function= times=, newest last), _instant, _z, aws_cli. A later run replaces only the header line, so ROOT CAUSE and repair lines stay. The module imports no AWS SDK, so no new edge meets Decision 293."
   - "effective_from is the Decision's date at 00:00Z (clause 2): rec-6855's first run files recs for up to 14 days of past firings, and those start no clock unless their alarm is still on (rec-7436's own ask)."
   - "The checks run about every 3 hours, so a firing added to an open rec can give as little as one hour's notice; the operator was told a stop comes four hours after the firing."
   - "Live reads 2026-12-27 with the prototype: status 1.7 s; describe-alarms works for agent-platform-session; approvals of approved-text runs read back. Reader calls: 347 to 5,380 a day over 14 days, about 3,000 lately; 40 clones at one per 30 minutes adds at most 1,920, and only for turns that run. Decision 215's own pre-merge baseline is in no committed file, so its more-than-twice condition is not claimed as measured."
   - "UNPROVEN until step 10: that the plugin's own refresh reaches fresh threads the same day. An older checkout under a newer plugin exits 1 on the missing file (probed: bin/venv-python on a missing script), so it is not blocked."
   - "Unlike Decision 215 cl.2, an unreadable source does not block at once; the new Decision's clause 5 says why."
-  - "Breadth: this scope selects 404 modules; selection_budget predicts 410-1571 s of tests (its high end is a breach of 1110 s). Measured on 4 cores with rec-6855's files on top: 438 modules took 609 s alone; 521 took 1129 s beside two other suites. One PR stays. Read the time on the build PR's first pr-validate; over the limit is a plan defect: stop and return the plan to its owner, never --ignore-budget (Decision 208)."
-  - "Graduated shards kept, their nodes and commands unchanged: capture-hooks-status-message-parser-parity, capture-hooks-status-message, turn-capture-hook-labels, closure-basis-gate-and-census, every-close-carries-a-record-gate, every-close-carries-a-record, every-closing-call-passes-a-record, rec-pause-and-blockers, refused-close-ends-red, protected-action-gate-hook, protected-action-launcher-hidden-command, aws-profile-literals-use-resolver-units."
-  - "Decision-scout round 9 (Decision 322 amended 301) FLAGS_FOUND, one NOTE accepted; round 7's WARN is fixed. 301 (round 7): PR 3905 moved the telemetry_verify row into the shipped config/agents/source_registry.yaml, so this plan edits no registry; the row's \"never blocks capture, merges or deploys\" stays true (clause 3). 181: clause 7 departs from cl.2's owning-rec rule, as the operator is told when asked to approve the wording. Decisions triaged: 271 of 271. Roadmap items intersected: 8; CONFLICT: 0; RELATED: 8. Serves: NS.9 3/5 -- The release is an approval no agent can give, which is NS.9 directly. The main aim, making the operator notice lost telemetry, only supports it, and the stop is a hook-level signal. CITE list is cites. Not amended: 226, 254 and 250, because an alarm is not a red on main (clause 1)."
+  - "Breadth: this scope selects 408 modules by the forecast, which puts the tests at 417-1601 s (its high end is a breach of 1110 s). Measured 2027-01-01 by validate --pre on the prototype, 4 cores, beside other work: 530 modules, tests 829 s of 1110, the rest 218 s of 270. One PR stays. Read the time on the build PR's first pr-validate; over the limit is a plan defect: stop and return the plan to its owner, never --ignore-budget (Decision 208)."
+  - "Graduated shards kept, their nodes and commands unchanged: capture-hooks-status-message-parser-parity, capture-hooks-status-message, turn-capture-hook-labels, closure-basis-gate-and-census, every-close-carries-a-record-gate, every-close-carries-a-record, every-closing-call-passes-a-record, rec-pause-and-blockers, refused-close-ends-red, protected-action-gate-hook, protected-action-launcher-hidden-command, aws-profile-literals-use-resolver-units, hooks-read-project-dir."
+  - "Decision-scout round 12 FLAGS_FOUND, one NOTE; round 10's WARN on 325 is fixed (step 8, the execution step, cites). 181's NOTE is accepted, since clause 7 declares its departure from cl.2's owning-rec rule and the operator approved that wording. 301: PR 3905 moved the telemetry_verify row into the shipped config/agents/source_registry.yaml, so this plan edits no registry; the row's \"never blocks capture, merges or deploys\" stays true (clause 3). Decisions triaged: 283 of 283. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.9 3/5 -- The release is an approval no agent can give, which is NS.9 directly. The main aim, making the operator notice lost telemetry, only supports it, and the stop is a hook-level signal. CITE list is cites. Not amended: 226, 254 and 250, because an alarm is not a red on main (clause 1)."
   - "Consult and replay: /mnt/project-files/telemetry-alarm-stop-rec-7436/ (advisor-brief, stop_sim.py): 56 days, 46 firings, 44 the reader's; 8 stops and 66 h if causes take 11.5 h, 2 stops and 5 h within 3 h."
   - "rec-5108 (ws-ci-reform) edits red_overlap.py and red-main-recovery.yaml; this plan touches neither. rec-6265 owns moving approval readers onto read_approval and gains this one through PC-21."
+  - "Reds, red_overlap 2027-01-01 (blocked): rec-8005 is fixed by PR 4215 and waits only to be closed; rec-8111 is rec-6855's first run, refused before its new grant was live (it shares seven selected test modules with this scope). Deferral rationale: this plan repairs neither, and neither repair needs an edit to a file in this scope. The build runs red_overlap again."
+  - "Unbuilt plans on the same files (plan_obligations lists them): PLAN-folder-agents-md.yaml also edits coordinator.yaml, where 456 bytes stay free; whichever builds second re-measures."
   - "rec-7142 (stop the alarm emails) waits for this build."
 gate_rounds:
   - gate: decision-scout
@@ -424,6 +462,18 @@ gate_rounds:
     round: 9
     verdict: FLAGS_FOUND
     scout_input_fingerprint: "v1:ceab1f98aaa5ade30785001457da76a25b84d54a1d35ea3f22b0c1ccf7fb3bf5"
+  - gate: decision-scout
+    round: 10
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:af58d945f4581a4c032c95b6de3e995f4f008dda99fac7796491a231508da099"
+  - gate: decision-scout
+    round: 11
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:fc8491bebb98e9d1055a90c1cdee59bcf49e3810879ee936215033dd9df7336b"
+  - gate: decision-scout
+    round: 12
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: "v1:97b6027bc28a28239046e53dcb13e1f203b653a789ac97b4b3ce3389bbe5eba6"
   - {gate: wording-check, round: 1, verdict: FAIL, digest: 6dcc9b94984b2cb9b0746eec910c656ccdc201c804ffd4cd3bd7d7040fb42e53, base: 973395a6bba08d45521f01861ce630f78095e70c, selection: complete}  # pragma: allowlist secret
   - {gate: wording-check, round: 2, verdict: PASS, digest: 6dcc9b94984b2cb9b0746eec910c656ccdc201c804ffd4cd3bd7d7040fb42e53, base: 973395a6bba08d45521f01861ce630f78095e70c, selection: complete}  # pragma: allowlist secret
   - {gate: wording-check, round: 3, verdict: PASS, digest: 58c7b8356c61d1df3e6a757b01fd3c2a01779e2a3b098a403f433af9c32c1d89, base: 29fb086f7d76b9e886e179ac0c654a43c77a985f, selection: complete}  # pragma: allowlist secret
@@ -431,6 +481,7 @@ gate_rounds:
   - {gate: wording-check, round: 5, verdict: PASS, digest: 63050762782bb3823fdba5a44feb41d2ea0c88644849bd8799bea0568ce74a4d, base: 8582e48d3a85e67e04369abc2cbf890f0ad4295a, selection: complete}  # pragma: allowlist secret
   - {gate: wording-check, round: 6, verdict: FAIL, digest: 63050762782bb3823fdba5a44feb41d2ea0c88644849bd8799bea0568ce74a4d, base: f3e340717432210d2dd406ab82f449c86f77027c, selection: degraded}  # pragma: allowlist secret
   - {gate: wording-check, round: 7, verdict: PASS, digest: 63050762782bb3823fdba5a44feb41d2ea0c88644849bd8799bea0568ce74a4d, base: f3e340717432210d2dd406ab82f449c86f77027c, selection: complete}  # pragma: allowlist secret
+  - {gate: wording-check, round: 8, verdict: FAIL, digest: 63050762782bb3823fdba5a44feb41d2ea0c88644849bd8799bea0568ce74a4d, base: 8609ef5785d669bb51aad591e05ba557e06f9160, selection: complete}  # pragma: allowlist secret
   - gate: plan-critique
     round: 1
     verdict: REVISE
@@ -558,22 +609,75 @@ gate_rounds:
       - {id: "9:phase", severity: nit, origin: judgement, anchor: "phase and pre_implementation_checklist", subject: "Hold the build until rec-6855 is on main and filing recs; where its names differ from context[2], follow its code", disposition: build-note}
       - {id: "10:context[8]", severity: nit, origin: judgement, anchor: "context line 384 (breadth and selection budget)", subject: "Read the first pr-validate's test time; over the limit, stop and return the plan with the split that round 4's note names", disposition: build-note}
       - {id: "12c:scope[0]", severity: nit, origin: judgement, anchor: "scope[0] scripts/session/telemetry_stop.py and scope[16] tests/test_session_telemetry_stop.py", subject: "Run the module's tests with branch coverage before the full tier and add cases to the in-scope test file until its floor holds", disposition: build-note}
+  - gate: plan-critique
+    round: 9
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    category_consistency: [{entry: 'A telemetry alarm open for four hours stops agent work until it is repaired or the operator releases it (Decided)', verdict: PASS}]
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164644004925"
+    findings:
+      - {id: "5b:gate_rounds", severity: blocking, origin: mechanical, anchor: "gate_rounds (last wording-check row, round 8)", subject: "the finding's second way is taken: context says how the rehearsal clears, with the copy written, and why the row refuses nothing here; pr-validate passed on the head the finding read", disposition: fixed}
+      - {id: "12n:scope[6]", severity: nit, origin: judgement, anchor: "scope[6] docs/contracts/coordinator.yaml", subject: "the row says why the build has no relief of its own and who decides", disposition: fixed}
+      - {id: "5d:scope[0]", severity: nit, origin: judgement, anchor: "scope[0] scripts/session/telemetry_stop.py and verification_plan step 9", subject: "tried: GH_TOKEN is set in a session, and an approval record reads 200 with no login; the row names both", disposition: fixed}
+      - {id: "5d:scope[1]", severity: nit, origin: mechanical, anchor: "scope[1] .claude/hooks/telemetry_stop.py, scope[2] .claude/settings.json and scope[3] .claude/hooks/hooks.json", subject: "the settings row says no statusMessage and no matcher", disposition: fixed}
+      - {id: "5d:scope[14]", severity: nit, origin: mechanical, anchor: "scope[14] config/release/classification_rows.yaml", subject: "the row names operator_deployment and the 120 characters", disposition: fixed}
+      - {id: "5d:verification_plan.step-10", severity: nit, origin: judgement, anchor: "verification_plan step 10", subject: "the drill uses Bash throughout and quotes both tries", disposition: fixed}
+  - gate: plan-critique
+    round: 10
+    verdict: REVISE
+    blocking: 1
+    nits: 9
+    category_consistency: [{entry: 'A telemetry alarm open for four hours stops agent work until it is repaired or the operator releases it (Decided)', verdict: PASS}]
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164650971984"
+    escalated: true
+    escalation_choice: accept-with-deferral
+    escalation_decider: operator
+    findings:
+      - {id: "5b:gate_rounds", severity: blocking, origin: mechanical, anchor: "gate_rounds (last wording-check row, round 8)", subject: "the FAIL row stands: the operator chose on 2027-01-01 to merge with it; rec-8116 fixes the tool that fails it", disposition: deferred}
+      - {id: "5b:scope[9]", severity: nit, origin: judgement, anchor: "scope[9] docs/plans/approved/telemetry-alarm-stop.yaml", subject: "The sidecar is already on main and unchanged; do not create or edit it, whatever the row's action says", disposition: build-note}
+      - {id: "5d:scope[14]", severity: nit, origin: judgement, anchor: "scope[14] ontheloop/checks/composite_action_body_baseline.yaml", subject: "Register exactly the workflow bodies test_every_live_workflow_body_is_registered names, at their measured counts, rather than trusting the count of four", disposition: build-note}
+      - {id: "5d:scope[0]", severity: nit, origin: judgement, anchor: "scope[0] scripts/session/telemetry_stop.py", subject: "Run tests/checks/hygiene test__repo_paths.py and test_validate_file_location_roots.py on the build tree before the full tier and record the counts on the PR", disposition: build-note}
+      - {id: "5d:scope[5]", severity: nit, origin: judgement, anchor: "scope[5] docs/contracts/telemetry-alarm-stop.yaml", subject: "Choose an evaluator_coverage trigger with no Decision number and no fold inside it, such as 'docs/contracts/telemetry-alarm-stop.yaml applies it'; test_real_tree_passes confirms it", disposition: build-note}
+      - {id: "5c:scope[1]", severity: nit, origin: judgement, anchor: "scope[1] .claude/hooks/telemetry_stop.py", subject: "Name the GitHub MCP file-write tools (push_files, create_or_update_file, delete_file, under every GitHub server prefix) in the hook and in its test", disposition: build-note}
+      - {id: "5c:verification_plan.step-9", severity: nit, origin: judgement, anchor: "verification_plan step 9", subject: "If gh is refused in the session, start the release run with approved_text_github.http_post and GH_TOKEN, with the same single input", disposition: build-note}
+      - {id: "10:context[7]", severity: nit, origin: judgement, anchor: "context line 417 (reader calls)", subject: "Record the reader's daily invocations over the last 7 days on the build PR before it merges, so Decision 215's condition can be judged after", disposition: build-note}
+      - {id: "12n:scope[6]", severity: nit, origin: mechanical, anchor: "scope[6] docs/contracts/coordinator.yaml", subject: "Measure both copies of coordinator.yaml on main before writing (step 4); stop for the plan owner if the margin is gone, never raise the cap", disposition: build-note}
+      - {id: "12c-1:scope[8]", severity: nit, origin: mechanical, anchor: "scope[8] docs/DECISIONS.md and scope[9] docs/plans/approved/telemetry-alarm-stop.yaml", subject: "No obligation row is owed for the documentation and plan rows; nothing to do", disposition: build-note}
+  - gate: plan-critique
+    round: 11
+    verdict: PROCEED
+    nits: 10
+    category_consistency: [{entry: 'A telemetry alarm open for four hours stops agent work until it is repaired or the operator releases it (Decided)', verdict: PASS}]
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164659121146"
+    findings:
+      - {id: "5b:gate_rounds", severity: nit, origin: mechanical, anchor: "gate_rounds (last wording-check row, round 8)", subject: "Change nothing in the approved words or the sidecar because of the FAIL row; cite it in the build PR. rec-8116 owns the tool fix", disposition: build-note}
+      - {id: "5b:scope[9]", severity: nit, origin: judgement, anchor: "scope[9] docs/plans/approved/telemetry-alarm-stop.yaml", subject: "The sidecar is already on main: place its words, never create or edit it, and note on the PR that the row's Create is stale", disposition: build-note}
+      - {id: "12n:scope[6]", severity: nit, origin: mechanical, anchor: "scope[6] docs/contracts/coordinator.yaml", subject: "Measure the file's bytes and effective lines on main before writing, regenerate the plugin copy after, and stop for the plan owner if either limit is crossed", disposition: build-note}
+      - {id: "5d:scope[15]", severity: nit, origin: mechanical, anchor: "scope[15] ontheloop/checks/composite_action_body_baseline.yaml", subject: "Run tests/checks/ci_guards/test__workflow_shell_bodies.py after creating the workflow and add exactly the keys its failure names, at the counts it measures", disposition: build-note}
+      - {id: "5c:scope[1]", severity: nit, origin: judgement, anchor: "scope[1] .claude/hooks/telemetry_stop.py", subject: "Match push_files, create_or_update_file and delete_file under the mcp__github and mcp__github-full prefixes in the hook, and assert in its test that each is refused", disposition: build-note}
+      - {id: "5d:scope[0]", severity: nit, origin: judgement, anchor: "scope[0] scripts/session/telemetry_stop.py", subject: "return_run_details is a field of http_post's POST body, not an argument; check borrowed names against rec-6855's merged module; record the hygiene counters on the PR", disposition: build-note}
+      - {id: "5d:verification_plan.step-10", severity: nit, origin: judgement, anchor: "verification_plan step 10", subject: "Export CLAUDE_PROJECT_DIR=$PWD before the loop, and quote the output of both drill tries in the evidence comment", disposition: build-note}
+      - {id: "12c:verification_plan.step-9", severity: nit, origin: judgement, anchor: "verification_plan step 9", subject: "If gh is refused in the session, start the release run with approved_text_github.http_post and GH_TOKEN, same single input, and record which path was used", disposition: build-note}
+      - {id: "10:context[7]", severity: nit, origin: judgement, anchor: "context[7] (reader calls)", subject: "Record the reader's invocation count for the 7 days before the merge on the build PR, so Decision 215's doubled condition can be judged after", disposition: build-note}
+      - {id: "5d:scope[11]", severity: nit, origin: judgement, anchor: "scope[11] ontheloop/contracts/population.yaml", subject: "Use a trigger from one source line with no Decision number, such as 'docs/contracts/telemetry-alarm-stop.yaml applies it'; test_real_tree_passes confirms it", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
-  - rec-6855 is built and on main, and its recs are being filed
+  - rec-6855 is on main (it is) and its recs are being filed, which a telemetry-arrival run on main with a green step Record telemetry alarms shows (its first, 53158935162, was refused; rec-8111)
   - The sidecar's approval run is approved
   - docs/PROJECT_CONTEXT.md read
   - Only the plan-cited decision sections read
   - All files in scope located and readable
 execution_steps:
-  - Apply prototype.patch by row, re-anchoring on main; where rec-6855 merged other names than the context lists, follow its code and keep this plan's behaviour.
+  - Apply prototype.patch by row, re-anchoring on main.
   - Set effective_from in docs/contracts/telemetry-alarm-stop.yaml to the Decision's date at 00:00Z; if the merge slips past that day, move the two together.
-  - Measure release-classification.yaml (with its headroom test) and ports.yaml against their byte caps on main at build time. Where a row does not fit, shorten further why texts, keeping every id they name, or compact the oldest full amendment_log rows; never raise a cap.
+  - Place the sidecar's blocks with the next free Decision number and the date, and put that number wherever the prototype names the Decision, which is the contract's header, ratified_via and residuals (it says 338, a stand-in used for testing).
+  - After coordinator.yaml has its rows, write the plugin's copy with bin/venv-python -m scripts.session.coordinator_copy plugin; never edit it by hand. Measure coordinator.yaml against its 49,152-byte cap on main; never raise a cap.
   - Write docs/decisions-index.json with bin/venv-python -m scripts.decisions_index --write after the Decision is placed.
   - Render hooks.json with bin/venv-python .claude/hooks/plugin_hooks.py render; never edit it by hand.
-  - Place the sidecar's blocks with the next free Decision number and the date, and put that number wherever the prototype names the Decision, which is the contract's header, ratified_via and residuals (it says 318, another Decision's number on main).
-  - Execute Verification Plan steps 1 to 8, the full tier alone; loop until pass; on an unrecoverable V3 failure stop and find the cause (Decision 55).
-  - The change adds a blocking hook and edits two CODEOWNERS paths, so before the merge ask the operator in the build thread to approve the pull request on GitHub as their word on the final diff (Decision 246 cl.4).
+  - Add to this plan, in the build PR, a weakening_dispositions entry for tests/hooks/test_protected_action_gate.py::test_registered_rendered_and_code_owned (the pinned count goes from 5 to 6), citing its scope row; it is the one candidate the check names.
+  - Execute Verification Plan steps 1 to 7 and validate --pre before the push; loop until pass; on an unrecoverable V3 failure stop and find the cause (Decision 55). Step 8 is met by main's covering run (Decision 325 cl.5).
+  - The change adds a blocking hook and edits three CODEOWNERS paths (the workflow, the preflight check and its test), so before the merge ask the operator in the build thread to approve the pull request on GitHub as their word on the final diff (Decision 246 cl.4).
   - Tell the coordinator before the merge, so every workspace hears that the stop exists; after it, ask the operator to approve the one drill run.
   - Run steps 9 and 10 and record them in the proof file; the closing trailer rides that pull request.
   - 'Report: what was implemented, verification results'
