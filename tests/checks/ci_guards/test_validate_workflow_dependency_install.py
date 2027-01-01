@@ -514,8 +514,9 @@ def test_ci_jobs_use_the_reviewed_installer() -> None:
     """rec-7473: uv installs every CI job's packages, through one script; only the verdict jobs keep their own pip line."""
     root = Path(__file__).resolve().parents[3]
     files = [*(root / ".github").glob("workflows/*.yml"), *(root / ".github" / "actions").rglob("action.yml")]
-    text = {path.name: path.read_text(encoding="utf-8") for path in files}
-    assert {name for name, body in text.items() if re.search(r"^[^#\n]*\bpip3?\s+install\b", body, re.M)} == {
-        "persona-verdict.yml"
+    text = {path.relative_to(root).as_posix(): path.read_text(encoding="utf-8") for path in files}
+    pip_line = r"^[^#\n]*\bpip(?:3(?:\.\d+)?)?\s+install\b"
+    assert {name for name, body in text.items() if re.search(pip_line, body, re.M)} == {
+        ".github/workflows/persona-verdict.yml"
     }
     assert sum(body.count("scripts/ci/install_python.py") for body in text.values()) > 50
