@@ -108,7 +108,7 @@ OVERRIDE_RUN_NAME = (
     "persona-verdict-override ${{ inputs.pr }} ${{ inputs.head_sha }} ${{ inputs.route }} "
     "${{ inputs.check_run_id }} ${{ inputs.ids_digest }}"
 )
-OVERRIDE_INPUTS = frozenset({"pr", "head_sha", "route", "check_run_id", "ids_digest"})
+OVERRIDE_INPUTS = frozenset({"pr", "head_sha", "route", "check_run_id", "ids_digest", "review_rec"})
 OVERRIDE_ENV = "persona-verdict-override"
 OVERRIDE_PERMISSIONS: dict[str, dict[str, str]] = {
     "render": {"contents": "read", "actions": "read", "checks": "read", "pull-requests": "read"},
@@ -412,7 +412,7 @@ def override_problems(doc: dict[str, Any], install: str) -> list[str]:
     else:
         inputs = _map(_map(on["workflow_dispatch"]).get("inputs"))
         if set(inputs) != OVERRIDE_INPUTS or any(_map(v).get("type") != "string" for v in inputs.values()):
-            out.append(f"{OVERRIDE}: the inputs are not exactly the five string inputs")
+            out.append(f"{OVERRIDE}: the inputs are not exactly the six string inputs")
     if doc.get("run-name") != OVERRIDE_RUN_NAME:
         out.append(f"{OVERRIDE}: run-name is not {OVERRIDE_RUN_NAME!r}")
     if doc.get("permissions") != {}:
