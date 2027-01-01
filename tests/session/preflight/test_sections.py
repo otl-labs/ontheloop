@@ -1,0 +1,162 @@
+"""The sections that only one repository has (scripts/preflight/sections.py), driven through preflight's own main()."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from contextlib import ExitStack
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+
+from scripts.preflight import _repository_sections, sections
+from scripts.preflight.sections import Section
+from tests.fixtures.session_preflight_module import preflight as _preflight
+
+_CHECKOUT = Path(__file__).resolve().parents[3]
+
+
+def _run_main() -> tuple[int, dict[str, Any]]:
+    """main() with credentials down and a good environment, so its exit code is decided by the sections."""
+    with ExitStack() as stack:
+        for target, value in {
+            "scripts.preflight.env_git.check_venv": True,
+            "scripts.preflight.env_git.get_git_status": ("claude/test", False, []),
+            "scripts.preflight.env_git._get_recent_main_commits": [],
+            "scripts.preflight.aws_infra.check_credentials": "unavailable",
+            "scripts.preflight.aws_infra.check_terraform_pending": (None, None),
+        }.items():
+            stack.enter_context(patch(target, return_value=value))
+        code = _preflight.main()
+    return code, json.loads(_preflight.report_path().read_text(encoding="utf-8"))
+
+
+def _install(monkeypatch: pytest.MonkeyPatch, *listed: Section) -> None:
+    monkeypatch.setattr(_repository_sections, "SECTIONS", listed)
+
+
+def _section(name: str, collect: Any, show: Any = lambda values: None) -> Section:
+    return Section(name, ("own_signal",), collect, show)
+
+
+def test_preflight_runs_without_the_repositorys_own_sections(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sections, "REPOSITORY_SECTIONS", "scripts.preflight._no_such_module")
+    code, report = _run_main()
+    assert code == 0
+    state = report["repository_sections"]
+    assert (state["status"], state["reason"], state["sections"]) == ("not_installed", None, {})
+    assert state["not_provided"] == list(sections.SECTION_KEYS) and not set(sections.SECTION_KEYS) & set(report)
+    assert "dependabot_stranded_prs" in sections.SECTION_KEYS and "recent_main_commits" in report
+
+
+def test_the_entry_loads_without_the_modules_behind_the_sections() -> None:
+    code = (
+        "import sys; sys.modules.update(dict.fromkeys(['scripts.preflight._repository_sections', "
+        "'scripts.preflight.dependabot'])); import scripts.session.preflight"
+    )
+    done = subprocess.run([sys.executable, "-c", code], cwd=_CHECKOUT, capture_output=True, text=True, encoding="utf-8")
+    assert done.returncode == 0, done.stderr
+
+
+def test_every_section_of_this_repository_is_there() -> None:
+    code, report = _run_main()
+    assert code == 0
+    state = report["repository_sections"]
+    assert (state["status"], state["not_provided"]) == ("ok", [])
+    assert state["sections"] == {section.name: {"status": "ok"} for section in _repository_sections.SECTIONS}
+    assert {key for section in _repository_sections.SECTIONS for key in section.keys} == set(sections.SECTION_KEYS)
+
+
+def test_only_a_key_that_no_section_has_is_named_as_not_provided(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sections, "SECTION_KEYS", ("own_signal", "nobodys_signal"))
+    _install(monkeypatch, _section("first", dict))
+    _, report = _run_main()
+    assert report["own_signal"] is None and "nobodys_signal" not in report
+    assert report["repository_sections"]["not_provided"] == ["nobodys_signal"]
+
+
+def test_the_dependabot_section_reports_and_prints_the_backlog(capsys: pytest.CaptureFixture[str]) -> None:
+    backlog = {"open_total": 1, "by_ecosystem": {"pip": 1}, "stranded": [{"number": 7}], "quota_saturated": []}
+    with patch("scripts.preflight.dependabot.check_stranded_prs", return_value=backlog):
+        _, report = _run_main()
+    assert report["dependabot_stranded_prs"] == backlog
+    assert "Dependabot backlog alert: 1 of 1" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("module", "reason"),
+    [
+        (ModuleNotFoundError("No module named 'other'", name="other"), "ModuleNotFoundError: No module named 'other'"),
+        (SimpleNamespace(), "AttributeError: 'types.SimpleNamespace' object has no attribute 'SECTIONS'"),
+        (SimpleNamespace(SECTIONS=7), "TypeError: 'int' object is not iterable"),
+    ],
+)
+def test_a_module_that_cannot_be_loaded_is_never_read_as_absent(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], module: Any, reason: str
+) -> None:
+    def load(name: str) -> Any:
+        if isinstance(module, Exception):
+            raise module
+        return module
+
+    monkeypatch.setattr(sections, "importlib", SimpleNamespace(util=sections.importlib.util, import_module=load))
+    code, report = _run_main()
+    assert code == 1
+    state = report["repository_sections"]
+    assert (state["status"], state["reason"]) == ("failed", reason)
+    assert state["not_provided"] == [] and "dependabot_stranded_prs" not in report
+    assert f"CRITICAL: scripts.preflight._repository_sections cannot be used: {reason}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("returned", [{}, {"own_signal": 1, "other": 2}, ValueError("no answer")])
+def test_a_failed_section_has_null_keys_and_a_named_reason(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], returned: Any
+) -> None:
+    def collect() -> dict[str, Any]:
+        if isinstance(returned, Exception):
+            raise returned
+        return returned
+
+    _install(monkeypatch, _section("first", collect), Section("second", ("other_signal",), lambda: {"other_signal": 3}, print))
+    _, report = _run_main()
+    assert report["own_signal"] is None and report["other_signal"] == 3
+    states = report["repository_sections"]["sections"]
+    assert states["first"]["status"] == "failed" and states["second"] == {"status": "ok"}
+    assert f"Preflight section first FAILED, its report keys are null: {states['first']['reason']}" in capsys.readouterr().err
+
+
+def test_a_section_never_replaces_a_key_of_the_report(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install(monkeypatch, Section("grabs", ("recs_read_status",), lambda: {"recs_read_status": "ok"}, print))
+    code, report = _run_main()
+    assert code == 1
+    assert report["recs_read_status"] == "reader_unreachable"
+    assert report["repository_sections"]["reason"] == "report keys declared twice: ['recs_read_status']"
+
+
+def test_two_sections_never_share_a_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    twice = [_section(name, lambda: {"own_signal": 1}) for name in ("first", "second")]
+    _install(monkeypatch, *twice)
+    code, report = _run_main()
+    assert code == 1 and "own_signal" not in report
+
+
+def test_a_section_never_claims_the_key_of_the_section_states(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install(monkeypatch, Section("grabs", (sections.REPORT_KEY,), lambda: {sections.REPORT_KEY: 1}, print))
+    code, report = _run_main()
+    assert code == 1
+    assert report[sections.REPORT_KEY]["reason"] == "report keys declared twice: ['repository_sections']"
+
+
+def test_a_repeated_section_name_never_hides_a_failed_section(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken() -> dict[str, Any]:
+        raise ValueError("no answer")
+
+    fine = Section("same", ("other_signal",), lambda: {"other_signal": 3}, print)
+    _install(monkeypatch, _section("same", broken), fine)
+    code, report = _run_main()
+    assert code == 1
+    assert report[sections.REPORT_KEY]["reason"] == "section names declared twice: ['same']"
