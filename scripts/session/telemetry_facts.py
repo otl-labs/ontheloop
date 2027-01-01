@@ -12,8 +12,8 @@ from typing import Any
 
 import yaml
 
-from scripts.paths import contract_rel, current
 from scripts.telemetry_fact_index import FactRow, project, tokens
+from scripts.telemetry_fact_index.contracts import LEXICON, contract_path
 
 MAX_ROWS = 10
 _KIND_RANK = {
@@ -107,13 +107,11 @@ def render(row: FactRow) -> str:
     lines = [head]
     if row.description:
         lines.append(f"  {row.description}")
-    owner = {"unproduced": f"unproduced owner {row.owner}", "retired": f"retired, dropped by {row.owner}"}.get(
-        row.kind, row.owner
-    )
+    owned = {"unproduced": "unproduced owner ", "retired": "retired, dropped by "}
     if row.producers:
         lines.append(f"  producers: {', '.join(row.producers)}")
-    if owner:
-        lines.append(f"  owner: {owner}")
+    if row.owner:
+        lines.append(f"  owner: {owned.get(row.kind, '')}{row.owner}")
     if row.kind == "metadata_key":
         lines.append(f"  declared: {'yes' if row.declared else 'no (undeclared)'}")
     if row.kind == "ref_link":
@@ -129,8 +127,7 @@ def render(row: FactRow) -> str:
 
 def main(argv: list[str] | None = None, root: Path | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    root = root or current().project_root
-    lexicon = yaml.safe_load((root / contract_rel("telemetry-lexicon.yaml")).read_text(encoding="utf-8"))
+    lexicon = yaml.safe_load(contract_path(LEXICON, root).read_text(encoding="utf-8"))
     rows = project(root, lexicon=lexicon)
     found, groups = search(rows, args, lexicon)
     if not found:
