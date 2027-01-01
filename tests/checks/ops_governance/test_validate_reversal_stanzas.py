@@ -192,8 +192,8 @@ class TestGateModeAndCeiling:
             calls.append("safe")
             raise RuntimeError("gate-safe predicate raised")
 
-        monkeypatch.setitem(dc._PREDICATE_REGISTRY, "decision_entries_per_plan_exceed", hist)
-        monkeypatch.setitem(dc._PREDICATE_REGISTRY, "gate_safe_fixture", safe)
+        monkeypatch.setitem(dc.predicate_registry(), "decision_entries_per_plan_exceed", hist)
+        monkeypatch.setitem(dc.predicate_registry(), "gate_safe_fixture", safe)
         hist_cond = (
             "  - id: h\n    kind: repo_state\n    description: d\n    predicate: decision_entries_per_plan_exceed\n"
             "    params: {window_days: 90, max_entries_per_plan: 0.3}\n    fires: at_review\n"

@@ -271,6 +271,18 @@ data "aws_iam_policy_document" "github_ci_branch" {
     resources = ["arn:aws:cloudwatch:${var.aws_region}:${var.account_id}:alarm:platform-security-*"]
   }
 
+  # rec-6855: telemetry-arrival.yml's alarm step reads when each telemetry alarm fired; its --name-prefix list names the same alarms.
+  statement {
+    sid     = "TelemetryAlarmHistoryRead"
+    effect  = "Allow"
+    actions = ["cloudwatch:DescribeAlarmHistory"]
+    resources = [
+      "arn:aws:cloudwatch:${var.aws_region}:${var.account_id}:alarm:ducklake-telemetry-*",
+      "arn:aws:cloudwatch:${var.aws_region}:${var.account_id}:alarm:agent-platform-workflow-dispatch-not-fired-telemetry-*",
+      "arn:aws:cloudwatch:${var.aws_region}:${var.account_id}:alarm:agent-platform-workflow-dispatch-not-fired-persona-telemetry-send",
+    ]
+  }
+
   # rec-6000: the convergence-health liveness sweep heartbeat metric. The metric API has no resource-level scoping, so the
   # grant is constrained to the heartbeat namespace by condition (ducklake_maintenance.tf precedent).
   statement {

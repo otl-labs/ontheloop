@@ -1,0 +1,136 @@
+schema_version: 7
+implementation_declared: true
+slug: shipped-modules-load-anywhere
+intent: >-
+  Every module that ships loads in a folder that holds no project, and a test says so for all of them at once. A command that an adopter
+  runs before their project exists then does not fail at import because there is no project. rec-8081 found this untested for one module, the
+  north-star shortlist.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-shipped-modules-load-anywhere.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8081 (ws-release-prep), from the code review of rec-8078's build. No tier_item is
+  targeted and no exit criterion closes.
+closes_criteria: []
+cites: ["dec:293"]
+amends: []
+introduces: []
+scope:
+  - file: tests/release/test_shipped_modules_load_without_a_project.py
+    action: Create
+    purpose: One fresh interpreter in an empty folder loads every shipped module and names each one that raises; a planted module proves that it does.
+  - file: tests/test_north_star_shortlist.py
+    action: Modify
+    purpose: The test that rec-8081 names, for its one module. No test that is there changes.
+  - file: scripts/north_star_shortlist.py
+    action: Modify
+    purpose: The docstring's exit-code line says that the command exits 1 where no project is active. No code changes.
+bundled_recommendations: [rec-8081]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Tests and one docstring line; nothing takes items from a source to act on.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - Every module that the release table ships, in the source roots that pyproject.toml declares, loads in a folder outside any project with OTL_PROJECT_ROOT unset.
+  - A module that raises while it loads there is named with its error, and the others are still tried.
+  - The north-star shortlist loads there, and its docstring names the exit code of a run without a project.
+  - 'Covers: any error that a module raises when it is loaded, a project lookup at module level or in a default argument among them. Not covered: a vendor SDK that is not installed, since the run has them all; a __main__ module, which is a program that loading would run; the scripts in .claude/hooks, which are no modules; a lookup that is caught while the module loads; a lookup in a function, which runs later.'
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Load every shipped module outside any project, show that a module which asks for its project at import is named, and do the same for the shortlist alone.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/release/test_shipped_modules_load_without_a_project.py::test_every_shipped_module_loads_outside_any_project
+      tests/release/test_shipped_modules_load_without_a_project.py::test_a_module_that_asks_for_its_project_at_import_is_named
+      tests/test_north_star_shortlist.py::TestImportHygiene::test_import_resolves_no_project_root
+    expected: exit 0; red before (the three tests are absent).
+    fix_if: a shipped module is named; move its lookup into the function that needs it, never leave the module out of the test
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: shipped-modules-load-anywhere
+  - step: 2
+    phase: pre-deploy
+    action: The suites of the shortlist and the release, the coverage that the full tier asks of the changed file, and the checks that judge a shipping module's words.
+    command: |-
+      set -e
+      bin/venv-python -m pytest -q -n 4 --randomly-seed=20260710 tests/test_north_star_shortlist.py tests/release
+      bin/venv-python - <<'EOF'
+      from scripts import test_coverage_checker as coverage
+      from scripts.checks import registry
+
+      missing = coverage.check_per_file_coverage(coverage.get_changed_source_files(["scripts/north_star_shortlist.py"]))
+      assert not missing, missing
+      failed = []
+      for name in ("validate_decision_id_patterns", "validate_shipped_decision_citations", "validate_sloc_limits", "validate_verification_registry"):
+          registry.resolve(name)(failed)
+      assert not failed, failed
+      EOF
+    expected: every command exits 0. The same suites and checks pass on main, because they hold what must stay true.
+    fix_if: a check or a test fails; correct the code, never the assertion or the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Suites and checks that every full tier already runs.
+test_obligations:
+  - source: scripts/north_star_shortlist.py
+    behavior: the module loads where no project is active
+    verification_step: 1
+    test_selector: tests/test_north_star_shortlist.py::TestImportHygiene::test_import_resolves_no_project_root
+    red_green_expectation: red before (the test is absent; the module already behaves so), green after
+constraints:
+  - Nothing is loosened (Decision 235). No assertion that is there changes, and no module is left out of the test by name.
+  - No release row and no log row changes.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Why all modules and not the one: a fresh interpreter loads all 634 of them in about two seconds, and every one loads today (f1dd3f45), so the rule costs no list of exceptions. tests/checks/_common/test_project_resolver.py::test_no_import_time_root_reads holds the same rule for _common.ROOT only, by reading the source, and sees no path role; test_import_outside_project_does_not_raise there loads only what imports scripts.checks._common."
+  - "A vendor SDK that is not installed is another rule's: with boto3 blocked four of these modules fail (scripts/personas inference_smoke, keyed_run, local_run, transcript_stage), from the two imports that .importlinter's frozen list (otl-293) already holds."
+  - "AGENTS.md (Safety) already asks that no module raises while it is imported. This test holds that for what ships."
+  - "When it runs: the fast tier picks a test by what it imports, so a change to some other shipped module reaches this one in the full tier on main, not in its own PR. A check in the fast tier would cost every PR two seconds for a fault that no module has today."
+  - "The named test in tests/test_north_star_shortlist.py repeats one case of the general one, because rec-8081 closes on it and it sits in the file that the coverage check reads for this module."
+  - "Kept as it is: the graduated record north-star-shortlist-projection, which runs tests/test_north_star_shortlist.py; the new test joins it."
+  - "selection_budget: breadth_waived, 70 test files of 1798, because many tests reach the shortlist through the decision scout's input. The scope is the smallest that closes the rec."
+  - "rec-8093 and the other review follow-ups of 1 Jan were weighed and are not in this plan; each says why."
+  - "red_overlap: clear at 05:58Z on 1 Jan, no red open."
+  - "Prototype: /mnt/project-files/project-config/rec-8081/PROTOTYPE.diff (outside the repository; made on f1dd3f45). Both steps pass on it. With a project lookup put at the top of the shortlist, both tests that should fail do."
+  - "Decision scout: round 1 FLAGS_FOUND (one NOTE, Decision 181: a vendor SDK that is not installed was not named as not covered; named now, and the intent is narrowed), round 2 NO_FLAGS. CITE: 293. Decisions triaged: 283 of 283. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1 (T4.23). Serves: NS.7 2/5."
+  - "Nothing deploys: no changed path is in a Lambda manifest."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: FLAGS_FOUND
+    scout_input_fingerprint: v1:9e457676640e541835ca1b5c55cc422a626e64b94df3aab457326839d966ee10
+  - gate: decision-scout
+    round: 2
+    verdict: NO_FLAGS
+    scout_input_fingerprint: v1:19828ea6851c63f77a5ffacce1a5ce5efd764c35d9d0a1e7cc9ece0bd9db4940
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 4
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164433617397"
+    findings:
+      - {id: "5d:execution_steps[3]", severity: nit, origin: judgement, anchor: "execution_steps[3]", subject: "The shard's guard_target is config/release/classification_rows.yaml, the table whose modules the test loads; check_spec keeps the test file's node_id", disposition: build-note}
+      - {id: "11:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "Read the docstring's exit-code line against tests/release/test_north_star_shortlist_ships.py, which holds the behaviour, and say so in the report", disposition: build-note}
+      - {id: "5d:context[0]", severity: nit, origin: judgement, anchor: "context[0]", subject: "Run step 1 first, on main as it is then; a module that is named and needs more than a few lines is a plan defect, so stop there", disposition: build-note}
+      - {id: "12o:verification_plan[step=2].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[step=2].graduation_waiver_reason", subject: "Nothing to do: the step calls checks that are registered and suites that are run already, so no record of its own is owed", disposition: build-note}
+    category_consistency: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "tests/release/test_shipped_modules_load_without_a_project.py: the modules come from the release table and the declared source roots, never from a list in the test; one child interpreter in tmp_path takes the names on stdin and writes what failed to a file, so that a module's own output cannot be read as an answer."
+  - "If a module that shipped since f1dd3f45 is named, its lookup moves into the function that needs it when that is a few lines; otherwise it is a plan defect."
+  - "tests/test_north_star_shortlist.py: the one test. scripts/north_star_shortlist.py: the docstring line."
+  - "The graduation shard ontheloop/verification_registry/entries/shipped-modules-load-anywhere.yaml: check_id and plan_slug shipped-modules-load-anywhere, primitive_slot test_selector, guard_target tests/release/test_shipped_modules_load_without_a_project.py, graduated_at the build's date, graduated_by implement-agent, and check_spec node_id tests/release/test_shipped_modules_load_without_a_project.py."
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-8081; read it back as closed.
+  - 'Report: what was implemented and the verification results'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.
