@@ -15,6 +15,7 @@ import yaml
 _IMPLEMENT_SKILL = Path(".claude/skills/implement/SKILL.md")
 _PLANNING_SKILL = Path(".claude/skills/planning/SKILL.md")
 _CRITIQUE_SKILL = Path(".claude/skills/plan-critique/SKILL.md")
+_CRITIC = Path("docs/contracts/personas/plan_critic.yaml")
 _IMPLEMENT_CMD = Path(".claude/commands/implement.md")
 _PLAN_CMD = Path(".claude/commands/plan.md")
 _DQ_RUNNER = Path("scripts/data_quality_runner.py")
@@ -26,6 +27,14 @@ _VENV_ROW = (
     '- **`venv_ok: false`** -- Verify `bin/venv-python -c "import sys; print(sys.executable)"` '
     "resolves to the venv interpreter and rerun preflight. If still false, STOP."
 )
+
+
+def _critic_step(step: str = "", following: str = "") -> str:
+    """One step of the prompt the plan-critique skill applies (rec-7929), or the whole prompt, on one line."""
+    template = yaml.safe_load(_CRITIC.read_text(encoding="utf-8"))["prompt_template"]
+    if step:
+        template = template[template.index(f"[step {step}]") : template.index(f"[step {following}]")]
+    return " ".join(template.split())
 
 
 def test_preflight_venv_row_is_shared_verbatim_between_planning_and_implement() -> None:
@@ -60,16 +69,14 @@ def test_command_names_no_full_tier_before_push() -> None:
 
 def test_critique_verifies_rather_than_rederives() -> None:
     """12b/12k cross-check the plan's stated answer instead of recomputing it from raw sources."""
-    critique = _CRITIQUE_SKILL.read_text(encoding="utf-8")
-    lambda_check = critique[critique.index("12b.") : critique.index("12c.")]
-    assert "VERIFY, do not re-derive" in lambda_check
-    assert "--list-patterns" not in lambda_check
-    assert "compute_affected_artifacts" in lambda_check
-    assert "src/lambdas/<slug>/manifest.yaml" in lambda_check
+    deployment = _critic_step("12b", "12c")
+    assert "compare affected_artifacts with the artifacts the plan's" in deployment
+    assert "--list-patterns" not in deployment
+    assert "`compute_affected_artifacts`" in _CRITIQUE_SKILL.read_text(encoding="utf-8")
 
-    closure = critique[critique.index("12k.") : critique.index("12l.")]
-    assert "VERIFY the plan's own declarations" in closure
-    assert "**Closure Obligation (12k)" in critique
+    closure = _critic_step("12k", "12l")
+    assert "must list every such rec in bundled_recommendations" in closure
+    assert "A missing obligation is blocking" in closure
 
 
 def test_planning_enforcement_names_the_critique_check_id() -> None:
@@ -79,7 +86,7 @@ def test_planning_enforcement_names_the_critique_check_id() -> None:
 
 
 def test_closure_obligation_requires_caller_disposition() -> None:
-    """A deleted writer's callers are disposed at the contract and at all three skill surfaces."""
+    """A deleted writer's callers are disposed at the contract, the planning skill and both reviewers' prompts."""
     lifecycle = yaml.safe_load(Path("docs/contracts/tier-item-lifecycle.yaml").read_text(encoding="utf-8"))
     closure = " ".join(lifecycle["replacement_closure_check"].split())
     assert "(5) Dispose of every caller" in closure
@@ -87,8 +94,7 @@ def test_closure_obligation_requires_caller_disposition() -> None:
     assert "stub" in closure
     planning = _PLANNING_SKILL.read_text(encoding="utf-8")
     assert "every caller of a deleted writer" in planning or "lists every caller" in planning
-    critique = _CRITIQUE_SKILL.read_text(encoding="utf-8")
-    assert "replacement_closure_check` (5)" in critique[critique.index("12k.") : critique.index("12l.")]
+    assert "for a deleted writer dispose of every caller" in _critic_step("12k", "12l")
     reviewer = yaml.safe_load(Path("docs/contracts/personas/code_reviewer.yaml").read_text(encoding="utf-8"))
     assert "for a deleted writer, every caller removed, rewired or failing loudly" in " ".join(
         reviewer["prompt_template"].split()
@@ -193,9 +199,9 @@ def test_plan_template_records_gate_rounds_not_a_gates_line() -> None:
 
 
 def test_critique_output_line_asks_per_entry_12p() -> None:
-    """Plan-critique's Phase 3 output line asks for one 12p verdict per drafted entry, title first (rec-5261)."""
-    critique = Path(".claude/skills/plan-critique/SKILL.md").read_text(encoding="utf-8")
-    assert "**Category Consistency (12p):** one line per drafted entry, title first:" in critique
+    """Plan-critique's report line asks for one 12p verdict per drafted entry, title first (rec-5261)."""
+    critique = _CRITIQUE_SKILL.read_text(encoding="utf-8")
+    assert "**Category Consistency (12p):** [one line per drafted entry, title first:" in critique
 
 
 def test_plan_command_and_overseer_contract_defer_to_the_skill_rule() -> None:
@@ -231,30 +237,35 @@ def test_dispatch_contract_relays_an_escalation_instead_of_a_round() -> None:
 
 def test_critic_tags_every_finding_with_a_stable_anchor() -> None:
     """B3-R5: every finding carries a mechanical/judgement tag with a stable anchor grammar."""
-    critique = _CRITIQUE_SKILL.read_text(encoding="utf-8")
-    assert "tag each finding, with a stable anchor (plan field path or VP step id)" in critique
-    assert "mechanical (a deterministic check could catch it -- name it)" in critique
-    assert "tag each registration-closure finding" not in critique
-    assert "mechanical (scripts.roadmap.plan_obligations)" not in critique
+    prompt = _critic_step()
+    assert "Its origin is mechanical when a deterministic check could catch it, else judgement" in prompt
+    assert "Its id is <check>:<anchor>, derived, never invented" in prompt
+    contract = yaml.safe_load(_CRITIC.read_text(encoding="utf-8"))
+    finding = contract["output_schema"]["properties"]["findings"]["items"]
+    assert {"severity", "origin", "anchor"} <= set(finding["required"])
+    assert finding["properties"]["origin"]["enum"] == ["mechanical", "judgement"]
+    assert finding["properties"]["anchor"]["description"] == "A plan field path or verification step id."
+    assert '"anchor": "[plan field path or VP step id]"' in _CRITIQUE_SKILL.read_text(encoding="utf-8")
 
 
 def test_critic_tags_severity_and_states_figures_as_hypotheses() -> None:
     """Blocking/nit severity is the critic's call; Frame Challenge is never a nit; figures are re-measured (rec-3742)."""
+    prompt = _critic_step()
+    assert "blocking only when it states what reaches main if left unfixed and which control fails first" in prompt
+    assert "a frame-challenge contradiction is never a nit" in prompt
+    assert "state each measured figure as a hypothesis with the command that would reproduce it" in prompt
+    assert "600KB" not in prompt
     critique = _CRITIQUE_SKILL.read_text(encoding="utf-8")
-    assert "blocking only when the finding states what reaches main if left unfixed and which control fails first" in critique
-    assert "a Frame Challenge contradiction is never a nit" in critique
     assert "**Recommendation:** PROCEED (no blocking finding; list nits) / REVISE (any blocking finding)" in critique
-    assert "State each measured figure as a hypothesis with the command that produced it" in critique
-    assert "the reviser will re-measure it and dispute, with evidence, any it cannot reproduce" in critique
-    assert "600KB" not in critique
-    assert "**Finding-Origin Attribution and severity:**" in critique
+    assert "**Findings:** [Finding-Origin Attribution:" in critique
 
 
 def test_implementation_branch_asks_the_split_question() -> None:
-    """PDB-02: the IMPLEMENTATION branch asks the split question and names the deferred half's disposition."""
-    critique = _CRITIQUE_SKILL.read_text(encoding="utf-8")
-    assert "For IMPLEMENTATION: Are all scope entries necessary? Too large (suggest split)?" in critique
-    assert "deferred half filed as a follow-on rec" in critique
+    """PDB-02: the IMPLEMENTATION branch asks the split question and names where the other half goes."""
+    breadth = _critic_step("8", "9")
+    assert "Scope breadth (IMPLEMENTATION;" in breadth
+    assert "is every scope entry necessary" in breadth and "Judge a split by the planning split test" in breadth
+    assert "Suggest a split as child recs with dependency edges, never nested plan names" in breadth
 
 
 def test_escalation_menu_is_identical_on_command_and_skill() -> None:
@@ -370,11 +381,11 @@ def test_planning_skill_carries_step_8b_and_amendment_mode() -> None:
 
 
 def test_critique_reads_the_recorded_wording_check_row_and_never_reruns_it() -> None:
-    critique = _CRITIQUE_SKILL.read_text(encoding="utf-8")
-    assert "read the last `wording-check` gate row (never re-run it)" in critique
-    assert "REVISE when it is absent, not PASS, its digest differs from `approved_text record`" in critique
-    assert "12n. **Size headroom check (Decisions 128, 166):**" in critique
-    assert "SLOC decompose-by-default check" not in critique
+    step = _critic_step("5b", "5c")
+    assert "read the plan's last wording-check gate row" in step
+    assert "when that row is absent, not PASS, its digest differs from approved_text_record" in step
+    assert "plan_wording_check" not in _CRITIQUE_SKILL.read_text(encoding="utf-8")
+    assert "[step 12n] Size headroom:" in _critic_step()
 
 
 def test_implement_alarm_is_stop_plus_one_plan_defect_report() -> None:
