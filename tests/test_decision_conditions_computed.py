@@ -9,9 +9,16 @@ from typing import Any
 
 import pytest
 
+from scripts.preflight import _repository_predicates as own
 from scripts.preflight import decision_conditions as dc
 
 TODAY = date(2026, 11, 18)
+
+
+@pytest.fixture(autouse=True)
+def _repository_predicates_loaded() -> None:
+    """Loaded before a test swaps the gate-exempt set, or the name would be added to the set that is thrown away."""
+    dc.predicate_registry()
 
 
 def _write(tmp_path: Path, condition: str, review_by: str = "2026-12-01", decision: int = 901) -> Path:
@@ -144,7 +151,7 @@ def test_gate_exempt_predicates_are_pinned() -> None:
 
 
 def test_decision_179_predicates_are_registered_and_bind_its_params() -> None:
-    reg = dc._PREDICATE_REGISTRY
+    reg = dc.predicate_registry()
     inspect.signature(reg["decision_index_bytes_exceed"]).bind(max_bytes=110608)
     inspect.signature(reg["decision_entries_per_plan_exceed"]).bind(window_days=90, max_entries_per_plan=0.30)
 
@@ -152,13 +159,13 @@ def test_decision_179_predicates_are_registered_and_bind_its_params() -> None:
 def test_decision_index_bytes_exceed_compares_file_size(tmp_path: Path) -> None:
     index = tmp_path / "idx.json"
     index.write_bytes(b"x" * 100)
-    assert dc.decision_index_bytes_exceed(99, index_path=index) is True
-    assert dc.decision_index_bytes_exceed(100, index_path=index) is False
+    assert own.decision_index_bytes_exceed(99, index_path=index) is True
+    assert own.decision_index_bytes_exceed(100, index_path=index) is False
 
 
 def test_entries_per_plan_predicate_compares_ratio(monkeypatch: pytest.MonkeyPatch) -> None:
     import scripts.preflight.corpus_measures as cm
 
     monkeypatch.setattr(cm, "entries_per_plan", lambda window_days, as_of=None, root=".": (30, 100))
-    assert dc.decision_entries_per_plan_exceed(90, 0.29) is True
-    assert dc.decision_entries_per_plan_exceed(90, 0.30) is False
+    assert own.decision_entries_per_plan_exceed(90, 0.29) is True
+    assert own.decision_entries_per_plan_exceed(90, 0.30) is False

@@ -296,13 +296,17 @@ class TestEnvBuild:
     def test_pip_fallback_path(self, repo: Path, cache: Path, no_uv: None) -> None:
         runner = FakeRunner()
 
+        (repo / "requirements-dev.txt").write_text("ruff==1 \\\n    --hash=sha256:aa \\\n    --hash=sha256:bb\n    # via x\n")
+
         python, fp = _ensure(repo, cache, runner)
 
+        env = cache / fp
         assert runner.commands == [
-            [sys.executable, "-m", "venv", str(cache / fp)],
-            [str(python), "-m", "pip", "install", "-r", str(repo / "requirements-fast.txt"), *_recorded(repo)],
-            [str(python), "-m", "pip", "install", "-r", str(repo / "requirements-dev.txt"), *_recorded(repo)],
+            [sys.executable, "-m", "venv", str(env)],
+            [str(python), "-m", "pip", "install", "-r", str(env / "requirements-fast.txt"), *_recorded(env)],
+            [str(python), "-m", "pip", "install", "-r", str(env / "requirements-dev.txt"), *_recorded(env)],
         ]
+        assert (env / "requirements-dev.txt").read_text(encoding="utf-8") == "ruff==1\n    # via x\n"
 
     def test_reuses_a_matching_ready_stamp(self, repo: Path, cache: Path, use_uv: None) -> None:
         first = _ensure(repo, cache, FakeRunner())
@@ -517,7 +521,8 @@ class TestInstallSequenceMatchesCi:
 
         fte.ensure_env(repo, cache_root=cache, runner=runner, today=DAY)
 
-        assert runner.commands[-1][-6:] == ["-e", f"{package}{EXTRAS}", *_recorded(repo)]
+        files = repo if uv else Path(runner.commands[0][-1])
+        assert runner.commands[-1][-6:] == ["-e", f"{package}{EXTRAS}", *_recorded(files)]
         assert "install" in runner.commands[-1]
         assert "-r" not in runner.commands[-1]
 

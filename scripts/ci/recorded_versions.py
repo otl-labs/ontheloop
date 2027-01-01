@@ -1,9 +1,12 @@
-"""Which pip installs in CI take a package at a version this repository does not record.
+"""Which installs in CI take a package at a version this repository does not record, or a file whose hash it does not check.
 
 Every `pip install` in a workflow or a local composite action must take each package at a version this repository
 records: from a requirements file whose every line is `==`, or from a constraints file that names the package. A name in
 neither installs whatever is newest that minute, and so does `--upgrade`. The local package has no version of its own;
 the packages its pyproject.toml asks for, extras included, follow the rule.
+
+`python3 -I scripts/ci/install_python.py [--venv DIR] SET` is the other form: SET is one of the script's own sets, written
+out and last. Once both compiled files carry hashes, a pip install must check them too (unchecked_installs).
 
 Read: the run: bodies of every workflow job and every .github/actions manifest, and the scripts/ci/*.sh files. An argument
 that cannot be read as one of the forms above (a variable, a URL, a path) is refused, not skipped, and so are a line of a
@@ -23,12 +26,28 @@ from pathlib import Path
 import yaml
 
 from scripts.checks.deps.package_install import PACKAGE
+from scripts.ci.install_python import SETS, hashed
 
 # `before` holds the options written between pip and install; they are judged with the rest.
 _INSTALL_RE = re.compile(
     r"(?:\b|(?<=-m))pip(?:3(?:\.\d+)?)?[\"']?(?P<before>(?:\s+(?:--python\s+[^\s;&|-][^\s;&|]*|-[^\s;&|]+))*)"
     r"\s+install\b(?P<args>(?:[^\n;&|<>)]|\"[^\"\n]*\")*)"
 )
+# A call of scripts/ci/install_python.py: the checkout it is in, the virtual environment it creates and the set it installs.
+_GAP = r"(?:[ \t]|\\\n)+"
+_DIR = r"(?!-)(?:\"[^\"\n]*\"|'[^'\n]*'|\$\{\{[^}\n]*\}\}|\$\([^)\n]*\)|[^\s;&|\"'])+"
+_CALL = rf"(?P<tree>[^\s\"']*/)?scripts/ci/install_python\.py[\"']?(?:{_GAP}--venv{_GAP}(?P<venv>{_DIR}))?"
+INSTALLER_RE = re.compile(_CALL + r"(?:[ \t]+(?P<set>[^\s;&|]+)(?:[ \t]+(?P<extra>[^\s;&|<>()#`\"']+))?)?")
+# A call that installs packages: its set is a known one other than uv, which installs the installer alone.
+_HOLDS_PACKAGES = "|".join(name for name, chosen in SETS.items() if chosen.files or chosen.names)
+INSTALLED_RE = re.compile(rf"""{_CALL}{_GAP}["']?(?:{_HOLDS_PACKAGES})(?=[\s;&|<>()`"']|$)""")
+
+
+def set_name(token: str | None) -> str:
+    """The set a call's word names, without the quotes or brackets the shell drops around it."""
+    return (token or "").strip("\"'`()")
+
+
 # A redirect and its target are not arguments of the command; quoted text is kept as written.
 _REDIRECT_RE = re.compile(
     r"(?P<quoted>\"[^\"\n]*\"|'[^'\n]*')|(?:&|\b\d+)?(?:>>?|<)&?[ \t]*(?:\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|()<>'\"]+)"
@@ -48,9 +67,7 @@ _LOCAL_RE = re.compile(re.escape(PACKAGE) + r"(?P<extras>\[[\w.,\s-]+\])?")
 _CHECKOUT_RE = re.compile(
     r"^(?:(?:\$\{?GITHUB_WORKSPACE\}?|\$\{\{\s*github\.workspace\s*\}\})/(?:[.\w-]+/)*?(?=requirements|docker/|packages/)|(?:\./)+)"
 )
-_BARE_FLAGS = frozenset(
-    {"--quiet", "-q", "--no-cache-dir", "--no-deps", "--no-index", "--require-hashes", "--disable-pip-version-check"}
-)
+_BARE_FLAGS = frozenset({"--quiet", "-q", "--no-cache-dir", "--no-deps", "--no-index", "--disable-pip-version-check"})
 _VALUE_FLAGS = frozenset({"--find-links", "--only-binary", "--python"})
 _FILE_FLAGS = {"-r": "files", "--requirement": "files", "-c": "constraints", "--constraint": "constraints"}
 
@@ -63,6 +80,9 @@ _FILE = "give the path, from the repository root, of a requirements file this re
 _EXACT = "give a requirements file of this repository whose every line is one package at one == version."
 _LINE = "replace the line in that file with a package name and its == version."
 _LOCAL = f"install {PACKAGE} with `-e`, with extras its pyproject.toml lists."
+_SETS = f"name one set of scripts/ci/install_python.py: {', '.join(SETS)}."
+_HASHES = "install with scripts/ci/install_python.py, which checks the recorded hash of every file it installs."
+_ORDER = "write the call as scripts/ci/install_python.py [--venv DIR] SET."
 _REPAIR = "repair the file so that it can be read."
 
 
@@ -88,6 +108,7 @@ class Install:
     editables: list[str] = field(default_factory=list)
     names: list[str] = field(default_factory=list)
     unread: list[str] = field(default_factory=list)
+    hashed: bool = False
 
 
 def _normal(name: str) -> str:
@@ -115,6 +136,8 @@ def parse(arguments: str) -> Install:
             install.editables.append(next(words, ""))
         elif word in _VALUE_FLAGS:
             next(words, "")
+        elif word == "--require-hashes":
+            install.hashed = True
         elif word.startswith("-"):
             install.unread.extend([] if word in _BARE_FLAGS else [word])
         elif _NAME_RE.fullmatch(word):
@@ -239,17 +262,43 @@ def _bodies(root: Path) -> Iterator[tuple[str, str | None]]:
             yield str(path.relative_to(root)), None
 
 
+def _commands(text: str) -> str:
+    """The shell text without comment lines, line continuations and redirects."""
+    shell = _COMMENT_RE.sub("", text).replace("\\\n", "  ")
+    return _REDIRECT_RE.sub(lambda match: match["quoted"] or " ", shell)
+
+
 def unrecorded_installs(root: Path) -> tuple[list[Gap], int]:
-    """(one line per package or argument that no tracked file fixes, pip installs read)."""
+    """(one line per package or argument that no tracked file fixes, installs read)."""
     found: list[Gap] = []
     installs = 0
     for where, text in _bodies(root):
         if text is None:
             found.append(Gap(f"{where}: is not a file this check can read", _REPAIR))
             continue
-        shell = _COMMENT_RE.sub("", text).replace("\\\n", "  ")
-        shell = _REDIRECT_RE.sub(lambda match: match["quoted"] or " ", shell)
+        shell = _commands(text)
         for match in _INSTALL_RE.finditer(shell):
             installs += 1
             found.extend(Gap(f"{where}: {gap}", gap.remedy) for gap in gaps(f"{match['before']} {match['args']}", root))
+        for match in INSTALLER_RE.finditer(shell):
+            installs += 1
+            if set_name(match["set"]) not in SETS:
+                gap = f"{match['set']} is not a set install_python.py knows" if match["set"] else "a call that names no set"
+                found.append(Gap(f"{where}: {gap}", _SETS))
+            elif match["extra"]:
+                found.append(Gap(f"{where}: {match['extra']} comes after the set", _ORDER))
     return found, installs
+
+
+def unchecked_installs(root: Path) -> list[Gap]:
+    """One line per pip install that takes recorded versions without checking file hashes; install_python.py checks them.
+
+    Empty until the compiled files carry hashes."""
+    if not hashed(root):
+        return []
+    return [
+        Gap(f"{where}: an install that does not check the hash of the files it takes", _HASHES)
+        for where, text in _bodies(root)
+        for match in _INSTALL_RE.finditer(_commands(text or ""))
+        if not parse(match["args"]).hashed and not gaps(f"{match['before']} {match['args']}", root)
+    ]

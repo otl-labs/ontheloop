@@ -478,4 +478,10 @@ ENTRIES: tuple[Entry, ...] = (
         pre=True,
         full_segment="full_after_lint",
     ),
+    Entry(
+        name="validate_persona_contract_guidance",
+        module="scripts.checks.contracts.validate_persona_contract_guidance",
+        pre=True,
+        full_segment="full_after_lint",
+    ),
 )

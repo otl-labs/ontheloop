@@ -28,6 +28,7 @@ class Api:
         self.commits = [A, B]
         self.checks: dict[str, list[dict[str, Any]]] = {}
         self.fail: set[str] = set()
+        self.total: int | None = 0
         self.calls: list[str] = []
 
     def request(self, method: str, url: str, token: str | None, body: Any = None, accept: str = "") -> tuple[int, bytes]:
@@ -43,7 +44,12 @@ class Api:
             return 200, json.dumps([{"sha": s} for s in self.commits] if "page=1" in url else []).encode()
         if "/check-runs" in url:
             sha = url.split("/commits/")[1].split("/")[0]
-            return 200, json.dumps({"check_runs": self.checks.get(sha, [])}).encode()
+            rows = self.checks.get(sha, [])
+            shown = rows if "filter=all" in url else rows[-1:]
+            reply: dict[str, Any] = {"check_runs": shown}
+            if self.total is not None:
+                reply["total_count"] = self.total or len(shown)
+            return 200, json.dumps(reply).encode()
         return 404, b"{}"
 
 
@@ -190,3 +196,42 @@ def test_rescout_required_reads_the_rescout_map() -> None:
 
 def test_the_covered_set_is_the_plan_class() -> None:
     assert rescout.merge_checks.FINGERPRINT_PERSONAS <= {p for p, c in merge_checks.PERSONA_CLASSES.items() if c == "plan"}
+
+
+def _verdict(run_id: int, head: str, verdict: str, title: str | None = None) -> dict[str, Any]:
+    conclusion = "success" if verdict in ("NO_FLAGS", "FLAGS_FOUND") else "failure"
+    run = _run(run_id, _record(head, verdict))
+    return {
+        **run,
+        "status": "completed",
+        "conclusion": conclusion,
+        "output": {**run["output"], "title": title or f"verdict {verdict}"},
+    }
+
+
+def test_a_standing_block_is_carried_past_a_later_pass_on_the_same_head(api: Api) -> None:
+    api.checks[A] = [_verdict(5, A, "BLOCK"), _verdict(6, A, "NO_FLAGS")]
+    carried = _decide().carried[0]
+    assert (carried["verdict"], carried["from_check_run_id"]) == ("BLOCK", 5)
+    api.checks[A] = [_verdict(5, A, "NO_FLAGS"), _verdict(6, A, "FLAGS_FOUND")]
+    assert _decide().carried[0]["from_check_run_id"] == 6
+    api.checks[A] = [_verdict(5, A, "NO_FLAGS"), _verdict(6, A, "BLOCK")]
+    assert _decide().carried[0]["verdict"] == "BLOCK"
+
+
+def test_a_partial_or_uncounted_check_list_routes_the_scout(api: Api) -> None:
+    api.checks[A] = [_verdict(5, A, "NO_FLAGS")]
+    for total in (101, None):
+        api.total = total
+        doubted = _decide()
+        assert doubted.rescout == {ROUTE: "unreadable"} and doubted.carried == []
+
+
+def test_a_carried_block_holds_its_head_like_a_fresh_one(api: Api) -> None:
+    api.commits = [A, B, C]
+    api.checks[B] = [_verdict(6, B, "BLOCK", "verdict BLOCK (carried from aaaaaaa)"), _verdict(7, B, "NO_FLAGS")]
+    assert merge_checks.standing(api.checks[B]) == api.checks[B][0]
+    carried = _decide(resolution={**RES, "head_sha": C}).carried[0]
+    assert (carried["verdict"], carried["from_check_run_id"]) == ("BLOCK", 6)
+    api.plan = PLAN_TEXT.replace("Bind a decision-scout verdict", "Bind the decision-scout verdict now")
+    assert _decide(resolution={**RES, "head_sha": C}).rescout == {ROUTE: "moved"}
