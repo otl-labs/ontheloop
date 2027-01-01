@@ -37,6 +37,7 @@ READERS = {
     "rec_writer_tripwire.py",
     "session_end_log_turn.py",
     "stop_log_turn.py",
+    "telemetry_stop.py",
     "validate_launch_guard.py",
 }
 

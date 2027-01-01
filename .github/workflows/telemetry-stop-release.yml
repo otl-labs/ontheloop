@@ -1,0 +1,67 @@
+name: telemetry-stop-release
+
+# The operator's release of a telemetry stop (docs/contracts/telemetry-alarm-stop.yaml; Decision 310's github_environment adapter).
+# Dispatched from main by scripts/session/telemetry_stop.py with each stop it releases, as <rec>=<newest firing>; the title carries
+# them, and that module proves the approval from GitHub's records. The approve job waits on the approved-text Environment, whose
+# reviewers only the operator holds. Never add id-token or secrets: no job here may assume a role or hold a credential.
+# Never a required check; waiting, rejected and refused runs are expected states.
+
+run-name: telemetry-stop-release ${{ inputs.stops }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      stops:
+        description: The stops to release, as rec-N=TIME (newest firing) or reads=TIME (until then), separated by single spaces
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  render:
+    if: (github.event_name != 'workflow_dispatch' || github.actor != 'otl-workflow-dispatcher[bot]') && (github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the approved-text Environment has reviewers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWER_LOGINS: ${{ vars.TF_GITHUB_GATED_APPLY_REVIEWER_LOGINS }}
+        run: python3 -I scripts/ci/environment_reviewer_preflight.py environment --environment approved-text --require-no-admin-bypass
+
+      - name: Say what an approval releases
+        env:
+          STOPS: ${{ inputs.stops }}
+        run: |
+          [[ "$STOPS" =~ ^(rec-[0-9]+|reads)=[0-9TZ:-]{20}(\ (rec-[0-9]+|reads)=[0-9TZ:-]{20}){0,4}$ ]] || { echo "refused: stops is not well formed"; exit 1; }
+          printf 'Approving lets agents work again. It covers firings up to the time beside each alarm rec, and unreadable telemetry (reads) until its time. A later firing stops work again.\n\n%s\n' "${STOPS// /$'\n'}" >> "$GITHUB_STEP_SUMMARY"
+
+  approve:
+    needs: render
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: approved-text
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the reviewer approval for approved-text
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWER_LOGINS: ${{ vars.TF_GITHUB_GATED_APPLY_REVIEWER_LOGINS }}
+        run: python3 -I scripts/ci/environment_reviewer_preflight.py approvals --environment approved-text
+
+      - name: Approval recorded
+        run: echo "telemetry stop released"
