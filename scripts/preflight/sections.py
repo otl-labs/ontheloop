@@ -2,7 +2,8 @@
 
 A repository lists its own sections as SECTIONS in the module REPOSITORY_SECTIONS, which is loaded by name and need not be
 there. The report holds each section's keys and, under `repository_sections`, what became of them: a module that cannot be
-used fails preflight, and a section that failed has every key it declares as null, never as an empty answer. `not_provided`
+used fails preflight, and a section that failed, in collecting or in printing, has every key it declares as null, never as
+an empty answer. Neither stops preflight before its report is written. `not_provided`
 names each of SECTION_KEYS that no section here has. Only those keys may be absent without a fault.
 """
 
@@ -54,10 +55,12 @@ def _collect_one(section: Section) -> tuple[Section, dict[str, Any], str | None]
 
 def collect() -> Collected:
     """Load the repository's sections and run each one. Prints nothing, so it may run beside other work."""
-    if importlib.util.find_spec(REPOSITORY_SECTIONS) is None:
-        return Collected("not_installed")
     try:
+        if importlib.util.find_spec(REPOSITORY_SECTIONS) is None:
+            return Collected("not_installed")
         sections = tuple(importlib.import_module(REPOSITORY_SECTIONS).SECTIONS)
+        if strays := sorted({type(entry).__name__ for entry in sections if not isinstance(entry, Section)}):
+            raise TypeError(f"SECTIONS holds entries that are no Section: {strays}")
     except Exception as exc:  # noqa: BLE001 -- never read as absent: add_to names the reason and preflight exits 1
         return Collected("failed", _reason(exc))
     return Collected("ok", outcomes=tuple(_collect_one(section) for section in sections))
@@ -74,8 +77,11 @@ def add_to(report: dict[str, Any], collected: Collected) -> bool:
     states: dict[str, dict[str, str]] = {}
     for section, values, reason in collected.outcomes:
         if reason is None:
-            section.show(values)
-        else:
+            try:
+                section.show(values)
+            except Exception as exc:  # noqa: BLE001 -- as in _collect_one: the report is still written
+                values, reason = {}, f"its lines cannot be printed: {_reason(exc)}"
+        if reason is not None:
             print(f"Preflight section {section.name} FAILED, its report keys are null: {reason}", file=sys.stderr)
         report.update(dict.fromkeys(section.keys) | values)
         states[section.name] = {"status": "ok"} if reason is None else {"status": "failed", "reason": reason}
