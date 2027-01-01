@@ -123,8 +123,7 @@ def read_priority_queue(
         return shaped
     except Exception as exc:  # noqa: BLE001
         print(
-            f"[ERROR] priority_queue_current verb failed ({exc}) -- infrastructure problem, "
-            "not masking with fallback (Decision 60)",
+            f"[ERROR] priority_queue_current verb failed ({exc}) -- infrastructure problem, not masking with fallback",
             file=sys.stderr,
         )
         sys.exit(1)
