@@ -410,10 +410,6 @@ def test_preflight_never_commits_log_files() -> None:
         patch("scripts.preflight.env_git._get_recent_main_commits", return_value=[]),
         patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
         patch("scripts.preflight.aws_infra.check_credentials", return_value="unavailable"),
-        patch(
-            "scripts.preflight.session_history.read_session_history",
-            return_value={"status": "empty", "window_days": 2, "recent_sessions": [], "last_session": ""},
-        ),
         patch("scripts.preflight.context_docs.read_context_files", return_value={}),
         patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
         patch("scripts.preflight.ci_rca_signals._check_convergence_sensor_liveness", return_value=None),

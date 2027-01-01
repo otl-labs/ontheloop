@@ -184,10 +184,6 @@ def _base_main_patches() -> list:
         patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
         patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
         patch(
-            "scripts.preflight.session_history.read_session_history",
-            return_value={"status": "empty", "window_days": 2, "recent_sessions": [], "last_session": ""},
-        ),
-        patch(
             "scripts.preflight.context_docs.read_context_files",
             return_value={
                 "roadmap_phase": "Phase 1.5",

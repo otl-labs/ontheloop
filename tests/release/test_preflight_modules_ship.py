@@ -24,7 +24,6 @@ _GENERIC = (
     "env_git",
     "priority_queue",
     "recs_signals_source",
-    "session_history",
     "telemetry_health",
 )
 _OWN = {"roadmap_items_complete", "decision_index_bytes_exceed", "decision_entries_per_plan_exceed"}

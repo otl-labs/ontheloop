@@ -92,7 +92,7 @@ def test_session_pages_to_completion_and_halves_on_413() -> None:
     code, out = _run(["session", SID], fake)
     assert code == 0 and all(f"line {i}" in out for i in range(5))
     sizes = [p["max_rows"] for _, p in fake.calls]
-    assert sizes[0] == 200 and 1 in sizes and sizes.count(1) >= 5
+    assert sizes[0] == 1000 and 1 in sizes and sizes.count(1) >= 5
 
 
 def test_a_no_progress_page_is_retried_once_then_fails(capsys: pytest.CaptureFixture[str]) -> None:
@@ -104,7 +104,7 @@ def test_a_no_progress_page_is_retried_once_then_fails(capsys: pytest.CaptureFix
     stuck = Stuck([])
     code, _ = _run(["session", SID], stuck)
     assert code == 1 and "no_progress" in capsys.readouterr().err
-    assert [p["max_rows"] for _, p in stuck.calls] == [200, 1]
+    assert [p["max_rows"] for _, p in stuck.calls] == [1000, 1]
 
 
 def test_a_too_large_row_is_fetched_through_the_row_verb() -> None:

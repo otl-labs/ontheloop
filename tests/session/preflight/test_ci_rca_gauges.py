@@ -133,10 +133,6 @@ class TestAbstentionGauge:
             patch("scripts.preflight.env_git.get_git_status", return_value=("main", False, [])),
             patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
-            patch(
-                "scripts.preflight.session_history.read_session_history",
-                return_value={"status": "empty", "window_days": 2, "recent_sessions": [], "last_session": ""},
-            ),
             patch("scripts.preflight.priority_queue.read_priority_queue", return_value=[]),
             patch("session_preflight._sync_ops_pull", return_value={}),
             patch("session_preflight.fetch_recs_signal_inputs", return_value=recs_inputs),
@@ -215,10 +211,6 @@ class TestEscapeModeGauge:
             patch("scripts.preflight.env_git.get_git_status", return_value=("main", False, [])),
             patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
-            patch(
-                "scripts.preflight.session_history.read_session_history",
-                return_value={"status": "empty", "window_days": 2, "recent_sessions": [], "last_session": ""},
-            ),
             patch("scripts.preflight.priority_queue.read_priority_queue", return_value=[]),
             patch("session_preflight._sync_ops_pull", return_value={}),
             patch("session_preflight.fetch_recs_signal_inputs", return_value=recs_inputs),

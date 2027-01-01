@@ -194,10 +194,6 @@ class TestCredentialsOrderingInMain:
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
             patch("scripts.preflight.aws_infra._handle_credentials_startup", side_effect=_track_creds),
             patch("scripts.sync.ops.warm_sync", side_effect=_track_sync),
-            patch(
-                "scripts.preflight.session_history.read_session_history",
-                return_value={"status": "empty", "window_days": 2, "recent_sessions": [], "last_session": ""},
-            ),
             patch("scripts.preflight.priority_queue.read_priority_queue", return_value=[]),
             patch("scripts.preflight.priority_queue.print_priority_queue"),
             patch(

@@ -75,7 +75,7 @@ from scripts.telemetry_usage import WindowFailed
 from src.common.ducklake_reader_client import ReaderInvokeError, ResponseTooLargeError
 
 FRAME_PREFIX = "=== UNTRUSTED TRANSCRIPT"
-PAGE_ROWS = 200
+PAGE_ROWS = 1000
 PAGE_BYTES = 3 * 1024 * 1024
 
 

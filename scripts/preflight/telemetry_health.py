@@ -1,7 +1,7 @@
-"""Telemetry-store gauge for session_preflight (T2.36 c3, Decision 215 cl.2).
+"""Telemetry-store gauge, run on demand by `preflight --health` and never at start-up (T2.36 c3, Decision 215 cl.2).
 
-One `telemetry_health_count` reader call (catalog metadata only, no data file) from the warm-up, through the reader serving
-the writer's catalog. The gauge is tri-state:
+One `telemetry_health_count` reader call (catalog metadata only, no data file) through the reader serving the writer's
+catalog. The gauge is tri-state:
 pass (any of the four journals holds a committed row), unpopulated (all four are known and empty) or unavailable (the read
 failed, was refused, or a table is absent). An unavailable gauge carries null counts, never 0 or [], so an unreachable reader
 never reads as an empty store. Never raises.
