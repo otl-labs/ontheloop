@@ -1,4 +1,4 @@
-"""Tests for scripts.preflight.decision_conditions predicates (Decisions 194 and 212).
+"""Tests for the reversal-condition predicates of Decisions 194 and 212.
 
 A new file, not an addition to tests/test_decision_conditions.py (488 SLOC against the 500 limit
 -- Decision 128 decompose-by-default, no budget raise). Covers the predicate's own semantics on a
@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts.preflight import _repository_predicates as own
 from scripts.preflight import decision_conditions as dc
 
 _LIVE_ROADMAP = Path(__file__).resolve().parent.parent / "docs" / "ROADMAP-PLATFORM.yaml"
@@ -48,7 +49,7 @@ def _item(item_id: str, status: str, exit_criteria: list) -> dict:
 
 class TestRegistration:
     def test_predicate_is_registered(self) -> None:
-        assert dc._PREDICATE_REGISTRY["roadmap_items_complete"] is dc.roadmap_items_complete
+        assert dc.predicate_registry()["roadmap_items_complete"] is own.roadmap_items_complete
 
 
 class TestFailLoudOrdering:
@@ -58,12 +59,12 @@ class TestFailLoudOrdering:
             [_item("TX.incomplete", "not_started", [])],
         )
         with pytest.raises(KeyError, match="TX.missing"):
-            dc.roadmap_items_complete(items=["TX.incomplete", "TX.missing"], roadmap_path=roadmap)
+            own.roadmap_items_complete(items=["TX.incomplete", "TX.missing"], roadmap_path=roadmap)
 
     def test_all_missing_ids_are_named_together(self, tmp_path: Path) -> None:
         roadmap = _write_roadmap(tmp_path, [])
         with pytest.raises(KeyError, match=r"TX\.a.*TX\.b"):
-            dc.roadmap_items_complete(items=["TX.a", "TX.b"], roadmap_path=roadmap)
+            own.roadmap_items_complete(items=["TX.a", "TX.b"], roadmap_path=roadmap)
 
 
 class TestCompletenessSemantics:
@@ -82,20 +83,20 @@ class TestCompletenessSemantics:
                 ),
             ],
         )
-        assert dc.roadmap_items_complete(items=["TX.complete"], roadmap_path=roadmap) is True
-        assert dc.roadmap_items_complete(items=["TX.partial"], roadmap_path=roadmap) is False
-        assert dc.roadmap_items_complete(items=["TX.complete", "TX.partial"], roadmap_path=roadmap) is False
+        assert own.roadmap_items_complete(items=["TX.complete"], roadmap_path=roadmap) is True
+        assert own.roadmap_items_complete(items=["TX.partial"], roadmap_path=roadmap) is False
+        assert own.roadmap_items_complete(items=["TX.complete", "TX.partial"], roadmap_path=roadmap) is False
 
     def test_status_not_complete_fails_even_with_all_criteria_met(self, tmp_path: Path) -> None:
         roadmap = _write_roadmap(
             tmp_path,
             [_item("TX.inprogress", "in_progress", [{"id": "c1", "text": "done", "status": "met", "met_by": "PR#1"}])],
         )
-        assert dc.roadmap_items_complete(items=["TX.inprogress"], roadmap_path=roadmap) is False
+        assert own.roadmap_items_complete(items=["TX.inprogress"], roadmap_path=roadmap) is False
 
     def test_item_with_no_exit_criteria_is_vacuously_met(self, tmp_path: Path) -> None:
         roadmap = _write_roadmap(tmp_path, [_item("TX.nocriteria", "complete", [])])
-        assert dc.roadmap_items_complete(items=["TX.nocriteria"], roadmap_path=roadmap) is True
+        assert own.roadmap_items_complete(items=["TX.nocriteria"], roadmap_path=roadmap) is True
 
 
 class TestRehomedDoesNotSatisfy:
@@ -111,20 +112,20 @@ class TestRehomedDoesNotSatisfy:
                 _item("TX.other", "not_started", []),
             ],
         )
-        assert dc.roadmap_items_complete(items=["TX.rehomed"], roadmap_path=roadmap) is False
+        assert own.roadmap_items_complete(items=["TX.rehomed"], roadmap_path=roadmap) is False
 
 
 class TestLegacyBareStringCriterion:
     def test_bare_string_exit_criterion_coerces_to_open_and_is_not_met(self, tmp_path: Path) -> None:
         roadmap = _write_roadmap(tmp_path, [_item("TX.legacy", "complete", ["a legacy bare-string criterion"])])
-        assert dc.roadmap_items_complete(items=["TX.legacy"], roadmap_path=roadmap) is False
+        assert own.roadmap_items_complete(items=["TX.legacy"], roadmap_path=roadmap) is False
 
 
 class TestLiveState:
     def test_free_tier_items_are_not_complete_today(self) -> None:
         """Assertion-light by design: its inversion coincides with condition (a) firing, which
         drafted Decision 194 clause 2 pre-licenses. Never assert the reverse."""
-        assert dc.roadmap_items_complete(items=["T4.22", "T4.23", "T4.24"], roadmap_path=_LIVE_ROADMAP) is False
+        assert own.roadmap_items_complete(items=["T4.22", "T4.23", "T4.24"], roadmap_path=_LIVE_ROADMAP) is False
 
 
 _LIVE_PORTS = Path(__file__).resolve().parent.parent / "ontheloop" / "ports" / "build_status.yaml"
@@ -139,7 +140,7 @@ def _write_ports(tmp_path: Path, statuses: list[str]) -> Path:
 
 class TestPortsOpenCouplingFindings:
     def test_predicate_is_registered(self) -> None:
-        assert dc._PREDICATE_REGISTRY["ports_open_coupling_findings_exceed"] is dc.ports_open_coupling_findings_exceed
+        assert dc.predicate_registry()["ports_open_coupling_findings_exceed"] is dc.ports_open_coupling_findings_exceed
 
     def test_fires_only_above_threshold(self, tmp_path: Path) -> None:
         path = _write_ports(tmp_path, ["open", "open", "accepted"])

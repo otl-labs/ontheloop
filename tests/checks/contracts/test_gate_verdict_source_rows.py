@@ -47,9 +47,7 @@ def _in_session_base() -> dict[str, str]:
 
 
 def test_rows_read_the_flipped_sources() -> None:
-    expected = dict.fromkeys(mc.PERSONA_CLASSES, "in_session")
-    expected["plan_critic"] = expected["code_reviewer"] = "actions"
-    assert _real_sources() == expected
+    assert _real_sources() == dict.fromkeys(mc.PERSONA_CLASSES, "actions")
 
 
 def test_one_field_flip_requires_the_persona_check() -> None:

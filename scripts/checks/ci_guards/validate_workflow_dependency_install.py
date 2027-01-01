@@ -18,9 +18,10 @@ A `bin/venv-python`/`python*` occurrence inside a `Bash(...)` permission token o
 invocation -- excluded by token shape, never by "inside quotes" (quoting is fail-open: it would
 suppress terraform-apply-sandbox.yml:224's genuine `$(...)` command substitution).
 
-INSTALL (three shapes): `pip install -r requirements*.txt`, `pip install <pkgs>`, and
-`python -m venv` + `.venv/bin/pip install`. May sit at or before the invoking step in the SAME
-job, including textually earlier within that step's own `run:` body (reconcile.yml:264-265).
+INSTALL (four shapes): a call of scripts/ci/install_python.py with a set that holds packages,
+`pip install -r requirements*.txt`, `pip install <pkgs>`, and `python -m venv` +
+`.venv/bin/pip install`. May sit at or before the invoking step in the SAME job, including
+textually earlier within that step's own `run:` body (reconcile.yml:264-265).
 
 Both scans run against a COMMENT-BLANKED copy of the run: body (`_blank_shell_comments`):
 unquoted shell `#`-comment text is replaced with spaces (preserving every other character's
@@ -90,9 +91,8 @@ _STDLIB: frozenset[str] = frozenset(sys.stdlib_module_names)
 
 _FAILURE_TEMPLATE = (
     "dependency-install guard: {key} invokes scripts with no preceding install step -- {module} needs a "
-    "third-party distribution (scripts.dependency_graph closure). Add a `pip install <pkgs>`, "
-    "`pip install -r requirements*.txt`, or `python -m venv` + `.venv/bin/pip install` step in the same "
-    "job, at or before this step."
+    "third-party distribution (scripts.dependency_graph closure). Install a set other than uv with "
+    "`python3 -I scripts/ci/install_python.py [--venv .venv] SET` in the same job, at or before this step."
 )
 
 

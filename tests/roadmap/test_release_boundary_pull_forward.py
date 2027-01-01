@@ -57,6 +57,7 @@ _MET = {
     "rec-5570": "instruction-surface-boundary",
     "rec-5571": "vendor-sdk-import-freeze",
     "rec-5573": "unmediated-repo-paths",
+    "rec-5575": "small-check-domains-onto-resolver",
     "rec-5576": "hooks-read-project-dir",
     "rec-6119": "t440-relief-valve-and-copied-lists-met",
 }

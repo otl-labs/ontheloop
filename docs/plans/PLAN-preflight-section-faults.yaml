@@ -1,0 +1,151 @@
+schema_version: 7
+implementation_declared: true
+slug: preflight-section-faults
+intent: >-
+  A fault in a repository's own preflight sections is always named in the report and never stops preflight before the report is written:
+  the lookup of their module, an entry of the list that is no section, and a section that cannot print its lines (rec-8094, with rec-8095
+  from the same review).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-preflight-section-faults.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8094 (ws-release-prep), from the code review of rec-8082's build. No tier_item is
+  targeted and no exit criterion closes.
+closes_criteria: []
+cites: [dec:215]
+amends: []
+introduces: []
+scope:
+  - file: scripts/preflight/sections.py
+    action: Modify
+    purpose: >-
+      collect() looks the module up inside its try and refuses a list that holds anything but Section. add_to() reports a section whose
+      show raises as a failed one, with its keys null. The module's docstring says so.
+  - file: tests/session/preflight/test_sections.py
+    action: Modify
+    purpose: Four new tests, one for each fault and one for a key that a section provides (rec-8095). No test that is there changes.
+bundled_recommendations: [rec-8094, rec-8095]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: It reports the state of the sections a session starts with; it takes no items from a source to act on.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - When the lookup of the module raises, preflight writes its report with repository_sections at status failed and the error as its reason, prints the CRITICAL line and exits 1.
+  - A list with an entry that is no Section is reported the same way, and no section's key is added to the report.
+  - A section whose show raises is reported as failed with the error as its reason and every key it declares null, and preflight's exit code stays 0, as it is for a section whose collect fails.
+  - A missing module is still not_installed and leaves the exit code alone.
+  - A key that a section provides is in the report and not in not_provided, while a key of SECTION_KEYS that no section has is named there.
+  - 'Covers: an Exception from the lookup, from loading the module, from reading SECTIONS, from a section''s collect or show; an entry of another type. Not covered: SystemExit or KeyboardInterrupt, which still end preflight, lines that a show printed before it raised, and a Section whose own fields have the wrong type, which are trusted.'
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Each fault through preflight's own main(), and a key that a section provides.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/session/preflight/test_sections.py::test_a_failing_module_lookup_is_reported_not_raised
+      tests/session/preflight/test_sections.py::test_an_entry_that_is_no_section_is_reported_not_raised
+      tests/session/preflight/test_sections.py::test_a_section_whose_lines_cannot_be_printed_is_a_failed_section
+      tests/session/preflight/test_sections.py::test_a_provided_key_is_not_named_as_not_provided
+    expected: exit 0; red before (the four tests are absent, and with them on main the first three raise out of main()).
+    fix_if: main() raises or a state names another reason; correct sections.py, never the test
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The record preflight-repository-sections already runs this whole test file, so the four tests join it without a record of their own.
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      The suites of preflight, the line coverage of the changed file from its own test file, measured here because the per-file coverage
+      check maps no test file to scripts/preflight/, and the checks that judge a shipping module.
+    command: |-
+      set -e
+      bin/venv-python -m pytest -q -n 4 --randomly-seed=20260710 tests/session/preflight tests/test_session_preflight_decomposition.py tests/test_session_preflight_contracts.py tests/release/test_shipped_prose.py
+      bin/venv-python -m pytest -q tests/session/preflight/test_sections.py --cov=scripts.preflight.sections --cov-report=term-missing --cov-fail-under=100
+      bin/venv-python - <<'EOF'
+      from scripts.checks import registry
+
+      failed = []
+      for name in ("validate_release_import_boundary", "validate_contract_drift", "validate_decision_id_patterns", "validate_shipped_decision_citations", "validate_sloc_limits", "validate_verification_registry"):
+          registry.resolve(name)(failed)
+      assert not failed, failed
+      EOF
+    expected: every command exits 0. The same suites and checks pass on main, because they hold what must stay true.
+    fix_if: a check or a test fails; correct the code, never the assertion or the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Suites and checks that every full tier already runs.
+test_obligations:
+  - source: scripts/preflight/sections.py
+    behavior: a lookup that raises is reported as a failed module, and preflight still writes its report and exits 1
+    verification_step: 1
+    test_selector: tests/session/preflight/test_sections.py::test_a_failing_module_lookup_is_reported_not_raised
+    red_green_expectation: red before (the error leaves main()), green after
+  - source: scripts/preflight/sections.py
+    behavior: an entry of the list that is no Section is reported as a failed module
+    verification_step: 1
+    test_selector: tests/session/preflight/test_sections.py::test_an_entry_that_is_no_section_is_reported_not_raised
+    red_green_expectation: red before (the error leaves main()), green after
+  - source: scripts/preflight/sections.py
+    behavior: a section whose show raises is reported as failed, with its keys null
+    verification_step: 1
+    test_selector: tests/session/preflight/test_sections.py::test_a_section_whose_lines_cannot_be_printed_is_a_failed_section
+    red_green_expectation: red before (the error leaves main()), green after
+constraints:
+  - Nothing is loosened (Decision 235). No assertion that is there changes, the count in tests/test_session_preflight_decomposition.py included, which rec-8095 names and leaves as it is.
+  - A module that is there and cannot be used never reads as absent.
+  - No new report key, state or exit code.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Decision scout (round 1, on 5234aa74): NO_FLAGS. CITE: 215. Decisions triaged: 283 of 283. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.7 2/5."
+  - "rec-8094 names the lookup. The other two faults end preflight the same way, without a report, and the next parts of session preflight add sections to this list, so one change closes all three."
+  - "A section that cannot print is reported as failed with null keys, although its values may be good, because a failed section has one meaning in the report: its keys are null. A reader then never has to tell two kinds of failure apart."
+  - "rec-8095 (2) asks for no change, and its text says that an assertion is the operator's to change. Its (1) is the fourth test."
+  - "Parts 2 to 7 of session preflight (rec-8083 to rec-8088) add sections through this module; none is planned yet. rec-8089's build edits neither file."
+  - "red_overlap: clear (2027-01-01), no red open. The build runs it again, and reads both recs again before it names them in the Resolves trailer."
+  - "Prototype: /mnt/project-files/project-config/rec-8094/PROTOTYPE.diff (outside the repository; made on 8c918cc5). Steps 1 and 2 pass on it."
+  - "Nothing deploys: no changed path is in a Lambda manifest. No release row or log row changes."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:15c8235e55753c97f5035180dda024ef9612777cb06688871442289d832b9ac8"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164411024521"
+    findings:
+      - {id: "12c:verification_plan[step=2].command", severity: blocking, origin: mechanical, anchor: "verification_plan[1].command", subject: "Step 2 measures the coverage of sections.py itself and fails under 100%; the per-file check maps no test file to it", disposition: fixed}
+      - {id: "5d:context", severity: nit, origin: judgement, anchor: "context", subject: "The build runs red_overlap again and reads both recs again before the Resolves trailer", disposition: fixed}
+      - {id: "12c-1:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "One obligation row for each of the three faults", disposition: fixed}
+      - {id: "12c:verification_plan[step=2]", severity: nit, origin: judgement, anchor: "verification_plan[1]", subject: "Step 2 gives its parallel run a fixed seed", disposition: fixed}
+      - {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "The criterion states the exit code, 0", disposition: fixed}
+      - {id: "5d:scope[0].purpose", severity: nit, origin: judgement, anchor: "scope[0].purpose", subject: "The last criterion says that a Section's own fields are trusted", disposition: fixed}
+    category_consistency: []
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 4
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164418094570"
+    findings:
+      - {id: "5d:context", severity: nit, origin: judgement, anchor: "context", subject: "Read rec-8094 and rec-8095 and run red_overlap again at build time; run steps 1 and 2 on the build itself", disposition: build-note}
+      - {id: "5d:verification_plan[0].expected", severity: nit, origin: judgement, anchor: "verification_plan[0].expected", subject: "The entry that is no Section is of a type without keys, such as a tuple, so that on main the error leaves main()", disposition: build-note}
+      - {id: "11:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "The fourth test uses a section that succeeds; the test that is there uses one that fails", disposition: build-note}
+      - {id: "12o:verification_plan[1].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[1].graduation_waiver_reason", subject: "The build's report says that no standing check measures the coverage of sections.py, only this step", disposition: build-note}
+    category_consistency: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The four tests first; on main three of them fail because the error leaves main().
+  - "scripts/preflight/sections.py: find_spec moves into the try; after SECTIONS is read, an entry that is no Section raises TypeError there; add_to() wraps show, and on an error takes the path a failed collect takes."
+  - "Break step: make a section's fault end preflight without a report, or read as not installed, in a way that the last criterion covers."
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-8094 and rec-8095; read both back as closed.
+  - 'Report: what was implemented and the verification results'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.
