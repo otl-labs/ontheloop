@@ -218,7 +218,7 @@ def test_window_facts_keys_scout_rounds_by_the_judged_commit(monkeypatch: pytest
 
 
 def test_the_scout_row_and_roadmap_state_the_judged_commit_pair() -> None:
-    assert SCOUT.status == "calibrating" and SCOUT.n is None
+    assert SCOUT.status == "closed" and SCOUT.n is None
     assert "judged that same head" in SCOUT.pairing
     assert "main" in SCOUT.skip_reason_meaning["stale_scout"] and "moved" in SCOUT.skip_reason_meaning["stale_scout"]
     roadmap = (ROOT / "docs/ROADMAP-PLATFORM.yaml").read_text(encoding="utf-8")
@@ -464,7 +464,7 @@ def test_unit_plan_pr_reads_only_plan_confined_prs() -> None:
 
 
 def test_committed_decision_scout_row_parses() -> None:
-    assert SCOUT.status == "calibrating" and SCOUT.n is None and SCOUT.unit == "plan_pr"
+    assert SCOUT.status == "closed" and SCOUT.n is None and SCOUT.unit == "plan_pr"
     assert SCOUT.verdicts.blocking == ["BLOCK"] and SCOUT.subject_key == "scout_fingerprint"
     assert SCOUT.match_rule == {"kind": "anchor", "normaliser": "decision_anchor"}
     assert set(SCOUT.skip_reasons) >= {"carried", "stale_scout", "multi_plan", "no_pair"}
