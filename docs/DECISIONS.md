@@ -2,10 +2,10 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
-## Decision 338: A reviewer on GitHub advises which outdated Low and Medium recs can close, the recs on its lists become public for good, and the operator approves every list (amends Decisions 111, 197, 205 and 264) (Decided)
+## Decision 339: A reviewer on GitHub advises which outdated Low and Medium recs can close, the recs on its lists become public for good, and the operator approves every list (amends Decisions 111, 197, 205 and 264) (Decided)
 
 ```yaml
-number: 338
+number: 339
 status: Decided
 decided_date: "2027-01-01"
 kind:
@@ -34,7 +34,7 @@ delegates:
 
 **Status:** Decided
 **Date:** 2027-01-01
-**Warehouse ID:** dec-338 (per Decision 84 backfill)
+**Warehouse ID:** dec-339 (per Decision 84 backfill)
 
 **Problem:** Many open recs ask for work that is done, replaced or without a subject, and nobody judges them at that
 volume. A rec's closing test cannot decide it alone: it often passes while part of what the rec wanted is missing.
@@ -3733,7 +3733,7 @@ procedural, held by scout and plan critique; the lists -- approval-routing.yaml'
 **Related:** Decision 286 (superseded), 127, 171 and 209 (amended), 198, 202, 237, 248, 257, 270 (carried forward), 75, 84,
 100, 101, 200, 214, 220, 221, 223, 232, 239, 252, 253, 255, 256; rec-4142, rec-5668.
 
-> **Update (2027-01-01):** Decision 338 cl.2 lets the screened text of Low and Medium recs stand on a public closing list; that text is not the private operational data clause 2 keeps out.
+> **Update (2027-01-01):** Decision 339 cl.2 lets the screened text of Low and Medium recs stand on a public closing list; that text is not the private operational data clause 2 keeps out.
 
 ---
 
@@ -5890,7 +5890,7 @@ conditions:
 
 > **Amended by Decision 312 (2026-12-22):** Under clauses 1 and 4 a persona check that concluded BLOCK or REVISE decides that persona's result on its head whatever a later run there concludes; only a new head or the operator's override posted after it clears it (Decision 312 cl.1-3).
 
-> **Amended by Decision 338 (2027-01-01):** Clause 3 does not refuse on the missing rows of closing-list-reviewer alone: until they land they read as in_session with advisory runs on (Decision 338 cl.4).
+> **Amended by Decision 339 (2027-01-01):** Clause 3 does not refuse on the missing rows of closing-list-reviewer alone: until they land they read as in_session with advisory runs on (Decision 339 cl.4).
 
 ---
 
@@ -10077,7 +10077,7 @@ conditions:
 
 > **Amended by Decision 317 (2026-12-24):** Clauses 1 and 2: a completed terraform-plan-trusted.yml run, main's definition on pull_request_target, may start the Terraform plan reviewer's verdict job, which also reads that run's one named digest artifact; no other pull_request_target workflow and no other artifact qualifies. Clause 4: that persona uses the API-key lane before T4.26; the merge-time subagent-plan-review keeps claude -p (Decision 317 cl.1-2).
 
-> **Amended by Decision 338 (2027-01-01):** Clause 1: the eligible list gains closing-list-reviewer, on a pull request that adds one closing list and changes nothing else (Decision 338 cl.1).
+> **Amended by Decision 339 (2027-01-01):** Clause 1: the eligible list gains closing-list-reviewer, on a pull request that adds one closing list and changes nothing else (Decision 339 cl.1).
 
 > **Amended by Decision 324 (2026-12-29):** Clause 2's "failing, never skipping, off the author allowlist" changes for an outside pull request with an accepted proposal: the verdict job fails it until its checks pass, then the reviewers read it on a team API key within a monthly spending cap. Without an accepted proposal it still fails (Decision 324 cl.3-4).
 
@@ -10720,7 +10720,7 @@ conditions:
 
 > **Update (2026-11-03):** Decision 244 reverses this entry's recorded Q1 verdict for decay that fails: graduated records are standing guards the full tier re-runs. T3.7 stays the remedy for records that pass for the wrong reason.
 
-> **Amended by Decision 338 (2027-01-01):** The operator's work-item rows stay private, except the screened text of the Low and Medium recs on a closing list and of those that cover them, which is public for good and never ships (Decision 338 cl.2).
+> **Amended by Decision 339 (2027-01-01):** The operator's work-item rows stay private, except the screened text of the Low and Medium recs on a closing list and of those that cover them, which is public for good and never ships (Decision 339 cl.2).
 
 ---
 
@@ -15757,7 +15757,7 @@ repo returns private) or the curated-portal-projection invariant is abandoned.
 (public-content boundary this ratification upholds), Decision 105 (the ratification lane executing
 this).
 
-> **Amended by Decision 338 (2027-01-01):** The public surface may also hold closing lists: the screened text of up to 20 Low or Medium recs each and of the Low or Medium recs that cover them, and nothing else of the operational tables (Decision 338 cl.2).
+> **Amended by Decision 339 (2027-01-01):** The public surface may also hold closing lists: the screened text of up to 20 Low or Medium recs each and of the Low or Medium recs that cover them, and nothing else of the operational tables (Decision 339 cl.2).
 
 ---
 

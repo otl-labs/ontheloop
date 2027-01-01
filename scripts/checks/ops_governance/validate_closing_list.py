@@ -48,7 +48,7 @@ def problems(rows: list[tuple[str, str]], one_change: bool = True) -> list[str]:
 
 @registry.register("validate_closing_list", owner="platform")
 @enforces(
-    "otl-338#c2",
+    "otl-339#c2",
     why="A closing list publishes the text of its recs for good and is approved as it stands, so it holds only recs that may "
     "be public, travels alone and never changes after the merge.",
 )
