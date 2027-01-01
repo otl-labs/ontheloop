@@ -15,7 +15,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCOUT = ROOT / ".claude" / "skills" / "decision-scout" / "SKILL.md"
-CRITIQUE = ROOT / ".claude" / "skills" / "plan-critique" / "SKILL.md"
+CRITIC = ROOT / "docs" / "contracts" / "personas" / "plan_critic.yaml"
 CONTRACT = ROOT / "docs" / "contracts" / "instruction-architecture.yaml"
 
 RELOCATED = (
@@ -51,7 +51,8 @@ def scout() -> str:
 
 @pytest.fixture(scope="module")
 def critique() -> str:
-    return _collapse(CRITIQUE.read_text(encoding="utf-8"))
+    """The prompt the plan-critique skill and the GitHub critic both apply (rec-7929)."""
+    return _collapse(yaml.safe_load(CRITIC.read_text(encoding="utf-8"))["prompt_template"])
 
 
 @pytest.fixture(scope="module")
@@ -128,9 +129,11 @@ class TestPlanCritique:
         assert "Score North Star" not in critique
 
     def test_step_seven_quotes_the_serves_line(self, critique: str) -> None:
-        start = critique.index("7. **North Star alignment is the decision scout's")
-        assert "Serves line" in critique[start : start + 250]
+        step = critique[critique.index("[step 7]") : critique.index("[step 8]")]
+        assert "North-star alignment is the decision scout's" in step and "Serves line" in step
 
     def test_step_two_names_the_north_star_file(self, critique: str) -> None:
-        start = critique.index("2. Read `docs/PROJECT_CONTEXT.md`")
-        assert "docs/contracts/north-star.yaml" in critique[start : start + 250]
+        step = critique[critique.index("[step 2]") : critique.index("[step 3]")]
+        assert "read north_star when" in step
+        inputs = yaml.safe_load(CRITIC.read_text(encoding="utf-8"))["input_schema"]["properties"]
+        assert inputs["north_star"]["description"] == "The north-star contract, at main."
