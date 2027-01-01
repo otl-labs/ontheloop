@@ -321,6 +321,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "data_lake" {
   }
 
   # No run writes under this prefix now (Decision 339); the rule clears what an older run left.
+  # Apply runs store their plans under tfplan/personal/apply/, and no rule expires tfplan/personal/ yet: rec-6608.
   rule {
     id     = "dispatch-plan-expiry"
     status = "Enabled"
