@@ -10,6 +10,7 @@ import yaml
 
 from scripts.personas import override, override_request, post_verdict, resolve_pr
 from scripts.session import merge_checks
+from src.common import ducklake_reader_client
 
 REPO = "o/r"
 HEAD = "a" * 40
@@ -128,3 +129,11 @@ def test_the_workflow_hands_render_each_field_a_request_holds(held: list[dict[st
     fields = override_request.request(REPO, None, 7, CRITIC, "rec-41")
     handed = {key: value for key, value in step["env"].items() if key.startswith("INPUT_")}
     assert handed == {f"INPUT_{key.upper()}": f"${{{{ inputs.{key} }}}}" for key in fields}
+
+
+def test_the_review_read_uses_the_shared_aws_profile(monkeypatch: pytest.MonkeyPatch) -> None:
+    made: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+    monkeypatch.setattr(ducklake_reader_client, "make_reader", lambda *a, **k: made.append((a, k)))
+    monkeypatch.setattr(ducklake_reader_client, "fetch_recs_by_ids", lambda reader, ids: ([REVIEW], []))
+    assert override_request._recs("rec-41") == [REVIEW]
+    assert made == [((), {})]
