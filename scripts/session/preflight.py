@@ -32,12 +32,12 @@ from scripts.preflight import (
     context_docs,
     correlation,
     decision_conditions,
-    dependabot,
     emergent_north_star,
     env_git,
     priority_queue,
     prose_context,
     recs_cache,
+    sections,
     session_history,
     summary,
     telemetry_health,
@@ -266,7 +266,7 @@ def main(roadmap_detail: str = "slim") -> int:
         fut_forward_fix = phase_b.submit(alerts._check_forward_fix_recursion, recs_rows_cache)
         fut_budget = phase_b.submit(alerts._check_budget_bypass_alert, recs_rows_cache)
         fut_budget_breach_summary = phase_b.submit(alerts._check_budget_breach_summary, recs_rows_cache)
-        fut_dependabot = phase_b.submit(dependabot.check_stranded_prs)
+        fut_sections = phase_b.submit(sections.collect)
 
         _rec_result = fut_rec_count.result()
         ci_rca_recs = fut_ci_rca.result()
@@ -281,7 +281,7 @@ def main(roadmap_detail: str = "slim") -> int:
         forward_fix_alert = fut_forward_fix.result()
         budget_bypass_alert = fut_budget.result()
         budget_breach_summary = fut_budget_breach_summary.result()
-        dependabot_stranded_prs = fut_dependabot.result()
+        own_sections = fut_sections.result()
 
     recs_ok = recs_inputs.status == "ok" and isinstance(_rec_result, tuple)
     recs_read_status = "ok" if recs_ok else "reader_unreachable"
@@ -418,8 +418,6 @@ def main(roadmap_detail: str = "slim") -> int:
     summary.print_budget_bypass_alert(budget_bypass_alert)
     report["budget_breach_summary"] = budget_breach_summary
     summary.print_budget_breach_summary(budget_breach_summary)
-    report["dependabot_stranded_prs"] = dependabot_stranded_prs
-    summary.print_dependabot_stranded_alert(dependabot_stranded_prs)
 
     endstate_drift = context_docs._check_endstate_drift()
     report["endstate_drift"] = endstate_drift
@@ -429,11 +427,13 @@ def main(roadmap_detail: str = "slim") -> int:
     report["prose_context"] = prose_context.measure_prose_context()
     prose_context.print_prose_context_report(report["prose_context"])
 
+    sections_usable = sections.add_to(report, own_sections)
+
     report_file = write_report(report)
 
     print(summary._format_preflight_summary(report, report_file))
 
-    return 0 if venv_ok and not summary.refused_closes(report) else 1
+    return 0 if venv_ok and sections_usable and not summary.refused_closes(report) else 1
 
 
 def _slim_roadmap_state(state: dict, full: bool = False) -> dict:

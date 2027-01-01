@@ -43,6 +43,11 @@ def has_case_provider(slot: str) -> bool:
     return slot in _CASES
 
 
+def reads_file(slot: str) -> bool:
+    """Whether fill takes the slot's value from its file at HOME: no provider of either kind is registered for it."""
+    return slot not in _REGISTRY and slot not in _CASES
+
+
 def _read_private(base_root: Path, template: str, persona: str, key: str, key_kind: str, *, absent_ok: bool) -> str:
     for kind, name in (("persona", persona), (key_kind, key)):
         if not isinstance(name, str) or not _NAME.match(name):

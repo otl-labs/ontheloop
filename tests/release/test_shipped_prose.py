@@ -1,4 +1,4 @@
-"""Skills and commands that ship name nothing of this repository's own (rec-7850)."""
+"""Skills, commands and agent files that ship name nothing of this repository's own (rec-7850)."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from scripts.release import shipped_prose
 GUIDANCE = "ontheloop/guidance/skills/"
 SKILL = ".claude/skills/demo/SKILL.md"
 COMMAND = ".claude/commands/demo.md"
+AGENT = ".claude/agents/demo.md"
 SHIPS = "release_schema_defaults"
 
 
@@ -80,6 +81,16 @@ def test_a_file_that_cannot_be_read_is_refused(monkeypatch: pytest.MonkeyPatch, 
     monkeypatch.setattr(shipped_prose, "_project_root", lambda paths: tmp_path)
     found = shipped_prose.unshippable_prose(_table({COMMAND: SHIPS}), [COMMAND])
     assert len(found) == 1 and found[0].startswith(f"{COMMAND}: cannot be read")
+
+
+def test_an_agent_file_is_judged(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    target = tmp_path / AGENT
+    target.parent.mkdir(parents=True)
+    target.write_text("# Demo\n\nNothing in docs/contracts/public-identity.yaml of this repository.\n", encoding="utf-8")
+    monkeypatch.setattr(shipped_prose, "_project_root", lambda paths: tmp_path)
+    found = shipped_prose.unshippable_prose(_table({AGENT: SHIPS}), [AGENT])
+    assert found and all(item.startswith(f"{AGENT}:3 ") for item in found), found
+    assert any("public-identity.yaml" in item for item in found), found
 
 
 def test_a_split_skill_is_not_judged(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

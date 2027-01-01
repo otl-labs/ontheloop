@@ -15,7 +15,7 @@ EXTRAS = "[aws,github]"
 MESSAGE = (
     "ERROR: the ontheloop package is not installed for {python}.\n"
     "  In a session: bash bin/sync-deps.sh\n"
-    f"  In a CI job: add `-e {PACKAGE}` to the job's pip install."
+    f"  In a CI job: install a set other than uv with scripts/ci/install_python.py, which adds {PACKAGE}."
 )
 
 

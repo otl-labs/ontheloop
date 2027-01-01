@@ -251,6 +251,14 @@ def test_the_dsn_reaches_only_create_function_environment(world):
     assert not any(FAKE_DSN in json.dumps(c.get("env", {})) for c in captured if "DUCKLAKE_RESTORE_TARGET_DSN" not in c["env"])
 
 
+def test_both_ephemeral_functions_are_told_their_bucket(world):
+    with patch.object(rr.aws, "create_function", side_effect=rr.aws.create_function) as created:
+        _run(world)
+    assert [c.kwargs["env"]["DUCKLAKE_DATA_PATH"] for c in created.call_args_list] == [
+        "s3://agent-platform-data-lake/ducklake/"
+    ] * 2
+
+
 def test_no_file_is_written_during_a_run_except_the_evidence_and_no_secret_in_it(world, tmp_path, capsys):
     before = set(Path("/tmp").glob("*"))
     _run(world)

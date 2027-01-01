@@ -36,8 +36,8 @@ def test_closed_table_names_exactly_four_logins_and_two_owner_roles():
         "ducklake_smoke": "ducklake_smoke_owner",
         "ducklake_telemetry": "ducklake_telemetry_owner",
     }
-    assert set(cl.DATA_PATHS) == set(cl.OWNER_ROLES)
-    assert cl.DATA_PATHS["ducklake_telemetry"] == "s3://agent-platform-data-lake/ducklake-telemetry/"
+    assert set(cl.DATA_PREFIXES) == set(cl.OWNER_ROLES)
+    assert cl.DATA_PREFIXES["ducklake_telemetry"] == "ducklake-telemetry/"
     secrets = [login.parameter_name for login in cl.LOGINS.values()]
     assert len(secrets) == len(set(secrets))
     for login in cl.LOGINS.values():

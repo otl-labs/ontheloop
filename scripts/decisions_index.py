@@ -32,12 +32,15 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from scripts.decisions_md import decision_header_numbers, derive_currency, extract_entry_envelope, parse_decisions_md
-
-_REPO_ROOT = Path(__file__).resolve().parent.parent
-_EXPORT_PATH = _REPO_ROOT / "docs" / "decisions-index.json"
-_LIVE_PATH = _REPO_ROOT / "docs" / "DECISIONS.md"
-_ARCHIVE_PATH = _REPO_ROOT / "docs" / "DECISIONS_ARCHIVE.md"
+from scripts.decisions_md import (
+    decision_header_numbers,
+    decision_paths,
+    decision_rels,
+    derive_currency,
+    extract_entry_envelope,
+    parse_decisions_md,
+)
+from scripts.paths import role, role_rel
 
 _TRIAGE_EXCERPT_MAX_CHARS = 320
 
@@ -109,16 +112,22 @@ def _superseded_by_int(raw: str) -> int | None:
     return int(raw.split("-")[1])
 
 
+def index_path() -> Path:
+    """The active project's decisions index, resolved at call time."""
+    return role("decisions_index")
+
+
 def build_index() -> dict[str, Any]:
     """Build the deterministic decisions index dict (docs/decisions-index.json shape).
 
     Sorted by number. Excludes every volatile parse_decisions_md field -- only
     number/title/status/decided_date/supersedes/superseded_by/amends survive the projection.
     """
-    rows = parse_decisions_md(paths=[_LIVE_PATH, _ARCHIVE_PATH])
+    paths = decision_paths()
+    rows = parse_decisions_md(paths=paths)
     by_number = {row["decision_id"]: row for row in rows}
     superseded_by_map = {n: _superseded_by_int(row.get("superseded_by", "")) for n, row in by_number.items()}
-    live_numbers = decision_header_numbers(paths=[_LIVE_PATH])
+    live_numbers = decision_header_numbers(paths=paths[:1])
 
     supersedes_map: dict[int, set[int]] = {n: set() for n in by_number}
     for n, row in by_number.items():
@@ -191,7 +200,8 @@ def build_excerpts(numbers: list[int] | None) -> list[dict[str, Any]]:
 
     Raises ValueError naming every requested id that is not a live decision.
     """
-    live_numbers = decision_header_numbers(paths=[_LIVE_PATH])
+    paths = decision_paths()
+    live_numbers = decision_header_numbers(paths=paths[:1])
     if numbers is not None:
         unknown = sorted(set(numbers) - live_numbers)
         if unknown:
@@ -200,7 +210,7 @@ def build_excerpts(numbers: list[int] | None) -> list[dict[str, Any]]:
     else:
         wanted = live_numbers
     out: list[dict[str, Any]] = []
-    for row in sorted(parse_decisions_md(paths=[_LIVE_PATH, _ARCHIVE_PATH]), key=lambda r: r["decision_id"]):
+    for row in sorted(parse_decisions_md(paths=paths), key=lambda r: r["decision_id"]):
         if row["decision_id"] in wanted:
             excerpt, source, truncated = build_triage_excerpt(row)
             out.append(
@@ -220,37 +230,28 @@ def check_index_freshness(failed: list[str]) -> int | None:
     Unlike scripts.dependency_graph.check_export_freshness (no-op when absent, Decision 80
     lean-by-default posture for a compute-on-demand oracle), this index IS a required
     committed artifact -- absence is itself a failure, with a regenerate hint, never a silent
-    no-op. repo_root-relative display mirrors check_export_freshness's ValueError fallback.
+    no-op.
 
     Returns the number of regenerated decision entries compared against the committed export, or
     None when the export is absent or unreadable (the failure is appended; nothing was compared).
     """
     current = build_index()
+    export, shown = index_path(), role_rel("decisions_index")
 
-    if not _EXPORT_PATH.exists():
-        try:
-            path_display = _EXPORT_PATH.relative_to(_REPO_ROOT)
-        except ValueError:
-            path_display = _EXPORT_PATH
-        failed.append(
-            f"Decisions index {path_display} is missing. Regenerate: bin/venv-python -m scripts.decisions_index --write"
-        )
+    if not export.exists():
+        failed.append(f"Decisions index {shown} is missing. Regenerate: bin/venv-python -m scripts.decisions_index --write")
         return None
 
     try:
-        committed = json.loads(_EXPORT_PATH.read_text(encoding="utf-8"))
+        committed = json.loads(export.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         failed.append(f"Decisions index freshness: cannot read committed export: {exc}")
         return None
 
     if committed != current:
-        try:
-            path_display = _EXPORT_PATH.relative_to(_REPO_ROOT)
-        except ValueError:
-            path_display = _EXPORT_PATH
         failed.append(
-            f"Decisions index {path_display} is stale (drifted from docs/DECISIONS.md + "
-            "docs/DECISIONS_ARCHIVE.md). Regenerate: bin/venv-python -m scripts.decisions_index --write"
+            f"Decisions index {shown} is stale (drifted from {' + '.join(decision_rels())}). "
+            "Regenerate: bin/venv-python -m scripts.decisions_index --write"
         )
     return len(current["decisions"])
 
@@ -264,7 +265,7 @@ def main() -> None:
         description="Generated decisions index -- typed supersedes/superseded_by/amends edges (DCG-08).",
     )
     group = parser.add_mutually_exclusive_group()
-    group.add_argument("--write", action="store_true", help=f"Write the index to {_EXPORT_PATH}.")
+    group.add_argument("--write", action="store_true", help="Write the index of the active project.")
     group.add_argument(
         "--check", action="store_true", help="Check freshness against the committed export; exit 1 on drift/absence."
     )
@@ -279,9 +280,10 @@ def main() -> None:
 
     if args.write:
         index = build_index()
-        _EXPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
-        _EXPORT_PATH.write_text(serialize_index(index), encoding="utf-8")
-        print(f"Decisions index written to {_EXPORT_PATH}", file=sys.stderr)
+        export = index_path()
+        export.parent.mkdir(parents=True, exist_ok=True)
+        export.write_text(serialize_index(index), encoding="utf-8")
+        print(f"Decisions index written to {export}", file=sys.stderr)
     elif args.check:
         failed: list[str] = []
         check_index_freshness(failed)
