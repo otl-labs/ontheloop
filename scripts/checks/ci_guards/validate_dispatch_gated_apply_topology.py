@@ -14,12 +14,16 @@ accepted text, so another spelling is refused, not read. Invariants:
   (iv)   both jobs run approval_page.py order on no condition before they sign in; the preview job's page step runs
          approval_page.py show, its plan is stored under a key of the run attempt, and the job outputs the applying job
          reads come from the digest, page and persist steps
-  (v)    the applying job has exactly one step that runs terraform apply: step `apply`, `if: success()`, applying plan.bin
+  (v)    the applying job has exactly one step that runs terraform apply, in any spelling: step `apply`, `if: success()`,
+         applying plan.bin
   (vi)   exactly one step of the workflow runs terraform plan: the preview job's `plan`, without the state lock
   (vii)  the two comparisons with the page (same_plan, same_page) and the guard each run on `if: success()`, read the
-         preview job's outputs, and come in this order before the apply: fetch_plan, same_plan, guard, same_page, apply
+         preview job's outputs, and stand next to each other before the apply: fetch_plan, same_plan, guard, same_page,
+         apply. Each comparison's script is compared whole, and no step of that chain or of the preview job, and neither
+         job, may continue on error
   (viii) no step uses the plan review action or the persona dispatch gate
-  (ix)   the workflow's concurrency block is the shared group for apply runs with cancel-in-progress false and queue max
+  (ix)   the workflow's concurrency block is the shared group for apply runs with cancel-in-progress false and queue max,
+         and neither apply job declares a group of its own
   (x)    the record write's pre-apply-failure names only the closed allow-list, never a comparison or the guard
   (xi)   reconcile.yml names no Environment, signs in with neither the apply role nor the plan role, and runs no terraform
 
@@ -28,6 +32,7 @@ Loads the workflows via scripts.verify_ci_workflow._load. Filesystem-only: no su
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from scripts.checks import _common, registry
@@ -52,7 +57,17 @@ _ORDER_STEP = {
     "run": "python3 -I scripts/ci/approval_page.py order",
 }
 _PLAN_KEY = "tfplan/personal/apply/${{ github.run_id }}-${{ github.run_attempt }}.bin"
-_COMPARE = 'python3 "$GITHUB_WORKSPACE/scripts/ci/verify_plan_sha256.py" --label SHOWN_PLAN --plan plan.bin && '
+_SAME_PLAN_RUN = (
+    'python3 "$GITHUB_WORKSPACE/scripts/ci/verify_plan_sha256.py" --label SHOWN_PLAN --plan plan.bin'
+    " && terraform show -json plan.bin > plan.json"
+)
+_SAME_PAGE_RUN = (
+    'python3 -I scripts/ci/approval_page.py check --root "$WORKDIR" --plan-json "$WORKDIR/plan.json" --verdict "$VERDICT"'
+)
+# The subcommand after any global options, across line continuations.
+_BETWEEN = r"(?:\s|\\\n)+(?:-\S+(?:\s|\\\n)+)*"
+_RUNS_APPLY = re.compile(rf"\bterraform{_BETWEEN}apply\b")
+_RUNS_PLAN = re.compile(rf"\bterraform{_BETWEEN}plan\b")
 _FORBIDDEN_USES = ("subagent-plan-review",)
 _FORBIDDEN_RUN = ("persona_dispatch_gate", "review.sh")
 
@@ -106,6 +121,11 @@ def _in_order(steps: list[dict[str, Any]], wanted: tuple[str, ...]) -> bool:
     return -1 not in places and places == sorted(places)
 
 
+def _adjacent(steps: list[dict[str, Any]], wanted: tuple[str, ...]) -> bool:
+    ids = [step.get("id") for step in steps]
+    return any(tuple(ids[start : start + len(wanted)]) == wanted for start in range(len(ids)))
+
+
 def reconcile_violations(workflow: dict[str, Any]) -> list[str]:
     """Reconcile names the heal and applies nothing."""
     jobs = _jobs(workflow)
@@ -157,26 +177,29 @@ def violations(name: str, workflow: dict[str, Any]) -> list[str]:
         (_only(shown, "persist").get("env") or {}).get("KEY") == _PLAN_KEY,
     )
     check("(iv) the preview job's outputs come from its steps", preview.get("outputs") == PREVIEW_OUTPUTS)
-    applies = [step for step in steps if "terraform apply" in str(step.get("run", ""))]
+    applies = [step for step in steps if _RUNS_APPLY.search(str(step.get("run", "")))]
     apply_step = _only(steps, "apply")
     check("(v) exactly one step runs terraform apply", len(applies) == 1 and applies[0] is apply_step)
     check("(v) the apply step's if is success()", apply_step.get("if") == "success()")
     check("(v) the apply step applies plan.bin", str(apply_step.get("run", "")).rstrip().endswith("plan.bin"))
     everything = [step for job in jobs.values() if isinstance(job, dict) for step in _steps(job)]
-    plans = [step for step in everything if "terraform plan" in str(step.get("run", ""))]
+    plans = [step for step in everything if _RUNS_PLAN.search(str(step.get("run", "")))]
     plan_step = _only(shown, "plan")
     check("(vi) exactly one step runs terraform plan", len(plans) == 1 and plans[0] is plan_step)
     check("(vi) the plan takes no state lock", "-lock=false" in str(plan_step.get("run", "")))
     check("(vii) fetch, comparisons, guard and apply come in order", _in_order(steps, _ORDER))
+    check("(vii) no step stands between fetch, comparisons, guard and apply", _adjacent(steps, _ORDER))
+    chain = [_only(steps, s) for s in _ORDER] + shown + [preview, applying]
+    check("(vii) nothing of the chain continues on error", not any("continue-on-error" in part for part in chain))
     check("(vii) each of them runs on success()", all(_only(steps, s).get("if") == "success()" for s in _ORDER[:-1]))
     need = f"needs.{PREVIEW}.outputs."
     check("(vii) fetch_plan reads the stored plan's key", f"{need}plan_key" in _text(_only(steps, "fetch_plan")))
     check("(vii) same_plan reads the shown plan's hash", f"{need}plan_sha256" in _text(_only(steps, "same_plan")))
     compare = str(_only(steps, "same_plan").get("run", ""))
-    check("(vii) same_plan compares the fetched plan's sha256", compare.lstrip().startswith(_COMPARE))
+    check("(vii) same_plan compares the fetched plan's sha256", compare == _SAME_PLAN_RUN)
     same_page = _only(steps, "same_page")
     check("(vii) same_page reads the shown page's hash", f"{need}page_sha256" in _text(same_page))
-    check("(vii) same_page builds the page again", "scripts/ci/approval_page.py check" in str(same_page.get("run", "")))
+    check("(vii) same_page builds the page again", str(same_page.get("run", "")) == _SAME_PAGE_RUN)
     check("(vii) same_page states the guard's verdict", "steps.guard.outputs.routed" in _text(same_page))
     check(
         "(viii) no step uses the plan review or the persona dispatch gate",
@@ -185,6 +208,7 @@ def violations(name: str, workflow: dict[str, Any]) -> list[str]:
     )
     wanted_block = {"group": _GROUP, "cancel-in-progress": False, "queue": "max"}
     check("(ix) the concurrency block keeps every waiting run", workflow.get("concurrency") == wanted_block)
+    check("(ix) no apply job has a group of its own", "concurrency" not in preview and "concurrency" not in applying)
     record = (_only(steps, "record_write").get("with") or {}).get("pre-apply-failure", "")
     listed = {part.split(".")[0] for part in str(record).split("steps.")[1:]}
     check("(x) pre-apply-failure names only the closed allow-list", bool(listed) and listed <= _ALLOW_LIST | {"apply"})
@@ -200,8 +224,8 @@ def validate_dispatch_gated_apply_topology(failed: list[str]) -> None:
             workflow = _load(str(_common.ROOT / ".github/workflows" / name))
         except Exception as exc:
             print(f"  FAIL: could not load {name}: {exc}")
-            registry.skipped(f"workflow file unreadable: {exc}")
-            return
+            failed.append(f"{_PREFIX}: {name} does not load")
+            continue
         found = violations(name, workflow)
         for label in found:
             print(f"  FAIL: {label}")

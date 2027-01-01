@@ -134,6 +134,55 @@ BROKEN: list[tuple[str, str, Break]] = [
     ),
     ("(vii)", "another plan object", lambda w: _step(w, "gated-apply", "fetch_plan").update({"env": {"KEY": "x"}})),
     ("(vii)", "a fixed verdict", lambda w: _step(w, "gated-apply", "same_page")["env"].update({"VERDICT": "PASS"})),
+    *[
+        (
+            "(vii)",
+            f"{step_id} that continues on error",
+            lambda w, step_id=step_id: _step(w, "gated-apply", step_id).update({"continue-on-error": True}),
+        )
+        for step_id in ("fetch_plan", "same_plan", "guard", "same_page")
+    ],
+    ("(vii)", "a preview that continues on error", lambda w: w["jobs"]["preview"].update({"continue-on-error": True})),
+    (
+        "(vii)",
+        "a preview step that continues on error",
+        lambda w: _step(w, "preview", "guard").update({"continue-on-error": True}),
+    ),
+    (
+        "(vii)",
+        "a step between the page comparison and the apply",
+        lambda w: w["jobs"]["gated-apply"]["steps"].insert(
+            w["jobs"]["gated-apply"]["steps"].index(_step(w, "gated-apply", "apply")), {"run": "cp other plan.bin"}
+        ),
+    ),
+    (
+        "(vii)",
+        "a page comparison whose result is dropped",
+        lambda w: _step(w, "gated-apply", "same_page").update(
+            {"run": _step(w, "gated-apply", "same_page")["run"] + " || true"}
+        ),
+    ),
+    (
+        "(vii)",
+        "a plan comparison whose failure is dropped",
+        lambda w: _step(w, "gated-apply", "same_plan").update(
+            {"run": _step(w, "gated-apply", "same_plan")["run"] + " || true"}
+        ),
+    ),
+    *[
+        (
+            "(v)",
+            f"a second apply spelled {spelled!r}",
+            lambda w, spelled=spelled: w["jobs"]["gated-apply"]["steps"].append({"run": spelled}),
+        )
+        for spelled in ("terraform -chdir=x apply", "terraform  apply", "terraform \\\n apply")
+    ],
+    (
+        "(vi)",
+        "a second plan behind an option",
+        lambda w: w["jobs"]["gated-apply"]["steps"].insert(3, {"run": "terraform -chdir=x plan"}),
+    ),
+    ("(ix)", "a group of its own", lambda w: w["jobs"]["gated-apply"].update({"concurrency": {"group": "x"}})),
     (
         "(viii)",
         "the plan review",
@@ -224,4 +273,7 @@ def test_the_check_reports_each_violation_and_an_unreadable_file(monkeypatch: py
     failed.clear()
     monkeypatch.setattr(guard, "_load", unreadable)
     guard.validate_dispatch_gated_apply_topology(failed)
-    assert failed == []
+    assert failed == [
+        f"dispatch-gated-apply-topology: {SANDBOX} does not load",
+        f"dispatch-gated-apply-topology: {RECONCILE} does not load",
+    ]
