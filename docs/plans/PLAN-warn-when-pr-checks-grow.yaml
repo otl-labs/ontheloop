@@ -1,0 +1,185 @@
+schema_version: 7
+slug: warn-when-pr-checks-grow
+intent: >-
+  The checks other than tests that run on every pull request became twice as slow between September and December 2026 and nothing
+  said so. This plan files one recommendation when they grow 15 percent past a recorded level, measured at the usual machine's
+  speed, so the growth is dealt with long before pull requests start to fail the 270-second limit.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-warn-when-pr-checks-grow.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8000 (ws-ci-reform). No tier_item criterion is claimed.
+closes_criteria: []
+cites: ["dec:208", "dec:281"]
+amends: []
+introduces: []
+scope:
+  - file: ontheloop/checks/non_test_levels.yaml
+    action: Create
+    purpose: >-
+      The recorded levels, as data. Two kinds of change, plans (every changed file is under docs/plans/) and code (all others),
+      each with what, dated, median_s (119 and 176), min_runs (40 and 15) and the usual seconds of its slowest checks; line 1.15,
+      machine_line 1.2 and rec_tags [ws-ci-reform]. The header says how a growth is accepted - new values from the newest runs and a
+      new date - and that nothing regenerates the file.
+  - file: ontheloop/paths/roles.yaml
+    action: Modify
+    purpose: One row, the role non_test_levels (root instance, checks/non_test_levels.yaml, required).
+  - file: scripts/convergence_health/non_test_growth.py
+    action: Create
+    purpose: >-
+      sample_from(budget, artifact) turns one run's budget block into its kind, its non-test seconds (elapsed_s minus test_s minus
+      escalation_s) divided by runner_speed.slowness(), that slowness and its phases treated the same way; it never raises, and gives
+      None for a block without a usable reading. findings(samples) compares each kind's median with its level once the kind has
+      min_runs samples, and names up to five checks that rose by a second or more; it also says when the median slowness has left
+      1/1.2 to 1.2, because then USUAL_PARSE_MS is out of date. warn(samples, ...) acts on them. No finding - action none, and no
+      warehouse read. An open rec of this kind - unchanged, never rewritten. A resolved one - only runs newer than its last write are
+      judged, and the action is drop until enough of them are over the line. Otherwise it files one rec, or prints it under
+      --dry-run. The rec has source budget_breach and the two markers the existing matcher reads, branch "every branch" and dominant
+      phase non_test_growth. It reuses the ingest's own find, match and portal helpers through an import inside warn(), since the
+      ingest imports this module. About 190 SLOC.
+    new_imports: [scripts.checks._budget_recs, scripts.checks.deps.runner_speed, scripts.convergence_health.budget_episode, scripts.paths]
+  - file: scripts/convergence_health/budget_episode.py
+    action: Modify
+    purpose: The phase-name test becomes a public function, is_phase_name(), that both callers use. No behaviour change.
+  - file: scripts/convergence_health/budget_ingest.py
+    action: Modify
+    purpose: >-
+      Each collected episode carries its sample, and the result of ingest_budget_breaches() gains one key, growth, from warn(). The
+      breach path does not change, and the existing one-page download is the only one. NEAR_CAP, 476 of 500 SLOC - the prototype adds
+      4, and anything more goes into non_test_growth.py.
+    new_imports: [scripts.convergence_health.non_test_growth]
+  - file: scripts/convergence_health/__init__.py
+    action: Modify
+    purpose: One docstring line naming the new module.
+  - file: config/agents/source_registry.yaml
+    action: Modify
+    purpose: The budget_breach row's signal_interpretation says what the phase non_test_growth means. No new source, probe or field value.
+  - file: tests/convergence_health/test_non_test_growth.py
+    action: Create
+    purpose: >-
+      Through the real ingest with made-up pages and levels - a 20 percent rise files one rec naming the checks; no word for a 14
+      percent rise, for a page of slow machines, for a week of code changes, for too few runs or for runs without a reading; growth in
+      one kind names that kind only; a changed usual machine; an open rec; a resolved rec with older and newer runs; a dry run; odd
+      blocks; a cut-short file list; the portal's own checks on the rec; and the committed file's shape, each level times line below
+      270 s.
+  - file: tests/convergence_health/budget_ingest/test_collect.py
+    action: Modify
+    purpose: One new test, that each collected episode carries its run's sample, or None without a speed reading. No existing test changes.
+bundled_recommendations: [rec-8000]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: It reads one page of run records as a whole and files at most one rec about their median; no run is an item that is acted on or must reach an end state.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - When the median of either kind passes 1.15 times its recorded level, the hourly step files exactly one budget_breach rec that says how much, against which date, and which checks rose.
+  - No rec is filed for slower machines, for a different share of plans and code changes, for a kind with fewer than min_runs runs, or while one is open.
+  - After such a rec is resolved, a new one is filed only if enough runs newer than it are still over the line.
+  - No pull request, required check, limit, workflow, job or Decision changes, and no existing assertion changes.
+  - >-
+    Covers: growth of the whole non-test half in the newest 100 pr-validate runs that recorded a speed reading, plans-only and other
+    changes judged apart. Not covered: growth in the test half, growth in the full run after a merge, a rise under 15 percent, a check
+    outside a run's ten slowest (the growth is seen, the check is not named), larger code changes than usual for weeks on end, and a
+    repository with fewer than min_runs runs of a kind in the newest page.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Growth files one rec, and nothing else does.
+    command: bin/venv-python -m pytest tests/convergence_health/test_non_test_growth.py tests/convergence_health/budget_ingest/test_collect.py::test_each_episode_carries_its_runs_sample_or_none -q --no-cov
+    expected: exit 0. Red before - the file does not exist, so pytest exits 4.
+    fix_if: a case files, stays silent or names a check wrongly
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: non-test-growth-files-one-rec
+  - step: 2
+    phase: pre-deploy
+    action: The standing ingest and sensor tests pass with no existing test changed.
+    command: bin/venv-python -m pytest tests/convergence_health -q --no-cov -n 4
+    expected: exit 0, no failures
+    fix_if: an existing test fails; fix the code, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole test folder that every full run executes; a saved check would repeat it.
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      On the newest real page, without filing. Read-only GitHub reads under the session's token; no finding means no warehouse read.
+    command: GH_TOKEN="${GH_TOKEN:-$(gh auth token)}" AWS_PROFILE=agent_platform bin/venv-python -m scripts.convergence_health --budget-ingest --dry-run
+    expected: exit 0, and the printed result has a growth entry whose action is none, or would_file with a rec text that a reader can check against the runs
+    fix_if: the growth entry is missing, or it says would_file for levels that are less than a month old; then measure again before the merge
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: The fast tier on this branch.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails on a file this plan changes
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal).
+test_obligations:
+  - source: scripts/convergence_health/non_test_growth.py
+    behavior: a kind's speed-adjusted median over the line is a finding, and slower machines or another mix of changes are not
+    verification_step: 1
+    test_selector: tests/convergence_health/test_non_test_growth.py::test_nothing_is_said_when_the_checks_did_not_grow
+    red_green_expectation: red before (no such module), green after
+  - source: scripts/convergence_health/budget_ingest.py
+    behavior: each collected run brings its speed-adjusted sample to the warning
+    verification_step: 1
+    test_selector: tests/convergence_health/budget_ingest/test_collect.py::test_each_episode_carries_its_runs_sample_or_none
+    red_green_expectation: red before (no such test or key), green after
+  - source: scripts/convergence_health/budget_episode.py
+    behavior: only text with the shape of a check name reaches a rec
+    verification_step: 2
+    test_selector: tests/convergence_health/test_budget_episode.py::test_a_phase_that_is_not_a_check_name_is_unknown_and_never_echoed
+    waiver_reason: A pure extraction of the existing test for a phase name; the standing test guards it before and after.
+constraints:
+  - It warns and never blocks - no pull request or run turns red because of it (Decision 55).
+  - The selection manifest stays observability - read after the run, never as a selection input (Decision 281 cl.2).
+  - No new workflow, job, schedule, permission, warehouse table, rec source or field value.
+  - The levels and the tag are this repository's own data, so they live under ontheloop/ and not in the code.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - >-
+    BUILD ORDER: after rec-5435 (PLAN-slow-machine-asks-for-a-rerun) is on main, because runner_speed.slowness() and USUAL_PARSE_MS
+    come from it. That plan names rec-8000 as the owner of re-deriving USUAL_PARSE_MS; machine_line is how this plan does it.
+  - "The problem, measured: median non-test half 58 s over 193 runs of 2026-09-14..28 (tests/fixtures/fast_tier_calibration_series.json), 125 s over 528 runs of 2026-12-30..31. Recorded steps 125 to 201."
+  - >-
+    Why two kinds: over 788 runs (2026-12-30T13:37Z to 2027-01-01T16:38Z) plans-only changes take 119 s and others 176 s at usual
+    speed. One median over both would read 155 s, a false 27 percent, in a week where 6 in 10 changes are code.
+  - >-
+    Why divide by slowness: raw 100-run medians over the same runs move between 118 and 138 s; divided, 117 to 126 s. Per kind, each
+    page of 100 reads 115 to 125 s (62 to 83 runs) and 163 to 185 s (17 to 38 runs), so the lines 137 s and 202 s are clear of both.
+  - "Replay of the prototype over the 689 pages of 100 in those runs: no page warns. With every run 10, 15 or 20 percent slower, 4, 69 and 100 percent of pages warn. The live dry run on 2027-01-01 gave action none."
+  - "Three days at a holiday are the whole series with readings. Step 3 measures again at build time; a wrong line costs one rec and a one-line edit."
+  - "Decision 281's manifest-query-need condition (a written cross-run query) is owned by rec-4126, open. This reads one page with no history kept, as the ingest already does, so it neither needs nor builds the table."
+  - "Decision 208's reversal conditions (a) and (e) are about the same series and stay as they are; this files a rec and re-derives nothing."
+  - "Why the budget_breach source: its registry text already names slow checks creeping in, its matcher, probe and session-start alert apply as they are, and a new source is a field value packaged in the warehouse Lambdas."
+  - "Its acceptance probe is quiet 7 days after the rec's last write, as for every budget_breach rec, so a fix merged sooner closes it later."
+  - "Prototype: /mnt/project-files/slow-runner-limit/prototype-growth-rec-8000.patch, on 0bd812f23 plus rec-5435's prototype; tests/convergence_health passes (616)."
+  - "PR 4204 (open) moves the path resolver; if it lands first, import role_rel as the sibling modules then do."
+  - >-
+    red_overlap 2027-01-01: blocked on rec-8005 (past its repair SLO, no shared file; its repair plan is merged) and rec-8111 (shared
+    selected tests only; a CloudWatch grant in terraform/personal). Deferral, logged per /plan Step 8: this plan neither touches nor
+    repairs either.
+  - "Unbuilt plans on the same files, whichever builds second rebases: PLAN-closing-list-reviewer (source registry), PLAN-lambda-runtime-prod-names-one-home (package docstring), PLAN-optional-contracts-by-role and PLAN-path-resolver-into-package (roles)."
+  - "Selection budget on the scope: breadth_waived, 114 test modules, test half 277 to 1079 s against 1079 s. The breadth is declared."
+  - "Same files, other recs, not bundled: rec-6003 (one page, no cursor), rec-6924, rec-6925, rec-6842, rec-6829, rec-6968."
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+  - runner_speed.slowness() is on main
+execution_steps:
+  - Write tests/convergence_health/test_non_test_growth.py and the test in test_collect.py; see them fail.
+  - Create non_test_levels.yaml and its role, then non_test_growth.py, then change budget_episode.py and budget_ingest.py; see the tests pass.
+  - Break step -- try to get a rec out of a case the Covers criterion excludes, and to silence real growth with odd budget blocks.
+  - Execute Verification Plan -- run each step; loop until pass
+  - Graduation walk for step 1 -- write its entry under ontheloop/verification_registry/entries/ as the implement skill says
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says
+  - 'Report: what was implemented, verification results, and step 3''s printed growth entry'
+rollback: Revert the merge; the hourly step goes back to filing breaches only. Close an open growth rec by hand.
