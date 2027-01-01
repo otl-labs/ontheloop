@@ -1,0 +1,77 @@
+schema_version: 7
+slug: refused-telemetry-calls-wait
+intent: >-
+  A telemetry call that finds its function busy waits its turn instead of giving up after seconds, and the three refused-call
+  alarms count calls that gave up instead of attempts that were refused (rec-6669, rec-8130, rec-8132, rec-8135, NS.6).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-refused-telemetry-calls-wait.yaml
+phase: >-
+  rec-6669: the capture client and alarms on the telemetry functions T2.36 (complete) put in production; closes no criterion.
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+  - file: src/common/ducklake_reader_retry.py
+    action: Modify
+    purpose: >-
+      The busy wait ends on elapsed time, not on a sixth attempt, and the last attempt carries a fixed mark that says the
+      caller gives up if it is refused.
+  - file: src/common/ducklake_reader_client.py
+    action: Modify
+    purpose: Pass the attempt's mark to the request as its User-Agent, one of two fixed values.
+  - file: scripts/telemetry_capture/read_route.py
+    action: Modify
+    purpose: Content reads of one container take turns behind a local file lock, because that function serves one read at a time.
+  - file: scripts/telemetry_capture/transport.py
+    action: Modify
+    purpose: >-
+      The gateway's default 500 counts as busy and is retried inside the pass budget; the writer's own typed 500 still stops
+      the pass. The last attempt carries the same mark (rec-6669).
+  - file: terraform/bootstrap/agent_ducklake_api.tf
+    action: Modify
+    purpose: >-
+      The API access log gains the User-Agent field, and one metric filter per telemetry route counts refused attempts that
+      carry the gave-up mark.
+  - file: terraform/personal/ducklake_telemetry_call_alarms.tf
+    action: Modify
+    purpose: The three refused-call alarms read the gave-up counts at a bar of 1 instead of Lambda Throttles at 6, 1 and 30.
+  - file: tests/checks/iam_tf/test_telemetry_handled_failure_alarms.py
+    action: Modify
+    purpose: Pin the alarms and filters to the gave-up counts and to the mark both clients send.
+  - file: tests/common/test_ducklake_reader_retry.py
+    action: Modify
+    purpose: The wait is bounded by time and the last attempt is marked.
+  - file: tests/common/ducklake_reader_client/test_reader_busy.py
+    action: Modify
+    purpose: The mark reaches the signed request.
+  - file: tests/telemetry_capture/test_transport_busy.py
+    action: Create
+    purpose: rec-6669's acceptance node and the marked last attempt.
+  - file: tests/telemetry_capture/test_read_route_turns.py
+    action: Create
+    purpose: Six content reads started together in one container run one after another.
+bundled_recommendations: [rec-6669]
+acceptance_criteria:
+  - The capture client retries the gateway's default 500 and stops on the writer's typed 500.
+  - Six content reads started together in one container cause no refusal.
+  - A refused-call alarm fires when one call gives up, and not when a refused call is served after waiting.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run the changed clients' and alarms' tests.
+    command: >-
+      bin/venv-python -m pytest tests/common/test_ducklake_reader_retry.py tests/common/ducklake_reader_client/test_reader_busy.py
+      tests/telemetry_capture/test_transport_busy.py tests/telemetry_capture/test_read_route_turns.py
+      tests/checks/iam_tf/test_telemetry_handled_failure_alarms.py -q
+    expected: all pass
+    fix_if: any test fails
+constraints:
+  - Reserved concurrency stays as it is on all three functions.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - Draft for the decision scout; the approach is not approved yet.
+gate_rounds: []
+execution_steps:
+  - Written in full after the operator approves the approach.
