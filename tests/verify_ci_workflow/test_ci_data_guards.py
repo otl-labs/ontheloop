@@ -7,7 +7,6 @@ file crossed the 500-SLOC budget -- Decision 128).
 
 from __future__ import annotations
 
-import re
 from typing import Any
 from unittest.mock import patch
 
@@ -22,10 +21,6 @@ from scripts.verify_ci_workflow import (
 # ---------------------------------------------------------------------------
 # Shared fixture data for the five guards below
 # ---------------------------------------------------------------------------
-
-_COMPILED_CACHE_KEY = (
-    "pip-${{ hashFiles('requirements.in', 'requirements-dev.in', 'requirements.txt', 'requirements-dev.txt') }}"
-)
 
 _FULL_IF = "steps.scope.outputs.plans_only != 'true'"
 _FAST_IF = "steps.scope.outputs.plans_only == 'true'"
@@ -47,15 +42,9 @@ _VALID_CI_DATA: dict[str, Any] = {
             "steps": [
                 {"uses": "actions/checkout@v4", "with": {"fetch-depth": 0}},
                 {"id": "scope", "run": "python3 -I scripts/ci/push_scope.py classify"},
-                {
-                    "uses": "actions/cache@v6",
-                    "if": _FULL_IF,
-                    "with": {"key": _COMPILED_CACHE_KEY},
-                },
-                {"if": _FULL_IF, "run": "pip install -r requirements.txt\npip install -r requirements-dev.txt"},
+                {"if": _FULL_IF, "run": "python3 -I scripts/ci/install_python.py full"},
                 {"if": _FULL_IF, "run": "bin/venv-python -m scripts.validate"},
-                {"uses": "actions/cache@v6", "if": _FAST_IF, "with": {"key": "pip-${{ hashFiles('requirements-dev.txt') }}"}},
-                {"if": _FAST_IF, "run": "pip install -r requirements-fast.txt\npip install -r requirements-dev.txt"},
+                {"if": _FAST_IF, "run": "python3 -I scripts/ci/install_python.py pull-request"},
                 {"if": _FAST_IF, "run": "bin/venv-python -m scripts.validate --pre"},
             ],
         },
@@ -71,11 +60,7 @@ _VALID_CANARY_COMPILED_DATA = {
         "canary": {
             "steps": [
                 {"uses": "actions/checkout@v4", "with": {"fetch-depth": 0}},
-                {
-                    "uses": "actions/cache@v6",
-                    "with": {"key": _COMPILED_CACHE_KEY},
-                },
-                {"run": "pip install -r requirements.txt\npip install -r requirements-dev.txt"},
+                {"run": "python3 -I scripts/ci/install_python.py full"},
                 {"run": "bin/venv-python -m scripts.validate"},
             ]
         }
@@ -89,22 +74,14 @@ class TestFullTierRuntimeLock:
             mock_load.side_effect = [_VALID_CI_DATA, _VALID_CANARY_COMPILED_DATA]
             _check_full_tier_runtime_lock()
 
-    @pytest.mark.parametrize(
-        ("missing", "expected"),
-        [("install", "does not install compiled requirements-dev.txt"), ("cache", "cache key omits requirements.txt")],
-    )
-    def test_rejects_missing_main_validate_compiled_contract(self, missing: str, expected: str) -> None:
+    def test_rejects_a_main_validate_that_installs_another_set(self) -> None:
         import copy
 
         ci_data = copy.deepcopy(_VALID_CI_DATA)
-        steps = ci_data["jobs"]["main-validate"]["steps"]
-        if missing == "install":
-            steps[3]["run"] = "pip install -r requirements.txt"
-        else:
-            steps[2]["with"]["key"] = "pip-runtime"
+        ci_data["jobs"]["main-validate"]["steps"][2]["run"] = "python3 -I scripts/ci/install_python.py runtime"
         with patch("scripts.verify_ci_workflow._ci_yaml._load") as mock_load:
             mock_load.side_effect = [ci_data, _VALID_CANARY_COMPILED_DATA]
-            with pytest.raises(AssertionError, match=re.escape(expected)):
+            with pytest.raises(AssertionError, match="does not install compiled requirements"):
                 _check_full_tier_runtime_lock()
 
 
@@ -155,9 +132,9 @@ class TestCheckJobsAndFlagsFailPath:
         import copy
 
         data = copy.deepcopy(_VALID_CI_DATA)
-        data["jobs"]["main-validate"]["steps"][3]["run"] = "pip install -r requirements.txt"
+        data["jobs"]["main-validate"]["steps"][2]["run"] = "python3 -I scripts/ci/install_python.py runtime"
         with patch("scripts.verify_ci_workflow._ci_yaml._load", return_value=data):
-            with pytest.raises(AssertionError, match="requirements-dev.txt"):
+            with pytest.raises(AssertionError, match="does not install compiled requirements"):
                 _check_jobs_and_flags()
 
 
@@ -345,17 +322,22 @@ def test_fails_when_second_full_step_is_added() -> None:
         _run_flags(data)
 
 
-@pytest.mark.parametrize("drop", ["install", "cache"])
-def test_runtime_lock_ignores_fast_path_install(drop: str) -> None:
+def test_runtime_lock_ignores_fast_path_install() -> None:
     data = _mv_data()
-    steps = data["jobs"]["main-validate"]["steps"]
-    if drop == "install":
-        steps[3]["run"] = "pip install -r requirements.txt"
-        expected = "does not install compiled requirements-dev.txt"
-    else:
-        steps[2]["with"]["key"] = "pip-runtime"
-        expected = "cache key omits requirements.txt"
-    with pytest.raises(AssertionError, match=re.escape(expected)):
+    data["jobs"]["main-validate"]["steps"][2]["run"] = "python3 -I scripts/ci/install_python.py runtime"
+    with pytest.raises(AssertionError, match="does not install compiled requirements"):
+        _run_flags(data)
+
+
+def test_runtime_lock_reads_pip_lines_too() -> None:
+    data = _mv_data()
+    step = data["jobs"]["main-validate"]["steps"][2]
+    step["run"] = "pip install -r requirements.txt\npip install -r requirements-dev.txt"
+    _run_flags(data)
+    step["run"] = 'python3 -I "$GITHUB_WORKSPACE/scripts/ci/install_python.py" --venv .venv "full"'
+    _run_flags(data)
+    step["run"] = "pip install -r requirements.txt\npython3 -I scripts/ci/install_python.py other"
+    with pytest.raises(AssertionError, match="does not install compiled requirements"):
         _run_flags(data)
 
 

@@ -13,7 +13,9 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from scripts.checks import registry
+from scripts.checks import _common, registry
+from scripts.checks.contracts import release_table
+from scripts.checks.hygiene import validate_vacuity_justified as alarm
 from scripts.checks.hygiene.validate_vacuity_justified import validate_vacuity_justified
 from tests.fixtures.declared_testpaths import declare_source_roots
 
@@ -199,3 +201,12 @@ class TestVacuityMatrix:
         assert declaration is not None
         assert declaration.kind == "examined"
         assert declaration.count == 0
+
+
+def test_the_alarm_stays_here_with_every_check_it_watches() -> None:
+    """In a release the alarm would judge a check that is not there (rec-7902)."""
+    table = release_table.load(_common.ROOT / release_table.CONTRACT_REL)
+    modules = {alarm.__name__, *(registry.resolve(name).__module__ for name in alarm._COVERED_CHECKS)}
+    buckets = {module: getattr(table.resolve(f"{module.replace('.', '/')}.py"), "bucket", None) for module in modules}
+    assert len(buckets) > 1
+    assert set(buckets.values()) == {"repository_only"}, buckets

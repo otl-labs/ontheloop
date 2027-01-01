@@ -80,6 +80,13 @@ class TestPromotedGateClosures:
             "scripts/settings/loader.py",
             "scripts/settings/read_setting.py",
             "docs/contracts/inference-provider.yaml",
+            "docs/contracts/project-configuration.yaml",
+            "ontheloop/project.yaml",
+            "scripts/llm/tier_selection.py",
+            "requirements.txt",
+            "requirements-dev.txt",
+            "scripts/ci/install_python.py",
+            "scripts/checks/deps/package_install.py",
             "scripts/checks/misc/validate_persona_verdict_egress.py",
             "scripts/checks/misc/_persona_verdict_container.py",
             "scripts/checks/misc/_persona_verdict_bucket.py",
@@ -93,7 +100,7 @@ class TestPromotedGateClosures:
 
     @staticmethod
     def _covered(name: str, path: str) -> bool:
-        globs = next(e for e in _manifest.ENTRIES if e.name == name).pre_globs or ()
+        globs = registry.entry_globs(next(e for e in _manifest.ENTRIES if e.name == name)) or ()
         return any(fnmatch(path, glob) for glob in globs)
 
     @pytest.mark.parametrize(

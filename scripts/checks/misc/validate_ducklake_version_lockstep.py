@@ -102,8 +102,8 @@ def _check_compiled_pin_satisfies_floor(failed: list[str]) -> None:
     if pinned not in specifier:
         failed.append(
             f"ducklake-version-lockstep: compiled requirements.txt pins duckdb=={pinned}, which the "
-            f"requirements.in floor duckdb{specifier} rejects -- recompile with: "
-            "pip-compile --strip-extras --output-file=requirements.txt requirements.in"
+            f"requirements.in floor duckdb{specifier} rejects -- recompile it with "
+            "the pip-compile command its header names."
         )
         print(f"  FAIL: compiled duckdb pin {pinned} does not satisfy the requirements.in floor {specifier}.")
     elif specifier != SpecifierSet(f">={pinned}"):
@@ -118,9 +118,9 @@ def _check_compiled_pin_satisfies_floor(failed: list[str]) -> None:
 
 
 def _sole_duckdb_line(path: Path) -> str | None:
-    """Return the bare duckdb requirement line (comment-stripped) from a requirements file."""
+    """Return the bare duckdb requirement line from a requirements file, without its comment or line continuation."""
     for raw_line in path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.split("#", 1)[0].strip()
+        line = raw_line.split("#", 1)[0].strip().removesuffix("\\").rstrip()
         if line.startswith("duckdb") and not line.startswith("duckdb-"):
             return line
     return None

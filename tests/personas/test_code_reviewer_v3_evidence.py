@@ -46,17 +46,13 @@ def test_post_merge_readback_steps_need_no_pre_merge_evidence() -> None:
 
 
 def test_both_lanes_read_one_v3_rule() -> None:
-    skill = _section(CODE_REVIEW.read_text(encoding="utf-8"), "## V3 Post-Deploy Evidence")
-    for literal in (
-        "docs/contracts/personas/code_reviewer.yaml",
-        "[v3 evidence]",
-        "origin/main",
-        "merge-applied",
-        "trusted plan comment",
-        "admin_out_of_band.pre_merge_live_plan",
-    ):
-        assert literal in skill
-    assert "Raise a" not in skill and "run URL" not in skill
+    skill = CODE_REVIEW.read_text(encoding="utf-8")
+    assert "git show origin/main:docs/contracts/personas/code_reviewer.yaml" in skill
+    assert "scripts/personas/review_input.py" in skill
+    assert "Raise a" not in skill and "run URL" not in skill and "after_merge" not in skill
+    guidance = review_input._guidance(ROOT)
+    for literal in ("admin_out_of_band:", "pre_merge_live_plan:", "merge_applied:", "trusted_plan_comment:"):
+        assert literal in guidance
     implement = IMPLEMENT.read_text(encoding="utf-8")
     gate = _section(implement + "\n---\n", "### V3 Merge Gate")
     for literal in (

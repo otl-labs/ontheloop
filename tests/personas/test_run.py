@@ -34,6 +34,7 @@ ALLOWED = {
     "keyed_reads": set(),
     "transcript_stage": {"boto3", "botocore", "jsonschema", "yaml", "src"},
     "post_verdict": {"yaml", "jsonschema", "pydantic", *APP_TOKEN_ALLOWED},
+    "gate_check": {"yaml"},
     "verdict_poster": {*APP_TOKEN_ALLOWED},
     "app_token": APP_TOKEN_ALLOWED,
     "wake": {"yaml"},

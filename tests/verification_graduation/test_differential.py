@@ -21,6 +21,7 @@ from unittest import mock
 import pytest
 
 from scripts import verification_graduation as vg
+from scripts.checks import _common
 from scripts.checks.verification import _graduation_git as _gg
 from scripts.verification_checks import CheckStatus
 
@@ -295,7 +296,7 @@ class TestVerifierDifferential:
         origin/main is set to the base commit, which lacks the new verifier entirely (this
         models the "verifier does not exist on origin/main" c3 scenario).
         """
-        real_root = vg.ROOT
+        real_root = _common.ROOT
         repo = tmp_path / "repo"
         _init_repo(repo)
         (repo / "scripts").mkdir()
@@ -440,7 +441,7 @@ class TestInjectedRevertRunnerAndFailLoud:
         (repo / "scripts" / "verifiers").mkdir(parents=True)
         (repo / "scripts" / "__init__.py").write_text("", encoding="utf-8")
         (repo / "scripts" / "verifiers" / "__init__.py").write_text("", encoding="utf-8")
-        harness_src = (vg.ROOT / "scripts" / "verifiers" / "harness.py").read_text(encoding="utf-8")
+        harness_src = (_common.ROOT / "scripts" / "verifiers" / "harness.py").read_text(encoding="utf-8")
         (repo / "scripts" / "verifiers" / "harness.py").write_text(harness_src, encoding="utf-8")
         _seed_graduation_deps(repo)
         (repo / "covered.txt").write_text("x\n", encoding="utf-8")
