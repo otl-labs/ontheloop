@@ -2,6 +2,77 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 338: PROD's data may be copied to SIT before PROD joins the Organization, once SIT's own guards are in force; promotion with no operator approval waits until PROD has joined with its guards in force (amends Decisions 202, 252 and 330) (Decided)
+
+```yaml
+number: 338
+status: Decided
+decided_date: "2027-01-01"
+kind:
+  value: direction
+  justification: >-
+    Clause 1 moves when production data may enter SIT, and clause 2 when PROD may change with no operator approval. Undone,
+    neither may happen until PROD's own guards have moved.
+amends: [202, 252, 330]
+serves: [NS.9]
+plan: sit-data-before-prod-joins
+significance:
+  value: numbered_decision
+  justification: >-
+    It turns a ratified "never" into a bounded overlap and adds a condition to unattended promotion. A dated note
+    (amendment_forms, considered) cannot change a clause's meaning, and environment-taxonomy.yaml (considered) records
+    each tier's gating, not the order the accounts are built in.
+```
+
+**Status:** Decided
+**Date:** 2027-01-01
+**Warehouse ID:** dec-338 (per Decision 84 backfill)
+
+**Problem:** SIT may not hold PROD's data until a trail that SIT cannot change records it. That trail is the
+Organization's, which also records PROD from the day PROD joins. Decisions 252 cl.8 and 202 say it and PROD's account
+trail never both run, so SIT's data had to wait until PROD had joined and its detectors had moved: guards on another
+account.
+
+**Intent:** Batches are tested on real data as early as that is safe, and nothing reaches PROD unattended until PROD's own
+guards are in force.
+
+**Decision:**
+1. **A guard is due before what it protects (amends 252 cl.8).** PROD's data may be copied to SIT once the guards on SIT are
+   in force: 252 cl.3 and cl.5's isolation, the Organization's policies on SIT and an organisation trail that records SIT,
+   with the pre-data checklist (252 cl.10) green. PROD being a member of the Organization is not one of them.
+2. **Promotion waits for PROD's guards (amends 330 cl.5).** Promotion with no operator approval also waits until PROD is a
+   member of the Organization, carries its baseline policy and has its IAM-change detector on the organisation trail.
+3. **No standing duplicate trail (amends 252 cl.8, 202 reversal condition (a)).** "Never both run" ends. From the day PROD
+   joins, both trails record PROD. PROD's account trail is retired once everything that reads it is proven on the
+   organisation trail, and not before, so no record or alarm is lost.
+
+**Options considered:** SIT's data waits until PROD has joined (rejected by the operator: every batch would be tested without
+real data meanwhile, to guard an account the copy does not change); retiring PROD's trail on the day it joins (rejected: its
+alarms would be blind until they had moved); a trail that SIT owns (rejected: SIT could change it); promotion before
+PROD joins as well (rejected by the operator: PROD would change unattended without its guards).
+
+**Coverage (Decision 181 cl.2):** cl.1: rec-5029's pre-data checklist, with rec-7975 for the trail. cl.2: roadmap T2.58 c3,
+held by tests/platform_roadmap_state/test_sit_before_prod_joins.py, and rec-5033's dependencies. cl.3: rec-5059 proves
+each reader and retires the trail. Residual: until rec-5059 lands no check notices an overlap that lasts.
+
+```yaml reversal-conditions
+decision: 338
+review_by: 2027-06-16
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: overlap-stays
+    kind: manual
+    description: "Both trails still record PROD 60 days after it joined: re-decide clause 3."
+  - id: data-passes-a-guard
+    kind: manual
+    description: "Something in SIT reaches production-derived data past a guard clause 1 names: stop the copies and re-decide clause 1."
+```
+
+**Related:** Decisions 181, 202, 239, 252, 253, 257, 291, 330; rec-4223, rec-5029, rec-5033, rec-5059, rec-5065, rec-5066, rec-7975;
+T2.57, T2.58.
+
+---
+
 ## Decision 337: The Claude Code token lives in one SSM /secret/ parameter that only the two CI roles main alone can become may read -- an accepted exception to the Actions-secret CI home, and an accepted residual against Decision 143 clause 1 (Decided)
 
 ```yaml
@@ -406,6 +477,8 @@ conditions:
 
 **Related:** Decisions 24, 72, 77, 117, 143, 185, 222, 226, 229, 249, 252, 253, 254, 257, 272, 277, 281, 283, 284, 296;
 rec-4223, rec-5028, rec-5030, rec-5031, rec-5033, rec-7782; T2.57, T2.58, T4.21.
+
+> **Amended by Decision 338 (2027-01-01):** Clause 5's start condition is joined by another: promotion also waits until PROD is a member of the Organization with its own guards in force (Decision 338 cl.2).
 
 ---
 
@@ -6603,6 +6676,8 @@ conditions:
 
 > **Update (2026-12-30, PLAN-organization-in-its-own-account, rec-7724):** Clause 2's new workload-free management account now exists: the operator signed it up and created its Organization, with all features, in its console, and terraform/organization's first apply there adopts that Organization by import. Creating it joins the 2026-11-20 Update's list of acts the operator alone does outside Terraform. The first Organization, applied on 2026-11-20, is managed from today's account, so clause 2's invitation and clause 8's SCPs cannot reach that account until it is removed. Its Terraform stays as applied at commit db1aa0ec and changes only from that commit, each change reviewed in a pull request to main: rec-7723 retires its trail, rec-7725 moves SIT and rec-7726 removes it; rec-5065 then invites today's account. In the new account every block that writes first runs one account check: the operator types the account number, which this repository never holds, and the block stops unless it is the caller's number, the caller manages the Organization and no PlatformAdmin role exists there. OrganizationAdmin gains one read for that check, iam:GetRole on PlatformAdmin's ARN alone. Coverage (Decision 181 cl.2): a test runs every script in terraform/organization/sittings/ against a wrong account; the blocks that later write the tfvars value or detach a policy in an emergency (rec-7725) or send the PROD invitation (rec-5065) are held to the check by the procedure in terraform/organization/CLAUDE.md, not by a test, until their plans add them there.
 
+> **Amended by Decision 338 (2027-01-01):** Clause 8's guards are due account by account: PROD's data may be copied to SIT once SIT's own are in force, before PROD joins. Clause 8's "never both run" ends: both trails record PROD from the day it joins until everything that reads its account trail is proven on the organisation trail (Decision 338 cl.1 and cl.3).
+
 ---
 
 ## Decision 251: The SIT restore rehearsal runs as one human-directed ADMIN-agent sitting on ephemeral functions and a throwaway Neon branch, never on a production function, catalog or prefix (amends Decisions 81, 126 and 237) (Decided)
@@ -10251,6 +10326,8 @@ Roadmap refs: rec-4044, rec-4049, rec-4067.
 > **Amended by Decision 270 (2026-11-17):** Clause 3's family also holds the telemetry content reader's access log group, its change filter and its alarms, so the detector's Denies and tamper alarm cover them.
 
 > **Update (2026-11-20):** Clauses 1 and 2 read per account until the organisation trail (Decision 252 cl.8) replaces PROD's account trail: each account's Terraform owns one trail, and one principal holds the six verbs on that trail's ARN alone. In the Organization's management account, which no SCP reaches, the trail is agent-platform-org-security-trail in terraform/organization and the principal is OrganizationAdmin (Sid OrgSecurityTrailManage). StopLogging, DeleteTrail and cloudtrail:* stay banned in every grant; an SCP Deny that names them grants nothing. cloudtrail-write-grant-scoped-to-platform-trail checks both. PLAN-sit-organization.
+
+> **Amended by Decision 338 (2027-01-01):** Reversal condition (a)'s "never run both", repeated in the 2026-11-10 note, ends: both trails record PROD from the day it joins the Organization until everything that reads this trail is proven on the organisation trail, and only then is this trail retired (Decision 338 cl.3).
 
 ---
 
