@@ -1,0 +1,214 @@
+schema_version: 7
+slug: ducklake-connect-step-timers
+intent: 'A new copy of a DuckLake function takes 10 to 16 s to open its first catalog connection, and nothing says which
+  step takes it. Every new connection now logs the time, processor time and disk reads of each of its steps, and about 20
+  new copies of the telemetry writer''s smoke twin, read beside the live functions, name the cause (rec-5042). Nothing is
+  made faster here: the fix is rec-8150.'
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-ducklake-connect-step-timers.yaml
+phase: 'ad_hoc_rec (soft-warn exception category): rec-5042 (Medium, ws-agents-in-github). No tier_item is claimed, so the
+  Tier Item Freshness Gate is skipped and no exit criterion closes.'
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+- file: src/common/ducklake_metrics.py
+  action: Modify
+  purpose: 'connect_step(name) times one step (wall ms, processor ms, kilobytes read from disk, major page faults) and does
+    nothing outside record_connect. record_connect(slot) collects the steps of one connect and prints one ducklake_connect
+    JSON line, also when the connect raises: function name, slot, ok, process_connects (0 is a new copy''s first), total_ms
+    and the steps. Fixed names and integers only.'
+- file: src/common/ducklake_runtime.py
+  action: Modify
+  purpose: 'get_warm_connection runs its opener inside record_connect. fetch_dsn and open_connection wrap their steps: import_boto3,
+    dsn_client, dsn_fetch, import_duckdb, start_engine, load_ducklake, load_httpfs, load_postgres, s3_credentials, attach_catalog.
+    The order of the work, its results, its errors and the returned meta stay as they are.'
+- file: tests/common/test_ducklake_cold_connect_timers.py
+  action: Create
+  purpose: 'rec-5042''s acceptance node and its neighbours: every step is reported in order with a slow one on its own row;
+    a reused connection prints nothing and a reopen counts up; a failed connect names the step it stopped at and carries
+    no value; a connect outside the warm cache prints nothing.'
+bundled_recommendations:
+- rec-5042
+followon_recs:
+- rec-8150
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: The change adds a log line to a connection that is opened anyway. No item is taken from a source,
+    sent, filed or held.
+infrastructure_dependencies: []
+acceptance_criteria:
+- A new catalog connection of the warm cache logs one line with every step of the connect, in order, each with wall time,
+  processor time, disk reads and page faults.
+- 'The line holds fixed step names, the function''s own name, the slot and integers: no parameter value, host, login, path
+  or error message.'
+- A reused connection, and a connection opened outside the warm cache, log nothing.
+- At least 20 first connects of new copies of the smoke twin are read back from its live log, with those of the four live
+  functions beside them, and less than a fifth of the twin's connect time is outside a named step.
+- The read-back names each slow step's cause (storage, network or processor) and says whether slow file reads are the main
+  one, so the file-fetch guess is confirmed or ruled out. Its table is on the proof PR and in rec-8150.
+- 'Nothing test-only ships: no new action, switch, script or workflow, so there is nothing to remove afterwards.'
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The line, its steps, its silence on reuse and outside the cache, and its value-free failure form.
+  command: bin/venv-python -m pytest tests/common/test_ducklake_cold_connect_timers.py::test_open_connection_reports_each_cold_step_timer
+    tests/common/test_ducklake_cold_connect_timers.py::test_a_reused_connection_prints_nothing_and_a_reopen_counts_up tests/common/test_ducklake_cold_connect_timers.py::test_a_failed_connect_prints_the_step_it_stopped_at_and_no_value
+    tests/common/test_ducklake_cold_connect_timers.py::test_a_connect_outside_the_warm_cache_prints_nothing tests/common/test_ducklake_metrics.py::test_connect_steps_are_recorded_inside_a_connect_and_nowhere_else
+    -q
+  expected: exit 0 with the five tests passing; red before, because the new test file, the new node and the two helpers
+    are absent
+  fix_if: a step is missing, out of order or on the wrong row, a value reaches the line, or a reused or uncached connect
+    prints
+  hermetic: true
+  expected_literals:
+  - 5 passed
+  graduation: graduate
+  graduation_check_id: ducklake-connect-logs-each-step
+- step: 2
+  phase: post-deploy
+  action: The new code is live on the twin and the four live functions (Decision 79). DUCKLAKE_RUN is the first deploy-ducklake-lambdas.yml
+    run whose gate log reads "DEPLOY-GATE deploy ... sha=S" with the build's merge (MERGE_SHA) an ancestor of S; export
+    both.
+  command: |
+    runs=repos/otl-labs/ontheloop/actions
+    jobs=$(gh api "$runs/runs/$DUCKLAKE_RUN/jobs?per_page=100")
+    echo "$jobs" | jq -r '.jobs[] | "\(.name) \(.conclusion)"'
+    for want in deploy-serving smoke deploy-telemetry-twin telemetry-twin-smoke deploy-telemetry telemetry-smoke; do echo "$jobs" | jq -e --arg w "$want" 'any(.jobs[]; .name == $w and .conclusion == "success")' >/dev/null || exit 1; done
+    gate=$(echo "$jobs" | jq -r '[.jobs[] | select(.name | test("^gate"))][0].id')
+    sha=$(gh api "$runs/jobs/$gate/logs" | grep -o 'DEPLOY-GATE deploy reason=[^ ]* sha=[0-9a-f]*' | sed 's/.*sha=//')
+    test -n "$sha" && git merge-base --is-ancestor "$MERGE_SHA" "$sha" && echo ducklake_deploy_ok
+  expected: The job list with the six serving and telemetry deploy and smoke jobs at success, then ducklake_deploy_ok, exit
+    0.
+  fix_if: a telemetry production hold (deploy-telemetry or telemetry-smoke skipped) is a wait, so run again on the first
+    run after it clears; a failed deploy or smoke job is this plan's to root-cause (Decision 55), never to deploy by hand
+  hermetic: false
+  graduation: not-applicable
+  after_merge: true
+  after_merge_reason: The DuckLake channel deploys only main commits after CI.
+  after_merge_due_days: 7
+- step: 3
+  phase: post-deploy
+  action: Read every new copy's first connect since the merge, on the twin and the four live functions, and name what its
+    time is spent on. MERGE_SHA as in step 2. Run it in the background; a count under 20 is a wait, so run it again after
+    the next deploys.
+  command: |
+    bin/venv-python - "$(git log -1 --format=%ct "$MERGE_SHA")" <<'PY'
+    import json, statistics, sys
+    from concurrent.futures import ThreadPoolExecutor
+    import boto3
+    TWIN, LIVE = "telemetry-writer-smoke", ("telemetry-writer", "telemetry-reader", "writer", "reader")
+    NETWORK = {"dsn_fetch", "s3_credentials", "attach_catalog"}
+    def lines(name):
+        logs = boto3.Session(profile_name="agent_platform", region_name="eu-west-2").client("logs")
+        pages = logs.get_paginator("filter_log_events").paginate(
+            logGroupName=f"/aws/lambda/agent-platform-ducklake-{name}", startTime=int(sys.argv[1]) * 1000,
+            filterPattern='{ $.event = "ducklake_connect" && $.process_connects = 0 }')
+        return [json.loads(e["message"]) for page in pages for e in page["events"]]
+    def kind(step):
+        if step["cpu_ms"] * 2 >= step["ms"]:
+            return "processor"
+        if step["step"] not in NETWORK:
+            return "storage"
+        return "network" if step["disk_kb"] < 1024 else "storage or network"
+    def report(name, found):
+        good = [line for line in found if line["ok"]]
+        print(f"\n{name}: {len(good)} first connects, {len(found) - len(good)} failed")
+        if not good:
+            return 0, 1.0
+        total, spent = sum(line["total_ms"] for line in good), {}
+        for line in good:
+            for step in line["steps"]:
+                spent[kind(step)] = spent.get(kind(step), 0) + step["ms"]
+        print("  median total", round(statistics.median(line["total_ms"] for line in good)), "ms")
+        for step in dict.fromkeys(s["step"] for line in good for s in line["steps"]):
+            rows = [s for line in good for s in line["steps"] if s["step"] == step]
+            print("  ", step, *(f"{k}={round(statistics.median(r[k] for r in rows))}" for k in ("ms", "cpu_ms", "disk_kb", "major_faults")))
+        print("  share", {k: f"{v / total:.0%}" for k, v in sorted(spent.items(), key=lambda kv: -kv[1])})
+        print("  slow file reads are", "the main cause" if spent.get("storage", 0) * 2 >= total else "NOT shown to be the main cause")
+        return len(good), 1 - sum(spent.values()) / total
+    with ThreadPoolExecutor(5) as pool:
+        results = {name: report(name, found) for name, found in zip((TWIN, *LIVE), pool.map(lines, (TWIN, *LIVE)))}
+    count, untimed = results[TWIN]
+    ok = count >= 20 and untimed < 0.2 and all(results[name][0] for name in LIVE)
+    print(f"\ntwin {count} of 20, untimed {untimed:.0%}:", "CAUSE_MEASURED" if ok else "WAIT or fix_if")
+    sys.exit(0 if ok else 1)
+    PY
+  expected: For each function its count of first connects, the median of each step and the share of each cause, then "twin
+    N of 20 ... CAUSE_MEASURED" with N at least 20, exit 0. The step passes whatever the cause is. Copy the table to the
+    proof PR's comment and into rec-8150's context, with the sentence on slow file reads.
+  fix_if: 'the twin has 20 lines and a fifth or more of its time is untimed (a step is missing: a plan amendment names it),
+    or a live function has no line a day after step 2 passed'
+  hermetic: false
+  graduation: not-applicable
+  after_merge: true
+  after_merge_reason: The lines exist only once the deployed functions have opened new connections.
+  after_merge_due_days: 7
+test_obligations:
+- source: src/common/ducklake_runtime.py
+  behavior: a new connection reports every step of the connect, each on its own row
+  verification_step: 1
+  test_selector: tests/common/test_ducklake_cold_connect_timers.py::test_open_connection_reports_each_cold_step_timer
+  red_green_expectation: red before (no line is printed), green after
+- source: src/common/ducklake_metrics.py
+  behavior: steps are recorded inside a connect only, and a failed connect still prints its line
+  verification_step: 1
+  test_selector: tests/common/test_ducklake_metrics.py::test_connect_steps_are_recorded_inside_a_connect_and_nowhere_else
+  red_green_expectation: red before (no line is printed), green after
+constraints:
+- The operator's yes of 2027-01-01 covers the kept timers and about 20 new copies on the twin. A throwaway function, or
+  any running cost, needs his word first.
+- No Terraform, IAM, workflow, handler, memory, layer or retry change, and no change to what a connect does or in which
+  order.
+- 'No forced redeploy to hurry the count: a dispatch of the deploy workflow also restarts the live functions.'
+- No rescue agents or workaround loops (Decision 55).
+context:
+- 'Operator, 2027-01-01: 21:35Z (find the cause by proper logging and a live test, then clean up; the SnapStart cost is
+  not worth it) and 22:08Z ("yes for both plans"), cmsg_013uUnYHc1Muc8Nd9vFP7qXyXhikQ6SRwCtkFH6rSmRsw2. The other plan,
+  fewer telemetry calls, shares no file with this one.'
+- 'Measurements, prototype.patch (applies to main 4d58cfccd) and the local script: /mnt/project-files/telemetry-cold-start-rec-5042/.'
+- 'No test-only code is needed for the 20: the deploy''s own smoke job starts 4 to 5 new copies of the twin each time (182
+  in the 12 days to 2026-12-31, INIT_START lines of its log), so 20 take about two working days. The live functions add
+  about 100 each a day.'
+- 'Why the live functions too: a copy started just after a deploy may read its files differently from one started after
+  a quiet spell, and the twin has 3,008 MB where the readers have 1,024 MB.'
+- 'How a cause is read: processor time of at least half the wall time is processor (1,024 MB gives 0.58 of one). Below that
+  a step waits. The imports, engine start and LOADs use no network (autoinstall is off), so their waiting is storage. For
+  the parameter read, credentials and attach, 1 MB or more read from disk leaves storage and network both open, and the
+  table says so.'
+- 'Prototype, local, files dropped from the page cache against cached: the steps report about 128 MB read against 0.1 MB,
+  and the same order of work.'
+- 'UNPROVEN until step 3: that Lambda''s kernel fills ru_inblock and ru_majflt for layer files. The storage verdict on imports
+  and LOADs rests on wall against processor time, so it holds if both read 0.'
+- The line goes through get_warm_connection, which no script calls. Maintenance functions and the 8-thread churn gate open
+  connections outside it and stay silent. The step list travels in a ContextVar, so a thread never sees another's.
+- 'The transcript content reader bundles both files but deploys only behind the operator''s approval when its own protective
+  set changes (Decision 272), which this does not touch: it gains the line at its next deploy. Its log is not readable here,
+  so step 3 leaves it out.'
+- 'tests/common/test_ducklake_runtime.py kept: its existing tests reach every changed line of ducklake_runtime.py (measured
+  on the prototype).'
+- 'red_overlap 2027-01-01: blocked by rec-8005 alone, no shared file. Deferral: rec-8005, fixed by ed984211, owned by CI
+  Reform.'
+- 'selection_budget 2027-01-01: breadth_waived, 230 tests selected, predicted test half 235 to 898 s of 898 s; every DuckLake
+  function bundles both files.'
+- 'Size: ducklake_runtime.py 381 to 392 and ducklake_metrics.py 96 to 156 of 500 lines of code.'
+gate_rounds: []
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+execution_steps:
+- tests/common/test_ducklake_cold_connect_timers.py -- create it, and add the node to tests/common/test_ducklake_metrics.py,
+  from prototype.patch; see step 1 fail.
+- src/common/ducklake_metrics.py, then src/common/ducklake_runtime.py -- the two helpers and the wrapped steps; prototype.patch
+  has both.
+- Execute Verification Plan -- run step 1; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+- Merge per git-ops.yaml; the Resolves trailer rides the proof PR, as post-merge-proof.yaml directs.
+- Steps 2 and 3, the proof PR with the table in a comment, and the table and verdict in rec-8150's context. Tell the coordinator
+  the cause in one line.
+- 'Report: what was implemented, verification results'
+rollback: Revert the build commit; the next governed deploy stops the line. No data, schema or configuration changes.
