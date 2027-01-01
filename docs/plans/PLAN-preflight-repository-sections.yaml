@@ -20,7 +20,8 @@ scope:
       The shipped half. A Section has a name, the report keys it declares, a collect function and a show function. collect() loads the
       module scripts.preflight._repository_sections by name and runs each section; add_to() puts the keys and each section's state into
       the report, prints, and says whether the module could be used. SECTION_KEYS lists the keys that the shipped skills read and that only
-      a repository's section provides; the report names those that no section here has as not_provided.
+      a repository's section provides; the report names those that no section here has as not_provided. A
+      section's state is {status: ok}, or {status: failed, reason: <text>}.
   - file: scripts/preflight/_repository_sections.py
     action: Create
     purpose: This repository's half, which has no row and so stays. SECTIONS lists the Dependabot backlog.
@@ -51,7 +52,9 @@ scope:
     purpose: The five cases of the printer call it where it now lives, with the same assertions.
   - file: tests/test_session_preflight_decomposition.py
     action: Modify
-    purpose: The exact list of report keys gains repository_sections, as its own comment asks for a deliberate addition.
+    purpose: >-
+      The exact list of report keys gains repository_sections, as its own comment asks for a deliberate addition, and the two assertions
+      of its length go from 56 to 57.
 bundled_recommendations: [rec-8082]
 followon_recs: []
 item_outcomes:
@@ -60,12 +63,12 @@ item_outcomes:
 infrastructure_dependencies: []
 acceptance_criteria:
   - Without scripts/preflight/_repository_sections.py preflight runs to the end and exits as it otherwise would; the report says not_installed and names each key of SECTION_KEYS as not_provided.
-  - A key is named as not_provided only when it is in SECTION_KEYS, no section here has it and the module could be used. So an absent key of preflight itself, or of a section that ran, never reads as not provided.
+  - not_provided names a key only when it is in SECTION_KEYS and no section here has it. An absent module names every key of SECTION_KEYS; a module that is there but cannot be used names none, and its reason is in the report. So an absent key of preflight itself, or of a section that ran, never reads as not provided.
   - In this repository the report holds every key it holds on main, repository_sections names each section with its state, and not_provided is empty.
   - A module that is there but cannot be loaded, or whose sections declare a report key twice or one the report already has, is never read as absent; preflight writes the report, names the reason and exits 1.
   - A section that raises or returns other keys than it declares has every declared key as null and its reason in the report and on stderr, and the other sections still run.
   - scripts/session/preflight.py no longer imports scripts/preflight/dependabot.py, and no import of staying code by shipped code is new.
-  - 'Covers: a module that is missing, one that raises while it loads, one without SECTIONS, a collect that raises an Exception, wrong or repeated keys. Not covered: a collect that raises SystemExit or never returns, a show that raises (preflight stops, as with any printer today), and what the Dependabot signal says when gh is missing (rec-3636).'
+  - 'Covers: a module that is missing, one that raises while it loads, one without SECTIONS or whose SECTIONS is not a list of any kind, a collect that raises an Exception, wrong or repeated keys. Not covered: an entry of SECTIONS that is not a Section (preflight stops with the error), a collect that raises SystemExit or never returns, a show that raises (preflight stops, as with any printer today), and what the Dependabot signal says when gh is missing (rec-3636).'
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -114,8 +117,8 @@ verification_plan:
     phase: pre-deploy
     action: The real command in this checkout, with this repository's sections.
     command: |-
-      set -e
-      bin/venv-python -m scripts.session.preflight --roadmap-detail full
+      rm -f ontheloop/.local/logs/.preflight-report.json
+      bin/venv-python -m scripts.session.preflight --roadmap-detail full || echo "preflight exited $?"
       bin/venv-python - <<'EOF'
       import json
 
@@ -126,7 +129,7 @@ verification_plan:
       assert "dependabot_stranded_prs" in report
       print("sections ok,", len(report), "report keys")
       EOF
-    expected: exit 0 and the last line starts with sections ok; red before (the key is absent).
+    expected: exit 0 and the last line starts with sections ok; red before (the key is absent). Preflight may itself exit 1 for a reason outside the sections, such as the venv; the report decides here.
     fix_if: a section is missing or failed; read its reason in the report and correct the section
     hermetic: false
     expected_literals: []
@@ -154,7 +157,7 @@ verification_plan:
     graduation_waiver_reason: Suites and checks that every full tier already runs.
 test_obligations:
   - source: scripts/preflight/sections.py
-    behavior: an absent module, a module that cannot be used and a failed section are three states that the report tells apart
+    behavior: an absent module is reported as not installed, with every key of SECTION_KEYS as not provided
     verification_step: 1
     test_selector: tests/session/preflight/test_sections.py::test_preflight_runs_without_the_repositorys_own_sections
     red_green_expectation: red before (no such module), green after
@@ -205,16 +208,31 @@ context:
   - "The shipped /orient skill marks an absent signal as UNKNOWN, so nothing in it changes here. Part 5 (rec-8086) lets it leave out a row that not_provided names; an absent key that is not named there stays unavailable. That wording is not part of this plan."
   - "Decision scout (round 1, on ca20499f): FLAGS_FOUND. CITE: 215, 235, 282, 301, 327. NOTE on Decision 244 clause 4 (a graduated test that holds an exact set), folded in: the test compares the sections with SECTION_KEYS, so a later part adds its key and its section and the test does not change. Decisions triaged: 283 of 283. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.7 3/5."
   - "Same files, open: PR 4204 (rec-7811) and PR 4245 edit both classification files, PR 2731 the contract. They share only the top of the log and the list; whichever merges second takes main in and keeps every row."
-  - "Prototype: /mnt/project-files/project-config/rec-8082/PROTOTYPE.diff (outside the repository; made on 75e16ed5). Steps 1 to 4 pass on it; step 2 prints 71 and 70, and 70 and 69 once rec-6821 is built."
+  - "Prototype: /mnt/project-files/project-config/rec-8082/PROTOTYPE.diff (outside the repository; made on 75e16ed5). Steps 1 to 4 pass on it; step 2 prints 71 and 70 there, and 70 and 69 on main since rec-6821 (b15183fc)."
   - "Compared on the live store: the report of main and of the prototype differ only in repository_sections and in what differs between two runs."
   - "Kept as they are: the graduated shards session-cli-retired-tombstone and session-steps-leave-logs-uncommitted (they name tests/test_session_preflight_decomposition.py)."
-  - "Other merged plans, not built, also add a row to release-classification.yaml (plan_obligations lists them); whichever builds second takes main in."
+  - "Other merged plans, not built, also add a row to release-classification.yaml; whichever builds second takes main in."
   - "selection_budget: breadth_waived, 60 test files of 1795, because the path of the release table is read by many tests. The scope is the smallest that closes the edge, so the breadth is declared."
   - "red_overlap: clear (2027-01-01). The build runs it again."
   - "Nothing deploys: no changed path is in a Lambda manifest."
   - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:50d9389e23d769e1a7b1ba43b1e50af9003d2d86e6d9e7a093de025770b1d5b8"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164376854015"
+    blocking: 1
+    nits: 6
+    category_consistency: []
+    findings:
+      - {id: "5d:acceptance_criteria[1]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[1]", subject: "An absent module names every key of SECTION_KEYS as not provided; a module that cannot be used names none", disposition: fixed}
+      - {id: "5d:scope[9]", severity: nit, origin: mechanical, anchor: "scope[9]", subject: "Both length assertions, 56 to 57, are in the scope row", disposition: fixed}
+      - {id: "12c-1:test_obligations[0]", severity: nit, origin: mechanical, anchor: "test_obligations[0]", subject: "The behavior names the absent state only, which its test holds", disposition: fixed}
+      - {id: "5d:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "Step 3 removes the old report and judges the new one, not preflight's own exit code", disposition: fixed}
+      - {id: "5d:verification_plan[2].expected", severity: nit, origin: mechanical, anchor: "verification_plan[2].expected", subject: "The shape of a section's state is in the scope row of sections.py", disposition: fixed}
+      - {id: "5d:execution_steps", severity: nit, origin: mechanical, anchor: "execution_steps[5]", subject: "The shard's primitive_slot and check_spec are named", disposition: fixed}
+      - {id: "5b:context[11]", severity: nit, origin: mechanical, anchor: "context[11]", subject: "The claim about plan_obligations is gone", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -227,7 +245,7 @@ execution_steps:
   - "scripts/preflight/sections.py and _repository_sections.py. A section looks up check_stranded_prs when it runs, so that the patches of the preflight suite still reach it. Nothing is loaded when sections.py is imported."
   - "scripts/session/preflight.py: collect in phase B, add_to after the prose-context report and before write_report, and the exit code. The printer moves from summary.py to dependabot.py."
   - The row for the loader and the amendment row.
-  - "The graduation shard ontheloop/verification_registry/entries/preflight-repository-sections.yaml: check_id and plan_slug preflight-repository-sections, guard_target scripts/preflight/sections.py, graduated_at the build's date, graduated_by implement-agent, and the command of step 1."
+  - "The graduation shard ontheloop/verification_registry/entries/preflight-repository-sections.yaml: check_id and plan_slug preflight-repository-sections, primitive_slot test_selector, guard_target scripts/preflight/sections.py, graduated_at the build's date, graduated_by implement-agent, and check_spec node_id tests/session/preflight/test_sections.py."
   - "Break step: try to make a missing, broken or failing module look like another state, and to hide a key that the report already has."
   - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
   - Merge per git-ops.yaml with the Resolves trailer for rec-8082; read it back as closed. rec-6718 stays open for the next parts.
