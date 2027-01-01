@@ -2,10 +2,10 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
-## Decision 339: A plan's author may answer a decision-scout BLOCK in the plan instead of pivoting, and the scout judges the answer on a new head (amends Decision 262 clause 2) (Decided)
+## Decision 338: A plan's author may answer a decision-scout BLOCK in the plan instead of pivoting, and the scout judges the answer on a new head (amends Decision 262 clause 2) (Decided)
 
 ```yaml
-number: 339
+number: 338
 status: Decided
 decided_date: "2027-01-01"
 kind:
@@ -25,7 +25,7 @@ significance:
 
 **Status:** Decided
 **Date:** 2027-01-01
-**Warehouse ID:** dec-339 (per Decision 84 backfill)
+**Warehouse ID:** dec-338 (per Decision 84 backfill)
 
 **Problem:** Decision 262 cl.2 lets an agent clear a BLOCK only by pivoting the plan. A scout can also be wrong about what a
 Decision bars. Then the author must change a sound approach or ask the operator to merge by hand.
@@ -50,7 +50,7 @@ operator is needed only when the two still disagree.
 approval: rejected in clause 3.
 
 ```yaml reversal-conditions
-decision: 339
+decision: 338
 review_by: 2027-06-22
 on_trigger: "re-decide via /plan; never add an agent override"
 conditions:
@@ -5972,8 +5972,8 @@ significance:
 
 **Intent:** A plan the scout blocks reaches main only after a pivot the scout no longer blocks, or by the operator's own merge.
 
-> **Amended by Decision 339 (2027-01-01):** This Intent's "only after a pivot the scout no longer blocks" now reads
-> "only after a pivot, or an answer in the plan's intent, that the scout no longer blocks" (Decision 339 cl.1).
+> **Amended by Decision 338 (2027-01-01):** This Intent's "only after a pivot the scout no longer blocks" now reads
+> "only after a pivot, or an answer in the plan's intent, that the scout no longer blocks" (Decision 338 cl.1).
 
 **Decision:**
 1. **BLOCK always fails (amends Decision 83).** pr-validate's re-scout barrier fails a PR that adds or changes a plan whose last decision-scout gate_rounds row has verdict BLOCK, at any schema version, escalated and accept-with-deferral rows included; no plan field, escalation choice or agent override exempts it. This narrows Decision 83's non-wedging property for agent merges of such plans only: the ruleset and its admin bypass are unchanged, and the operator's admin bypass merge in the GitHub UI, audit-logged by GitHub, is the release valve.
@@ -5996,9 +5996,9 @@ conditions:
 
 **Related:** Decisions 83, 163, 181, 229, 235, 245, 246; T4.32; rec-4080, rec-4490, rec-5128.
 
-> **Amended by Decision 339 (2027-01-01):** Clause 2 has a second way to clear a BLOCK: an answer in the plan's
-> intent, judged by the scout on a new head (Decision 339 cl.1). Clause 3 is ruled: the operator's own merge stays
-> clause 1's release valve, and T4.32 c6's override run does not replace it (Decision 339 cl.3). Condition
+> **Amended by Decision 338 (2027-01-01):** Clause 2 has a second way to clear a BLOCK: an answer in the plan's
+> intent, judged by the scout on a new head (Decision 338 cl.1). Clause 3 is ruled: the operator's own merge stays
+> clause 1's release valve, and T4.32 c6's override run does not replace it (Decision 338 cl.3). Condition
 > override-run-built is re-armed with wording a review can check.
 
 ---
