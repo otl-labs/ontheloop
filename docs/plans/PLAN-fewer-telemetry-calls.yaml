@@ -38,6 +38,20 @@ scope:
     purpose: >-
       T3.20 c6 gains a dated re-grounding (preflight drops the list and reads no telemetry at start-up) and T2.36 c3 a dated
       annotation (the check runs on demand, as preflight --health). Both stay met.
+  - file: docs/PROJECT_CONTEXT.md
+    action: Modify
+    purpose: >-
+      The line on the retired session log says that preflight reads no telemetry at start-up and that its --health shows the
+      state of the telemetry store.
+  - file: config/release/classification_rows.yaml
+    action: Modify
+    purpose: The row that rec-8083's build adds for scripts/preflight/session_history.py goes.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: One terse amendment_log row, first in the log, that names this plan; the check asks for it when the rows change.
+  - file: tests/release/test_preflight_modules_ship.py
+    action: Modify
+    purpose: session_history leaves the modules that rec-8083's two new tests name. Nothing else in them changes.
   - file: tests/session/preflight/test_session_history.py
     action: Delete
     purpose: Tests only the deleted module.
@@ -54,7 +68,9 @@ scope:
     purpose: The census of start-up reader calls expects the two recs reads and no telemetry verb.
   - file: tests/test_session_preflight_decomposition.py
     action: Modify
-    purpose: The frozen report keys go from 57 to 54, and the stubs of the removed reads go.
+    purpose: >-
+      The frozen report keys go from 57 to 54, in the docstring too, and the stubs of the removed reads go with the imports of
+      session_history and telemetry_health that only they used.
   - file: tests/test_telemetry_content.py
     action: Modify
     purpose: >-
@@ -98,7 +114,11 @@ scope:
     purpose: Drop the patch of the deleted module.
 bundled_recommendations: [rec-8148]
 followon_recs: []
-infrastructure_dependencies: []
+infrastructure_dependencies:
+  - >-
+    LAMBDA-DEPLOY DEFERRED (Decision 79): data-pipeline (active) is reached only through docs/ROADMAP-PLATFORM.yaml, a data-only
+    asset. The edit is two dated notes with no packaged code change, and the deploy gate's watched paths leave the file out, so no
+    build, deploy or smoke step is owed; the packaged copy follows at the next governed deploy.
 acceptance_criteria:
   - Preflight's start-up builds no telemetry reader and calls no telemetry verb, with or without credentials.
   - preflight --health still prints the telemetry gauge.
@@ -124,9 +144,11 @@ verification_plan:
     phase: pre-deploy
     action: Every preflight and transcript-client test passes, the memory tests included.
     command: >-
-      bin/venv-python -m pytest -q --no-cov -n 4 tests/session/preflight tests/test_session_preflight_decomposition.py
+      bin/venv-python -m pytest -q --no-cov -n 4 --randomly-seed=20260710 tests/session/preflight
+      tests/test_session_preflight_decomposition.py
       tests/test_session_preflight_cache_serving.py tests/test_telemetry_content.py
-      tests/common/test_ducklake_content_read_memory.py
+      tests/common/test_ducklake_content_read_memory.py tests/release/test_preflight_modules_ship.py
+      tests/checks/contracts/test_validate_release_classification.py
     expected: exit 0. It passes on main too, since it guards what already stands; step 1 holds what is new.
     fix_if: a test still patches the deleted module or expects a removed report key
     hermetic: false
@@ -134,12 +156,14 @@ verification_plan:
     graduation_waiver_reason: Whole test files that every full run already runs; a saved check would repeat them.
   - step: 3
     phase: pre-deploy
-    action: Nothing live names the deleted module, its report fields or its verb call.
+    action: Nothing live names the deleted module, its report fields or its verb call, and the two documents say what changed.
     command: >-
       test ! -e scripts/preflight/session_history.py && test -z "$(git grep -lE 'preflight[./]session_history|start_session_history|session_history\.status|recent_sessions.{0,3} comes'
       -- scripts src tests .claude ontheloop config)"
-    expected: exit 0. Red before - main's preflight, plan.md and tests name them.
-    fix_if: a file is left that names the module; remove the reference
+      && ! grep -q 'preflight reads recent sessions' docs/PROJECT_CONTEXT.md
+      && test "$(grep -c 'PLAN-fewer-telemetry-calls' docs/ROADMAP-PLATFORM.yaml)" = 2
+    expected: exit 0. Red before - main's preflight, plan.md and tests name them, and the two documents are unchanged.
+    fix_if: a file is left that names the module, or a document edit is missing
     hermetic: true
     graduation: waive
     graduation_waiver_reason: A one-time sweep after a deletion; an import of a missing module fails every preflight test.
@@ -157,18 +181,36 @@ verification_plan:
     phase: post-deploy
     action: >-
       Read one live transcript of more than 1,000 rows whole, on its own and with no other transcript read running, and count
-      the calls.
-    command: >-
-      bin/venv-python -c "import math; from datetime import date, timedelta; from scripts import telemetry_content as tc; from
-      scripts.preflight import _common; day = (date.today() - timedelta(days=1)).isoformat(); rows =
-      _common._make_event_reader().named('sessions_window', day_from=day, day_to=day, as_of=day + 'T23:59:59+00:00'); rows =
-      sorted((r for r in rows if r.get('duration_seconds')), key=lambda r: -float(r['duration_seconds']))[:12]; reader =
-      tc._Counting(tc.content_reader()); total = lambda s: reader.named('session_transcript_masked', session_id=s, offset=0,
-      max_rows=1)[0]['total_rows']; sid = next(r['session_id'] for r in rows if total(r['session_id']) > 1000); reader.calls = 0;
-      got, env = tc.fetch_session(reader, sid, False); print(env['total_rows'], 'rows', reader.calls, 'calls'); assert
-      reader.calls < math.ceil(env['total_rows'] / 200)"
-    expected: exit 0, and it prints the rows and the calls
-    fix_if: the calls are no fewer; read the page sizes before changing the constant
+      the calls. Candidates are the longest sessions of the last three whole UTC days.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import math
+      from datetime import date, timedelta
+
+      from scripts import telemetry_content as tc
+      from scripts.preflight import _common
+
+      first, last = ((date.today() - timedelta(days=n)).isoformat() for n in (3, 1))
+      window = _common._make_event_reader().named("sessions_window", day_from=first, day_to=last, as_of=f"{last}T23:59:59+00:00")
+      longest = sorted(window, key=lambda row: -float(row.get("duration_seconds") or 0))[:15]
+      reader = tc._Counting(tc.content_reader())
+      for row in longest:
+          sid = row["session_id"]
+          total = reader.named("session_transcript_masked", session_id=sid, offset=0, max_rows=1)[0]["total_rows"]
+          if total > 1000:
+              break
+      else:
+          raise SystemExit("no session over 1,000 rows in the window")
+      print(total, "rows; at 200 rows a page that is", math.ceil(total / 200), "calls")
+      reader.calls = 0
+      tc.fetch_session(reader, sid, False)
+      print(reader.calls, "calls")
+      assert reader.calls < math.ceil(total / 200)
+      EOF
+    expected: exit 0, and it prints the rows and both call counts (6,045 rows, 31 and 7 calls in the trial).
+    fix_if: >-
+      No session over 1,000 rows in the window - widen it. No fewer calls - the reader may have answered 413 and the page was
+      halved below 200; print the page sizes before changing the constant.
     hermetic: false
 test_obligations:
   - source: scripts/session/preflight.py
@@ -193,9 +235,19 @@ test_obligations:
     waiver_reason: Only the module docstring changes; the on-demand test passes before and after.
   - source: docs/ROADMAP-PLATFORM.yaml
     behavior: two met criteria gain a dated note
-    verification_step: 4
-    command: bin/venv-python -m scripts.session.preflight
-    waiver_reason: Notes on met criteria change no behaviour; the roadmap checks of validate --pre read the file.
+    verification_step: 3
+    command: test "$(grep -c 'PLAN-fewer-telemetry-calls' docs/ROADMAP-PLATFORM.yaml)" = 2
+    red_green_expectation: red before, since neither note is there; green after
+  - source: config/release/classification_rows.yaml
+    behavior: no row names the deleted module
+    verification_step: 2
+    test_selector: tests/checks/contracts/test_validate_release_classification.py
+    waiver_reason: One row goes with the file it names; validate_release_classification in validate --pre judges the live table.
+  - source: docs/contracts/release-classification.yaml
+    behavior: the amendment log names the plan
+    verification_step: 2
+    test_selector: tests/checks/contracts/test_validate_release_classification.py
+    waiver_reason: One terse log row changes no behaviour; the same check fails when the rows change without it.
 weakening_dispositions:
   - {candidate: "[assertion-changed] tests/common/test_ducklake_content_read_memory.py::test_a_session_tree_read_of_a_busy_day_fits", disposition: planned-change, cite: "acceptance_criteria[4]"}
   - {candidate: "[assertion-changed] tests/test_session_preflight_cache_serving.py::TestPhaseBAbsenceOfReaderCalls::test_main_phase_b_makes_no_reader_calls", disposition: planned-change, cite: "acceptance_criteria[0]"}
@@ -230,7 +282,7 @@ item_outcomes:
   not_pipeline_reason: >-
     Preflight and the transcript command only read; no item is taken from a source and acted on.
 constraints:
-  - Client code only. No Lambda, Terraform, alarm, concurrency or memory change.
+  - Client code only. No packaged Lambda code, deployed function, Terraform, alarm, concurrency or memory change.
   - The whole-transcript command keeps its halving on a 413 answer and its hash check.
   - The reader's sessions_window and telemetry_health_count verbs stay; other callers use them.
   - Files of rec-5042's plan (src/common/ducklake_*.py and the Lambda handlers) are not touched.
@@ -240,7 +292,7 @@ context:
     Operator approval, 2027-01-01T22:08Z: "yes for both plans". The question named both changes and the loss of the recent-session
     list. The other plan is rec-5042's live timing test, in its own thread.
   - >-
-    Decision scout round 1 (Actions, 2027-01-01): NO_FLAGS; CITE dec:215, dec:88, dec:235. Decision 215's Update of 2026-10-16
+    Scout (Actions, 2027-01-01): NO_FLAGS; Serves: NS.6 4/5; CITE dec:215, dec:88, dec:235. Decision 215's Update of 2026-10-16
     says later changes to the reader-call count are not annotated, so no Decision text changes. The operator's yes names the
     dropped start-up reads and list, which is the confirmation Decision 235 cl.1 asks for.
   - "Evidence: rec-8148 holds the replay of the reader's 18 pile-ups and the live page-size measurement."
@@ -248,13 +300,21 @@ context:
     Why 1,000 rows: on a live 2,596-row transcript 200 rows needed 13 calls, 1,000 rows 3 calls and 29 seconds, and 2,000 rows
     also 3, because the function's answer budget ends the page first. The memory tests pass at 1,000 and 2,000 rows.
   - >-
+    Order: build after rec-8083's build (PLAN-generic-preflight-modules-ship, merged, not built), which adds a row and two tests
+    that name session_history.py; rec-8148 depends on it. The trial build predates it, so the three release files have no trial.
+    A changed assertion there needs its own weakening_dispositions entry, planned-change, acceptance_criteria[2].
+  - >-
+    Size rows: scripts/telemetry_content.py 482 and tests/test_telemetry_content.py 499 of 500 lines; both edits swap literals in
+    place. docs/ROADMAP-PLATFORM.yaml is held by its own 10,000-line ceiling (Decision 166 cl.3). A crossing at build time stops
+    for a plan amendment, never a raise.
+  - >-
     Not fixed here: jobs that read transcripts at the same time can still collide (rec-8130), and refused saves (rec-8135) wait
     for faster starts (rec-5042). The three alarm recs stay open until their own evidence is in.
   - >-
     red_overlap blocks on rec-8005 alone (repair time passed, nothing shared): rec-8005, fixed by ed984211, owned by CI Reform.
   - >-
-    selection_budget: declared breadth. It reads breach at its high end only (test half 347 to 1,352 s, allowance 1,110 s). The
-    trial build's own validate --pre selected 157 modules and took 219 s here, with no breach. The preflight module drives it,
+    selection_budget: declared breadth. It reads breach at its high end only (test half 371 to 1,442 s, allowance 1,110 s). The
+    trial's own validate --pre, without the release files, took 219 s here, no breach. The preflight module drives the breadth
     and its tests must change with it, so a split would not lower it.
   - Trial build of every scope row, 2027-01-01, on main 4d58cfccd; /mnt/project-files/fewer-telemetry-calls-rec-8148/TRIAL.patch.
   - >-
@@ -264,14 +324,31 @@ context:
     preflight-ci-rca-liveness-rendered, preflight-derives-followon-and-critical-rec-keys,
     preflight-live-roadmap-state-wiring, preflight-plan-walk-stubbed, preflight-prior-deferrals-census-fidelity,
     preflight-report-carries-adhoc-lane-keys, preflight-summary-unavailable-and-agent-facing, rec-pause-and-blockers,
-    session-cli-retired-tombstone, session-steps-leave-logs-uncommitted, telemetry-content-row-byte-range,
-    telemetry-health-gauge, telemetry-read-clients-build-the-routed-reader, transcript-search-unit, transcript-slice-unit.
+    reversal-monitor-ships, session-cli-retired-tombstone, session-steps-leave-logs-uncommitted,
+    telemetry-content-row-byte-range, telemetry-health-gauge, telemetry-read-clients-build-the-routed-reader,
+    transcript-search-unit, transcript-slice-unit.
 gate_rounds:
   - gate: decision-scout
     round: 1
     verdict: NO_FLAGS
     gate_run_id: https://github.com/otl-labs/ontheloop/runs/164774947701
     scout_input_fingerprint: v1:a742800a9292bebf6b80b9e61d71d3687def8aed5af0b573961e818f9886f3f0
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 7
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164780363961"
+    findings:
+      - {id: "12b:infrastructure_dependencies", severity: blocking, origin: mechanical, anchor: "infrastructure_dependencies", subject: "Decision 79 disposition for data-pipeline added; constraint reworded", disposition: fixed}
+      - {id: "12n:context", severity: nit, origin: mechanical, anchor: "context", subject: "size rows answered in context", disposition: fixed}
+      - {id: "5d:scope", severity: nit, origin: judgement, anchor: "scope", subject: "docs/PROJECT_CONTEXT.md in scope and in step 3", disposition: fixed}
+      - {id: "5d:verification_plan[step=5]", severity: nit, origin: judgement, anchor: "verification_plan[step=5]", subject: "three-day window, named exit, fix_if covers a halved page", disposition: fixed}
+      - {id: "5d:verification_plan[step=2]", severity: nit, origin: mechanical, anchor: "verification_plan[step=2]", subject: "fixed random seed", disposition: fixed}
+      - {id: "5d:scope[tests/test_session_preflight_decomposition.py]", severity: nit, origin: judgement, anchor: "scope[tests/test_session_preflight_decomposition.py]", subject: "imports and docstring named", disposition: fixed}
+      - {id: "12c-1:test_obligations[4]", severity: nit, origin: judgement, anchor: "test_obligations[4]", subject: "linked to step 3, which reads the roadmap", disposition: fixed}
+      - {id: "7:context", severity: nit, origin: judgement, anchor: "context", subject: "Serves line added", disposition: fixed}
+    category_consistency: []
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -281,7 +358,8 @@ pre_implementation_checklist:
 execution_steps:
   - Write the start-up test and change the two page-size assertions; see them fail.
   - Remove the start-up reads and the module, set PAGE_ROWS, and bring every named test along (the trial patch shows each edit).
-  - Edit plan.md Step 2, which then reads "Use the preflight JSON `context` field (`roadmap_phase`, `open_decisions_count`)."
+  - Check that rec-8083's build is on main, then take session_history out of its row, its tests and the log as scoped.
+  - Edit docs/PROJECT_CONTEXT.md, and plan.md Step 2, which then reads "Use the preflight JSON `context` field (`roadmap_phase`, `open_decisions_count`)."
   - >-
     Append to T3.20 c6 "[Re-grounded 2027-01-01, PLAN-fewer-telemetry-calls: preflight drops the recent-session list and reads
     no telemetry at start-up.]" and to T2.36 c3 "[Annotated 2027-01-01, PLAN-fewer-telemetry-calls: the check runs on demand, as
