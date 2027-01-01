@@ -29,14 +29,18 @@ A repo_state condition may carry ``fires: at_review`` (default ``on_true``): it 
 its predicate holds and review_by has passed. A predicate registered ``gate=False`` (it reads git
 history) is skipped by ``evaluate(gate=True)`` (the PR gate) and must be named with ``fires: at_review``.
 
-Predicate registry: a module-level dict. Decision 133's two repo_state conditions both ship
-``predicate: null`` (manual/context; no predicate to register there). ``roadmap_items_complete``
-(Decision 194) is the first registered entry, ``ports_open_coupling_findings_exceed`` (Decision 212)
-the second. ``register_predicate()`` remains the extension point for any future predicate.
+Predicate registry: ``register_predicate()`` is the extension point. This module registers the
+predicates that fit any project. A repository registers its own in
+``scripts/preflight/_repository_predicates.py`` (``register(register_predicate)``), which
+``predicate_registry()`` loads by name and which need not be there; a stanza that names a predicate
+nobody registered is MALFORMED.
 """
 
 from __future__ import annotations
 
+import functools
+import importlib
+import importlib.util
 import inspect
 import re
 import sys
@@ -60,10 +64,6 @@ _REQUIRED_TOP_KEYS = ("decision", "review_by", "on_trigger", "conditions")
 
 PredicateFn = Callable[..., bool]
 
-# Predicate registry: module-level dict (Decision 133's repo_state conditions both ship
-# predicate: null -- docs/DECISIONS.md Decision 133 stanza; roadmap_items_complete, registered
-# below for Decision 194, is the first entry). register_predicate() is the extension point for
-# any future predicate (e.g. an alpha-readiness or sustained-slip signal).
 _PREDICATE_REGISTRY: dict[str, PredicateFn] = {}
 # Names registered gate=False: evaluate(gate=True) checks their binding but never calls them.
 _GATE_EXEMPT: set[str] = set()
@@ -76,6 +76,8 @@ def register_predicate(name: str, *, gate: bool = True) -> Callable[[PredicateFn
     """
 
     def _decorate(fn: PredicateFn) -> PredicateFn:
+        if name in _PREDICATE_REGISTRY:
+            raise ValueError(f"predicate {name!r} is registered twice")
         _PREDICATE_REGISTRY[name] = fn
         if not gate:
             _GATE_EXEMPT.add(name)
@@ -84,30 +86,17 @@ def register_predicate(name: str, *, gate: bool = True) -> Callable[[PredicateFn
     return _decorate
 
 
-@register_predicate("roadmap_items_complete")
-def roadmap_items_complete(items: list[str], roadmap_path: str | Path = "docs/ROADMAP-PLATFORM.yaml") -> bool:
-    """True iff every tier item id in `items` is status 'complete' with every exit criterion 'met'.
+@functools.cache
+def _load_repository_predicates() -> None:
+    # Plain literals: the range-legs census follows a load by name only when it can read the name.
+    if importlib.util.find_spec("scripts.preflight._repository_predicates") is not None:
+        importlib.import_module("scripts.preflight._repository_predicates").register(register_predicate)
 
-    Validates every id exists in the roadmap FIRST, raising KeyError naming every missing id --
-    before evaluating completeness of any item. This ordering matters: checking completeness
-    first would mask a missing id behind an earlier item's incompleteness (fail-loud, not
-    fail-partial). A 'rehomed' exit criterion status does NOT satisfy this predicate -- only
-    'met' does; TierItem._normalize_exit_criteria also coerces a bare-string legacy criterion to
-    status 'open', so it does not satisfy it either.
-    """
-    from scripts.platform_roadmap_state import load  # function-local: AGENTS.md import-safety
 
-    doc = load(Path(roadmap_path))
-    by_id = {item.id: item for item in doc.tier_items}
-
-    missing = [item_id for item_id in items if item_id not in by_id]
-    if missing:
-        raise KeyError(f"unknown tier item id(s): {missing}")
-
-    return all(
-        by_id[item_id].status == "complete" and all(c.status == "met" for c in by_id[item_id].exit_criteria)
-        for item_id in items
-    )
+def predicate_registry() -> dict[str, PredicateFn]:
+    """Every registered predicate, the repository's own included. Raises when its module is there but cannot be loaded."""
+    _load_repository_predicates()
+    return _PREDICATE_REGISTRY
 
 
 @register_predicate("ports_open_coupling_findings_exceed")
@@ -127,26 +116,6 @@ def ports_open_coupling_findings_exceed(threshold: int, contract_path: str | Pat
     if not isinstance(findings, list):
         raise ValueError(f"{path}: coupling_findings is not a list")
     return sum(1 for row in findings if isinstance(row, dict) and row.get("status") == "open") > threshold
-
-
-@register_predicate("decision_index_bytes_exceed")
-def decision_index_bytes_exceed(max_bytes: int, index_path: str | Path = "docs/decisions-index.json") -> bool:
-    """True iff the decision index file is strictly larger than `max_bytes` (Decision 179)."""
-    from scripts.preflight.corpus_measures import index_bytes  # function-local: AGENTS.md import-safety
-
-    return index_bytes(index_path) > max_bytes
-
-
-@register_predicate("decision_entries_per_plan_exceed", gate=False)
-def decision_entries_per_plan_exceed(window_days: int, max_entries_per_plan: float, as_of: date | None = None) -> bool:
-    """True iff new Decision entries per added plan over the `window_days` window ending at as_of exceed the cap.
-
-    Reads git history, so it is registered gate=False; raises on a shallow clone rather than guessing.
-    """
-    from scripts.preflight.corpus_measures import entries_per_plan  # function-local: AGENTS.md import-safety
-
-    entries, plans = entries_per_plan(window_days, as_of)
-    return entries / plans > max_entries_per_plan
 
 
 @dataclass
@@ -388,14 +357,15 @@ def evaluate(
     """Parse + evaluate every reversal-conditions stanza across `paths`.
 
     paths: override decisions_md.decision_paths() (tests point at a single fixture file).
-    predicates: override the production _PREDICATE_REGISTRY (tests inject a fixture predicate --
+    predicates: override the production predicate_registry() (tests inject a fixture predicate --
         never mutates the production registry).
     today: override "today" (UTC) for deterministic date-compare tests.
     gate: True is the PR gate's mode -- a gate=False predicate's registration and parameter binding are
         checked but it is not called (its condition carries holds None); every other predicate runs.
     """
     resolved_paths = paths if paths is not None else decision_paths()
-    active_predicates = predicates if predicates is not None else _PREDICATE_REGISTRY
+    registered = predicate_registry()
+    active_predicates = predicates if predicates is not None else registered
     today_date = today if today is not None else datetime.now(timezone.utc).date()
 
     results: list[DecisionConditionState] = []
