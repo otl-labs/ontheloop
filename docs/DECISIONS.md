@@ -2,6 +2,67 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 338: A plan's author may answer a decision-scout BLOCK in the plan instead of pivoting, and the scout judges the answer on a new head (amends Decision 262 clause 2) (Decided)
+
+```yaml
+number: 338
+status: Decided
+decided_date: "2027-01-01"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 1 changes what clears the block that Decision 262 cl.1 puts before an agent's merge; undone, only a
+    changed approach or the operator's own merge would clear it.
+amends: [262]
+plan: decision-scout-flip
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: an earlier entry's clause changes only by Decision (Decision 276 cl.7), so a dated note under Decision 262
+    (considered) cannot add the second route; docs/contracts/project-alignment.yaml (considered) records who performs the
+    scout's task, never what clears its BLOCK.
+```
+
+**Status:** Decided
+**Date:** 2027-01-01
+**Warehouse ID:** dec-338 (per Decision 84 backfill)
+
+**Problem:** Decision 262 cl.2 lets an agent clear a BLOCK only by pivoting the plan. A scout can also be wrong about what a
+Decision bars. Then the author must change a sound approach or ask the operator to merge by hand.
+
+**Intent:** A right BLOCK changes the plan, a wrong one is answered where the scout and the operator can read it, and the
+operator is needed only when the two still disagree.
+
+**Decision:**
+1. **Answer (amends 262 cl.2).** The author clears a BLOCK by a pivot, or by stating in the plan's intent why the named Decision
+   does not bar the approach; a change to the plan's cites alone is no answer. Either way the scout judges the plan afresh on a
+   new head, and only its verdict there clears the BLOCK: never a re-run on the same commit (Decision 312) and never the
+   author's own row.
+2. **Limits.** One answer per Decision: when the same Decision blocks again, the author stops and takes it to the operator with
+   the evidence. The alignment sign-off names each BLOCK that an answer cleared, with the answer.
+3. **Release valve (rules on 262 cl.3).** The operator's own merge in the GitHub UI stays the only way past a standing BLOCK.
+   T4.32 c6's override run does not replace it: it acts on the GitHub check, while the barrier reads the plan's recorded row.
+4. **Coverage (Decision 181 cl.2).** The barrier of 262 cl.1 and the scout check of Decision 264 cl.4 enforce clause 1's fresh
+   verdict. Clause 2 is instruction only (.claude/commands/plan.md Step 6). Residual: an answer that talks the scout out of a
+   right BLOCK, seen only by the operator at the sign-off.
+
+**Options considered:** Every disputed BLOCK to the operator: rejected, each wrong one would wait for them. An override run by
+approval: rejected in clause 3.
+
+```yaml reversal-conditions
+decision: 338
+review_by: 2027-06-22
+on_trigger: "re-decide via /plan; never add an agent override"
+conditions:
+  - id: right-block-answered-away
+    kind: manual
+    description: "A plan merges after an answer cleared a BLOCK that is later found right: re-decide clause 1."
+```
+
+**Related:** Decisions 181, 229, 262, 264, 276, 312; T4.30, T4.32; rec-5758, rec-8063.
+
+---
+
 ## Decision 337: The Claude Code token lives in one SSM /secret/ parameter that only the two CI roles main alone can become may read -- an accepted exception to the Actions-secret CI home, and an accepted residual against Decision 143 clause 1 (Decided)
 
 ```yaml
@@ -1798,6 +1859,10 @@ on purpose. Taking the majority of repeated verdicts: rejected, it pays for runs
 REVISE across unchanged re-pushes: rejected by the operator, one of five such pushes read PROCEED, after main had moved.
 
 **Related:** Decisions 181, 264 (amended), 271 (amended), 311; T4.32; rec-6457, rec-6477, rec-6478, rec-6517.
+
+> **Update (2027-01-01, PLAN-decision-scout-flip, rec-8063):** cl.4's residual on the carried scout verdict is closed: a
+> verdict carried to a later head reads the standing failing one (rec-6517), and decision_scout's lane reads actions
+> from this change.
 
 ---
 
@@ -5907,6 +5972,9 @@ significance:
 
 **Intent:** A plan the scout blocks reaches main only after a pivot the scout no longer blocks, or by the operator's own merge.
 
+> **Amended by Decision 338 (2027-01-01):** This Intent's "only after a pivot the scout no longer blocks" now reads
+> "only after a pivot, or an answer in the plan's intent, that the scout no longer blocks" (Decision 338 cl.1).
+
 **Decision:**
 1. **BLOCK always fails (amends Decision 83).** pr-validate's re-scout barrier fails a PR that adds or changes a plan whose last decision-scout gate_rounds row has verdict BLOCK, at any schema version, escalated and accept-with-deferral rows included; no plan field, escalation choice or agent override exempts it. This narrows Decision 83's non-wedging property for agent merges of such plans only: the ruleset and its admin bypass are unchanged, and the operator's admin bypass merge in the GitHub UI, audit-logged by GitHub, is the release valve.
 2. **Forward path.** An agent clears a BLOCK only by pivoting the plan and re-running the scout until its last row is not BLOCK; the barrier then compares that row's fingerprint (Decision 229 cl.4).
@@ -5920,13 +5988,18 @@ on_trigger: "re-decide via /plan; never add an agent override"
 conditions:
   - id: override-run-built
     kind: manual
-    description: "T4.32 c6's approved override run is built: decide whether it replaces the admin bypass as clause 1's release valve."
+    description: "A second plan the GitHub scout wrongly blocked has needed the operator's merge: decide whether T4.32 c6's approved override run replaces the admin bypass as clause 1's release valve."
   - id: bypass-wedge
     kind: manual
     description: "Accepted BLOCKs become frequent enough that admin bypass merges are routine: re-decide before the bypass becomes the normal path."
 ```
 
 **Related:** Decisions 83, 163, 181, 229, 235, 245, 246; T4.32; rec-4080, rec-4490, rec-5128.
+
+> **Amended by Decision 338 (2027-01-01):** Clause 2 has a second way to clear a BLOCK: an answer in the plan's
+> intent, judged by the scout on a new head (Decision 338 cl.1). Clause 3 is ruled: the operator's own merge stays
+> clause 1's release valve, and T4.32 c6's override run does not replace it (Decision 338 cl.3). Condition
+> override-run-built is re-armed with wording a review can check.
 
 ---
 
@@ -8431,6 +8504,12 @@ child criteria; the self-review gap -- rec-4476.
 > PR, runs no gate, asks the operator nothing and starts no agent. The planning session owns the draft and runs /plan
 > on it from the decision scout on. The coordinator still dispatches every planning and implementation agent; the
 > helper is neither. Hub and spoke is unchanged.
+
+> **Update (2027-01-01, PLAN-decision-scout-flip, rec-8063):** cl.4's dual-run stage for decision_scout ends at its flip,
+> with no count and no comparison after it. The flip was the operator's discretion on a seeded test of the GitHub
+> scout (nine plans with planted faults, each judged twice; audits/dual-run/decision_scout_seed_test/), not a locked
+> N. One of the 12 runs that had to be blocked got only a warning; the operator flipped anyway on 2027-01-01, and
+> rec-8107 tightens the severity rule. The in-session scout stays as cl.4's outage fallback.
 
 ---
 
