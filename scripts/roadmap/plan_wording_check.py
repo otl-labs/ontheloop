@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import difflib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -21,7 +22,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from scripts.paths import role_rel
+from scripts.paths import ENV_VAR, role_rel
 from scripts.roadmap import (
     approved_text,
     approved_words,
@@ -70,7 +71,10 @@ class Result:
 
 
 def default_runner(cmd: list[str], cwd: Path, timeout: int) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    env = {**os.environ, ENV_VAR: str(cwd)}
+    return subprocess.run(
+        cmd, cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout
+    )
 
 
 def _git(tree: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:

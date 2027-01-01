@@ -219,12 +219,22 @@ def test_log_paths_sit_under_the_project_root(tmp_path: Path) -> None:
         assert _metrics.preflight_report_path() == root / "ontheloop" / ".local" / "logs" / ".preflight-report.json"
 
 
-def test_a_configured_bucket_takes_the_record_under_the_same_key(tmp_path: Path) -> None:
-    log = tmp_path / ".session-metrics-log.jsonl"
-    with (
-        patch("session_metrics.get_backend", return_value="s3"),
-        patch("session_metrics.s3_append_jsonl") as store,
-    ):
-        _metrics.append_jsonl({"n": 1}, log)
-    store.assert_called_once_with(".session-metrics-log.jsonl", {"n": 1})
-    assert not log.exists()
+def test_a_configured_bucket_leaves_the_record_in_the_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[str] = []
+    monkeypatch.setenv("S3_LOG_BUCKET", "a-bucket")
+    monkeypatch.setattr("scripts.s3_log_store._append_jsonl_s3", lambda key, entry: sent.append(key) or True)
+    monkeypatch.setattr(sys, "argv", ["metrics"])
+    for name, value in {
+        "get_git_stats": (0, 0, 0),
+        "count_test_functions_added": 0,
+        "get_pytest_results": (1, 0),
+        "get_coverage": "N/A",
+        "get_current_branch": "agent/m",
+    }.items():
+        monkeypatch.setattr(_metrics, name, lambda value=value: value)
+    with use_project(make_fixture_project(tmp_path)), pytest.raises(SystemExit) as exc_info:
+        _metrics.main()
+    assert exc_info.value.code == 0
+    log = tmp_path / "project" / "ontheloop" / ".local" / "logs" / ".session-metrics-log.jsonl"
+    assert [json.loads(line)["branch"] for line in log.read_text(encoding="utf-8").splitlines()] == ["agent/m"]
+    assert sent == []

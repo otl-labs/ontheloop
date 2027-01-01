@@ -1,0 +1,160 @@
+schema_version: 7
+slug: ducklake-maintenance-stays
+intent: >-
+  A release stops holding three DuckLake maintenance modules that nothing in it calls and that cannot be imported there, and gains the one
+  small module that sorts tables into classes, which the shipped telemetry writer's code needs. Eight imports of code that would stay behind
+  are gone from what a release holds. Only the release table changes; no module does (rec-8025, the fourth group of rec-6718).
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V2
+plan_path: docs/plans/PLAN-ducklake-maintenance-stays.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8025 (ws-release-prep), split from rec-6718. No tier_item is targeted and no exit
+  criterion closes.
+closes_criteria: []
+cites: [dec:235, dec:282, dec:292, dec:301, dec:327]
+amends: []
+introduces: []
+scope:
+  - file: config/release/classification_rows.yaml
+    action: Modify
+    purpose: >-
+      Three rows, repository_only with the reason base operator_deployment, for src/common/ducklake_control_health.py,
+      ducklake_current_compaction.py and ducklake_gc_verification.py, beside those of the modules they import. The row that keeps
+      src/common/ducklake_maintenance_scope.py here goes, so its folder's default, core_engine, applies.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: >-
+      One terse amendment_log row, first in the log, that names the plan and the reason base operator_deployment.
+      validate_release_classification asks for such a row whenever the rows file changes. No rule and no other line changes.
+  - file: tests/common/test_ducklake_ships.py
+    action: Create
+    purpose: The rec's acceptance on the live tree, and the bucket of each of the six modules the change is about.
+bundled_recommendations: [rec-8025]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Rows of the release table change; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - No module that ships imports a src.common.ducklake_ module that is repository_only, inside a function included.
+  - The edges that go are the eight between these DuckLake modules; no edge is new.
+  - ducklake_maintenance_scope, ducklake_partition_layout and ducklake_telemetry_provision are core_engine; ducklake_control_health, ducklake_current_compaction and ducklake_gc_verification are repository_only.
+  - No file under src/ changes.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The rec's acceptance on the live tree, and the bucket of each of the six modules.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/common/test_ducklake_ships.py::test_no_shipped_code_imports_a_ducklake_module_that_stays_here
+      tests/common/test_ducklake_ships.py::test_the_classifier_ships_and_the_maintenance_passes_stay
+    expected: exit 0; red before (no such file; with the file put on main's tree, five of the seven cases fail).
+    fix_if: an edge is listed; free that import, never change the check
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: ducklake-maintenance-stays
+  - step: 2
+    phase: pre-deploy
+    action: Against the merge base, only the edges into the DuckLake maintenance modules went, none is new, and no file under src/ differs. Run it on the committed build.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import subprocess
+
+      from scripts.checks import _common
+      from scripts.checks.contracts import release_import_boundary as boundary
+
+
+      def git(*args):
+          return subprocess.run(["git", *args], capture_output=True, check=True, text=True, encoding="utf-8").stdout
+
+
+      base = git("merge-base", "HEAD", "origin/main").strip()
+      now, before = boundary.read_side(_common.ROOT).edges, boundary._base_side(_common.ROOT, base).edges
+      assert not now - before, now - before
+      gone = {edge for edge in before if edge[1].startswith("src.common.ducklake_")}
+      assert before - now == gone != set(), sorted(before - now)
+      assert git("diff", "--name-only", base, "HEAD", "--", "src") == ""
+      print("only the DuckLake maintenance edges are gone, and no file under src/ changed")
+      print(len(before), "edges before,", len(now), "now")
+      EOF
+    expected: exit 0 and the first line printed; red before (no edge has gone).
+    fix_if: an edge is new or another one went; correct the rows, never the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A claim about this branch's own diff; step 1 and the registered boundary check hold the result afterwards.
+  - step: 3
+    phase: pre-deploy
+    action: The suites of the release table and the boundary, and the checks that judge the table, the log, the shipped decisions and a shipping module's paths.
+    command: |-
+      set -e
+      bin/venv-python -m pytest -q tests/checks/contracts/test_release_import_boundary.py tests/checks/contracts/test_validate_release_classification.py tests/checks/contracts/test_release_classification_headroom.py
+      bin/venv-python - <<'EOF'
+      from scripts.checks import registry
+
+      failed = []
+      for name in ("validate_release_classification", "validate_release_import_boundary", "validate_file_location_roots", "validate_tier_b_membership", "validate_contract_drift"):
+          registry.resolve(name)(failed)
+      assert not failed, failed
+      EOF
+    expected: every command exits 0. It passes before the build too, because it holds what must stay true.
+    fix_if: a check or a test fails; correct the rows or the log row, never the assertion or the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Suites and checks that every full tier already runs.
+test_obligations:
+  - source: config/release/classification_rows.yaml
+    behavior: no import crosses the release boundary between the DuckLake modules
+    verification_step: 1
+    test_selector: tests/common/test_ducklake_ships.py::test_no_shipped_code_imports_a_ducklake_module_that_stays_here
+    red_green_expectation: red before (eight edges), green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: the amendment log names the reason and stays within its limits
+    verification_step: 3
+    test_selector: tests/checks/contracts/test_validate_release_classification.py
+    waiver_reason: One terse log row that changes no behaviour. validate_release_classification in the same step fails when a path stops shipping without it.
+constraints:
+  - Nothing is loosened (Decision 235). The boundary check, its counts and every present assertion stay as they are.
+  - release-classification.yaml gets one terse amendment row (Decisions 282 and 327); no rule, pin or budget changes.
+  - No file under src/ is edited. ducklake_maintenance_scope.py is bundled in the telemetry writer Lambda, so even a comment there would start a code deploy.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Why this group: on 5b32ca65 shipping code holds 99 imports into 66 modules that stay. Larger targets wait: repo_identity (seven) needs an owner's review, test_coverage_checker (five) needs approved Decision words, session preflight imports 19 modules that need a design of their own, and commit_map (four) is code that rec-5844's approved history rewrite is about to code-own. These eight go with rows alone: 91 into 63."
+  - "Why three modules stop shipping: the release-boundary audit (audits/release-boundary-79f93f087.yaml, K13) keeps the maintenance operations here, and rows say so for ducklake_maintenance, _maintenance_ops, _gc_ops and _partition_rewrite. These three hold the other half of the same passes and ship only by their folder's default. Their importers are src/lambdas/ducklake_maintenance/ (health_actions.py, handler.py) and src/common/ducklake_gc_ops.py, all repository_only."
+  - "Why the classifier ships: ducklake_partition_layout and ducklake_telemetry_provision, which the shipped telemetry writer Lambda bundles, import it. It does no I/O, its one import (ducklake_scd2_schema) ships, and the audit's census counted it as core_engine. It names no gated path and finds no root from its own file (the counters' own functions, run on the prototype)."
+  - "No Lambda manifest and no code under src/ reads the release table, so nothing that runs here changes. Shipped-code checks stop judging the three modules and start judging the classifier; they pass on both."
+  - "Same files, open: PR 4204 (rec-7811), PR 4209 and PR 4216 edit both classification files. No line is shared but the top of the log; whichever merges second takes main in and keeps both rows. This build merges after them, on the coordinator's word. The counts move if one of them frees an import; steps 1 and 2 hold no count."
+  - "Prototype: /mnt/project-files/project-config/rec-8025/PROTOTYPE.diff (outside the repository; made on 5b32ca65). Steps 1 to 3 pass on it, step 2 prints 99 and 91, and validate --pre finds nothing in it (15 test modules; non-test half 139 s of 270 s). In a clone of main steps 1 and 2 fail because the change is missing, and step 3 passes."
+  - "Nothing deploys: no changed path is in a Lambda manifest."
+  - "Decision-scout round 1 (0c2013bbb): NO_FLAGS. CITE dec:235, dec:282, dec:292, dec:301, dec:327. Decisions triaged: 282 of 282. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.7 2/5 -- The release stops carrying operator-only maintenance code that could not import there and gains a module its shipped telemetry code needs. That makes the adopter-owned core more self-contained, but it is release hygiene, not new capability."
+  - "red_overlap: clear (2026-12-31). selection_budget: within_budget."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:4ea133fdb05bea5ae020315e57de1b68615d8838032b69370e58b8fa5cdd9cec"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164132563687"
+    blocking: 0
+    nits: 2
+    category_consistency: []
+    findings:
+      - {id: "5d:scope[docs/contracts/release-classification.yaml].purpose", severity: nit, origin: judgement, anchor: "scope[docs/contracts/release-classification.yaml].purpose", subject: "the log row is asked for by any change to the rows file, not by the rule for a path that stops shipping", disposition: applied-wording}
+      - {id: "5d:verification_plan[2].command", severity: nit, origin: judgement, anchor: "verification_plan[2].command", subject: "before editing rows, list the base's edges into src.common.ducklake_; if they aren't the eight, step 2 can fail for another PR's change: stop and tell the coordinator", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The new test file first; five of its seven cases fail.
+  - The three rows in, the one row out, and the amendment row.
+  - The graduation shard.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-8025; read it back as closed. rec-6718 stays open for the next groups.
+  - 'Report: what was implemented, verification results, and the counts step 2 prints'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.

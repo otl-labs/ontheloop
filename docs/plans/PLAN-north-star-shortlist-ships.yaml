@@ -1,0 +1,196 @@
+schema_version: 7
+implementation_declared: true
+slug: north-star-shortlist-ships
+intent: >-
+  A release holds the north-star shortlist that the shipped decision scout input imports, and its command reads the decision index of the
+  project it runs in, not a copy beside its own code (rec-8078, the eleventh group of rec-6718).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-north-star-shortlist-ships.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8078 (ws-release-prep), split from rec-6718. No tier_item is targeted and no exit
+  criterion closes.
+closes_criteria: []
+cites: [dec:235, dec:243, dec:282, dec:292, dec:301, dec:327]
+amends: []
+introduces: []
+scope:
+  - file: config/release/classification_rows.yaml
+    action: Modify
+    purpose: One core_engine row for scripts/north_star_shortlist.py, in the list's order.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: >-
+      One terse amendment_log row, first in the log, that names the plan. validate_release_classification asks for such a row whenever the
+      rows file changes. No rule and no other line changes.
+  - file: scripts/north_star_shortlist.py
+    action: Modify
+    purpose: >-
+      DEFAULT_INDEX_PATH and the module's own root go. index_path() returns the path role decisions_index at call time, and main() reads
+      that file. The docstring names the one new import, scripts.paths. shortlist() and carriers() do not change.
+  - file: tests/release/test_north_star_shortlist_ships.py
+    action: Create
+    purpose: The boundary and the bucket on the live tree, and the command in a fixture project that has its own decision index.
+  - file: tests/test_north_star_shortlist.py
+    action: Modify
+    purpose: >-
+      The cases that set DEFAULT_INDEX_PATH replace index_path instead, with the same assertions. The import test takes the name
+      test_only_first_party_imports_are_the_models_and_the_resolver and its exact set gains scripts.paths.
+bundled_recommendations: [rec-8078]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A projection that prints which Decisions carry a north star; it takes no items from a source to act on.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - scripts/north_star_shortlist.py is core_engine, and no edge of the release boundary's list names it, as the importer or as the imported module.
+  - In a project with its own docs/decisions-index.json, the command prints a shortlist made of that project's Decision numbers.
+  - The module imports scripts.north_star_models and scripts.paths and nothing else of this repository, and importing it still prints nothing and reads nothing.
+  - In this repository the command prints what it prints on main for every active north star and the mission.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The boundary and the bucket on the live tree, and the command in a project with its own index.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/release/test_north_star_shortlist_ships.py::test_no_shipped_code_imports_a_shortlist_that_stays_here
+      tests/release/test_north_star_shortlist_ships.py::test_the_shortlist_ships
+      tests/release/test_north_star_shortlist_ships.py::test_the_command_reads_the_index_of_the_active_project
+      tests/test_north_star_shortlist.py::TestImportHygiene::test_only_first_party_imports_are_the_models_and_the_resolver
+    expected: exit 0; red before (the first file is absent; with both test files put on main's tree, all four tests fail).
+    fix_if: an edge is listed or the command reads another index; correct the row or the read, never the check or the test
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: north-star-shortlist-ships
+  - step: 2
+    phase: pre-deploy
+    action: Against the merge base, only the one edge into the module went, none is new, and the command's answer here is the same. Run it on the committed build, after a fetch of origin/main.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import contextlib
+      import io
+      import json
+      import subprocess
+
+      from scripts import north_star_shortlist as now_module
+      from scripts.checks import _common
+      from scripts.checks.contracts import release_import_boundary as boundary
+      from scripts.north_star_models import load_north_star
+
+
+      def git(*args):
+          return subprocess.run(["git", *args], capture_output=True, check=True, text=True, encoding="utf-8").stdout
+
+
+      base = git("merge-base", "HEAD", "origin/main").strip()
+      now, before = boundary.read_side(_common.ROOT).edges, boundary._base_side(_common.ROOT, base).edges
+      assert not now - before, now - before
+      assert before - now == {("scripts.personas.scout_input", "scripts.north_star_shortlist")}, sorted(before - now)
+      print("only the edge into scripts.north_star_shortlist is gone")
+      print(len(before), "edges before,", len(now), "now")
+      doc = load_north_star()
+      ids = ["mission", *sorted(doc.active_ids())]
+      rows = json.loads((_common.ROOT / "docs" / "decisions-index.json").read_text(encoding="utf-8"))["decisions"]
+      with contextlib.redirect_stdout(io.StringIO()) as out:
+          assert now_module.main(ids) == 0
+      assert json.loads(out.getvalue()) == now_module.shortlist(ids, doc, rows)
+      EOF
+    expected: exit 0 and the first line printed; red before (no edge has gone).
+    fix_if: an edge is new or another one went, or the command read another index; correct the row or the read, never the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A claim about this branch's own diff; step 1 and the registered boundary check hold the result afterwards.
+  - step: 3
+    phase: pre-deploy
+    action: The suites of the module, the scout lane, the scout input, the session preflight that imports it and the release table, and the checks that judge the table, the log, the path roles and a shipping module's paths.
+    command: |-
+      set -e
+      bin/venv-python -m pytest -q -n 4 tests/test_north_star_shortlist.py tests/test_north_star_models.py tests/test_decision_scout_north_star_lane.py tests/personas/test_scout_input.py tests/checks/contracts/test_release_import_boundary.py tests/checks/contracts/test_validate_release_classification.py tests/checks/contracts/test_release_classification_headroom.py tests/release/test_shipped_contract_form.py
+      bin/venv-python - <<'EOF'
+      from scripts.checks import registry
+
+      failed = []
+      for name in ("validate_release_classification", "validate_release_import_boundary", "validate_project_configuration", "validate_file_location_roots", "validate_tier_b_membership", "validate_contract_drift", "validate_decision_id_patterns", "validate_shipped_decision_citations", "check_source_registry"):
+          registry.resolve(name)(failed)
+      assert not failed, failed
+      EOF
+    expected: every command exits 0. The same suites and checks pass on main with main's own test files, because they hold what must stay true.
+    fix_if: a check or a test fails; correct the code, the row or the log row, never the assertion or the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Suites and checks that every full tier already runs.
+test_obligations:
+  - source: config/release/classification_rows.yaml
+    behavior: no edge of the release boundary has either end in the module
+    verification_step: 1
+    test_selector: tests/release/test_north_star_shortlist_ships.py::test_no_shipped_code_imports_a_shortlist_that_stays_here
+    red_green_expectation: red before (one edge), green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: the amendment log names the plan and stays within its limits
+    verification_step: 3
+    test_selector: tests/checks/contracts/test_validate_release_classification.py
+    waiver_reason: One terse log row that changes no behaviour. validate_release_classification in the same step fails when the rows file changes without it.
+  - source: scripts/north_star_shortlist.py
+    behavior: the command reads the decision index of the active project
+    verification_step: 1
+    test_selector: tests/release/test_north_star_shortlist_ships.py::test_the_command_reads_the_index_of_the_active_project
+    red_green_expectation: red before (it reads the index beside its own code), green after
+weakening_dispositions:
+  - {candidate: "[test-removed] tests/test_north_star_shortlist.py::TestImportHygiene::test_only_first_party_import_is_north_star_models", disposition: planned-change, cite: "acceptance_criteria[2]"}
+constraints:
+  - Nothing is loosened (Decision 235). The import test still holds an exact set of first-party imports, now of two names.
+  - release-classification.yaml gets one terse amendment row (Decisions 282 and 327); no rule, pin or budget changes.
+  - scripts/personas/scout_input.py does not change. It calls the pure function with rows that it read itself.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Why this one: it waits for no open change. One import of shipping code ends here; the build of rec-8077 takes two others, so the build measures again and no step holds a count."
+  - "Settled by a blind consult (2027-01-01): an exact core_engine row. The shipped decision-scout skill runs the command, so leaving the module here or copying its function into the scout input was no answer."
+  - "The path role decisions_index exists (scripts/paths/roles.yaml, project root), so no role changes. load_north_star() still finds north-star.yaml from its own location: PLAN-optional-contracts-by-role (rec-7291, merged, not built) moves that read onto an optional role, in scripts/north_star_models.py. Neither build waits for the other."
+  - "Not part of it: rec-4920 (index rows that are not well formed) edits the same module in other lines; whichever comes second takes main in."
+  - "scripts/preflight/emergent_north_star.py also imports carriers; it stays here and does not change."
+  - "Same files, open: PR 4204 (rec-7811) and PR 4245 (PLAN-code-reviewer-remove) edit both classification files, and PR 2731 the contract. They share only the top of the log and the list; whichever merges second takes main in and keeps every row. PR 4204 also moves scripts.paths; the import line here follows whichever name main has."
+  - "Prototype: /mnt/project-files/project-config/rec-8078/PROTOTYPE.diff (outside the repository; made on c85c2fa6). Steps 1 to 3 pass on it and step 2 prints 74 and 73."
+  - "Kept as it is: the graduated shard north-star-shortlist-projection (it runs tests/test_north_star_shortlist.py)."
+  - "Other merged plans, not built, also add a row to release-classification.yaml (plan_obligations lists them); whichever builds second takes main in."
+  - "selection_budget: breadth_waived, 70 test files of 1793, because the path of the release table is read by many tests. The scope is the smallest that closes the edge, so the breadth is declared."
+  - "Nothing deploys: no changed path is in a Lambda manifest."
+  - "Decision-scout round 1 (926cc2cf7): NO_FLAGS. CITE dec:235, dec:243, dec:282, dec:292, dec:301, dec:327. Decisions triaged: 283 of 283. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.7 3/5 -- A release that holds what its shipped code imports, and reads the adopter's own decision index, supports an adopter-owned core. It closes one import edge; the north-star read still waits on another plan."
+  - "red_overlap: clear (2027-01-01). The build runs it again."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:1506c7b12f2c7e6497b2442caf5d553468674d93f5a6f19da884576713ec2165"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164343162261"
+    blocking: 0
+    nits: 8
+    category_consistency: []
+    findings:
+      - {id: "6:context[8]", severity: nit, origin: judgement, anchor: "context[8]", subject: "Measure the other plans and pull requests on the two classification files again at the rebase; keep every row", disposition: build-note}
+      - {id: "5d:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "Read nothing at import is held by reading the diff: no path or role is resolved at module level", disposition: build-note}
+      - {id: "10:context[2]", severity: nit, origin: judgement, anchor: "context[2]", subject: "After taking main in, confirm that load_north_star() without an argument still reads this repository's north star, then run step 2 again", disposition: build-note}
+      - {id: "12c-1:test_obligations[1]", severity: nit, origin: judgement, anchor: "test_obligations[1]", subject: "The log row is held by validate_release_classification and validate_contract_drift in step 3; the named suite only holds the check's logic", disposition: build-note}
+      - {id: "12o:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "Step 3 adds nothing to graduate; the same two checks hold the new log row in every full tier", disposition: build-note}
+      - {id: "5d:verification_plan[1]", severity: nit, origin: judgement, anchor: "verification_plan[1]", subject: "main() also catches ProjectRootNotFound from the role lookup, prints one line and returns 1; cover it with a test", disposition: build-note}
+      - {id: "6:constraints[3]", severity: nit, origin: judgement, anchor: "constraints[3]", subject: "Decision 55 is the template's standing constraint and no subject of this plan; nothing to change", disposition: build-note}
+      - {id: "5d:verification_plan[0]", severity: nit, origin: judgement, anchor: "verification_plan[0]", subject: "Keep the four failures on main's code as the red-before record; the boundary test reads _common.ROOT and never patches it", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Before editing: list the edges into scripts.north_star_shortlist on the base (release_import_boundary --list). A new importer is no reason to stop; a new import from the module to one that stays is a plan defect."
+  - "The tests first: the new file with the three tests that step 1 names, and the edits in tests/test_north_star_shortlist.py. The boundary test reads _common.ROOT and never patches it; the command's test uses the fixture project and plants an index whose Decision numbers this repository's index would not give for the mission."
+  - "scripts/north_star_shortlist.py: index_path() over role(\"decisions_index\"), called in main(); no path is built at import."
+  - The row for the module and the amendment row.
+  - "The graduation shard ontheloop/verification_registry/entries/north-star-shortlist-ships.yaml: check_id and plan_slug north-star-shortlist-ships, primitive_slot test_selector, guard_target scripts/north_star_shortlist.py, graduated_at the build's date, graduated_by implement-agent, check_spec node_id tests/release/test_north_star_shortlist_ships.py::test_the_command_reads_the_index_of_the_active_project."
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-8078; read it back as closed. rec-6718 stays open for the next groups.
+  - 'Report: what was implemented, verification results, and the counts step 2 prints'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.
