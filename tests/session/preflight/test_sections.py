@@ -7,7 +7,7 @@ import subprocess
 import sys
 from contextlib import ExitStack
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -79,6 +79,13 @@ def test_only_a_key_that_no_section_has_is_named_as_not_provided(monkeypatch: py
     assert report["repository_sections"]["not_provided"] == ["nobodys_signal"]
 
 
+def test_a_provided_key_is_not_named_as_not_provided(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sections, "SECTION_KEYS", ("own_signal", "nobodys_signal"))
+    _install(monkeypatch, _section("first", lambda: {"own_signal": 1}))
+    _, report = _run_main()
+    assert report["own_signal"] == 1 and report["repository_sections"]["not_provided"] == ["nobodys_signal"]
+
+
 def test_the_dependabot_section_reports_and_prints_the_backlog(capsys: pytest.CaptureFixture[str]) -> None:
     backlog = {"open_total": 1, "by_ecosystem": {"pip": 1}, "stranded": [{"number": 7}], "quota_saturated": []}
     with patch("scripts.preflight.dependabot.check_stranded_prs", return_value=backlog):
@@ -110,6 +117,40 @@ def test_a_module_that_cannot_be_loaded_is_never_read_as_absent(
     assert (state["status"], state["reason"]) == ("failed", reason)
     assert state["not_provided"] == [] and "dependabot_stranded_prs" not in report
     assert f"CRITICAL: scripts.preflight._repository_sections cannot be used: {reason}" in capsys.readouterr().out
+
+
+def test_a_failing_module_lookup_is_reported_not_raised(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A module object without a spec makes the real importlib.util.find_spec raise.
+    monkeypatch.setitem(sys.modules, sections.REPOSITORY_SECTIONS, ModuleType(sections.REPOSITORY_SECTIONS))
+    code, report = _run_main()
+    reason = "ValueError: scripts.preflight._repository_sections.__spec__ is None"
+    assert code == 1
+    assert report["repository_sections"] == {"status": "failed", "reason": reason, "sections": {}, "not_provided": []}
+    assert f"CRITICAL: scripts.preflight._repository_sections cannot be used: {reason}" in capsys.readouterr().out
+
+
+def test_an_entry_that_is_no_section_is_reported_not_raised(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_repository_sections, "SECTIONS", (_section("first", lambda: {"own_signal": 1}), ("second", ())))
+    code, report = _run_main()
+    assert code == 1 and "own_signal" not in report
+    state = report["repository_sections"]
+    assert (state["status"], state["reason"]) == ("failed", "TypeError: SECTIONS holds entries that are no Section: ['tuple']")
+
+
+def test_a_section_whose_lines_cannot_be_printed_is_a_failed_section(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def show(values: dict[str, Any]) -> None:
+        raise KeyError("open_total")
+
+    _install(monkeypatch, _section("first", lambda: {"own_signal": 1}, show))
+    code, report = _run_main()
+    reason = "its lines cannot be printed: KeyError: 'open_total'"
+    assert code == 0 and report["own_signal"] is None
+    assert report["repository_sections"]["sections"] == {"first": {"status": "failed", "reason": reason}}
+    assert f"Preflight section first FAILED, its report keys are null: {reason}" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("returned", [{}, {"own_signal": 1, "other": 2}, ValueError("no answer")])
