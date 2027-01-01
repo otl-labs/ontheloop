@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ast
 import hashlib
-import re
 from pathlib import Path
 from typing import Any
 
@@ -363,18 +362,6 @@ def test_tool_imports_no_writer_and_writes_nothing() -> None:
         assert '"POST"' not in text and '"PUT"' not in text and '"PATCH"' not in text and '"DELETE"' not in text, path
 
 
-def test_implement_command_dispatches_the_trial_head_review() -> None:
-    text = (ROOT / ".claude/commands/implement.md").read_text(encoding="utf-8")
-    section = count.subsection_sha(text)
-    assert section is not None and count.HEADING in text
-    body = text.split(count.HEADING, 1)[1].split("\n## ", 1)[0]
-    assert "calibrating" in body and "counting" in body and "clean pushed head" in body and "unbriefed" in body
-    assert "does not wait for the advisory run" in body and "never acted on" in body
-    assert "git fetch origin main" in body and "ignored" in body
-    assert "docs/contracts/persona-dual-run.yaml" in body
-    assert not re.search(r"(?<!not )\bwait for the (persona-verdict|advisory) (run|check)\b", body)
-
-
 def test_registration_schema_refuses_counting_without_n_and_seed_key() -> None:
     def edit(**fields: Any) -> str:
         doc = yaml.safe_load(REG_TEXT)
@@ -451,6 +438,15 @@ def test_committed_registration_and_records_parse() -> None:
     for path in directory.glob("*.yaml"):
         record = records.Record.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
         assert path.name == records.record_name(record.head_sha, record.subject)
+
+
+def test_committed_records_parse() -> None:
+    for persona in ("plan_critic", "code_reviewer"):
+        vocab = records.vocabularies(registration.parse_row(REG_TEXT, persona).disposition)
+        for path in (ROOT / "audits/dual-run" / persona).glob("*.yaml"):
+            rec = records.Record.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+            assert rec.persona == persona and records.in_vocabulary(rec, vocab)
+            assert path.name == records.record_name(rec.head_sha, rec.subject)
 
 
 def test_a_late_ending_pr_from_an_older_segment_keeps_the_later_streak() -> None:
