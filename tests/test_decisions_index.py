@@ -20,16 +20,22 @@ from unittest.mock import patch
 import pytest
 
 from scripts.decisions_index import (
-    _LIVE_PATH,
     _derive_category_tags,
     build_excerpts,
     build_index,
     build_triage_excerpt,
     check_index_freshness,
+    index_path,
     main,
     serialize_index,
 )
-from scripts.decisions_md import decision_header_numbers, extract_entry_envelope, parse_decisions_md, status_is_superseded
+from scripts.decisions_md import (
+    decision_header_numbers,
+    decision_paths,
+    extract_entry_envelope,
+    parse_decisions_md,
+    status_is_superseded,
+)
 from tests.fixtures.project_root import fixture_project  # noqa: F401
 
 
@@ -39,6 +45,22 @@ def _live_rows(idx: dict) -> list[dict]:
 
 def _tagged_rows(idx: dict) -> list[dict]:
     return [entry for entry in idx["decisions"] if "category_tags" in entry]
+
+
+def test_index_and_freshness_follow_the_active_project(fixture_project, monkeypatch) -> None:  # noqa: F811
+    live, archive = decision_paths()
+    live.parent.mkdir(parents=True, exist_ok=True)
+    live.write_text("## Decision 900001: Ours (Decided)\n\n**Intent:** x\n", encoding="utf-8")
+    archive.write_text("## Decision 900000: Old (Decided)\n\n**Intent:** y\n", encoding="utf-8")
+    assert {x["number"]: x["live"] for x in build_index()["decisions"]} == {900000: False, 900001: True}
+    assert [x["number"] for x in build_excerpts(None)] == [900001]
+    failed: list[str] = []
+    assert check_index_freshness(failed) is None and "docs/decisions-index.json is missing" in failed[0]
+    monkeypatch.setattr("sys.argv", ["decisions_index", "--write"])
+    main()
+    assert index_path().is_relative_to(fixture_project) and index_path().is_file()
+    failed = []
+    assert check_index_freshness(failed) == 2 and failed == []
 
 
 class TestDeterminism:
@@ -229,17 +251,11 @@ class TestLiveField:
 
     def test_live_matches_file_provenance(self) -> None:
         idx = build_index()
-        live_numbers = decision_header_numbers(paths=[_LIVE_PATH])
+        live_numbers = decision_header_numbers(paths=decision_paths()[:1])
         indexed_live = {x["number"] for x in idx["decisions"] if x["live"]}
         indexed_archive = {x["number"] for x in idx["decisions"] if not x["live"]}
         assert indexed_live == live_numbers
         assert indexed_archive == {x["number"] for x in idx["decisions"]} - live_numbers
-
-    def test_index_reads_its_own_checkout_whatever_the_active_project(self, fixture_project) -> None:  # noqa: F811
-        """The index is generated beside its generator (rec-6816): the reader's project-following default never reaches it."""
-        idx = build_index()
-        assert {x["number"] for x in idx["decisions"] if x["live"]} == decision_header_numbers(paths=[_LIVE_PATH])
-        assert len(build_excerpts(None)) == sum(x["live"] for x in idx["decisions"]) > 0
 
     def test_live_is_bool_not_truthy_value(self) -> None:
         idx = build_index()
@@ -443,7 +459,7 @@ class TestCheckIndexFreshnessDirect:
 
     def test_fails_when_export_is_absent(self, tmp_path) -> None:
         missing = tmp_path / "nonexistent.json"
-        with patch("scripts.decisions_index._EXPORT_PATH", missing):
+        with patch("scripts.decisions_index.index_path", return_value=missing):
             failed: list[str] = []
             compared = check_index_freshness(failed)
         assert len(failed) == 1
@@ -453,7 +469,7 @@ class TestCheckIndexFreshnessDirect:
     def test_fails_when_export_is_unreadable_json(self, tmp_path) -> None:
         export_path = tmp_path / "decisions-index.json"
         export_path.write_text("not valid json {{{", encoding="utf-8")
-        with patch("scripts.decisions_index._EXPORT_PATH", export_path):
+        with patch("scripts.decisions_index.index_path", return_value=export_path):
             failed: list[str] = []
             compared = check_index_freshness(failed)
         assert len(failed) == 1
@@ -463,7 +479,7 @@ class TestCheckIndexFreshnessDirect:
     def test_fails_when_export_is_stale(self, tmp_path) -> None:
         export_path = tmp_path / "decisions-index.json"
         export_path.write_text(json.dumps({"decisions": [], "metadata": {}}), encoding="utf-8")
-        with patch("scripts.decisions_index._EXPORT_PATH", export_path):
+        with patch("scripts.decisions_index.index_path", return_value=export_path):
             failed: list[str] = []
             compared = check_index_freshness(failed)
         assert len(failed) == 1
@@ -473,7 +489,7 @@ class TestCheckIndexFreshnessDirect:
     def test_passes_when_export_is_fresh(self, tmp_path) -> None:
         export_path = tmp_path / "decisions-index.json"
         export_path.write_text(json.dumps(build_index(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        with patch("scripts.decisions_index._EXPORT_PATH", export_path):
+        with patch("scripts.decisions_index.index_path", return_value=export_path):
             failed: list[str] = []
             compared = check_index_freshness(failed)
         assert not failed
@@ -486,7 +502,7 @@ class TestMainCLI:
 
     def test_write_regenerates_the_export(self, tmp_path, monkeypatch) -> None:
         export_path = tmp_path / "decisions-index.json"
-        monkeypatch.setattr("scripts.decisions_index._EXPORT_PATH", export_path)
+        monkeypatch.setattr("scripts.decisions_index.index_path", lambda: export_path)
         monkeypatch.setattr("sys.argv", ["decisions_index", "--write"])
         main()
         assert export_path.exists()
@@ -495,14 +511,14 @@ class TestMainCLI:
     def test_check_exits_zero_when_fresh(self, tmp_path, monkeypatch) -> None:
         export_path = tmp_path / "decisions-index.json"
         export_path.write_text(json.dumps(build_index(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        monkeypatch.setattr("scripts.decisions_index._EXPORT_PATH", export_path)
+        monkeypatch.setattr("scripts.decisions_index.index_path", lambda: export_path)
         monkeypatch.setattr("sys.argv", ["decisions_index", "--check"])
         main()  # does not raise SystemExit when fresh
 
     def test_check_exits_one_when_stale(self, tmp_path, monkeypatch) -> None:
         export_path = tmp_path / "decisions-index.json"
         export_path.write_text(json.dumps({"decisions": [], "metadata": {}}), encoding="utf-8")
-        monkeypatch.setattr("scripts.decisions_index._EXPORT_PATH", export_path)
+        monkeypatch.setattr("scripts.decisions_index.index_path", lambda: export_path)
         monkeypatch.setattr("sys.argv", ["decisions_index", "--check"])
         with pytest.raises(SystemExit) as exc_info:
             main()

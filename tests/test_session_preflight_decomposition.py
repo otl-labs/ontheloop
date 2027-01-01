@@ -143,12 +143,14 @@ FROZEN_REPORT_KEYS = frozenset(
         "forward_fix_recursion_alert",
         "budget_bypass_alert",
         "budget_breach_summary",
-        "dependabot_stranded_prs",
         "endstate_drift",
         "prose_context",
+        # the sections of this repository alone (scripts/preflight/sections.py), and their states
+        "dependabot_stranded_prs",
+        "repository_sections",
     }
 )
-assert len(FROZEN_REPORT_KEYS) == 56, "frozen report key list itself drifted -- fix the constant, not the assertion"
+assert len(FROZEN_REPORT_KEYS) == 57, "frozen report key list itself drifted -- fix the constant, not the assertion"
 
 # Frozen export list: every public function + every test-referenced private symbol from the
 # pre-refactor module (facade-resident + all 9 domain modules + _common + the back-compat
@@ -388,7 +390,7 @@ class TestReportSchemaFreeze:
     def test_report_key_set_matches_frozen_keys(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
         _, report, _ = _run_stubbed_main(tmp_path, capsys)
         assert set(report.keys()) == FROZEN_REPORT_KEYS
-        assert len(report.keys()) == 56
+        assert len(report.keys()) == 57
 
 
 class TestFacadeCompleteness:

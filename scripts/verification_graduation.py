@@ -39,7 +39,7 @@ from scripts.checks.verification._graduation_git import run_git as _run_git
 from scripts.checks.verification._role_at_ref import role_rel_at_ref
 from scripts.checks.verification.validate_verifier_hermeticity import _verifier_is_non_hermetic
 from scripts.contract_rules import parse_yaml
-from scripts.paths import role_rel
+from scripts.paths import current, role_rel
 from scripts.verification_checks import (
     CANONICAL_SLOTS,
     BaseCheck,
@@ -54,9 +54,6 @@ from scripts.verification_checks import (
     TestSelectorCheck,
     is_admitted,
 )
-
-ROOT = Path(__file__).resolve().parent.parent
-
 
 # ---------------------------------------------------------------------------
 # Registry loader: <verification_registry role>/entries/<check_id>.yaml (VF-01 re-grain)
@@ -73,6 +70,11 @@ ROOT = Path(__file__).resolve().parent.parent
 ENTRIES_DIRNAME = "entries"
 DEPRECATED_DIRNAME = "deprecated"
 LEGACY_FLAT_BASENAME = "registry.yaml"
+
+
+def _root(repo_root: str | Path | None) -> Path:
+    """The tree a caller names, or the active project."""
+    return Path(repo_root) if repo_root is not None else current().project_root
 
 
 def registry_dir_rel() -> Path:
@@ -102,7 +104,7 @@ if not TYPE_CHECKING:
 
 def shard_path_for(check_id: str, repo_root: str | Path | None = None) -> Path:
     """The on-disk path a graduated record for `check_id` lives (or would be written) at."""
-    root = Path(repo_root) if repo_root is not None else ROOT
+    root = _root(repo_root)
     return root / entries_rel() / f"{check_id}.yaml"
 
 
@@ -116,7 +118,7 @@ def load_entries(repo_root: str | Path | None = None) -> list[dict]:
     Raises GraduationError (fail-loud, Decision 55) on a malformed or non-mapping shard -- a
     silent skip would make a live record invisible to the differential gate without a trace.
     """
-    root = Path(repo_root) if repo_root is not None else ROOT
+    root = _root(repo_root)
     entries_dir = root / entries_rel()
     if not entries_dir.is_dir():
         return []
@@ -171,7 +173,7 @@ def entries_at_ref(ref: str, repo_root: str | Path | None = None) -> list[dict] 
     A caller distinguishes (iv) from a genuinely empty baseline via the None/list[dict] return
     type -- None means "could not determine", never "determined empty."
     """
-    root = Path(repo_root) if repo_root is not None else ROOT
+    root = _root(repo_root)
     if not _ref_resolves(ref, root):
         return None  # (iv)
 
@@ -297,12 +299,9 @@ def materialize_check(row: dict) -> BaseCheck:
 # ---------------------------------------------------------------------------
 
 
-# Allowlisted interpreter tokens the environment probe recognises, longest-first so a
-# whole-word match on "bin/venv-python" is found before "python" is ever attempted at the
-# same span -- see _probed_interpreter_tokens for why order alone isn't the whole story.
-_INTERPRETER_ALLOWLIST: tuple[str, ...] = ("bin/venv-python", "python3", "python", "bash", "sh")
-
-_INTERPRETER_TOKEN_RE = re.compile(r"\b(?:" + "|".join(re.escape(tok) for tok in _INTERPRETER_ALLOWLIST) + r")\b")
+# The interpreter names the environment probe recognises, the virtualenv wrapper first.
+_INTERPRETERS = ("venv-python", "python3", "python", "bash", "sh")
+_INTERPRETER_TOKEN_RE = re.compile(rf"(?<![\w.+@~-])[\w.+@~-]+/+{_INTERPRETERS[0]}\b|\b(?:{'|'.join(_INTERPRETERS)})\b")
 
 # Slots whose materialized check carries a `.command` list a subprocess actually execs.
 # test_selector always runs via sys.executable (verification_checks.py's TestSelectorCheck),
@@ -313,14 +312,17 @@ _PROBEABLE_SLOTS: frozenset[str] = frozenset({"command_exit_zero", "command_outp
 
 
 def _probed_interpreter_tokens(command: list[str]) -> list[str]:
-    """Distinct allowlisted interpreter tokens appearing anywhere in `command` (not just
-    argv[0]) -- a bash- or timeout-headed row can still invoke bin/venv-python in its body
-    (29 of 139 cohort rows have this shape; a head-only probe is blind to all 29). Matched on
-    regex word boundaries, never bare substrings: a naive substring scan finds "sh" inside
-    "shard", "push", "shell", "shutil", "sha256" (42 spurious hits across the live corpus).
-    Because re.finditer finds leftmost non-overlapping matches, a "bin/venv-python" occurrence
-    is consumed whole before the engine ever considers the "python" tail inside it as a
-    separate start position, so the same token instance is never double-counted.
+    """The distinct interpreters that `command` names, in the order it first names them.
+
+    The whole command is read, not argv[0] alone, because a bash- or timeout-headed row can call the wrapper in its
+    body. A name counts where the characters beside it aren't letters, digits or underscores, so "sh" isn't found in
+    "shard" or "push". The venv-python wrapper keeps the one folder it is named in, and the "python" at its end isn't
+    counted again.
+
+    Not covered: folders above that one are left off, and a folder name is cut or dropped at a space, "$", a bracket or
+    a backslash; a program whose name holds none of the names gives nothing, even if it starts an interpreter; and a
+    name beside a dot, hyphen or slash still counts inside a longer one, such as the "sh" of run.sh or the "python" of
+    my-python (rec-3347).
     """
     text = " ".join(command)
     seen: list[str] = []
@@ -358,16 +360,15 @@ def _probe_interpreter(token: str, revert_worktree: Path) -> tuple[bool, str]:
 
 def _probe_environment_on_fail(row: dict, check: BaseCheck, wt_root: Path) -> None:
     """Before a revert-leg FAIL is attributed to content, prove the revert worktree could
-    execute every allowlisted interpreter token the check's command references.
+    launch every interpreter that _probed_interpreter_tokens finds in the check's command.
 
     Raises GraduationError (fail-loud, Decision 55) naming the check_id, the unrunnable token,
     and its exit code/detail the moment any probed token cannot launch -- this is the gate
     that stops an environment defect (e.g. a missing .venv) from being misread as the check
-    discriminating between pre- and post-change content. A command whose interpreter falls
-    outside the allowlist, or that reaches here via a non-probeable slot, is simply not probed
-    -- the probe is a positive detector only and must never manufacture a failure for an
-    unrecognised head (two `timeout`-headed rows already live on main; their bodies still
-    surface bin/venv-python/bash and get probed via the whole-command scan).
+    discriminating between pre- and post-change content. A command that names no recognised
+    interpreter, or that reaches here via a non-probeable slot, is simply not probed -- the
+    probe is a positive detector only and must never manufacture a failure for an
+    unrecognised head.
     """
     if row.get("primitive_slot") not in _PROBEABLE_SLOTS:
         return
@@ -471,7 +472,7 @@ def run_differential(
     worktree_for: Callable[[str], Path] | None = None,
 ) -> DifferentialOutcome:
     """Kernel-entry differential (VF-06 c2): `base_ref` (default origin/main) must FAIL, HEAD/live must PASS."""
-    root = Path(repo_root) if repo_root is not None else ROOT
+    root = _root(repo_root)
     head_check = materialize_check_in_tree(row, root)
     live = head_check.run()
     if live.status != CheckStatus.PASS:
@@ -543,7 +544,7 @@ def run_verifier_differential(
     NON_HERMETIC_BY_CONSTRUCTION: cannot yield a reliable fail-on-revert -- returns an
     advisory skip (does not block; documented residue distinct from c2's strict refusal).
     """
-    root = Path(repo_root) if repo_root is not None else ROOT
+    root = _root(repo_root)
     abs_path = root / verifier_file
     try:
         source = abs_path.read_text(encoding="utf-8")

@@ -16,6 +16,7 @@ import pytest
 
 from scripts import verification_graduation as vg
 from scripts.backlog_health import probe
+from scripts.checks import _common
 from scripts.verification_checks import CheckStatus, CommandExitZeroCheck
 
 from .conftest import _commit_all, _git, _init_repo
@@ -54,7 +55,7 @@ class TestProvisionedDifferential:
             "primitive_slot": "command_exit_zero",
             "check_spec": {"command": ["bin/venv-python", "-c", "print(1)"]},
         }
-        outcome = vg.run_differential(row, repo_root=vg.ROOT)
+        outcome = vg.run_differential(row, repo_root=_common.ROOT)
         assert not outcome.admitted
         assert "tautological" in outcome.reason, outcome.reason
 
@@ -138,7 +139,7 @@ class TestEnvironmentProbe:
         assert detail
 
     def test_probe_interpreter_success(self) -> None:
-        ok, detail = vg._probe_interpreter("bash", vg.ROOT)
+        ok, detail = vg._probe_interpreter("bash", _common.ROOT)
         assert ok is True
         assert detail == ""
 
@@ -282,8 +283,9 @@ class TestWorktreePackage:
         assert vg.materialize_check_in_tree(row, repo).run().status == CheckStatus.FAIL
 
     def test_a_new_verifier_runs_from_the_worktree_s_package(self, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("PYTHONPATH", f"{repo / 'packages/p/src'}:{vg.ROOT}:{vg.ROOT / 'packages/ontheloop-py/src'}")
-        monkeypatch.setenv("OTL_PROJECT_ROOT", str(vg.ROOT))
+        here = _common.ROOT
+        monkeypatch.setenv("PYTHONPATH", f"{repo / 'packages/p/src'}:{here}:{here / 'packages/ontheloop-py/src'}")
+        monkeypatch.setenv("OTL_PROJECT_ROOT", str(here))
         with vg.git_worktree("HEAD~1", repo_root=repo) as older:
             assert vg._run_verifier_subprocess("otl_probe.verifier", "Probe", older) == "PASS"
         assert vg._run_verifier_subprocess("otl_probe.verifier", "Probe", repo) == "FAIL"

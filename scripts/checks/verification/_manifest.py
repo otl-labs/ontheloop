@@ -15,10 +15,6 @@ ENTRIES: tuple[Entry, ...] = (
         full_segment="full_after_ensure_fresh_dq",
     ),
     Entry(
-        name="validate_handoff_full_tier",
-        module="scripts.checks.verification.validate_handoff_full_tier",
-    ),  # tier-demotion-approved: dec-163 retired: no plan needs a local full run (Decision 325 cl.1, cl.5)
-    Entry(
         name="validate_hermeticity_flags",
         module="scripts.checks.verification.validate_hermeticity_flags",
         pre=True,

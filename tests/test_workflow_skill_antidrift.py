@@ -89,8 +89,10 @@ def test_closure_obligation_requires_caller_disposition() -> None:
     assert "every caller of a deleted writer" in planning or "lists every caller" in planning
     critique = _CRITIQUE_SKILL.read_text(encoding="utf-8")
     assert "replacement_closure_check` (5)" in critique[critique.index("12k.") : critique.index("12l.")]
-    review = Path(".claude/skills/code-review/SKILL.md").read_text(encoding="utf-8")
-    assert "replacement_closure_check" in review
+    reviewer = yaml.safe_load(Path("docs/contracts/personas/code_reviewer.yaml").read_text(encoding="utf-8"))
+    assert "for a deleted writer, every caller removed, rewired or failing loudly" in " ".join(
+        reviewer["prompt_template"].split()
+    )
 
 
 def test_plan_workflow_invokes_obligations_once_at_alignment_sign_off() -> None:

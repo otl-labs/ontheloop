@@ -10,7 +10,7 @@ import pytest
 from scripts.checks import _process_group
 from scripts.checks.decisions.consolidation_inventory import _probe, inventory, probe
 from scripts.checks.decisions.consolidation_inventory.__main__ import main
-from scripts.paths import ProjectRootNotFound, role_rel
+from scripts.paths import ENV_VAR, ProjectRootNotFound, role_rel
 from tests.checks.decisions.consolidation_inventory import build_repo
 
 OUTPUT_RECORD = (
@@ -166,6 +166,18 @@ def test_a_worktree_without_the_index_module_skips_regeneration(tmp_path: Path) 
     )
     inv = probe(root, inventory(root, [9002]))
     assert inv.probe_failed == "" and any("index regeneration skipped" in n for n in inv.probe_info["notes"])
+
+
+def test_index_regeneration_writes_the_worktree_and_no_inherited_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worktree, other = build_repo(tmp_path / "wt", with_tools=True), build_repo(tmp_path / "other", with_tools=True)
+    monkeypatch.setenv(ENV_VAR, str(other))
+    indexes = [root / "docs/decisions-index.json" for root in (worktree, other)]
+    for index in indexes:
+        index.write_text("{}", encoding="utf-8")
+    _probe._regenerate_index(worktree, {"notes": []})
+    assert [index.read_text(encoding="utf-8") == "{}" for index in indexes] == [False, True]
 
 
 def test_an_index_regeneration_timeout_is_a_probe_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

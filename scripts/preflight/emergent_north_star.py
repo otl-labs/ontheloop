@@ -17,7 +17,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from scripts.decisions_index import build_triage_excerpt
+from scripts import decisions_index
 from scripts.decisions_md import parse_decisions_md
 from scripts.north_star_models import load_north_star
 from scripts.north_star_shortlist import carriers as north_star_carriers
@@ -46,7 +46,6 @@ MAX_TERMS = 5
 MAX_RISING = 5
 MAX_HUBS = 10
 
-DEFAULT_INDEX = Path("docs/decisions-index.json")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _MONTH = re.compile(r"\d{4}-\d{2}")
 
@@ -192,7 +191,7 @@ def _day(value: Any) -> date | None:
 
 
 def load_entries(index_path: Path | None = None, decisions_paths: list[Path] | None = None) -> list[Entry]:
-    path = DEFAULT_INDEX if index_path is None else Path(index_path)
+    path = decisions_index.index_path() if index_path is None else Path(index_path)
     rows = {r["number"]: r for r in json.loads(path.read_text(encoding="utf-8"))["decisions"]}
     parsed = {r["decision_id"]: r for r in parse_decisions_md(decisions_paths)}
     dated = {n: _day(r.get("decided_date")) for n, r in rows.items()}
@@ -210,7 +209,7 @@ def load_entries(index_path: Path | None = None, decisions_paths: list[Path] | N
             continue
         p = parsed[n]
         body = " ".join(x for x in (p.get("intent"), p.get("problem")) if x)
-        text = f"{p['title']} {body or build_triage_excerpt(p)[0]}"
+        text = f"{p['title']} {body or decisions_index.build_triage_excerpt(p)[0]}"
         serves = row.get("serves")
         out.append(
             Entry(

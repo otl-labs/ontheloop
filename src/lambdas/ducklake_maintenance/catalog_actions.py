@@ -169,7 +169,7 @@ def action_provision_telemetry_catalog(event: dict[str, Any], _con: Any) -> dict
     meta_schema, data_path = event.get("meta_schema"), event.get("data_path")
     if meta_schema != rt.TELEMETRY_PROD_META_SCHEMA:
         raise rt.DuckLakeRuntimeError("provision_telemetry_catalog: meta_schema must be ducklake_telemetry")
-    if data_path != rt.TELEMETRY_PROD_DATA_PATH:
+    if data_path != rt.own_data_path(rt.TELEMETRY_PROD_DATA_PREFIX):
         raise rt.DuckLakeRuntimeError("provision_telemetry_catalog: data_path must be the production telemetry data path")
     if event.get("confirm") != meta_schema:
         raise rt.DuckLakeRuntimeError("provision_telemetry_catalog requires confirm equal to meta_schema")
