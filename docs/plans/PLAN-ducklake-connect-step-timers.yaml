@@ -11,9 +11,12 @@ phase: 'ad_hoc_rec (soft-warn exception category): rec-5042 (Medium, ws-agents-i
   Tier Item Freshness Gate is skipped and no exit criterion closes.'
 closes_criteria: []
 cites:
+- dec:55
+- dec:79
+- dec:88
 - dec:214
 - dec:253
-- dec:88
+- dec:272
 amends: []
 introduces: []
 scope:
@@ -85,7 +88,9 @@ verification_plan:
   expected: '"0 below 100% coverage" and DIAGNOSTIC VERDICT: PASS, exit 0. Run it on the committed build.'
   fix_if: 'a new line is not reached by its home test: add its case to the node there, never a baseline entry'
   hermetic: false
-  graduation: not-applicable
+  graduation: waive
+  graduation_waiver_reason: It passes on main today and reads the committed build, so it cannot fail before the change;
+    the full tier's own coverage check keeps the floor after the merge.
 - step: 3
   phase: post-deploy
   action: The new code is live on the twin and the four live functions (Decision 79). DUCKLAKE_RUN is the first deploy-ducklake-lambdas.yml
@@ -165,6 +170,31 @@ verification_plan:
   after_merge: true
   after_merge_reason: The lines exist only once the deployed functions have opened new connections.
   after_merge_due_days: 14
+- step: 5
+  phase: post-deploy
+  action: 'Decision 79 for ducklake_telemetry_content_reader: the next deploy the operator approves for another change (this
+    build never dispatches one, Decision 272 cl.1) ships a commit containing the build. Waits on the operator; if none came
+    by the proof PR, its row reads UNPROVEN under rec-5333.'
+  command: |
+    git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-ducklake-connect-step-timers.yaml) && test -n "$build" || { echo "WAIT: no build on main"; exit 1; }
+    ok=
+    for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-telemetry-content.yml/runs?status=success&per_page=100' --jq '.workflow_runs[].id'); do
+      job=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.name=="record" and .conclusion=="success") | .id')
+      test -n "$job" || continue
+      deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+      git merge-base --is-ancestor "$build" "$deployed" && ok=contains
+      echo "run $id deployed $deployed ${ok:-lacks the build}"
+      break
+    done
+    test -n "$ok"
+  expected: '"run <id> deployed <sha> contains", exit 0. "lacks the build" means no approved deploy since the merge: a wait,
+    not a failure.'
+  fix_if: the deploy failed (the content channel's own recovery); never dispatch one from here
+  hermetic: false
+  graduation: not-applicable
+  after_merge: true
+  after_merge_reason: Needs the build merged and the operator's next approved deploy-telemetry-content run (Decision 272).
+  after_merge_due_days: 30
 test_obligations:
 - source: src/common/ducklake_runtime.py
   behavior: a new connection reports every step of the connect, each on its own row
@@ -207,9 +237,9 @@ context:
 - The line goes through get_warm_connection, which no script calls. The maintenance functions, ducklake_catalog_dr and the
   churn writers open connections outside it and stay silent; the writer's diagnostic churn action measures one cold connect
   through it and prints one line when it runs. The step list travels in a ContextVar, so a thread never sees another's.
-- 'The transcript content reader bundles both files but deploys only behind the operator''s approval when its own protective
-  set changes (Decision 272), which this does not touch: it gains the line at its next deploy. Its log is not readable here,
-  so step 4 leaves it out.'
+- 'Decision 79, answered: the transcript content reader bundles both files but deploys only on the operator''s approval,
+  for its own protective set (Decision 272 cl.1), which this does not touch. It gains the line at its next deploy, step
+  5 (rec-5333 owns the general rule). Its log is not readable here, so step 4 leaves it out.'
 - 'tests/common/test_ducklake_runtime.py kept: its existing tests reach every changed line of ducklake_runtime.py. Step
   2 was run on the prototype at main 0404836ef: both files pass, ducklake_metrics.py at 100% from its home test alone.'
 - 'Decision-scout rounds 1 and 2: NO_FLAGS. CITE dec:88 (the timers add no catalog query and keep warm reuse), dec:214 (cl.4,
@@ -360,6 +390,39 @@ gate_rounds:
     anchor: scope
     subject: the checklist has the build run plan_obligations first and record the result in the PR
     disposition: fixed
+- gate: plan-critique
+  round: 4
+  verdict: REVISE
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/164793116677
+  blocking: 3
+  nits: 1
+  category_consistency: []
+  findings:
+  - id: 12b:verification_plan
+    severity: blocking
+    origin: mechanical
+    anchor: verification_plan
+    subject: step 5 reads the content reader's next approved deploy, with the command two merged plans use
+    disposition: fixed
+  - id: 6:verification_plan
+    severity: blocking
+    origin: judgement
+    anchor: verification_plan
+    subject: same step; Decisions 79, 272 and 55 are cited and the context answers Decision 79
+    disposition: fixed
+  - id: 12o:verification_plan.step-2
+    severity: blocking
+    origin: mechanical
+    anchor: verification_plan.step-2
+    subject: step 2 is waived with its reason
+    disposition: fixed
+  - id: 5d:verification_plan.step-3.command
+    severity: nit
+    origin: judgement
+    anchor: verification_plan.step-3.command
+    subject: 'Outside tool: the job is named gate / gate; the command was run on deploy run 53020911945, found the sha and
+      printed ducklake_deploy_ok'
+    disposition: disputed
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
@@ -375,7 +438,7 @@ execution_steps:
 - Execute Verification Plan -- run steps 1 and 2; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
 - 'PR body: the transcript content reader gains the line at its next operator-approved deploy. Merge per git-ops.yaml; the
   Resolves trailer rides the proof PR, as post-merge-proof.yaml directs.'
-- Steps 3 and 4, the proof PR with the table in a comment, and the table and verdict in rec-8150's context. Tell the coordinator
+- Steps 3 to 5, the proof PR with the table in a comment, and the table and verdict in rec-8150's context. Tell the coordinator
   the cause in one line.
 - 'Report: what was implemented, verification results'
 rollback: Revert the build commit; the next governed deploy stops the line. No data, schema or configuration changes.
