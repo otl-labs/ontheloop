@@ -18,14 +18,17 @@ scope:
   - file: scripts/preflight/convergence.py
     action: Create
     purpose: >-
-      This repository's half, which has no release row and so stays. check_terraform_pending moves here unchanged from aws_infra.py, and the
-      two functions that print the convergence alerts from summary.py. read_state(inputs) returns the section's four keys; the two alerts
+      This repository's half, which has no release row and so stays. check_terraform_pending moves here from aws_infra.py, and the two
+      functions that print the convergence alerts from summary.py. One thing changes in the move: the function gets its client from
+      aws_infra.s3_client() and doesn't import boto3. read_state(inputs) returns the section's four keys; the two alerts
       come from scripts/preflight/ci_rca_signals.py as today.
   - file: scripts/preflight/aws_infra.py
     action: Modify
     purpose: >-
-      Keeps check_credentials, _handle_credentials_startup and _prime_reader_url, and ships. Its module docstring says what it is for, and
-      two docstrings and the printed warning no longer name this repository's AWS roles and key. No logic changes.
+      Keeps check_credentials, _handle_credentials_startup and _prime_reader_url, and ships. It gains s3_client(), the two lines that
+      build the client in check_terraform_pending today: .importlinter lets this module import boto3 and no new one (Decision 293), so the
+      import stays here and that file is not edited. Its module docstring says what it is for, and
+      two docstrings and the printed warning no longer name this repository's AWS roles and key. No other logic changes.
   - file: scripts/preflight/summary.py
     action: Modify
     purpose: The two convergence printers go; a docstring that points at one names its new module.
@@ -37,12 +40,14 @@ scope:
       main() does today.
   - file: scripts/preflight/sections.py
     action: Modify
-    purpose: Inputs gains creds_status and recs_rows. SECTION_KEYS gains the five keys.
+    purpose: >-
+      Inputs, which rec-8084 adds together with the collect(inputs) signature of every section, gains creds_status and recs_rows.
+      SECTION_KEYS gains the five keys.
   - file: scripts/session/preflight.py
     action: Modify
     purpose: >-
       The convergence read of phase A, its tuple handling, the two alert tasks of phase B, the two print calls, the five report rows and the
-      bucket default go. The inputs are passed by name, with the credentials status and the recs rows.
+      bucket default go, and so does the re-export of check_terraform_pending. The inputs are passed by name, with the credentials status and the recs rows.
   - file: config/release/classification_rows.yaml
     action: Modify
     purpose: One core_engine row, for scripts/preflight/aws_infra.py, in its sorted place.
@@ -58,10 +63,10 @@ scope:
     action: Modify
     purpose: >-
       The new test of the section, which the rec names. _run_main takes the convergence read's answer, and the new staying module is blocked
-      where the entry is loaded without the staying ones. No assertion changes.
+      where the entry is loaded without the staying ones. The helpers already hand inputs to a section since rec-8084. No assertion changes.
   - file: tests/session/preflight/test_aws_infra.py
     action: Modify
-    purpose: The six calls of check_terraform_pending use its new module; a new test holds what a red record adds to the answer.
+    purpose: The six calls of check_terraform_pending use its new module. Two new tests hold what a red record adds to the answer, and that the record is read with the resolved profile.
   - file: tests/test_session_preflight_decomposition.py
     action: Modify
     purpose: >-
@@ -133,6 +138,7 @@ verification_plan:
       tests/session/preflight/test_sections.py::test_the_entry_loads_without_the_modules_behind_the_sections
       tests/session/preflight/test_main_branches.py::TestPytestCurrentTestAbsent::test_s3_log_bucket_defaulted_when_pytest_current_test_absent
       tests/session/preflight/test_aws_infra.py::TestCheckTerraformPending::test_a_red_record_carries_its_identity
+      tests/session/preflight/test_aws_infra.py::TestCheckTerraformPending::test_the_record_is_read_with_the_resolved_profile
       tests/test_session_preflight_decomposition.py::test_every_name_of_a_section_resolves_in_its_own_module
     expected: exit 0; red before (no section has the keys, and the new module is absent).
     fix_if: a key is missing, an alert gets another input or prints another line; correct the section, never the test
@@ -202,7 +208,7 @@ verification_plan:
       from scripts.checks import registry
 
       failed = []
-      for name in ("validate_release_classification", "validate_release_import_boundary", "validate_project_configuration", "validate_ports_contract", "validate_file_location_roots", "validate_decision_id_patterns", "validate_shipped_decision_citations", "validate_sloc_limits", "validate_verification_registry"):
+      for name in ("validate_release_classification", "validate_release_import_boundary", "validate_project_configuration", "validate_ports_contract", "validate_file_location_roots", "validate_decision_id_patterns", "validate_shipped_decision_citations", "validate_sloc_limits", "validate_verification_registry", "validate_import_contracts", "validate_vendor_sdk_boundary", "validate_contract_drift"):
           registry.resolve(name)(failed)
       assert not failed, failed
       EOF
@@ -224,20 +230,20 @@ test_obligations:
     test_selector: tests/session/preflight/test_main_branches.py::TestPytestCurrentTestAbsent::test_s3_log_bucket_defaulted_when_pytest_current_test_absent
     red_green_expectation: red before (its patch target does not exist), green after
   - source: scripts/preflight/sections.py
-    behavior: an absent module names the five keys as not provided
+    behavior: an absent module names every key of SECTION_KEYS as not provided, the five new ones among them
     verification_step: 1
     test_selector: tests/session/preflight/test_sections.py::test_preflight_runs_without_the_repositorys_own_sections
-    red_green_expectation: red before (its patch target does not exist), green after
+    waiver_reason: The test compares the report with SECTION_KEYS itself, so it passes before and after. The same step is red when a section has a key that SECTION_KEYS lacks (test_every_section_of_this_repository_is_there).
   - source: scripts/session/preflight.py
     behavior: the entry passes the credentials status and the recs rows on, and loads without the convergence reader
     verification_step: 1
     test_selector: tests/session/preflight/test_sections.py::test_the_convergence_record_is_a_section
     red_green_expectation: red before (the section is absent), green after
   - source: scripts/preflight/aws_infra.py
-    behavior: the warning still says degraded mode, the command to run and the network secret
-    verification_step: 4
-    test_selector: tests/session/preflight/test_aws_infra.py
-    waiver_reason: Only words change. The tests of this module assert the parts of the warning that a reader acts on, before and after.
+    behavior: the convergence record is read with a client on the resolved profile, and the warning still says what to do
+    verification_step: 1
+    test_selector: tests/session/preflight/test_aws_infra.py::TestCheckTerraformPending::test_the_record_is_read_with_the_resolved_profile
+    red_green_expectation: red before (the module that reads the record is absent), green after
   - source: scripts/preflight/summary.py
     behavior: nothing else in the printed summary changes
     verification_step: 4
@@ -261,6 +267,7 @@ test_obligations:
 constraints:
   - Nothing is loosened (Decision 235). Every name on the frozen list is still checked, one of them in another module, which the operator approved on 2027-01-01. No assertion changes.
   - An unavailable signal is null and never an empty answer (Decision 215 clause 2); recs_rows is None when the recs could not be read.
+  - No new import of an AWS SDK and no edit of .importlinter (Decision 293 clause 2).
   - No new port (Decision 211) and no new setting. aws_infra.py is the half of the ops_verbs port's AWS adapter that preflight needs.
   - release-classification.yaml gets one terse amendment row (Decisions 282 and 327); no rule, pin or budget changes.
   - No rescue agents or workaround loops (Decision 55)
@@ -279,12 +286,74 @@ context:
   - "The sections run one after another until part 5, which adds about 1.5 s to a start-up; part 5 (rec-8086) runs them side by side."
   - "selection_budget: breadth_waived, 72 test files of 1802, because many tests read the release table and fourteen name the patch target that moves."
   - "red_overlap 2027-01-01: blocked by rec-8005 alone (slo_breached, no shared file). Deferral: it is fixed by PR 4215 (ed984211), owned by CI Reform and waits only for its closure. The build runs it again; an open telemetry alarm among rec-8128 to rec-8135 is the Agents in GitHub project's and is deferred the same way."
-  - "Prototype: /mnt/project-files/project-config/rec-8085/PROTOTYPE.diff (outside the repository; made on c41e23eb with the prototypes of rec-8083 and rec-8084 in). Steps 1 to 4 pass on it. On the live store the reports of main and of the prototype hold the same keys and the same five values."
+  - "Prototype: /mnt/project-files/project-config/rec-8085/PROTOTYPE.diff (outside the repository; made on c41e23eb with the prototypes of rec-8083 and rec-8084 in). Steps 1 to 4 pass on it, with the import checks in step 4. On the live store the reports of main and of the prototype hold the same keys and the same five values."
   - "Nothing deploys: no changed path is in a Lambda manifest."
   - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
-  - "Decision scout (GitHub, 2027-01-01): NO_FLAGS. CITE list: 211, 282."
+  - "Decision scout (GitHub, 2027-01-01): NO_FLAGS. CITE list: 211, 282. Decisions triaged: 284 of 284. Serves: NS.1 (score 3)."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: NO_FLAGS, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164794914654", scout_input_fingerprint: "v1:dfa7167260c9754d36bea4ef46505e5f23bfeaa6d0264dec15edba12b5d15e70"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 3
+    nits: 6
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164799998956"
+    findings:
+      - id: "6:scope[scripts/preflight/convergence.py]"
+        severity: blocking
+        origin: judgement
+        anchor: "scope[scripts/preflight/convergence.py]"
+        subject: "The boto3 import stays in aws_infra.py as s3_client(); the new module calls it and .importlinter is not edited."
+        disposition: fixed
+      - id: "5d:scope[scripts/preflight/convergence.py]"
+        severity: blocking
+        origin: judgement
+        anchor: "scope[scripts/preflight/convergence.py]"
+        subject: "Step 4 runs validate_import_contracts, validate_vendor_sdk_boundary and validate_contract_drift; all pass on the changed prototype."
+        disposition: fixed
+      - id: "5c:scope[scripts/preflight/aws_infra.py]"
+        severity: blocking
+        origin: mechanical
+        anchor: "scope[scripts/preflight/aws_infra.py]"
+        subject: "The scope row and a constraint name the import freeze and its outcome: no new importer, no new exception."
+        disposition: fixed
+      - id: "12c-1:test_obligations[2]"
+        severity: nit
+        origin: mechanical
+        anchor: "test_obligations[2]"
+        subject: "The row says that the test passes before and after, and names the test that is red on a missing key."
+        disposition: fixed
+      - id: "5d:scope[scripts/session/preflight.py]"
+        severity: nit
+        origin: judgement
+        anchor: "scope[scripts/session/preflight.py]"
+        subject: "The row says that the re-export of check_terraform_pending goes."
+        disposition: fixed
+      - id: "5d:verification_plan[step 4]"
+        severity: nit
+        origin: mechanical
+        anchor: "verification_plan[step 4]"
+        subject: "validate_contract_drift is in step 4's list."
+        disposition: fixed
+      - id: "5d:scope[scripts/preflight/sections.py]"
+        severity: nit
+        origin: judgement
+        anchor: "scope[scripts/preflight/sections.py]"
+        subject: "The row says that rec-8084 adds Inputs and the collect(inputs) signature, so the test helpers already take it."
+        disposition: fixed
+      - id: "9:context[8]"
+        severity: nit
+        origin: mechanical
+        anchor: "context[8]"
+        subject: "The first execution step is to start only when rec-8084's build is on main."
+        disposition: fixed
+      - id: "7:context[17]"
+        severity: nit
+        origin: mechanical
+        anchor: "context[17]"
+        subject: "The scout's Serves line is quoted."
+        disposition: fixed
+    category_consistency: []
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -292,8 +361,9 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
+  - "Start only when the build of rec-8084 is on main: it adds the Inputs class and the collect(inputs) signature that this one extends. If it is not there, stop and tell the coordinator."
   - "docs/contracts/release-classification.yaml first: the amendment row; then the classification row and SA-37 with its log row."
-  - "scripts/preflight/convergence.py with check_terraform_pending and the two printers moved as they are, and the two sections in _repository_sections.py."
+  - "scripts/preflight/convergence.py with check_terraform_pending and the two printers, and s3_client() in aws_infra.py; then the two sections in _repository_sections.py."
   - "scripts/preflight/sections.py: the two inputs and the five keys. scripts/session/preflight.py: what the scope row says goes; the inputs are passed."
   - "scripts/preflight/aws_infra.py: the words that the scope row names."
   - The tests and patch targets as the scope rows say.
