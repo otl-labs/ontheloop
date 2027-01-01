@@ -1,8 +1,9 @@
 """The human override of a failing verdict check (T4.32 c6): record, digest, origin, approval, lookup and the render verb.
 
 Imports stdlib, scripts.* and (through merge_checks) yaml only, never jsonschema: the render job installs pyyaml alone.
-Names no persona id; persona classes come from merge_checks and each persona add plan registers its own blocking-id
-extractor. Every API error refuses (fail closed). Uses only GH_TOKEN, GITHUB_API_URL and GITHUB_REPOSITORY.
+Persona classes come from merge_checks; EXTRACTORS names the personas whose blocking finding ids an override can cover.
+Every API error refuses (fail closed). Uses only GH_TOKEN, GITHUB_API_URL and GITHUB_REPOSITORY. An override is break glass:
+render refuses one that names no review recommendation, so none can be approved without it, and shows how many came before.
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ ROUTE_RE = re.compile(r"[a-z][a-z0-9_]*(\.[a-z0-9_]+)?")
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 DIGEST_RE = re.compile(r"[0-9a-f]{64}")
 POSINT_RE = re.compile(r"[1-9][0-9]*")
+REVIEW_RE = re.compile(r"rec-[1-9][0-9]*")
 TITLE_RE = re.compile(r"persona-verdict-override (\S+) (\S+) (\S+) (\S+) (\S+)")
 FINDING_RE = re.compile(r"^- (\S+): (.*)$")
 
@@ -96,7 +98,7 @@ def _fixture_ids() -> list[str]:
     return execute.fixture_personas(ROOT)
 
 
-EXTRACTORS: dict[str, Extractor] = {}
+EXTRACTORS: dict[str, Extractor] = {"plan_critic": _fixture_extract}
 
 
 def register_extractor(prefix: str, fn: Extractor) -> None:
@@ -125,6 +127,11 @@ def finding_titles(text: str) -> dict[str, str]:
         if match:
             out[match.group(1)] = match.group(2)
     return out
+
+
+def _line_id(finding_id: str) -> str:
+    """The id as post_verdict.record_text writes it on its finding line, which is the key finding_titles reads back."""
+    return "_".join(finding_id.replace("<!--", "&lt;!--").split())
 
 
 def _get(path: str, token: str | None) -> Any:
@@ -275,6 +282,17 @@ def _clean(title: str) -> str:
     return html.escape(title.replace("`", "").replace("\r", " ").replace("\n", " "))[:TITLE_LIMIT]
 
 
+def earlier(repo: str, token: str | None, route: str) -> int:
+    """How many override runs of this route have succeeded, over the newest 100; a success is an approved one."""
+    query = "event=workflow_dispatch&branch=main&status=success&per_page=100"
+    body = _get(f"/repos/{repo}/actions/workflows/{OVERRIDE_FILE}/runs?{query}", token)
+    runs = body.get("workflow_runs") if isinstance(body, dict) else None
+    if not isinstance(runs, list):
+        raise Refused("the override run list is unreadable")
+    fields = [parse_title(r.get("display_title")) for r in runs if isinstance(r, dict)]
+    return sum(1 for f in fields if f and f["route"] == route)
+
+
 def render(env: dict[str, str]) -> list[str]:
     repo, token = env["GITHUB_REPOSITORY"], env.get("GH_TOKEN")
     fields = parse_title(
@@ -285,6 +303,9 @@ def render(env: dict[str, str]) -> list[str]:
     )
     if fields is None:
         raise Refused("the inputs are not well formed")
+    review = env.get("INPUT_REVIEW_REC", "")
+    if not REVIEW_RE.fullmatch(review):
+        raise Refused("no review recommendation says why the override is needed")
     pull = _get(f"/repos/{repo}/pulls/{fields['pr']}", token)
     head = pull.get("head") if isinstance(pull, dict) else None
     if not (
@@ -306,10 +327,12 @@ def render(env: dict[str, str]) -> list[str]:
     lines = [
         f"# Override request: PR {fields['pr']}, head {fields['head_sha']}, route {route}",
         f"Verdict: {rec['verdict']}",
+        f"Why it is needed: {review}",
+        f"Overrides of {route} approved before this one: {earlier(repo, token, route)}",
         "",
     ]
     for fid in rec["blocking_ids"]:
-        lines += ["```", f"{_clean(fid)}: {_clean(titles.get(fid, ''))}", "```"]
+        lines += ["```", f"{_clean(fid)}: {_clean(titles.get(_line_id(fid), ''))}", "```"]
     return lines
 
 
