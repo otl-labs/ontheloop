@@ -12,7 +12,7 @@ plan_path: docs/plans/PLAN-fewer-telemetry-calls.yaml
 phase: >-
   rec-8148: re-grounds T3.20 c6 and annotates T2.36 c3, both met; closes no criterion.
 closes_criteria: []
-cites: []
+cites: ["dec:88", "dec:215", "dec:235"]
 amends: []
 introduces: []
 scope:
@@ -58,7 +58,7 @@ scope:
   - file: tests/test_telemetry_content.py
     action: Modify
     purpose: >-
-      test_a_thousand_row_session_is_read_in_one_call is added; two tests read PAGE_ROWS instead of a literal 200.
+      Two tests expect a first page of 1,000 rows instead of 200. The file is one line under its size limit, so no test is added.
   - file: tests/common/test_ducklake_content_read_memory.py
     action: Modify
     purpose: The memory tests of whole-transcript reads use the client's PAGE_ROWS, so that they hold for the page it asks for.
@@ -104,19 +104,19 @@ acceptance_criteria:
   - preflight --health still prints the telemetry gauge.
   - The preflight report and plan.md no longer name the recent-session list, and no file under scripts, tests or .claude imports
     or patches its module.
-  - A 1,000-row transcript is read in one content call, and a page too large to answer is still halved.
+  - The session command asks for 1,000 rows on its first page, and a page too large to answer is still halved.
   - The whole-transcript memory tests pass at the page size the client asks for.
   - On a live transcript of more than 1,000 rows, the session command makes fewer calls than one per 200 rows.
 verification_plan:
   - step: 1
     phase: pre-deploy
-    action: Start-up reads no telemetry, and one page holds 1,000 rows.
+    action: Start-up reads no telemetry, and the first page asks for 1,000 rows.
     command: >-
       bin/venv-python -m pytest -q --no-cov
       tests/session/preflight/test_telemetry_health.py::test_preflight_start_makes_no_telemetry_read
-      tests/test_telemetry_content.py::test_a_thousand_row_session_is_read_in_one_call
-    expected: exit 0. Red before - neither node exists on main, so pytest exits 4.
-    fix_if: a telemetry reader is built at start-up, or the session takes more than one call
+      tests/test_telemetry_content.py::test_session_pages_to_completion_and_halves_on_413
+    expected: exit 0. Red before - the first node is missing on main, so pytest exits 4; the second fails there once its 200 is 1,000.
+    fix_if: a telemetry reader is built at start-up, or the first page is another size
     hermetic: true
     graduation: graduate
     graduation_check_id: preflight-start-reads-no-telemetry
@@ -129,7 +129,7 @@ verification_plan:
       tests/common/test_ducklake_content_read_memory.py
     expected: exit 0. It passes on main too, since it guards what already stands; step 1 holds what is new.
     fix_if: a test still patches the deleted module or expects a removed report key
-    hermetic: true
+    hermetic: false
     graduation: waive
     graduation_waiver_reason: Whole test files that every full run already runs; a saved check would repeat them.
   - step: 3
@@ -177,10 +177,10 @@ test_obligations:
     test_selector: tests/session/preflight/test_telemetry_health.py::test_preflight_start_makes_no_telemetry_read
     red_green_expectation: red on main, which builds the telemetry reader twice at start-up; green after
   - source: scripts/telemetry_content.py
-    behavior: a 1,000-row transcript is one call
+    behavior: the first page asks for 1,000 rows, and a 413 answer halves it
     verification_step: 1
-    test_selector: tests/test_telemetry_content.py::test_a_thousand_row_session_is_read_in_one_call
-    red_green_expectation: red on main, which makes five calls; green after
+    test_selector: tests/test_telemetry_content.py::test_session_pages_to_completion_and_halves_on_413
+    red_green_expectation: red on main's code, which asks for 200; green after
   - source: scripts/preflight/session_history.py
     behavior: the deleted module is named nowhere
     verification_step: 3
@@ -191,6 +191,11 @@ test_obligations:
     verification_step: 2
     test_selector: tests/session/preflight/test_telemetry_health.py::test_health_flag_prints_the_telemetry_gauge
     waiver_reason: Only the module docstring changes; the on-demand test passes before and after.
+  - source: docs/ROADMAP-PLATFORM.yaml
+    behavior: two met criteria gain a dated note
+    verification_step: 4
+    command: bin/venv-python -m scripts.session.preflight
+    waiver_reason: Notes on met criteria change no behaviour; the roadmap checks of validate --pre read the file.
 weakening_dispositions:
   - {candidate: "[assertion-changed] tests/common/test_ducklake_content_read_memory.py::test_a_session_tree_read_of_a_busy_day_fits", disposition: planned-change, cite: "acceptance_criteria[4]"}
   - {candidate: "[assertion-changed] tests/test_session_preflight_cache_serving.py::TestPhaseBAbsenceOfReaderCalls::test_main_phase_b_makes_no_reader_calls", disposition: planned-change, cite: "acceptance_criteria[0]"}
@@ -234,6 +239,10 @@ context:
   - >-
     Operator approval, 2027-01-01T22:08Z: "yes for both plans". The question named both changes and the loss of the recent-session
     list. The other plan is rec-5042's live timing test, in its own thread.
+  - >-
+    Decision scout round 1 (Actions, 2027-01-01): NO_FLAGS; CITE dec:215, dec:88, dec:235. Decision 215's Update of 2026-10-16
+    says later changes to the reader-call count are not annotated, so no Decision text changes. The operator's yes names the
+    dropped start-up reads and list, which is the confirmation Decision 235 cl.1 asks for.
   - "Evidence: rec-8148 holds the replay of the reader's 18 pile-ups and the live page-size measurement."
   - >-
     Why 1,000 rows: on a live 2,596-row transcript 200 rows needed 13 calls, 1,000 rows 3 calls and 29 seconds, and 2,000 rows
@@ -243,6 +252,10 @@ context:
     for faster starts (rec-5042). The three alarm recs stay open until their own evidence is in.
   - >-
     red_overlap blocks on rec-8005 alone (repair time passed, nothing shared): rec-8005, fixed by ed984211, owned by CI Reform.
+  - >-
+    selection_budget: declared breadth. It reads breach at its high end only (test half 347 to 1,352 s, allowance 1,110 s). The
+    trial build's own validate --pre selected 157 modules and took 219 s here, with no breach. The preflight module drives it,
+    and its tests must change with it, so a split would not lower it.
   - Trial build of every scope row, 2027-01-01, on main 4d58cfccd; /mnt/project-files/fewer-telemetry-calls-rec-8148/TRIAL.patch.
   - >-
     Registry shards kept, since each test they name stays: emergent-north-star-bucket, emergent-north-star-coverage,
@@ -253,7 +266,12 @@ context:
     preflight-report-carries-adhoc-lane-keys, preflight-summary-unavailable-and-agent-facing, rec-pause-and-blockers,
     session-cli-retired-tombstone, session-steps-leave-logs-uncommitted, telemetry-content-row-byte-range,
     telemetry-health-gauge, telemetry-read-clients-build-the-routed-reader, transcript-search-unit, transcript-slice-unit.
-gate_rounds: []
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: NO_FLAGS
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/164774947701
+    scout_input_fingerprint: v1:a742800a9292bebf6b80b9e61d71d3687def8aed5af0b573961e818f9886f3f0
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -261,7 +279,7 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - Write the two new tests; see them fail.
+  - Write the start-up test and change the two page-size assertions; see them fail.
   - Remove the start-up reads and the module, set PAGE_ROWS, and bring every named test along (the trial patch shows each edit).
   - Edit plan.md Step 2, which then reads "Use the preflight JSON `context` field (`roadmap_phase`, `open_decisions_count`)."
   - >-
