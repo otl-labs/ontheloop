@@ -7,13 +7,13 @@ from __future__ import annotations
 
 import dataclasses
 import fnmatch
-import re
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
 
 from scripts.checks._source_roots import declared_source_roots
+from scripts.roadmap.approval_routing import section_span
 
 SCHEMA_VERSION = 2
 STUB_TEMPLATE_ID = "compacted-stub-v2"
@@ -183,9 +183,6 @@ class _Sentinel:
 MISSING = _Sentinel("MISSING")
 BAD = _Sentinel("BAD")
 
-_HEADING = re.compile(r"^(#{1,6})\s")
-_ITEM = re.compile(r"^\s*\d+[a-z]*\.\s")
-
 
 def _row_file(row: Any) -> str | None:
     if isinstance(row, str):
@@ -239,33 +236,10 @@ class Gate:
         for entry in _list(self.md_sections.get(rel)):
             if not isinstance(entry, str):
                 continue
-            span = self._span(lines, entry)
-            if span and span[0] <= line <= span[1]:
+            span = section_span(lines, entry)
+            if span and span[0] < line <= span[1]:
                 return True
         return False
-
-    @staticmethod
-    def _span(lines: list[str], entry: str) -> tuple[int, int] | None:
-        for i, text in enumerate(lines):
-            if entry.endswith("."):
-                if not text.startswith(entry):
-                    continue
-                end = next(
-                    (j for j in range(i + 1, len(lines)) if _ITEM.match(lines[j]) or _HEADING.match(lines[j])), len(lines)
-                )
-                return i + 1, end
-            if text.rstrip() != entry:
-                continue
-            marks = _HEADING.match(text)
-            level = len(marks.group(1)) if marks else 0
-            end = len(lines)
-            for j in range(i + 1, len(lines)):
-                found = _HEADING.match(lines[j])
-                if found and len(found.group(1)) <= level:
-                    end = j
-                    break
-            return i + 1, end
-        return None
 
     def is_gated(self, rel: str, key: str | None = None, line: int | None = None) -> bool:
         if self._file_gated(rel):
