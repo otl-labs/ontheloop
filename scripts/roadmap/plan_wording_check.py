@@ -2,9 +2,10 @@
 
 The planner places the sidecar's words in a scratch copy T of main (a git worktree) and runs this tool. It verifies
 the placed words against the sidecar, settles the companions the build would commit with them (budget ratchets, the
-decisions index), runs `scripts.validate --pre` in a throwaway clone of T whose main holds the plan PR
-(scripts.roadmap.wording_check_clone) and prints one verdict, its digest/base/selection facts and the
-gate_rounds row to paste. The row is recorded for the plan-PR check and the critic to read, never re-run.
+decisions index, the generated files of scripts.roadmap.wording_check_derived), runs `scripts.validate --pre` in a
+throwaway clone of T whose main holds the plan PR (scripts.roadmap.wording_check_clone) and prints one verdict, its
+digest/base/selection facts and the gate_rounds row to paste. The row is recorded for the plan-PR check and the critic
+to read, never re-run.
 
 CLI: python -m scripts.roadmap.plan_wording_check --slug S --tree T [--sidecar P] [--plan P]
 """
@@ -29,6 +30,7 @@ from scripts.roadmap import (
     plan_document,
     wording_check_baseline,
     wording_check_clone,
+    wording_check_derived,
     wording_check_pending,
 )
 
@@ -112,6 +114,12 @@ def _check_scope(tree: Path, sidecar_files: set[str], admitted: frozenset[str] |
     stray = sorted(_changed_paths(tree) - sidecar_files - {*_budget_files(), _INDEX, _BASELINE} - admitted)
     if stray:
         raise CheckFailure(f"the scratch tree changes files outside the sidecar and its companions: {', '.join(stray)}")
+
+
+def _check_words(sidecar: approved_text.Sidecar, tree: Path, base: str) -> None:
+    mismatches = approved_text.verify(sidecar, tree, base)
+    if mismatches:
+        raise CheckFailure("approved text does not verify in the scratch tree: " + "; ".join(mismatches))
 
 
 def _base_text(tree: Path, rel: str, base: str) -> str:
@@ -257,14 +265,17 @@ def run(
         sidecar_files = {block.file for block in sidecar.blocks}
         base = _check_base(tree)
         plan_text = wording_check_clone.plan_text_for(plan_file, slug, plan is not None)
-        _check_scope(tree, sidecar_files, wording_check_clone.admitted_plan(tree, slug, plan_text, _changed_paths(tree)))
-        mismatches = approved_text.verify(sidecar, tree, base)
-        if mismatches:
-            raise CheckFailure("approved text does not verify in the scratch tree: " + "; ".join(mismatches))
+        derived = wording_check_derived.generators(tree)
+        admitted = wording_check_clone.admitted_plan(tree, slug, plan_text, _changed_paths(tree)) | derived.keys()
+        _check_scope(tree, sidecar_files, admitted)
+        _check_words(sidecar, tree, base)
         _link_venv(tree)
         _reset_budget_changes(tree, base)
         _lower_prose_budgets(tree, sidecar_files, runner)
         _settle_decisions_index(tree, sidecar_files, runner)
+        wording_check_derived.settle(tree, derived.values(), runner, MEASURE_TIMEOUT_S)
+        _check_words(sidecar, tree, base)
+        _check_scope(tree, sidecar_files, admitted)
         reason = wording_check_baseline.settle(tree, _changed_paths(tree), sidecar_files, runner, MEASURE_TIMEOUT_S)
         if reason:
             raise CheckFailure(reason)
@@ -288,7 +299,7 @@ def run(
                 reason = f"{reason}; {why}"
             reason += wording_check_clone.stale_hint(output)
             return Result("FAIL", reason, digest, base, selection, _failing_lines(output), round_, plan=plan_note)
-    except (CheckFailure, wording_check_clone.WordingCloneError) as exc:
+    except (CheckFailure, wording_check_clone.WordingCloneError, wording_check_derived.DerivedFileError) as exc:
         return Result("FAIL", reason=str(exc), digest=digest, base=base, round=round_)
 
 
