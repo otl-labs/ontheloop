@@ -3,15 +3,16 @@ shortlist the decision scout runs at step 3. Given north-star ids (NS.n or missi
 naming the Decisions that carry them.
 
 Pure-local, credential-free and read-only (Decision 105 R1-R3 guard, the scope_projection.py pattern): no
-warehouse or portal call, no write, and import is side-effect-free. Imports only the standard library and
-scripts.north_star_models.
+warehouse or portal call, no write, and import is side-effect-free. Imports only the standard library,
+scripts.north_star_models and scripts.paths, which finds the active project's decision index.
 
 Output keys: engaged (input order, deduplicated), carried_by (id -> its list), serves_only (live rows whose
 serves names an engaged id and that no engaged carried_by lists), not_live (carried numbers with no live row),
 shortlist (sorted: live carried numbers plus serves_only). serves widens the shortlist only; carried_by is the
 authoritative link.
 
-Exit codes: 0 printed; 2 on no arguments or an unknown or retired id; 1 when either input file fails to load.
+Exit codes: 0 printed; 2 on no arguments or an unknown or retired id; 1 when either input file fails to load or no
+project is active.
 """
 
 from __future__ import annotations
@@ -23,9 +24,8 @@ from pathlib import Path
 from typing import Any
 
 from scripts.north_star_models import NorthStarDocument, load_north_star
+from scripts.paths import ProjectRootNotFound, role
 
-ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_INDEX_PATH = ROOT / "docs" / "decisions-index.json"
 MISSION = "mission"
 USAGE = "Usage: north_star_shortlist.py <NS.n|mission> [...]"
 
@@ -59,6 +59,11 @@ def shortlist(ids: Sequence[str], doc: NorthStarDocument, rows: list[dict[str, A
     }
 
 
+def index_path() -> Path:
+    """The active project's decision index, looked up at call time."""
+    return role("decisions_index")
+
+
 def _load_rows(path: Path) -> list[dict[str, Any]]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -79,8 +84,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         doc = load_north_star()
-        rows = _load_rows(DEFAULT_INDEX_PATH)
-    except ValueError as exc:
+        rows = _load_rows(index_path())
+    except (ValueError, ProjectRootNotFound) as exc:
         print(f"north_star_shortlist: {exc}", file=sys.stderr)
         return 1
     try:

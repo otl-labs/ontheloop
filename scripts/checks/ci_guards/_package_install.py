@@ -3,9 +3,9 @@
 Code moves from scripts.* into the ontheloop package. A job that runs such code without the package fails far from the
 cause: the root ontheloop/ content folder binds as an empty namespace package. So every invocation whose first-party
 import closure reaches moved or moving code must find the package from the SAME checkout and the SAME interpreter:
-either `-e packages/ontheloop-py` in a pip install at or before it, or, for a step that already runs a second checkout
-through PYTHONPATH, that checkout's packages/ontheloop-py/src on the same PYTHONPATH. scripts/personas/run.py, started
-under `python -I`, puts its own checkout's on sys.path itself.
+either a set other than uv of scripts/ci/install_python.py or `-e packages/ontheloop-py` in a pip install, at or before
+it, or, for a step that already runs a second checkout through PYTHONPATH, that checkout's packages/ontheloop-py/src on
+the same PYTHONPATH. scripts/personas/run.py, started under `python -I`, puts its own checkout's on sys.path itself.
 
 Read: `-m scripts.X` (a package runs its __main__), `-m pytest`, a scripts/ file path, a heredoc's `from scripts.X import`,
 a scripts/ci/*.sh it starts, and the run: bodies of a local composite action, whose install also serves the job's later steps.
@@ -30,6 +30,7 @@ from scripts import dependency_graph
 from scripts.checks import _common
 from scripts.checks.ci_guards import _workflow_shell_bodies
 from scripts.checks.deps.package_install import PACKAGE
+from scripts.ci.recorded_versions import INSTALLED_RE
 from scripts.paths import current
 
 # Packages the split of rec-5593 moves next (rec-6817, rec-6818, rec-6819). Each move deletes its own entry: from then on
@@ -73,9 +74,11 @@ _LAUNCHER = "scripts.personas.run"
 _ACTION_RE = re.compile(r"^\./(?P<tree>[^\s]*/)?(?P<action>\.github/actions/[\w-]+)$")
 
 
+_CREATES_VENV_RE = re.compile(r"""--venv\s+["']?\.venv(?=["'\s;&|)]|$)""")
+
 _MISSING = (
     "runs {module}, which imports the ontheloop package, and the job does not install it for that interpreter. "
-    f"Add `-e {PACKAGE}` to the job's pip install."
+    f"Install a set other than uv with scripts/ci/install_python.py [--venv .venv], which adds {PACKAGE}."
 )
 _ELSEWHERE = (
     "runs {module} of another checkout ({place}), which imports the ontheloop package, and gets none from that checkout. "
@@ -294,7 +297,7 @@ def _any_unread(text: str, root: Path, blank: Callable[[str], str]) -> bool:
 
 def _job_gaps(steps: list[Any], root: Path, blank: Callable[[str], str]) -> Iterator[tuple[str, str]]:
     bodies = [replace(body, text=_WORKSPACE_RE.sub("$GITHUB_WORKSPACE", blank(body.text))) for body in _bodies(steps, root)]
-    has_venv = any("-m venv .venv" in body.text for body in bodies)
+    has_venv = any("-m venv .venv" in body.text or _CREATES_VENV_RE.search(body.text) for body in bodies)
     installs: list[tuple[bool, frozenset[str], str]] = []
     for body in bodies:
         clauses = _clauses(body.condition)
@@ -305,6 +308,15 @@ def _job_gaps(steps: list[Any], root: Path, blank: Callable[[str], str]) -> Iter
                 _at(_directory(body.text, match.start(), body.place), match["tree"] or ""),
             )
             for match in _INSTALL_RE.finditer(body.text)
+        ]
+        here += [
+            (
+                match.start(),
+                bool(match["venv"]),
+                _at(_directory(body.text, match.start(), body.place), match["tree"] or ""),
+            )
+            for match in INSTALLED_RE.finditer(body.text)
+            if (match["venv"] or ".venv").strip("\"'") == ".venv"
         ]
         for need in _needs(body.text, body.place, root, blank):
             venv = need.venv and has_venv

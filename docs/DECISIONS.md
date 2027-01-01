@@ -2,6 +2,147 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 339: A new DuckDB engine is published beside the live one and chosen in one place -- the pin says what is built, Terraform says what runs (amends Decision 99) (Decided)
+
+```yaml
+number: 339
+status: Decided
+decided_date: "2026-12-31"
+kind:
+  value: direction
+  justification: >-
+    It amends Decision 99, an entry with no kind (Decision 279 cl.2). Undone, one edit to the version file would again
+    set what is built, published and run at once, and replace the layers production uses.
+amends: [99]
+plan: ducklake-layers-side-by-side
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 99's ratified ruling that every surface reads the pin and no literal survives outside
+    version.yaml, which only an entry can (Decision 276 cl.7); a dated note on 99 (amendment_forms, considered) cannot,
+    and build-lambda.yaml (considered) records the build and deploy channels, not which engine production runs.
+```
+
+**Status:** Decided
+**Date:** 2026-12-31
+**Warehouse ID:** dec-339 (per Decision 84 backfill)
+
+**Problem:** Under Decision 99 one version file decides at once what is built, which layers Terraform publishes and which
+engine each function accepts. Publishing a layer deletes the version the live functions use, and layers and function code
+ship through separate channels. So a bump would leave every DuckLake function refusing to connect in between, with no
+layer to go back to.
+
+**Intent:** Moving production to a new DuckDB engine, or back, is one small reviewed change that never deletes what
+production runs.
+
+**Decision:**
+1. **The pin and the list.** `config/lambda/ducklake/version.yaml` stays the one home of the pin, which the requirements
+   and the layer builds follow, and of `verified_engine_versions`, the engines that passed a rehearsal.
+2. **What runs is chosen apart from the pin (amends Decision 99).** `terraform/personal` no longer reads the pin. It
+   names one engine from that list, in one place, with the two layers built for it, and gives that engine as
+   `DUCKLAKE_ENGINE_VERSION` to every DuckLake function it declares. The telemetry content reader states its engine
+   beside its own layer pins, in its `deploy_config.json` (Decision 272 cl.2). These statements and the layer rows' keys
+   and descriptions are the engine literals allowed outside `version.yaml`.
+3. **Publishing.** A new engine or a changed pin is published as new layer rows beside the live ones. A published row is
+   never edited; it is removed by a later change of its own, once no function uses it.
+4. **Moving.** A move to a published engine, or back, changes only the selection. A bump is therefore no longer one edit:
+   the pin and its rows come first and the selection second.
+5. **The runtime check** stays an exact equality, now with the engine the function was told. A function told an engine
+   that is not on the list refuses to connect, and one told nothing compares with the pin.
+
+The rest of Decision 99 stands.
+
+**Coverage (Decision 181 cl.2):** clause 1 -- validate_ducklake_version_lockstep. Clauses 2-4 --
+validate_ducklake_layer_rows, which fails when a published row was edited, the engine is not on the list, a chosen layer is
+not that engine's, a function does not state its engine or the current pins have no layer row. Clause 5 --
+assert_duckdb_version. Residual, unenforced: that an engine on the list did pass a rehearsal, that the content reader's
+engine matches its layer pins (a mismatch refuses to connect), and that no function still uses a row being removed, which
+the Terraform guard holds for the operator as a destroy (Decision 277).
+
+**Options considered:** A dated note on Decision 99: rejected, a note cannot change a ratified clause (Decision 276 cl.7).
+The provider's `skip_destroy` on the one row: rejected, the old version survives but leaves Terraform's state, so going
+back could not name it. Layer rows generated from `version.yaml`: rejected, an edit to that file could again replace a
+layer in use.
+
+```yaml reversal-conditions
+decision: 339
+review_by: 2027-06-25
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: old-engine-lingers
+    kind: manual
+    description: "Layers of an engine no function runs are still published 90 days after a move: re-decide clause 3's removal by hand."
+  - id: rows-too-many
+    kind: manual
+    description: "More than three engines' layers are published at once: re-decide clause 3's one row per engine and pin set."
+```
+
+**Related:** Decisions 99 (amended), 181, 272, 276, 277, 279, 283; rec-4253, rec-6670, rec-6892, rec-4810, rec-6893.
+
+---
+
+
+## Decision 338: A plan's author may answer a decision-scout BLOCK in the plan instead of pivoting, and the scout judges the answer on a new head (amends Decision 262 clause 2) (Decided)
+
+```yaml
+number: 338
+status: Decided
+decided_date: "2027-01-01"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 1 changes what clears the block that Decision 262 cl.1 puts before an agent's merge; undone, only a
+    changed approach or the operator's own merge would clear it.
+amends: [262]
+plan: decision-scout-flip
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: an earlier entry's clause changes only by Decision (Decision 276 cl.7), so a dated note under Decision 262
+    (considered) cannot add the second route; docs/contracts/project-alignment.yaml (considered) records who performs the
+    scout's task, never what clears its BLOCK.
+```
+
+**Status:** Decided
+**Date:** 2027-01-01
+**Warehouse ID:** dec-338 (per Decision 84 backfill)
+
+**Problem:** Decision 262 cl.2 lets an agent clear a BLOCK only by pivoting the plan. A scout can also be wrong about what a
+Decision bars. Then the author must change a sound approach or ask the operator to merge by hand.
+
+**Intent:** A right BLOCK changes the plan, a wrong one is answered where the scout and the operator can read it, and the
+operator is needed only when the two still disagree.
+
+**Decision:**
+1. **Answer (amends 262 cl.2).** The author clears a BLOCK by a pivot, or by stating in the plan's intent why the named Decision
+   does not bar the approach; a change to the plan's cites alone is no answer. Either way the scout judges the plan afresh on a
+   new head, and only its verdict there clears the BLOCK: never a re-run on the same commit (Decision 312) and never the
+   author's own row.
+2. **Limits.** One answer per Decision: when the same Decision blocks again, the author stops and takes it to the operator with
+   the evidence. The alignment sign-off names each BLOCK that an answer cleared, with the answer.
+3. **Release valve (rules on 262 cl.3).** The operator's own merge in the GitHub UI stays the only way past a standing BLOCK.
+   T4.32 c6's override run does not replace it: it acts on the GitHub check, while the barrier reads the plan's recorded row.
+4. **Coverage (Decision 181 cl.2).** The barrier of 262 cl.1 and the scout check of Decision 264 cl.4 enforce clause 1's fresh
+   verdict. Clause 2 is instruction only (.claude/commands/plan.md Step 6). Residual: an answer that talks the scout out of a
+   right BLOCK, seen only by the operator at the sign-off.
+
+**Options considered:** Every disputed BLOCK to the operator: rejected, each wrong one would wait for them. An override run by
+approval: rejected in clause 3.
+
+```yaml reversal-conditions
+decision: 338
+review_by: 2027-06-22
+on_trigger: "re-decide via /plan; never add an agent override"
+conditions:
+  - id: right-block-answered-away
+    kind: manual
+    description: "A plan merges after an answer cleared a BLOCK that is later found right: re-decide clause 1."
+```
+
+**Related:** Decisions 181, 229, 262, 264, 276, 312; T4.30, T4.32; rec-5758, rec-8063.
+
+---
+
 ## Decision 337: The Claude Code token lives in one SSM /secret/ parameter that only the two CI roles main alone can become may read -- an accepted exception to the Actions-secret CI home, and an accepted residual against Decision 143 clause 1 (Decided)
 
 ```yaml
@@ -94,86 +235,6 @@ conditions:
 **Related:** Decisions 143, 181, 205, 206, 224, 237, 252, 263, 273, 277; T4.26; rec-4480, rec-5507, rec-7648, rec-7649, rec-7650, rec-7668.
 
 ---
-
-## Decision 336: A new DuckDB engine is published beside the live one and chosen in one place -- the pin says what is built, Terraform says what runs (amends Decision 99) (Decided)
-
-```yaml
-number: 336
-status: Decided
-decided_date: "2026-12-31"
-kind:
-  value: direction
-  justification: >-
-    It amends Decision 99, an entry with no kind (Decision 279 cl.2). Undone, one edit to the version file would again
-    set what is built, published and run at once, and replace the layers production uses.
-amends: [99]
-plan: ducklake-layers-side-by-side
-significance:
-  value: numbered_decision
-  justification: >-
-    It changes Decision 99's ratified ruling that every surface reads the pin and no literal survives outside
-    version.yaml, which only an entry can (Decision 276 cl.7); a dated note on 99 (amendment_forms, considered) cannot,
-    and build-lambda.yaml (considered) records the build and deploy channels, not which engine production runs.
-```
-
-**Status:** Decided
-**Date:** 2026-12-31
-**Warehouse ID:** dec-336 (per Decision 84 backfill)
-
-**Problem:** Under Decision 99 one version file decides at once what is built, which layers Terraform publishes and which
-engine each function accepts. Publishing a layer deletes the version the live functions use, and layers and function code
-ship through separate channels. So a bump would leave every DuckLake function refusing to connect in between, with no
-layer to go back to.
-
-**Intent:** Moving production to a new DuckDB engine, or back, is one small reviewed change that never deletes what
-production runs.
-
-**Decision:**
-1. **The pin and the list.** `config/lambda/ducklake/version.yaml` stays the one home of the pin, which the requirements
-   and the layer builds follow, and of `verified_engine_versions`, the engines that passed a rehearsal.
-2. **What runs is chosen apart from the pin (amends Decision 99).** `terraform/personal` no longer reads the pin. It
-   names one engine from that list, in one place, with the two layers built for it, and gives that engine as
-   `DUCKLAKE_ENGINE_VERSION` to every DuckLake function it declares. The telemetry content reader states its engine
-   beside its own layer pins, in its `deploy_config.json` (Decision 272 cl.2). These statements and the layer rows' keys
-   and descriptions are the engine literals allowed outside `version.yaml`.
-3. **Publishing.** A new engine or a changed pin is published as new layer rows beside the live ones. A published row is
-   never edited; it is removed by a later change of its own, once no function uses it.
-4. **Moving.** A move to a published engine, or back, changes only the selection. A bump is therefore no longer one edit:
-   the pin and its rows come first and the selection second.
-5. **The runtime check** stays an exact equality, now with the engine the function was told. A function told an engine
-   that is not on the list refuses to connect, and one told nothing compares with the pin.
-
-The rest of Decision 99 stands.
-
-**Coverage (Decision 181 cl.2):** clause 1 -- validate_ducklake_version_lockstep. Clauses 2-4 --
-validate_ducklake_layer_rows, which fails when a published row was edited, the engine is not on the list, a chosen layer is
-not that engine's, a function does not state its engine or the current pins have no layer row. Clause 5 --
-assert_duckdb_version. Residual, unenforced: that an engine on the list did pass a rehearsal, that the content reader's
-engine matches its layer pins (a mismatch refuses to connect), and that no function still uses a row being removed, which
-the Terraform guard holds for the operator as a destroy (Decision 277).
-
-**Options considered:** A dated note on Decision 99: rejected, a note cannot change a ratified clause (Decision 276 cl.7).
-The provider's `skip_destroy` on the one row: rejected, the old version survives but leaves Terraform's state, so going
-back could not name it. Layer rows generated from `version.yaml`: rejected, an edit to that file could again replace a
-layer in use.
-
-```yaml reversal-conditions
-decision: 336
-review_by: 2027-06-25
-on_trigger: "re-decide via /plan"
-conditions:
-  - id: old-engine-lingers
-    kind: manual
-    description: "Layers of an engine no function runs are still published 90 days after a move: re-decide clause 3's removal by hand."
-  - id: rows-too-many
-    kind: manual
-    description: "More than three engines' layers are published at once: re-decide clause 3's one row per engine and pin set."
-```
-
-**Related:** Decisions 99 (amended), 181, 272, 276, 277, 279, 283; rec-4253, rec-6670, rec-6892, rec-4810, rec-6893.
-
----
-
 
 ## Decision 333: Each tier role's provider and model is a project setting -- the contract keeps the roles, the rules and the limits (amends Decisions 122, 173 and 317) (Decided)
 
@@ -1878,6 +1939,10 @@ on purpose. Taking the majority of repeated verdicts: rejected, it pays for runs
 REVISE across unchanged re-pushes: rejected by the operator, one of five such pushes read PROCEED, after main had moved.
 
 **Related:** Decisions 181, 264 (amended), 271 (amended), 311; T4.32; rec-6457, rec-6477, rec-6478, rec-6517.
+
+> **Update (2027-01-01, PLAN-decision-scout-flip, rec-8063):** cl.4's residual on the carried scout verdict is closed: a
+> verdict carried to a later head reads the standing failing one (rec-6517), and decision_scout's lane reads actions
+> from this change.
 
 ---
 
@@ -5987,6 +6052,9 @@ significance:
 
 **Intent:** A plan the scout blocks reaches main only after a pivot the scout no longer blocks, or by the operator's own merge.
 
+> **Amended by Decision 338 (2027-01-01):** This Intent's "only after a pivot the scout no longer blocks" now reads
+> "only after a pivot, or an answer in the plan's intent, that the scout no longer blocks" (Decision 338 cl.1).
+
 **Decision:**
 1. **BLOCK always fails (amends Decision 83).** pr-validate's re-scout barrier fails a PR that adds or changes a plan whose last decision-scout gate_rounds row has verdict BLOCK, at any schema version, escalated and accept-with-deferral rows included; no plan field, escalation choice or agent override exempts it. This narrows Decision 83's non-wedging property for agent merges of such plans only: the ruleset and its admin bypass are unchanged, and the operator's admin bypass merge in the GitHub UI, audit-logged by GitHub, is the release valve.
 2. **Forward path.** An agent clears a BLOCK only by pivoting the plan and re-running the scout until its last row is not BLOCK; the barrier then compares that row's fingerprint (Decision 229 cl.4).
@@ -6000,13 +6068,18 @@ on_trigger: "re-decide via /plan; never add an agent override"
 conditions:
   - id: override-run-built
     kind: manual
-    description: "T4.32 c6's approved override run is built: decide whether it replaces the admin bypass as clause 1's release valve."
+    description: "A second plan the GitHub scout wrongly blocked has needed the operator's merge: decide whether T4.32 c6's approved override run replaces the admin bypass as clause 1's release valve."
   - id: bypass-wedge
     kind: manual
     description: "Accepted BLOCKs become frequent enough that admin bypass merges are routine: re-decide before the bypass becomes the normal path."
 ```
 
 **Related:** Decisions 83, 163, 181, 229, 235, 245, 246; T4.32; rec-4080, rec-4490, rec-5128.
+
+> **Amended by Decision 338 (2027-01-01):** Clause 2 has a second way to clear a BLOCK: an answer in the plan's
+> intent, judged by the scout on a new head (Decision 338 cl.1). Clause 3 is ruled: the operator's own merge stays
+> clause 1's release valve, and T4.32 c6's override run does not replace it (Decision 338 cl.3). Condition
+> override-run-built is re-armed with wording a review can check.
 
 ---
 
@@ -7592,6 +7665,8 @@ conditions:
 
 > **Amended by Decision 269 (2026-11-16):** Clause 5's portal leg reports, never refuses: the rec portal runs glossary_lint on a rec title, context or verification and reports each finding while the write proceeds; the Coverage line's "the portal's glossary_lint rule" reads as that report plus rec-5239's scheduled re-run, an unenforced residual until it runs (Decision 269 cl.1).
 
+> **Update (2026-12-27):** clause 1's names gain five agents: planning agent, implementation agent, plan critic, decision scout and code reviewer. "Planner" alone means the planning agent. Clause 4 also covers two phrases in Decisions written before this Update, through two read_as rows: planner, where it names the AWS role github_ci_planner, reads as the drift-check AWS role, and plan reviewer reads as the Terraform reviewer. Later text uses the titles. No other clause changes (rec-7435). Coverage: the five names -- validate_glossary's term list; the AWS role's title in live Terraform and CI text -- tests/checks/contracts/test_glossary_agent_titles.py; the titles elsewhere -- unenforced residual, being judgement, owned by rec-4762.
+
 ---
 
 ## Decision 239: Agents read production transcript text masked, through a dedicated content reader whose code only the operator can deploy (amends Decisions 236, 230, 126, 81 and 91) (Decided)
@@ -8509,6 +8584,12 @@ child criteria; the self-review gap -- rec-4476.
 > PR, runs no gate, asks the operator nothing and starts no agent. The planning session owns the draft and runs /plan
 > on it from the decision scout on. The coordinator still dispatches every planning and implementation agent; the
 > helper is neither. Hub and spoke is unchanged.
+
+> **Update (2027-01-01, PLAN-decision-scout-flip, rec-8063):** cl.4's dual-run stage for decision_scout ends at its flip,
+> with no count and no comparison after it. The flip was the operator's discretion on a seeded test of the GitHub
+> scout (nine plans with planted faults, each judged twice; audits/dual-run/decision_scout_seed_test/), not a locked
+> N. One of the 12 runs that had to be blocked got only a warning; the operator flipped anyway on 2027-01-01, and
+> rec-8107 tightens the severity rule. The in-session scout stays as cl.4's outage fallback.
 
 ---
 
@@ -16302,7 +16383,7 @@ as the cascade proof: one edit to `version.yaml`, then `sync_ducklake_version` t
 > addition fails presubmit until the config catches up. See the reversal-conditions stanza below
 > for the monitored retirement criteria this accepted cost is held against.
 
-> **Amended by Decision 336 (2026-12-31):** version.yaml stays the one home of the pin, and gains the list of engines that passed a rehearsal; Terraform names the engine production runs from that list, with its layers, and no longer reads the pin. A new engine is published beside the live one, so a bump is no longer one edit, and the runtime equality is with the engine each function was told (Decision 336 cl.1-5).
+> **Amended by Decision 339 (2026-12-31):** version.yaml stays the one home of the pin, and gains the list of engines that passed a rehearsal; Terraform names the engine production runs from that list, with its layers, and no longer reads the pin. A new engine is published beside the live one, so a bump is no longer one edit, and the runtime equality is with the engine each function was told (Decision 339 cl.1-5).
 
 ```yaml reversal-conditions
 decision: 99

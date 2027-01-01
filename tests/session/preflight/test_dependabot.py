@@ -7,7 +7,7 @@ symbol list stays untouched.
 
 Coverage: ecosystem parsing, UTC age arithmetic, the stranded threshold boundary at 14 days,
 DIRTY/BLOCKED as an age-independent stranded verdict, per-ecosystem quota saturation at 5, every
-gh-degradation path returning None (never a false-clean dict), the summary.py presentation half,
+gh-degradation path returning None (never a false-clean dict), the printed half,
 and the /orient surfacing contract (render-only, no shell-out).
 """
 
@@ -21,7 +21,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from scripts.preflight import dependabot, summary
+from scripts.preflight import dependabot
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -252,21 +252,19 @@ class TestGhInvocationContract:
 
 
 class TestPrintDependabotStrandedAlert:
-    """summary.print_dependabot_stranded_alert is presentation only and silent when there is
+    """dependabot.print_stranded_alert is presentation only and silent when there is
     nothing actionable."""
 
     def test_none_signal_prints_nothing(self, capsys: pytest.CaptureFixture) -> None:
-        summary.print_dependabot_stranded_alert(None)
+        dependabot.print_stranded_alert(None)
         assert capsys.readouterr().err == ""
 
     def test_clean_backlog_prints_nothing(self, capsys: pytest.CaptureFixture) -> None:
-        summary.print_dependabot_stranded_alert(
-            {"open_total": 2, "by_ecosystem": {"pip": 2}, "stranded": [], "quota_saturated": []}
-        )
+        dependabot.print_stranded_alert({"open_total": 2, "by_ecosystem": {"pip": 2}, "stranded": [], "quota_saturated": []})
         assert capsys.readouterr().err == ""
 
     def test_stranded_prs_reported_with_counts(self, capsys: pytest.CaptureFixture) -> None:
-        summary.print_dependabot_stranded_alert(
+        dependabot.print_stranded_alert(
             {
                 "open_total": 8,
                 "by_ecosystem": {"pip": 5, "github_actions": 3},
@@ -279,14 +277,14 @@ class TestPrintDependabotStrandedAlert:
         assert "2 of 8" in err
 
     def test_quota_saturation_names_the_ecosystems(self, capsys: pytest.CaptureFixture) -> None:
-        summary.print_dependabot_stranded_alert(
+        dependabot.print_stranded_alert(
             {"open_total": 5, "by_ecosystem": {"pip": 5}, "stranded": [], "quota_saturated": ["pip"]}
         )
         err = capsys.readouterr().err
         assert "Quota saturated: pip" in err
 
     def test_partial_signal_shape_does_not_raise(self, capsys: pytest.CaptureFixture) -> None:
-        summary.print_dependabot_stranded_alert({"marker": "shape-not-recognised"})
+        dependabot.print_stranded_alert({"marker": "shape-not-recognised"})
         assert capsys.readouterr().err == ""
 
 

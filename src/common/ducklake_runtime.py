@@ -27,6 +27,7 @@ the sub-modules; none of them import it back (Decision 80 acyclic-import discipl
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from typing import Any, Callable
@@ -141,13 +142,19 @@ SMOKE_META_SCHEMA = "ducklake_smoke"
 TELEMETRY_CATALOG_ALIAS = "telemetry_catalog"
 OPS_SLOT = "ops"
 
-# Representative SCD2 smoke-table pair (real ops_* business schema is T2.19).
-SMOKE_DATA_PATH = "s3://agent-platform-data-lake/ducklake-neon-smoke/"
+# PROD's data-lake bucket, then SIT's. One package runs in both accounts, so a check compares a configured path with these,
+# never a setting with itself. terraform/personal/account_names.tf names the buckets; a test holds the two equal.
+DATA_LAKE_BUCKETS = ("agent-platform-data-lake", "agent-platform-data-lake-sit")
+SMOKE_DATA_PREFIX = "ducklake-neon-smoke/"
+TELEMETRY_PROD_DATA_PREFIX = "ducklake-telemetry/"
+
+# SMOKE_DATA_PATH and TELEMETRY_PROD_DATA_PATH are PROD's, for scripts. A packaged function uses is_data_path or own_data_path.
+SMOKE_DATA_PATH = f"s3://{DATA_LAKE_BUCKETS[0]}/{SMOKE_DATA_PREFIX}"
 
 # Production telemetry is its own catalog. Its data prefix is a SIBLING of ducklake/, never inside it, so the ops catalog's
 # catalog-wide orphan cleanup never sees telemetry Parquet.
 TELEMETRY_PROD_META_SCHEMA = "ducklake_telemetry"
-TELEMETRY_PROD_DATA_PATH = "s3://agent-platform-data-lake/ducklake-telemetry/"
+TELEMETRY_PROD_DATA_PATH = f"s3://{DATA_LAKE_BUCKETS[0]}/{TELEMETRY_PROD_DATA_PREFIX}"
 
 # Baked extensions in the Lambda layer: (LOAD/INSTALL name, on-disk file stem). DuckDB publishes
 # the Postgres extension binary as `postgres_scanner.duckdb_extension` even though it INSTALLs and
@@ -256,6 +263,20 @@ def _libpq_options(dsn: dict[str, str]) -> str:
     return f"sslmode={dsn.get('sslmode') or 'require'} connect_timeout={timeout}{binding}"
 
 
+def is_data_path(data_path: str, prefix: str) -> bool:
+    """Whether data_path is exactly prefix (one trailing slash aside) in one of the known data-lake buckets."""
+    return data_path.removesuffix("/") in {f"s3://{bucket}/{prefix.removesuffix('/')}" for bucket in DATA_LAKE_BUCKETS}
+
+
+def own_data_path(prefix: str) -> str:
+    """The path under prefix in this function's own bucket, which DUCKLAKE_DATA_PATH names; any other bucket is refused."""
+    scheme, _, rest = os.environ.get("DUCKLAKE_DATA_PATH", "").partition("://")
+    bucket = rest.split("/", 1)[0]
+    if scheme != "s3" or bucket not in DATA_LAKE_BUCKETS:
+        raise DuckLakeRuntimeError("DUCKLAKE_DATA_PATH does not name a known data-lake bucket")
+    return f"s3://{bucket}/{prefix}"
+
+
 # ---------------------------------------------------------------------------
 # Connection authority -- the single ATTACH (dev INSTALL vs Lambda baked layer)
 # ---------------------------------------------------------------------------
@@ -264,7 +285,7 @@ def _libpq_options(dsn: dict[str, str]) -> str:
 def open_connection(
     *,
     dsn: dict[str, str],
-    data_path: str = SMOKE_DATA_PATH,
+    data_path: str = "",
     meta_schema: str = META_SCHEMA,
     extension_directory: str | None = None,
     profile: str | None = None,
@@ -292,6 +313,8 @@ def open_connection(
     Parquet is written immediately for ALL tables (EC11 / smoke #921). The ATTACH targets the Neon
     DIRECT endpoint over TLS (sslmode=require, enforced by _libpq_options), signed in through a DuckDB postgres secret.
     """
+    if not data_path:
+        raise DuckLakeRuntimeError("no data_path given: is DUCKLAKE_DATA_PATH set?")
     duckdb = ducklake_spike._require_duckdb()
     engine_version = assert_duckdb_version(duckdb)
     con = duckdb.connect()
@@ -430,7 +453,7 @@ def get_warm_connection(
     dsn: dict[str, str] | None = None,
     dsn_factory: Callable[[], dict[str, str]] | None = None,
     opener: Callable[[], Any] | None = None,
-    data_path: str = SMOKE_DATA_PATH,
+    data_path: str = "",
     meta_schema: str = META_SCHEMA,
     extension_directory: str | None = None,
     profile: str | None = None,

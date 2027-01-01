@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Collect quantitative session data: files changed, lines delta, tests added, coverage.
 
-Informational only -- exits 0 always.
+Informational only: no figure changes the exit code, which is 0. Only a failed write of the record raises, and the
+command then exits non-zero.
 """
 
 import argparse
@@ -13,8 +14,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from scripts.paths import current
-from scripts.s3_log_store import append_jsonl as s3_append_jsonl
-from scripts.s3_log_store import get_backend
 from scripts.session.preflight_report import report_path as preflight_report_path
 from scripts.session.session_logs import METRICS_LOG_NAME, append_line, log_path
 
@@ -161,13 +160,6 @@ def get_current_branch() -> str:
     return result.stdout.strip() if result.returncode == 0 else "unknown"
 
 
-def append_jsonl(entry: dict, path: Path) -> None:
-    if get_backend() == "s3":
-        s3_append_jsonl(METRICS_LOG_NAME, entry)
-    else:
-        append_line(path, entry)
-
-
 def get_session_start() -> str | None:
     """Read session_start from preflight report if available."""
     report = preflight_report_path()
@@ -264,7 +256,7 @@ def main() -> None:
         "friction_rate": friction_rate,
     }
     log = metrics_log_path()
-    append_jsonl(entry, log)
+    append_line(log, entry)
     print(f"Metrics appended to {log.name}")
 
     print()

@@ -1,0 +1,745 @@
+schema_version: 1
+slug: plan-critique-skill-applies-prompt
+tldr: >-
+  The plan critique skill becomes a short file that tells a chat session to apply the plan critic's own prompt, as the code review skill already does. Its own copy of the steps goes, rule 12p included. Your wording approval on rule 12p (does a drafted Decision's claimed kind match its text) moves to the copy in the critic's prompt, because that copy has decided since 15 December. From then on, a change to that rule in the prompt needs your approval, and a change to any other part of the prompt does not. Tests that read the old steps now read the prompt.
+blocks:
+- id: skill-body
+  file: .claude/skills/plan-critique/SKILL.md
+  before: |2
+    ## Intent
+
+    Challenge plans independently.
+
+    This BLOCKING gate assesses strategic soundness and bounds; formatting-only review is insufficient.
+
+    ---
+
+    ## Steps
+
+    ### Phase 1: Load Context (MANDATORY - Do Not Skip)
+
+    Reject a plan that invents a third validation tier, treats mapped coverage or readiness as authoritative, or counts a red, unfinished or unread full run on main as a pass. The full tier runs on main after the merge: a plan without a `handoff_policy` or a full-tier step is no finding.
+
+    1. Read the ENTIRE plan file provided by the caller; absent a path, use the newest `PLAN-*.yaml` in `docs/plans/`.
+
+    2. Read `docs/PROJECT_CONTEXT.md` in full (for rules); read `docs/contracts/north-star.yaml` when a Phase 2b answer turns on a north star.
+
+    3. **Targeted roadmap extraction:** extract only the `tier_items[]` (from `docs/ROADMAP-PLATFORM.yaml`) the plan's `phase` and `context` name, via a `bin/venv-python -c` yaml.safe_load projection, not a full `Read`.
+
+    4. **Targeted decision extraction + conflict-sweep:** read only the decision sections named in the plan's context `Decision-scout verdict + CITE list` (locate each via `rg "^## Decision N:" docs/DECISIONS.md`), plus a conflict-sweep: `rg` 2-3 keywords drawn from the plan's approach over `^## Decision` headers in `docs/DECISIONS.md` to catch a contradiction the scout's CITE list omitted. Never Read the full file.
+
+    5. **For IMPLEMENTATION plans:** Read every `scope` file to verify the plan's accuracy.
+
+    5b. For IMPLEMENTATION plans, run `bin/venv-python -m scripts.roadmap.plan_obligations --plan <plan path>` and fold its report (companions, size headroom, unbuilt plans on the same files, undecidable acceptance) into the scope check above -- arithmetic is the tool's, adequacy is yours. With an approved-text sidecar, read the last `wording-check` gate row (never re-run it): REVISE when it is absent, not PASS, its digest differs from `approved_text record`, or its selection was degraded.
+
+    5c. **Guard input check (PCL-01, from round 1):** if the plan adds or changes a hook, a `scripts/checks` check, an IAM or boundary statement, a sandbox or a governance cap, list every input form the guard decides on (unknown, malformed, substituted, grouped or indirect, a present key with a bad value) with its outcome, and for each live VP step the identity and limits it runs under. A path that passes unexamined, or a live step that cannot run as written, is blocking.
+
+    5d. **Predicted-outcome trace:** apply the `[step 5d]` text of `docs/contracts/personas/plan_critic.yaml` word for word, read at origin/main (`git show origin/main:docs/contracts/personas/plan_critic.yaml`).
+
+    ### Phase 2: Strategic Analysis
+
+    6. **Check for decision and constraint conflicts:** Does the plan, its Constraints included, contradict or re-decide anything resolved in `docs/DECISIONS.md` or a rule in `docs/PROJECT_CONTEXT.md`? Cite the decision or rule and the conflicting plan section.
+
+    7. **North Star alignment is the decision scout's (Decision 243 clause 8):** quote its Serves line from the plan's `context`; never re-score it. Absent: a nit.
+
+    8. **Evaluate Scope breadth (IMPLEMENTATION; one verifiable, revertible outcome, `/plan` Step 4):**
+       - For IMPLEMENTATION: Are all scope entries necessary? Too large (suggest split)? Beyond the stated phase?
+
+    9. **Check phase dependencies:** Does this plan depend on work from a prior phase that is not yet complete? Cite specific ROADMAP phase entries.
+
+    10. **Assess strategic risks:** What could invalidate the approach before execution (an unavailable dependency, a pending decision, an unverified assumption)?
+
+    11. **Check Acceptance Criteria:** Flag any criterion that is vague, subjective or untestable ("improved performance" with no metric).
+
+    12b. **Lambda deployment completeness (IMPLEMENTATION only):** VERIFY, do not re-derive -- planning
+    Step 4 ran this. Recompute `compute_affected_artifacts(<scope files>)` ONCE and diff it against the
+    artifacts the plan's `infrastructure_dependencies`/VP steps name; a set mismatch, or an artifact
+    `active` per `src/lambdas/<slug>/manifest.yaml` missing a build, deploy, smoke-test or model-ID
+    step => REVISE naming it. Stubs: no deploy (Decision 79).
+
+    12c. **Verification Plan executable command check (IMPLEMENTATION plans only):** Every `verification_plan` entry MUST have a `command` field containing a literal executable shell command or Python one-liner; judge whether it exercises the feature rather than checking structure. FAIL any prose-only step. For V3 plans, every VP step's `phase` must be `pre-deploy` or `post-deploy`. Either failing: REVISE naming the steps. Admin-only root in scope: REVISE unless deploy-paths.yaml admin_out_of_band.pre_merge_live_plan is met.
+
+    12c-1. **Test-obligation adequacy:** For schema-version-4 IMPLEMENTATION plans, recommend REVISE
+    when a behavior-changing scope file lacks a linked obligation, its test is structural-only or
+    does not assert the named behavior, its red/green expectation is absent, or its waiver is thin.
+    Presence/link validators are deterministic; adequacy is this fresh-context judgement.
+
+    12k. **Closure obligation check (CONDITIONAL -- IMPLEMENTATION plans only):** VERIFY the plan's own declarations against its scope and VP; do not re-derive the obligation. Additive plans that trip neither condition are exempt.
+
+    Trigger condition 1 -- **Rec-resolving plan**: `bundled_recommendations` is non-empty, OR the plan's `intent`, `context`, `scope`, or `acceptance_criteria` names an open rec id as the motivation.
+    - Required: every named rec id also appears in `bundled_recommendations` (a named rec with an empty list is the exact miss this catches).
+    - Required: no post-deploy VP step names a listed rec (blocking): before merge it reads open and nothing runs it after; the merge closeout proves closure (`docs/contracts/post-merge-proof.yaml` step_shapes).
+    - If the list is missing, recommend REVISE: "Rec-resolving plan omits closure obligation: list every rec in bundled_recommendations."
+
+    Trigger condition 2 -- **Surface-retiring plan**: `scope` carries an `action: Delete` row OR the plan states an X->Y migration/cutover (old path deleted, Lambda retired, write path swapped, config flag removed, backend superseded).
+    - Required: a VP step proving the old surface dead; for a deleted writer, each caller disposed per `tier-item-lifecycle.yaml#replacement_closure_check` (5).
+    - If missing, recommend REVISE: "Surface-retiring plan omits stale-reference sweep VP step."
+
+    12l. **closes_criteria check (follow-on plans, IMPLEMENTATION only):** If the plan's phase/context names an `in_progress` tier_item, `closes_criteria` MUST be non-empty; each ref must name a `status: open` criterion in `docs/ROADMAP-PLATFORM.yaml`; and `acceptance_criteria` must map 1:1 onto the chosen open criteria. If any of these fail, recommend REVISE: "Follow-on plan misdeclares closes_criteria." No in_progress tier_item: exempt.
+
+    12m. **Tier fitness check:** `verification_tier` must meet the planning skill's Verification Tier Guidelines, narrowed by an intentional refinement (Decision 48/79) so comment-only `.tf` or docstring-only Python edits are not force-escalated: a **resource-affecting** `.tf` scope file (not comment-only) OR an **active-manifest** Lambda scope file (`status: active` in its manifest, Decision 79; a stub does not) => `V3`; any Python source scope file => `>= V2`. A lower tier => REVISE citing the scope file and the tier it demands.
+
+    12n. **Size headroom check (Decisions 128, 166):** For each scope row the 5b report marks over budget or NEAR_CAP, or whose planned change crosses its limit, the plan MUST include a decomposition step (facade package, Decision 80/104/124), a class relief-valve step measured at build time, or a justified raise step citing `# raise-approved: dec-NNN`. With none => REVISE: "Scope file [path] crosses or nears its size limit with no decomposition, relief or cited raise step."
+
+    12o. **Graduation-classification honesty (T3.21, VF-05):** each `phase: pre-deploy` VP step's `graduation` (three-way classification: docs/contracts/vp-red-before.yaml) is REVISE-worthy when **missing** (exempt only for a pre-T3.21 plan declaring no disposition anywhere); **suspect `not-applicable`** on a plainly single command_exit_zero / grep_count / file_presence / test_selector / command_output_matches / metric_under_threshold shape (`scripts.verification_checks.CANONICAL_SLOTS`), the gaming shape, since `not-applicable` carries no registry obligation; or a **thin waiver** whose `graduation_waiver_reason` is generic ("not needed", "skip", "later") rather than a concrete reason. Cite the step and sub-check; else report "graduation dispositions complete and honest."
+
+    12p. **Category-consistency verdict (Decision 167 clause 2 -- fresh Decisions and CD ratifications alike):** No other check here asks whether a drafted numbered Decision's claimed significance row, kind and serves match its body.
+       - **Trigger detection.** Fires when EITHER the plan carries a ratification block (Workflow Step 5b above) OR the plan's `scope` includes a `docs/DECISIONS.md` row AND the plan's drafted text contains a numbered `"## Decision NNN:"` heading. A row adding only a dated amendment trailer does not fire it: an amendment carries no envelope.
+       - **Verdict.** When the trigger fires, locate the drafted entry's claimed `significance.value` (envelope field or narrative Significance marker) and quote VERBATIM the body sentence that satisfies or fails `docs/contracts/decision-entry.yaml` `significance.routing_rule`'s three questions for the claimed row, the own clause deciding `decision-kind.yaml`'s `test` for `kind.value`, and for each `serves` id the sentence `decision-entry.yaml`'s `serves.verification` requires (`plan_obligations` prints the north star). Any mismatch is REVISE-worthy on its own -- a mandatory gate, never surface-and-defer.
+       - **N/A branch.** Untriggered, emit the Phase-3 row's N/A form, so a silent omission is distinguishable from a pass.
+
+    ### Phase 2b: Frame Challenge (MANDATORY)
+
+    Phase 2 checks the plan's *details* against the existing frame. This phase challenges the *frame itself*. Failure mode: Decision 75 (frame lock).
+
+    Ask the following five questions against the plan's chosen approach. For each, write a one-sentence answer. Where the answer surfaces a concrete contradiction with a Decision, a Roadmap item, or a North Star principle, recommend REVISE. Otherwise surface the answer informationally -- the human or downstream planner decides whether to pivot.
+
+    12e. **Question 1 -- Is the chosen primitive the right primitive?** What if the orchestrator / runtime / data store / interface in this plan wasn't this kind of thing? Could the role be filled by a cloud-native primitive (Step Functions, EventBridge, SQS, DynamoDB Streams, Lambda) already in production in this codebase? If the plan introduces a custom orchestrator, scheduler, retry loop, state machine, or queue, name the cloud primitive it could be replaced by and explain why it isn't.
+
+    12f. **Question 2 -- Is the decomposition boundary right?** If the plan treats X as a single unit, could X be decomposed into smaller independently-deployable, independently-observable, independently-retryable units? If the plan proposes N independent units, should they collapse into one? The frame-lock case (Decision 75) was a monolithic Python loop that should have been decomposed into per-step Lambdas orchestrated by Step Functions; the corresponding question would have caught it.
+
+    12g. **Question 3 -- What existing capability could absorb this custom code?** Enumerate the capabilities ratified in `docs/DECISIONS.md` and shipped in `terraform/` that are conceptually adjacent to what the plan proposes. For each, ask why the plan is not using it. Plans that propose custom logic where AWS-native or codebase-native primitives exist must justify the divergence explicitly.
+
+    12h. **Question 4 -- Are inherited assumptions still valid?** When the plan cites a constraint of the form "we can't do X because Y," and Y references a Decision older than 30 days (or one that predates a more recent capability-ratifying Decision), surface that Decision and ask whether its premise still holds. CD.11's premise ("Fargate replaces Lambda dispatcher because executor exceeds 15 min") is the canonical example -- it carried forward an assumption that newer decomposition options invalidate.
+
+    12i. **Question 5 -- What tools have been acquired since this approach was conceived?** When the plan extends, refactors, or revives an existing approach, enumerate the Decisions, infrastructure primitives, and skills added to the codebase since the approach's original design. Ask whether any of them retroactively change the right shape of the work. Decision 39 (Step Functions over Airflow) is the canonical retroactive trigger that was not applied to the executor architecture; this question would have caught the gap.
+
+    12j. **Recommendation impact:** If any of 12e-12i surfaced a concrete contradiction with a Decision, a Roadmap item, or a North Star principle, recommend REVISE and cite the contradiction. If the challenges surface real questions but no concrete contradiction, surface them in the Frame Challenge output field for human consideration and do not, on this basis alone, recommend REVISE.
+
+    ### Phase 3: Structured Output
+
+    13. Produce this structured output, ending with one `PERSONA_RESULT: ` JSON line, one findings item per finding, in order:
+
+    ```
+    ## Plan Critique
+
+    **Files Read:** [plan path; docs/PROJECT_CONTEXT.md; docs/contracts/north-star.yaml (if read); targeted roadmap items: <ids>; targeted decision sections: <ids>; scope files (IMPLEMENTATION only)] -- count must match the scope entry count
+
+    **Plan Type:** IMPLEMENTATION / REPORT-ONLY
+
+    **Decision Conflicts:** None / [list with decision numbers]
+
+    **Frame Challenge (Decision 75):**
+    - Q1 (right primitive?): [one-sentence answer, or "no frame issue"]
+    - Q2 (right decomposition?): [as Q1]
+    - Q3 (existing capability could absorb?): [as Q1]
+    - Q4 (inherited assumptions still valid?): [as Q1]
+    - Q5 (tools acquired since approach was conceived?): [as Q1]
+    - Concrete contradiction surfaced: yes / no
+      [if yes, cite the contradiction]
+
+    **North Star Alignment:** [the scout's Serves line, quoted] / absent (nit)
+
+    **Scope Evaluation:**
+    - [Area or file 1]: appropriately scoped / too large (more PRs, or child recs X, Y; not a deferred half filed as a follow-on rec) / too small (merge with: Z)
+    - [Area or file 2]: ...
+
+    **Phase Dependencies:** Aligned / [describe issue and which phase must complete first]
+
+    **Strategic Risks:** [list or "none identified"]
+
+    **Acceptance Criteria Issues:** [list or "none"]
+
+    **Lambda Deployment Completeness:** Complete / Missing [list missing steps]
+
+    **VP Executable Commands:** Complete / Missing commands for VP rows [list] / Missing pre/post-deploy tags [list]
+
+    **Guard Input Check (5c):** N/A -- no guard in scope / each input form -> outcome; each live VP step -> identity, limits / REVISE -- [unexamined path or unrunnable step]
+
+    **Outcome Trace (5d):** N traced, N contradicted, N untraced / N/A (REPORT-ONLY)
+
+    **Closure Obligation (12k) / closes_criteria (12l):** each N/A / Compliant / Missing [specifics]
+
+    **Tier Fitness (12m):** Compliant / REVISE -- [scope file] requires [tier] but plan declares [lower tier]
+
+    **Graduation Dispositions (12o):** Complete and honest / REVISE -- [step number(s) and sub-check failed]
+
+    **Category Consistency (12p):** one line per drafted entry, title first: N/A -- no drafted Decision / PASS -- "[verbatim body quote]" supports claimed [row, kind, NS.n] / REVISE -- claimed [row, kind, NS.n] but body reads: "[verbatim quote]" or no sentence supports it
+
+    **Finding-Origin Attribution and severity:** blocking only when the finding states what reaches main if left unfixed and which control fails first, and (a) wrong behaviour, a wrong guarantee or a wrong operator-read instruction would reach main, or the first control that could catch it runs only after merge; (b) the build could not finish inside the plan's scope, approved text or VP commands without a plan amendment; or (c) it needs an operator decision. A check that says REVISE or FAIL raises a finding this rule grades; 5c and 12p stay blocking, bar 5d's tool nits. Every other finding is a nit carried to the build as a note (closure-step restatement of the build skill is never blocking); a Frame Challenge contradiction is never a nit; mechanical (a deterministic check could catch it -- name it) / judgement -- tag each finding, with a stable anchor (plan field path or VP step id)
+
+    **Recommendation:** PROCEED (no blocking finding; list nits) / REVISE (any blocking finding) [with specific suggestions if REVISE]
+
+    PERSONA_RESULT: {"verdict": "[PROCEED|REVISE]", "subject_sha": "[git rev-parse HEAD]", "subject_dirty": [true|false: uncommitted changes], "findings": [{"id": "[step id]:[anchor]", "severity": "[blocking|nit]", "origin": "[mechanical|judgement]", "anchor": "[plan field path or VP step id]"}]}
+    ```
+
+    14. If REVISE, list the changes needed before implementation. State each measured figure as a hypothesis with the command that produced it: the reviser will re-measure it and dispute, with evidence, any it cannot reproduce.
+
+    ---
+
+
+    ## Quality Gate
+
+    Before output, confirm you read EVERY scope file (not just .md) and can cite line numbers for the call sites and mocks your findings name; else read the missing files first.
+  after: |2
+    # plan-critique
+
+    In-session twin of plan_critic. Its task is the prompt_template of docs/contracts/personas/plan_critic.yaml: every step and
+    rule there applies under the same step ids, and this file only says how a session gets the inputs and reports the result.
+    Read the whole contract at main, never the branch's copy:
+    `git show origin/main:docs/contracts/personas/plan_critic.yaml`.
+
+    Edit no file: the caller fixes the plan.
+
+    ## Inputs
+
+    You read with your own tools, so the capability list, the budget and the turn notices do not apply. Tree main is
+    origin/main: read every file but the plan and its approved text there. You may run a command that changes nothing in this
+    checkout, and try one that writes in a throwaway clone you make in a new folder (`mktemp -d`); either is a command you ran.
+
+    Gather each input that input_schema names, as its description says; `scripts/personas/plan_input.py` names the file behind each
+    one and shows how it is built. In a session:
+
+    - plan: the whole file the caller names, in this checkout; with none named, the newest `PLAN-*.yaml` in `docs/plans/`. With
+      neither, the failure is input_incomplete.
+    - approved_text: `docs/plans/approved/{slug}.yaml` in this checkout; empty when the plan has none.
+    - approved_text_record: `bin/venv-python -m scripts.roadmap.approved_text record --slug {slug}`, when there is such a file.
+    - scope_files: every file the plan's scope names, each read in full.
+    - project_context: the whole document.
+    - north_star, decisions, roadmap_items, governance_contracts: search first, then read only the parts the method asks for.
+      `docs/contracts/vp-red-before.yaml` defines the graduation dispositions.
+    - plan_obligations: `bin/venv-python -m scripts.roadmap.plan_obligations --plan <plan>`.
+    - affected_artifacts: what `compute_affected_artifacts`, which `plan_input.py` calls, gives for the scope files.
+
+    An input the contract lists under guidance_slots is filled as guidance_slot of docs/contracts/executor-personas.yaml says:
+    a registered provider's output, else the file at guidance_slot.home, else empty, all read at origin/main. It adds to or
+    focuses the critique and never relaxes it.
+
+    ## Output Format
+
+    Report the contract's output_schema fields under these headings:
+
+    ```
+    ## Plan Critique
+
+    **Plan Type:** [plan_type]
+    **Files Read:** [files_read]
+    **Decision Conflicts:** [decision_conflicts, or none]
+    **Frame Challenge:** [q1 to q5, one sentence each; whether one is a contradiction, and which]
+    **North Star Alignment:** [north_star_alignment]
+
+    **Checks:**
+    [one line per id of the checks enum: pass, revise or na, and its note]
+
+    **Category Consistency (12p):** [one line per drafted entry, title first: PASS or REVISE with the sentence quoted; else na]
+
+    **Findings:** [Finding-Origin Attribution: each finding with every field output_schema gives one, blocking ones first]
+
+    **Revisions:** [revisions]
+
+    **Recommendation:** PROCEED (no blocking finding; list nits) / REVISE (any blocking finding) [with specific suggestions if REVISE]
+    ```
+
+    When you cannot review, name the contract's failure id and why, and print no recommendation.
+
+    Last, output one line: `PERSONA_RESULT: ` and one JSON object, one findings item per finding above, in order:
+
+    ```
+    PERSONA_RESULT: {"verdict": "[PROCEED|REVISE]", "subject_sha": "[40-char sha]", "subject_dirty": [true|false], "findings": [{"id": "[check]:[anchor]", "severity": "[blocking|nit]", "origin": "[mechanical|judgement]", "anchor": "[plan field path or VP step id]"}]}
+    ```
+
+    Before writing the line run `git rev-parse HEAD` and `git status --porcelain --untracked-files=no`: subject_sha is the
+    40-character sha printed, subject_dirty is true when the status printed any line; neither is ever null, a placeholder or
+    left for the caller to fill.
+- id: map-row
+  file: docs/contracts/approval-routing.yaml
+  before: |2
+        .claude/skills/plan-critique/SKILL.md: ["12p."]
+  after: |2
+        docs/contracts/personas/plan_critic.yaml: ["[step 12p]"]
+- id: map-selectors
+  file: docs/contracts/approval-routing.yaml
+  before: |2
+        item it starts. A gated change in a file binds
+  after: |2
+        item it starts, or, for an entry in square brackets, in the prompt step it starts, up to the next such step or a
+        blank line. A gated change in a file binds
+- id: map-log
+  file: docs/contracts/approval-routing.yaml
+  before: |2
+      - {date: "2026-12-31", semantic_break: false, change_class: field_add, summary: "PLAN-agent-surface-list-home (Decision 332): notice.surfaces gains ontheloop/agents/, so that the agent surface list stays notice class after it leaves config/."}
+  after: |2
+      - {date: "{{DATE}}", semantic_break: false, change_class: correction, summary: "PLAN-plan-critique-skill-applies-prompt (rec-7929): gated.md_sections follows the category-consistency rule from the plan-critique skill, which restates no step now, to step 12p of docs/contracts/personas/plan_critic.yaml, the copy that decides."}
+      - {date: "2026-12-31", semantic_break: false, change_class: field_add, summary: "PLAN-agent-surface-list-home (Decision 332): notice.surfaces gains ontheloop/agents/, so that the agent surface list stays notice class after it leaves config/."}
+- id: test-approval-routing-contract-1
+  file: tests/checks/contracts/test_approval_routing_contract.py
+  before: |2
+                hits = [ln for ln in lines if (ln.startswith(entry) if entry.endswith(".") else ln.rstrip() == entry)]
+  after: |2
+                if entry.startswith("["):
+                    hits = [ln for ln in lines if ln.lstrip().startswith(entry)]
+                else:
+                    hits = [ln for ln in lines if (ln.startswith(entry) if entry.endswith(".") else ln.rstrip() == entry)]
+- id: test-step-shapes-1
+  file: tests/checks/verification/test_step_shapes.py
+  before: |2
+        assert "no post-deploy VP step names a listed rec (blocking): before merge it reads open" in _norm(
+            ".claude/skills/plan-critique/SKILL.md"
+        )
+  after: |2
+
+- id: test-plan-critic-prompt-1
+  file: tests/persona_contracts/test_plan_critic_prompt.py
+  before: |2
+        item = next(line for line in SKILL.read_text(encoding="utf-8").splitlines() if line.startswith("5d."))
+        for pointer in ("[step 5d]", "docs/contracts/personas/plan_critic.yaml", "origin/main"):
+            assert pointer in item, pointer
+  after: |2
+        assert "git show origin/main:docs/contracts/personas/plan_critic.yaml" in SKILL.read_text(encoding="utf-8")
+- id: test-plan-critic-prompt-2
+  file: tests/persona_contracts/test_plan_critic_prompt.py
+  before: |2
+        """rec-7800: no push needs a local full run, so neither critic lane asks a plan to promise one."""
+        contract = _contract()
+        assert contract["contract_version"] >= 9
+        lanes = {"prompt": contract["prompt_template"], "skill": SKILL.read_text(encoding="utf-8").replace("`", "")}
+        for lane, raw in lanes.items():
+            text = _norm(raw)
+            assert "blocking handoff policy" not in text, lane
+            assert "CI-only handoff" not in text, lane
+            assert "a plan without a handoff_policy or a full-tier step is no finding" in text, lane
+            assert "invents a third validation tier, treats mapped coverage or readiness as authoritative" in text, lane
+            assert "counts a red, unfinished or unread full run on main as a pass" in text, lane
+  after: |2
+        """rec-7800: no push needs a local full run, so the prompt both critic lanes apply asks no plan to promise one."""
+        contract = _contract()
+        assert contract["contract_version"] >= 9
+        text = _norm(contract["prompt_template"])
+        for raw in (text, _norm(SKILL.read_text(encoding="utf-8"))):
+            assert "blocking handoff policy" not in raw
+            assert "CI-only handoff" not in raw
+        assert "a plan without a handoff_policy or a full-tier step is no finding" in text
+        assert "invents a third validation tier, treats mapped coverage or readiness as authoritative" in text
+        assert "counts a red, unfinished or unread full run on main as a pass" in text
+- id: test-plan-critic-prompt-3
+  file: tests/persona_contracts/test_plan_critic_prompt.py
+  before: |2
+        assert "5c and 12p stay blocking, bar 5d's tool nits" in _norm(SKILL.read_text(encoding="utf-8"))
+  after: |2
+
+- id: test-verdict-persona-contracts-1
+  file: tests/persona_contracts/test_verdict_persona_contracts.py
+  before: |2
+        """Step id -> the bracketed marker its template must carry; the code-review skill applies the template and has no steps."""
+        lines = (ROOT / PERSONAS[persona][2]).read_text(encoding="utf-8").splitlines()
+        ids: dict[str, str] = {}
+        if persona in ("decision_scout", "plan_critic"):
+  after: |2
+        """Step id -> the bracketed marker its template must carry; only the scout skill restates its steps."""
+        lines = (ROOT / PERSONAS[persona][2]).read_text(encoding="utf-8").splitlines()
+        ids: dict[str, str] = {}
+        if persona == "decision_scout":
+- id: test-plan-critic-outcome-trace-1
+  file: tests/personas/test_plan_critic_outcome_trace.py
+  before: |2
+    import re
+  after: |2
+
+- id: test-plan-critic-outcome-trace-2
+  file: tests/personas/test_plan_critic_outcome_trace.py
+  before: |2
+        item = skill[skill.index("5d. **Predicted-outcome trace:**") :]
+        item = item[: item.index("### Phase 2")]
+        for pointer in ("[step 5d]", "docs/contracts/personas/plan_critic.yaml", "origin/main"):
+            assert pointer in item, pointer
+        assert "walk the plan's own case" not in skill
+        assert re.search(r"\*\*Outcome Trace \(5d\):\*\*", skill)
+  after: |2
+        assert "git show origin/main:docs/contracts/personas/plan_critic.yaml" in skill
+        assert "walk the plan's own case" not in skill
+        assert "one line per id of the checks enum" in skill
+- id: test-decision-scout-north-star-lane-1
+  file: tests/test_decision_scout_north_star_lane.py
+  before: |2
+    CRITIQUE = ROOT / ".claude" / "skills" / "plan-critique" / "SKILL.md"
+  after: |2
+    CRITIC = ROOT / "docs" / "contracts" / "personas" / "plan_critic.yaml"
+- id: test-decision-scout-north-star-lane-2
+  file: tests/test_decision_scout_north_star_lane.py
+  before: |2
+        return _collapse(CRITIQUE.read_text(encoding="utf-8"))
+  after: |2
+        """The prompt the plan-critique skill and the GitHub critic both apply (rec-7929)."""
+        return _collapse(yaml.safe_load(CRITIC.read_text(encoding="utf-8"))["prompt_template"])
+- id: test-decision-scout-north-star-lane-3
+  file: tests/test_decision_scout_north_star_lane.py
+  before: |2
+            start = critique.index("7. **North Star alignment is the decision scout's")
+            assert "Serves line" in critique[start : start + 250]
+
+        def test_step_two_names_the_north_star_file(self, critique: str) -> None:
+            start = critique.index("2. Read `docs/PROJECT_CONTEXT.md`")
+            assert "docs/contracts/north-star.yaml" in critique[start : start + 250]
+  after: |2
+            step = critique[critique.index("[step 7]") : critique.index("[step 8]")]
+            assert "North-star alignment is the decision scout's" in step and "Serves line" in step
+
+        def test_step_two_names_the_north_star_file(self, critique: str) -> None:
+            step = critique[critique.index("[step 2]") : critique.index("[step 3]")]
+            assert "read north_star when" in step
+            inputs = yaml.safe_load(CRITIC.read_text(encoding="utf-8"))["input_schema"]["properties"]
+            assert inputs["north_star"]["description"] == "The north-star contract, at main."
+- id: test-deploy-paths-admin-procedure-1
+  file: tests/test_deploy_paths_admin_procedure.py
+  before: |2
+    from scripts.personas import review_input
+  after: |2
+    from scripts.personas import plan_input, review_input
+- id: test-deploy-paths-admin-procedure-2
+  file: tests/test_deploy_paths_admin_procedure.py
+  before: |2
+        amendment_log entry, the skill pointers (planning, implement, plan-critique) and the
+        code reviewer's input. No exact rule-length assertion (tests/CLAUDE.md count-coupling rule)."""
+  after: |2
+        amendment_log entry, the skill pointers (planning, implement) and the two
+        reviewers' inputs. No exact rule-length assertion (tests/CLAUDE.md count-coupling rule)."""
+- id: test-deploy-paths-admin-procedure-3
+  file: tests/test_deploy_paths_admin_procedure.py
+  before: |2
+            Path(".claude/skills/plan-critique/SKILL.md"),
+  after: |2
+
+- id: test-deploy-paths-admin-procedure-4
+  file: tests/test_deploy_paths_admin_procedure.py
+  before: |2
+            assert yaml.safe_load(block.group(0))["admin_out_of_band"]["pre_merge_live_plan"]
+  after: |2
+            assert yaml.safe_load(block.group(0))["admin_out_of_band"]["pre_merge_live_plan"]
+
+        def test_the_plan_critic_is_given_the_rule(self) -> None:
+            """The plan-critique skill applies the persona's prompt (rec-7929); step 12c and an input of it carry the rule."""
+            assert "scripts/personas/plan_input.py" in Path(".claude/skills/plan-critique/SKILL.md").read_text(encoding="utf-8")
+            given = yaml.safe_load(plan_input._governance(Path.cwd()))
+            assert given[plan_input.DEPLOY_PATHS]["admin_out_of_band"]["pre_merge_live_plan"]
+            critic = yaml.safe_load(Path("docs/contracts/personas/plan_critic.yaml").read_text(encoding="utf-8"))
+            template = " ".join(critic["prompt_template"].split())
+            assert "is blocking unless its pre_merge_live_plan is met" in template
+- id: test-implementation-retrospective-skill-contract-1
+  file: tests/test_implementation_retrospective_skill_contract.py
+  before: |2
+    from pathlib import Path
+  after: |2
+    from pathlib import Path
+
+    import yaml
+- id: test-implementation-retrospective-skill-contract-2
+  file: tests/test_implementation_retrospective_skill_contract.py
+  before: |2
+        critique = Path(".claude/skills/plan-critique/SKILL.md").read_text(encoding="utf-8")
+  after: |2
+        contract = yaml.safe_load(Path("docs/contracts/personas/plan_critic.yaml").read_text(encoding="utf-8"))
+        critique = " ".join(contract["prompt_template"].split())
+- id: test-plan-critique-guard-consequence-rules-1
+  file: tests/test_plan_critique_guard_consequence_rules.py
+  before: |2
+    """rec-5526: guard input check (5c) and consequence-based blocking in both critic lanes."""
+
+    import hashlib
+    import re
+  after: |2
+    """rec-5526: guard input check (5c) and consequence-based blocking in the one prompt both critic lanes apply."""
+
+    import hashlib
+- id: test-plan-critique-guard-consequence-rules-2
+  file: tests/test_plan_critique_guard_consequence_rules.py
+  before: |2
+    _PHASE_2B_SHA256 = "9562fd9ed462b95b5d3cc2ba9f7fd25ece3c0b2004d1b493bfc91b129ea60c35"  # pragma: allowlist secret
+  after: |2
+    _PHASE_2B_SHA256 = "55844ddb9f9559b9b0f8d9cc4af92d07cb386ed1436c2cef68297348753dbe3e"  # pragma: allowlist secret
+- id: test-plan-critique-guard-consequence-rules-3
+  file: tests/test_plan_critique_guard_consequence_rules.py
+  before: |2
+    def _both() -> list[tuple[str, str]]:
+        return [("skill", _skill()), ("persona", _template())]
+
+
+    def test_5c_guard_trigger_list_and_input_forms_in_both_lanes() -> None:
+        for lane, text in _both():
+            for trigger in ("a hook", "a `scripts/checks` check" if lane == "skill" else "a scripts/checks check"):
+                assert trigger in text, (lane, trigger)
+            for phrase in (
+                "an IAM or boundary statement",
+                "a sandbox",
+                "a governance cap",
+                "unknown, malformed, substituted, grouped or indirect, a present key with a bad value",
+                "the identity and limits it runs under",
+                "is blocking",
+            ):
+                assert phrase in text, (lane, phrase)
+        assert "5c. **Guard input check (PCL-01, from round 1):**" in _skill()
+        assert "[step 5c]" in _template()
+        assert "**Guard Input Check (5c):**" in _skill()
+
+
+    def test_consequence_rule_in_both_lanes() -> None:
+        for lane, text in _both():
+            assert "what reaches main if left unfixed and which control fails first" in text, lane
+            assert "(a) wrong behaviour, a wrong guarantee or a wrong operator-read instruction would reach main" in text
+            assert "(b) the build could not finish inside the plan's scope" in text, lane
+            assert "(c) it needs an operator decision" in text, lane
+            assert "when unsure" not in text, lane
+            assert "never a nit" in text, lane
+  after: |2
+    def _the_skill_applies_the_prompt() -> None:
+        assert f"Its task is the prompt_template of {_PERSONA}" in _skill()
+
+
+    def test_5c_guard_trigger_list_and_input_forms_in_both_lanes() -> None:
+        template = _template()
+        step = template[template.index("[step 5c]") : template.index("[step 5d]")]
+        for phrase in (
+            "from round 1",
+            "a hook",
+            "a scripts/checks check",
+            "an IAM or boundary statement",
+            "a sandbox",
+            "a governance cap",
+            "unknown, malformed, substituted, grouped or indirect, a present key with a bad value",
+            "the identity and limits it runs under",
+            "is blocking",
+        ):
+            assert phrase in step, phrase
+        _the_skill_applies_the_prompt()
+
+
+    def test_consequence_rule_in_both_lanes() -> None:
+        template = _template()
+        for phrase in (
+            "what reaches main if left unfixed and which control fails first",
+            "(a) wrong behaviour, a wrong guarantee or a wrong operator-read instruction would reach main",
+            "(b) the build could not finish inside the plan's scope",
+            "(c) it needs an operator decision",
+            "never a nit",
+        ):
+            assert phrase in template, phrase
+        assert "when unsure" not in template
+        _the_skill_applies_the_prompt()
+- id: test-plan-critique-guard-consequence-rules-4
+  file: tests/test_plan_critique_guard_consequence_rules.py
+  before: |2
+        skill = _skill()
+        assert "6. **Check for decision and constraint conflicts:**" in skill
+        assert not re.search(r"(?m)^12\. ", _SKILL.read_text(encoding="utf-8"))
+  after: |2
+
+- id: test-plan-critique-guard-consequence-rules-5
+  file: tests/test_plan_critique_guard_consequence_rules.py
+  before: |2
+        text = _SKILL.read_text(encoding="utf-8")
+        section = text[text.index("### Phase 2b") : text.index("### Phase 3")]
+  after: |2
+        text = _contract()["prompt_template"]
+        section = text[text.index("Phase 2b, frame challenge") : text.index("[step 13]")]
+- id: test-planning-skill-split-test-1
+  file: tests/test_planning_skill_split_test.py
+  before: |2
+    from pathlib import Path
+  after: |2
+    from pathlib import Path
+
+    import yaml
+- id: test-planning-skill-split-test-2
+  file: tests/test_planning_skill_split_test.py
+  before: |2
+    _CRITIQUE = Path(".claude/skills/plan-critique/SKILL.md")
+  after: |2
+    _CRITIQUE = Path(".claude/skills/plan-critique/SKILL.md")
+    _CRITIC = Path("docs/contracts/personas/plan_critic.yaml")
+- id: test-planning-skill-split-test-3
+  file: tests/test_planning_skill_split_test.py
+  before: |2
+        return _norm(text[start:end])
+  after: |2
+        return _norm(text[start:end])
+
+
+    def _critic_step(step: str, following: str) -> str:
+        template = yaml.safe_load(_CRITIC.read_text(encoding="utf-8"))["prompt_template"]
+        return _norm(template[template.index(f"[step {step}]") : template.index(f"[step {following}]")])
+- id: test-planning-skill-split-test-4
+  file: tests/test_planning_skill_split_test.py
+  before: |2
+        assert "more PRs, or child recs" in _norm(_CRITIQUE.read_text(encoding="utf-8"))
+
+
+    def test_no_live_planning_surface_offers_atomic_plans() -> None:
+        for path in (_AGENTS, _PLANNING, _PLAN_CMD, _CRITIQUE):
+  after: |2
+        step = _critic_step("8", "9")
+        assert "delivery mechanics alone" in step and "follow that item's rule" in step
+        assert "Suggest a split as child recs with dependency edges" in step
+
+
+    def test_no_live_planning_surface_offers_atomic_plans() -> None:
+        for path in (_AGENTS, _PLANNING, _PLAN_CMD, _CRITIQUE, _CRITIC):
+- id: test-serves-claim-verification-1
+  file: tests/test_serves_claim_verification.py
+  before: |2
+    """PLAN-serves-claim-verification (rec-4915): 12p serves verdict pins and decision-entry.yaml contract pins."""
+  after: |2
+    """PLAN-serves-claim-verification (rec-4915): step 12p serves verdict pins and decision-entry.yaml contract pins."""
+- id: test-serves-claim-verification-2
+  file: tests/test_serves_claim_verification.py
+  before: |2
+    _SKILL = REPO / ".claude/skills/plan-critique/SKILL.md"
+  after: |2
+    _CRITIC = REPO / "docs/contracts/personas/plan_critic.yaml"
+- id: test-serves-claim-verification-3
+  file: tests/test_serves_claim_verification.py
+  before: |2
+            text = _flat(_SKILL.read_text(encoding="utf-8"))
+            for phrase in (
+                "kind and serves match its body",
+                "for each `serves` id",
+                "`serves.verification`",
+                "Any mismatch is REVISE-worthy on its own",
+                "does not fire it: an amendment carries no envelope",
+                "Fires when EITHER",
+                "AND the plan's drafted text contains a numbered",
+                "[row, kind, NS.n]",
+                "or no sentence supports it",
+  after: |2
+            template = _flat(yaml.safe_load(_CRITIC.read_text(encoding="utf-8"))["prompt_template"])
+            text = template[template.index("[step 12p]") : template.index("Phase 2b")]
+            for phrase in (
+                "when the plan drafts a numbered decision (in scope or in approved_text)",
+                "quote the body sentence that satisfies or fails",
+                "the clause deciding its kind under the kind test there",
+                "the sentence serves.verification requires for each serves id",
+                "any mismatch is blocking",
+                "Otherwise mark the check na",
+- id: test-workflow-skill-antidrift-1
+  file: tests/test_workflow_skill_antidrift.py
+  before: |2
+    _CRITIQUE_SKILL = Path(".claude/skills/plan-critique/SKILL.md")
+  after: |2
+    _CRITIQUE_SKILL = Path(".claude/skills/plan-critique/SKILL.md")
+    _CRITIC = Path("docs/contracts/personas/plan_critic.yaml")
+- id: test-workflow-skill-antidrift-2
+  file: tests/test_workflow_skill_antidrift.py
+  before: |2
+        "resolves to the venv interpreter and rerun preflight. If still false, STOP."
+    )
+  after: |2
+        "resolves to the venv interpreter and rerun preflight. If still false, STOP."
+    )
+
+
+    def _critic_step(step: str = "", following: str = "") -> str:
+        """One step of the prompt the plan-critique skill applies (rec-7929), or the whole prompt, on one line."""
+        template = yaml.safe_load(_CRITIC.read_text(encoding="utf-8"))["prompt_template"]
+        if step:
+            template = template[template.index(f"[step {step}]") : template.index(f"[step {following}]")]
+        return " ".join(template.split())
+- id: test-workflow-skill-antidrift-3
+  file: tests/test_workflow_skill_antidrift.py
+  before: |2
+        critique = _CRITIQUE_SKILL.read_text(encoding="utf-8")
+        lambda_check = critique[critique.index("12b.") : critique.index("12c.")]
+        assert "VERIFY, do not re-derive" in lambda_check
+        assert "--list-patterns" not in lambda_check
+        assert "compute_affected_artifacts" in lambda_check
+        assert "src/lambdas/<slug>/manifest.yaml" in lambda_check
+
+        closure = critique[critique.index("12k.") : critique.index("12l.")]
+        assert "VERIFY the plan's own declarations" in closure
+        assert "**Closure Obligation (12k)" in critique
+  after: |2
+        deployment = _critic_step("12b", "12c")
+        assert "compare affected_artifacts with the artifacts the plan's" in deployment
+        assert "--list-patterns" not in deployment
+        assert "`compute_affected_artifacts`" in _CRITIQUE_SKILL.read_text(encoding="utf-8")
+
+        closure = _critic_step("12k", "12l")
+        assert "must list every such rec in bundled_recommendations" in closure
+        assert "A missing obligation is blocking" in closure
+- id: test-workflow-skill-antidrift-4
+  file: tests/test_workflow_skill_antidrift.py
+  before: |2
+        """A deleted writer's callers are disposed at the contract and at all three skill surfaces."""
+  after: |2
+        """A deleted writer's callers are disposed at the contract, the planning skill and both reviewers' prompts."""
+- id: test-workflow-skill-antidrift-5
+  file: tests/test_workflow_skill_antidrift.py
+  before: |2
+        critique = _CRITIQUE_SKILL.read_text(encoding="utf-8")
+        assert "replacement_closure_check` (5)" in critique[critique.index("12k.") : critique.index("12l.")]
+  after: |2
+        assert "for a deleted writer dispose of every caller" in _critic_step("12k", "12l")
+- id: test-workflow-skill-antidrift-6
+  file: tests/test_workflow_skill_antidrift.py
+  before: |2
+        """Plan-critique's Phase 3 output line asks for one 12p verdict per drafted entry, title first (rec-5261)."""
+        critique = Path(".claude/skills/plan-critique/SKILL.md").read_text(encoding="utf-8")
+        assert "**Category Consistency (12p):** one line per drafted entry, title first:" in critique
+  after: |2
+        """Plan-critique's report line asks for one 12p verdict per drafted entry, title first (rec-5261)."""
+        critique = _CRITIQUE_SKILL.read_text(encoding="utf-8")
+        assert "**Category Consistency (12p):** [one line per drafted entry, title first:" in critique
+- id: test-workflow-skill-antidrift-7
+  file: tests/test_workflow_skill_antidrift.py
+  before: |2
+        critique = _CRITIQUE_SKILL.read_text(encoding="utf-8")
+        assert "tag each finding, with a stable anchor (plan field path or VP step id)" in critique
+        assert "mechanical (a deterministic check could catch it -- name it)" in critique
+        assert "tag each registration-closure finding" not in critique
+        assert "mechanical (scripts.roadmap.plan_obligations)" not in critique
+  after: |2
+        prompt = _critic_step()
+        assert "Its origin is mechanical when a deterministic check could catch it, else judgement" in prompt
+        assert "Its id is <check>:<anchor>, derived, never invented" in prompt
+        contract = yaml.safe_load(_CRITIC.read_text(encoding="utf-8"))
+        finding = contract["output_schema"]["properties"]["findings"]["items"]
+        assert {"severity", "origin", "anchor"} <= set(finding["required"])
+        assert finding["properties"]["origin"]["enum"] == ["mechanical", "judgement"]
+        assert finding["properties"]["anchor"]["description"] == "A plan field path or verification step id."
+        assert '"anchor": "[plan field path or VP step id]"' in _CRITIQUE_SKILL.read_text(encoding="utf-8")
+- id: test-workflow-skill-antidrift-8
+  file: tests/test_workflow_skill_antidrift.py
+  before: |2
+        critique = _CRITIQUE_SKILL.read_text(encoding="utf-8")
+        assert "blocking only when the finding states what reaches main if left unfixed and which control fails first" in critique
+        assert "a Frame Challenge contradiction is never a nit" in critique
+        assert "**Recommendation:** PROCEED (no blocking finding; list nits) / REVISE (any blocking finding)" in critique
+        assert "State each measured figure as a hypothesis with the command that produced it" in critique
+        assert "the reviser will re-measure it and dispute, with evidence, any it cannot reproduce" in critique
+        assert "600KB" not in critique
+        assert "**Finding-Origin Attribution and severity:**" in critique
+
+
+    def test_implementation_branch_asks_the_split_question() -> None:
+        """PDB-02: the IMPLEMENTATION branch asks the split question and names the deferred half's disposition."""
+        critique = _CRITIQUE_SKILL.read_text(encoding="utf-8")
+        assert "For IMPLEMENTATION: Are all scope entries necessary? Too large (suggest split)?" in critique
+        assert "deferred half filed as a follow-on rec" in critique
+  after: |2
+        prompt = _critic_step()
+        assert "blocking only when it states what reaches main if left unfixed and which control fails first" in prompt
+        assert "a frame-challenge contradiction is never a nit" in prompt
+        assert "state each measured figure as a hypothesis with the command that would reproduce it" in prompt
+        assert "600KB" not in prompt
+        critique = _CRITIQUE_SKILL.read_text(encoding="utf-8")
+        assert "**Recommendation:** PROCEED (no blocking finding; list nits) / REVISE (any blocking finding)" in critique
+        assert "**Findings:** [Finding-Origin Attribution:" in critique
+
+
+    def test_implementation_branch_asks_the_split_question() -> None:
+        """PDB-02: the IMPLEMENTATION branch asks the split question and names where the other half goes."""
+        breadth = _critic_step("8", "9")
+        assert "Scope breadth (IMPLEMENTATION;" in breadth
+        assert "is every scope entry necessary" in breadth and "Judge a split by the planning split test" in breadth
+        assert "Suggest a split as child recs with dependency edges, never nested plan names" in breadth
+- id: test-workflow-skill-antidrift-9
+  file: tests/test_workflow_skill_antidrift.py
+  before: |2
+        critique = _CRITIQUE_SKILL.read_text(encoding="utf-8")
+        assert "read the last `wording-check` gate row (never re-run it)" in critique
+        assert "REVISE when it is absent, not PASS, its digest differs from `approved_text record`" in critique
+        assert "12n. **Size headroom check (Decisions 128, 166):**" in critique
+        assert "SLOC decompose-by-default check" not in critique
+  after: |2
+        step = _critic_step("5b", "5c")
+        assert "read the plan's last wording-check gate row" in step
+        assert "when that row is absent, not PASS, its digest differs from approved_text_record" in step
+        assert "plan_wording_check" not in _CRITIQUE_SKILL.read_text(encoding="utf-8")
+        assert "[step 12n] Size headroom:" in _critic_step()

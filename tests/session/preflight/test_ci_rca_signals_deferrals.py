@@ -234,18 +234,25 @@ class TestOrientDeferralSurfacingContract:
         assert "**SOFT PROMPT**" in text
         assert "**HARD ALERT**" in text
         assert ">= 3" in text
-        assert "run_acceptance_probe=True" in text
-        assert "acceptance_timeout=" in text
         assert "-p no:cacheprovider" in text
-        assert "--randomly-seed=0" in text
         assert "did not complete" in text
-        assert "stamp_fixed_by_sha" in text
         assert "recent_main_commits" in text
         assert "acceptance" in text and "read-only" in text
         assert "except Section 2's CI-RCA triage rendering" in text
         assert "Sole exception: the Step 3 relevance probe" in text
         subsection = text.split("### CI-RCA Triage rendering", 1)[1]
         assert "git log" not in subsection
+
+    def test_guidance_carries_the_probe_and_the_stamp(self) -> None:
+        text = self._read("ontheloop/guidance/skills/orient.md")
+        assert "run_acceptance_probe=True" in text
+        assert "acceptance_timeout=" in text
+        assert "BOTH `-p no:cacheprovider` AND `--randomly-seed=0`" in text
+        assert "stamp_fixed_by_sha" in text
+        command = self._read(".claude/commands/orient.md")
+        assert "every other flag the guidance names" in command
+        assert "Where it gives none, surface the `acceptance` string verbatim, unprobed" in command
+        assert "Fall back to a full-file Read of `docs/ROADMAP-PLATFORM.yaml` when there is none or on error." in command
 
     def test_skill_points_at_the_command_and_restates_no_row(self) -> None:
         text = self._read(".claude/skills/orient/SKILL.md")

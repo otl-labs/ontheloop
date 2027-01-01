@@ -1,4 +1,4 @@
-"""terraform/personal's DuckLake layer rows, engine setting and pins agree (rec-4253, Decision 336)."""
+"""terraform/personal's DuckLake layer rows, engine setting and pins agree (rec-4253, Decision 339)."""
 
 from __future__ import annotations
 
@@ -154,7 +154,7 @@ def _verified_list(version: dict) -> list[str]:
 @registry.register("validate_ducklake_layer_rows", owner="platform")
 def validate_ducklake_layer_rows(failed: list[str]) -> None:
     """Fail when a layer row could be replaced, the current pins have no row, or a function's layers and engine disagree."""
-    print("\n=== DuckLake layer rows and engine setting (Decision 336) ===")
+    print("\n=== DuckLake layer rows and engine setting (Decision 339) ===")
     texts: dict[str, str] = {}
     try:
         import yaml  # noqa: PLC0415

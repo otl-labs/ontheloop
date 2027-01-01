@@ -104,7 +104,7 @@ class TestContractShape:
         doc = _load(CONTRACT_PATH)
         carriers = doc["carriers"]
         assert set(carriers) == {"in_session", "overseer_relay", "pr_flow"}
-        assert carriers["pr_flow"]["status"] == "future"
+        assert carriers["pr_flow"]["status"] == "live"
         pointer = " ".join(str(carriers["pr_flow"]["mechanism"]).split())
         for token in ("T4.30 c5", "T4.29 c5", "Decision 205 clause 1", "Decision 229 clause 4"):
             assert token in pointer
@@ -167,7 +167,7 @@ class TestRoadmap:
     def test_t4_30_c5_bracket_supersedes_the_after_step_6b_ordering(self) -> None:
         c5 = _criterion(_tier_items()["T4.30"], "c5")
         text = " ".join(c5["text"].split())
-        assert c5["status"] == "open"
+        assert c5["status"] == "met"
         assert "/plan opens a draft plan PR after Step 6b" in text
         bracket = text[text.index("[Amendment 2026-10-24, PLAN-project-alignment") :]
         for token in ("supersedes the original 'after Step 6b' ordering", "ready_for_review", "draft plan PR"):
