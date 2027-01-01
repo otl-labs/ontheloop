@@ -12,6 +12,8 @@ import pytest
 
 from scripts import north_star_shortlist as ns
 from scripts.north_star_models import NorthStarDocument, load_north_star
+from scripts.paths import role
+from tests.fixtures.project_root import fixture_project  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / "scripts" / "north_star_shortlist.py"
@@ -88,6 +90,10 @@ class TestMain:
         monkeypatch.setattr(ns, "index_path", lambda: index)
         monkeypatch.setattr(ns, "load_north_star", lambda: doc)
         return index
+
+    def test_index_path_is_the_active_projects_decisions_index(self, fixture_project: Path) -> None:  # noqa: F811
+        path = ns.index_path()
+        assert path == role("decisions_index") and path.is_relative_to(fixture_project)
 
     def test_prints_one_json_line_and_exits_zero(self, wired: Path, capsys: pytest.CaptureFixture[str]) -> None:
         assert ns.main(["NS.1"]) == 0
