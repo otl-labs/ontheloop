@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -12,7 +13,7 @@ import pytest
 
 from scripts import north_star_shortlist as ns
 from scripts.north_star_models import NorthStarDocument, load_north_star
-from scripts.paths import role
+from scripts.paths import ENV_VAR, role
 from tests.fixtures.project_root import fixture_project  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -177,6 +178,12 @@ class TestImportHygiene:
         )
         assert proc.returncode == 0
         assert proc.stdout == "" and proc.stderr == ""
+
+    def test_import_resolves_no_project_root(self, tmp_path: Path) -> None:
+        env = {name: value for name, value in os.environ.items() if name != ENV_VAR} | {"PYTHONPATH": str(ROOT)}
+        argv = [sys.executable, "-c", "import scripts.north_star_shortlist"]
+        proc = subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8")
+        assert (proc.returncode, proc.stderr) == (0, "")
 
 
 class TestRealTree:

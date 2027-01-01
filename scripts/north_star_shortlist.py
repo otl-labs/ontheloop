@@ -11,7 +11,8 @@ serves names an engaged id and that no engaged carried_by lists), not_live (carr
 shortlist (sorted: live carried numbers plus serves_only). serves widens the shortlist only; carried_by is the
 authoritative link.
 
-Exit codes: 0 printed; 2 on no arguments or an unknown or retired id; 1 when either input file fails to load.
+Exit codes: 0 printed; 2 on no arguments or an unknown or retired id; 1 when either input file fails to load or no
+project is active.
 """
 
 from __future__ import annotations
