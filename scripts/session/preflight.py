@@ -54,8 +54,6 @@ from scripts.preflight._common import (  # noqa: F401
     _make_reader,
     _parse_ts_utc,
     _row_ts,
-    get_backend,
-    read_jsonl,
     resolve_aws_profile,
 )
 from scripts.preflight.alerts import (  # noqa: F401

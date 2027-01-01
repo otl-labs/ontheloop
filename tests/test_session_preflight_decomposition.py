@@ -165,8 +165,6 @@ FROZEN_EXPORTS = frozenset(
         "_row_ts",
         "_parse_ts_utc",
         "resolve_aws_profile",
-        "get_backend",
-        "read_jsonl",
         # env_git
         "_print_activate_hint",
         "check_venv",

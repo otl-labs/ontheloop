@@ -10,7 +10,6 @@ from datetime import datetime, timezone
 from typing import Any
 
 from scripts.aws_profile import resolve_aws_profile  # noqa: F401
-from scripts.s3_log_store import get_backend, read_jsonl  # noqa: F401
 from src.common.ducklake_reader_client import make_reader as _make_reader  # noqa: F401
 
 STRATEGIC_REVIEW_LOOKBACK_DAYS = 30
