@@ -2,7 +2,8 @@ schema_version: 7
 slug: ci-installs-check-hashes
 intent: >-
   Every Python package a CI job installs is checked against the hash this repository records for that file, pip and setuptools included, so a
-  package replaced at the index after its version was recorded is refused. Every install goes through scripts/ci/install_python.py, with uv
+  package replaced at the index after its version was recorded is refused. Every install goes through scripts/ci/install_python.py, with uv, except
+  persona-verdict.yml's pip lines, which check hashes already
   (rec-7597, with rec-7473).
 plan_type: IMPLEMENTATION
 verification_tier: V2
@@ -91,7 +92,7 @@ scope:
     purpose: "The render job's install becomes exactly `python3 -I scripts/ci/install_python.py light`, the line validate_persona_verdict_chain accepts."
   - file: .github/workflows/publish-ontheloop.yml
     action: Modify
-    purpose: "The package builds with `python -m uv build`, whose build backend is checked against requirements-dev.txt's hashes; uv comes from the set uv."
+    purpose: "The package builds with `python -m uv build packages/ontheloop-py --require-hashes --build-constraints requirements-dev.txt`, so the build backend is checked against requirements-dev.txt's hashes; uv comes from the set uv."
   - file: .github/workflows/rec-autoclose.yml
     action: Modify
     purpose: "The install becomes one call of the script, set runtime."
@@ -128,6 +129,9 @@ scope:
   - file: docs/runbooks/ducklake-catalog-operations.md
     action: Modify
     purpose: "The two places that spell the old pip-compile command point to the one that requirements.txt's own header names."
+  - file: ontheloop/ci_rca/coverage.yaml
+    action: Modify
+    purpose: "The row rca::activate-venv declares packages/ontheloop-py/ and requirements.txt as inputs, with a note. The CI RCA smoke on main starts when a push changes an input of its steps, and those two are read from the pip lines today; the script's call hides them. The note says why requirements-dev.txt, whose pins the script reads too, is left out: the pull request job installs from it with the same script."
   - file: ontheloop/checks/composite_action_body_baseline.yaml
     action: Modify
     purpose: "The ceilings of the steps that lost a line go down to what the check measures. None rises."
@@ -172,7 +176,10 @@ scope:
     purpose: "It reads the script's call where it read the pip line; no other assertion changes."
   - file: tests/test_backlog_health_workflow.py
     action: Modify
-    purpose: "It reads the script's call where it read the pip line. The three assertions on version file names become set names: the probe job installs acceptance, the only set there with the test runner, and census and escalate install runtime."
+    purpose: "It reads the script's call where it read the pip line. The four assertions on version file names become set names: the probe job installs acceptance, the only set there with the test runner, and census and escalate install runtime."
+  - file: tests/test_ci_rca_smoke.py
+    action: Modify
+    purpose: "TestSelect::test_real_tree gains three cases that start the smoke: requirements.txt, packages/ontheloop-py/pyproject.toml and scripts/ci/install_python.py."
   - file: tests/test_feedback_loop_workflow.py
     action: Modify
     purpose: "It reads the script's call where it read the pip line; no other assertion changes."
@@ -206,6 +213,7 @@ acceptance_criteria:
   - persona-verdict.yml, whose pip lines check hashes already, does not change, and it is the one file under .github that still installs with pip.
   - No job is added, and no job's permissions, secrets, conditions or triggers change.
   - CI no longer stores or restores pip downloads.
+  - A push to main that changes requirements.txt, a file of packages/ontheloop-py or the install script starts the CI RCA smoke; the first two do today.
 verification_plan:
   - step: 1
     phase: pre-deploy
@@ -246,6 +254,7 @@ verification_plan:
       tests/ci/test_persona_image_publish.py::test_workflow_shape
       tests/test_approved_text_approval_workflow.py::TestWorkflow
       tests/test_backlog_health_workflow.py::test_probe_job_installs_the_test_runner
+      tests/test_ci_rca_smoke.py::TestSelect::test_real_tree
       tests/test_feedback_loop_workflow.py::test_step_order_role_and_masking
       tests/test_security_detector_liveness_workflow.py::TestSecurityDetectorLivenessWorkflow
       tests/test_telemetry_arrival_workflow.py::test_step_order_and_full_history_checkout
@@ -255,7 +264,7 @@ verification_plan:
       tests/test_codeowners_build_and_deploy.py
       tests/checks/structural/test_size_limits.py::TestLiveTreeFreezeState::test_the_compiled_version_files_are_classified_generated
     expected: exit 0. The rewritten tests that read an install are red on the old workflow lines, and the old ones, test_the_telemetry_content_record_job_installs_the_package among them, are red on the new lines, so both change together.
-    fix_if: a test still looks for a pip install line or a file name, then make it ask for the script's call with the set the scope names, which installs the same packages; any other failure, correct the workflow line. Never drop an assertion
+    fix_if: a test still looks for a pip install line or a file name, then make it ask for the script's call with the set the scope names, which installs at least the same packages; if the size test moved to a new file, run it there; any other failure, correct the workflow line. Never drop an assertion
     hermetic: true
     expected_literals: []
     graduation: waive
@@ -309,7 +318,7 @@ verification_plan:
       print("installed in", ran, "workflows; not run since the merge:", idle, "; failed:", bad); sys.exit(bool(bad) or ran < 20)
       X
     expected: exit 0; none failed. The number of workflows that installed is a measurement to report; below 20 the script fails, since so few would prove little. The proof is a comment on the build's pull request that names the merge commit and gives the output, with each workflow that has not run by then.
-    fix_if: a workflow is named as failed; read its install step, fix the line or the set in a pull request of its own, and record the row after that
+    fix_if: a workflow is named as failed; read its install step, fix the line or the set in a pull request of its own, and record the row after that. Only the floor of 20 stops it, then run it again before the seven days end and give the reason for each workflow that has not run. It needs a gh that is signed in
     hermetic: false
     expected_literals: []
     graduation: not-applicable
@@ -318,187 +327,192 @@ test_obligations:
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/approved-text-approval.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/backlog-health.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/ci-rca-inactivity-sweep.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/ci-rca-smoke.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/ci-rca-watchdog.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/ci-rca.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/ci.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/convergence-health.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/cost-reconciliation.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/decision-census.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/dedup-probe.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/deploy-ducklake-lambdas.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/deploy-gate.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/deploy-prod-lambdas.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/deploy-telemetry-content.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/derived-list-scan.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/feedback-loop.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/ghas-probe.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/main-canary.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/notice-digest.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/persona-image-publish.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/persona-telemetry-send.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/persona-verdict-egress-probe.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/persona-verdict-override.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/publish-ontheloop.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/rec-autoclose.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/reconcile.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/security-detector-liveness.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/subagent-review-smoke.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/telemetry-arrival.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/telemetry-causal-chain.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/telemetry-golden-replay.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/telemetry-verification.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/terraform-apply-sandbox.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/workflows/terraform-drift.yml
     behavior: every install checks a recorded hash
     verification_step: 1
     test_selector: tests/ci/test_recorded_versions.py::test_every_live_install_checks_a_recorded_hash
-    red_green_expectation: red before (pip lines without a hash check), green after
+    red_green_expectation: red before (the version files hold no hash for a line to check), green after
   - source: .github/CODEOWNERS
     behavior: the script the deploy jobs call has an owner
     verification_step: 3
     test_selector: tests/test_codeowners_build_and_deploy.py
     red_green_expectation: red once a deploy workflow calls the script, green with the line
+  - source: ontheloop/ci_rca/coverage.yaml
+    behavior: a change to the version file or to the ontheloop package still starts the CI RCA smoke
+    verification_step: 3
+    test_selector: tests/test_ci_rca_smoke.py::TestSelect::test_real_tree
+    red_green_expectation: red on the new workflow lines without the two declared inputs, green with them
   - source: ontheloop/checks/composite_action_body_baseline.yaml
     behavior: each ceiling equals the measured body; for the workflows test__workflow_shell_bodies.py holds it, which step 4 runs too
     verification_step: 4
@@ -537,11 +551,12 @@ context:
   - "The light set adds pydantic and the ontheloop package to jobs that installed pyyaml alone; both are recorded, and the package comes from the same checkout as the job's code."
   - "Not here, open: rec-7628, rec-7643, rec-7656, rec-7889, rec-7890 (the reader's other gaps), rec-7470 and rec-7041 (Dependabot settings), rec-6222 (Python setup in reconcile and deploy-gate)."
   - "Neighbours (read 2026-12-31): pull requests 3918, 3860, 3839 and 4192 edit workflows changed here, 4204 edits CODEOWNERS and two of the tests, 4187 the ceilings, 2585 requirements.txt, and rec-7700's build will edit reconcile.yml and terraform-apply-sandbox.yml. Unbuilt plans on the same files: PLAN-ci-rca-taxonomy-split, PLAN-claude-token-ci-role-read, PLAN-config-role-reads-remaining, PLAN-ducklake-layers-side-by-side, PLAN-gate-code-loads-listed-files, PLAN-history-rewrite-cutover, PLAN-persona-call-reconcile, PLAN-private-values-outside-checkout. Whichever is second takes main in and converts any new pip line, which step 1's test names. reconcile.yml and terraform-apply-sandbox.yml are near their size caps; both end at the count they had, 506 of 513 and 404 of 409, because each gains no more lines than it loses."
-  - "Kept graduated records, whose nodes all pass on the prototype: approved-text-approval-workflow-shape, backlog-health-handoff-fields, backlog-health-probe-installs-test-runner, ci-installs-take-recorded-versions, dispatch-gate-agent-identity-truth-table, every-pull-request-checks-install-versions, fast-tier-env-child-env, fast-tier-env-install-matches-ci, fast-tier-env-reexec-decision, feedback-loop-workflow-wiring, ghas-probe-dependency-install, notice-digest-composer, notice-digest-gh-retry, persona-dispatch-gate, persona-image-channel-gate-and-publish, proof-evidence-readback-units, requirements-lines-are-packages, reviewer-installs-check-hashes, decision-entry-size-freeze-retired, security-detector-liveness-workflow-read-only, telemetry-arrival-workflow-structure, telemetry-golden-replay-workflow-structure, telemetry-reader-url-masked-in-scheduled-workflows, telemetry-verification-workflow-structure."
-  - "Breadth declared: breadth_waived, 252-966 s of tests predicted against an allowance of 966 s."
+  - "Kept graduated records, whose nodes all pass on the prototype: approved-text-approval-workflow-shape, backlog-health-handoff-fields, backlog-health-probe-installs-test-runner, ci-rca-smoke-direct-inputs, ci-rca-smoke-runs-on-undeclared-roots, ci-rca-smoke-verbs, ci-installs-take-recorded-versions, dispatch-gate-agent-identity-truth-table, every-pull-request-checks-install-versions, fast-tier-env-child-env, fast-tier-env-install-matches-ci, fast-tier-env-reexec-decision, feedback-loop-workflow-wiring, ghas-probe-dependency-install, notice-digest-composer, notice-digest-gh-retry, persona-dispatch-gate, persona-image-channel-gate-and-publish, proof-evidence-readback-units, requirements-lines-are-packages, reviewer-installs-check-hashes, decision-entry-size-freeze-retired, security-detector-liveness-workflow-read-only, telemetry-arrival-workflow-structure, telemetry-golden-replay-workflow-structure, telemetry-reader-url-masked-in-scheduled-workflows, telemetry-verification-workflow-structure."
+  - "Lists computed from install lines (read on main ce1574d3, 2027-01-01): scripts/ci_rca/coverage.py is the only code that reads file paths for a trigger out of them, and the smoke is its only trigger. With build 2's branch merged into that main the smoke's inputs lose exactly the two paths and no check turns red; with the two entries they are back, and 125 tests of the four files on this table pass. decision-census.yml's own paths list names requirements.txt by hand and keeps it. Found by the plan audit of Agents in GitHub."
+  - "Breadth declared: breadth_waived, 256-981 s of tests predicted against an allowance of 981 s (2027-01-01)."
   - "Decision-scout round 1: FLAGS_FOUND, CITE dec:166, dec:181, dec:235, dec:292, dec:323. WARN on Decision 283 cl.2 folded: Reconcile's re-check of the record installs and runs from the tooling checkout, so a red commit older than the script still heals. The note on Decision 235 is folded into the weakening line. Decisions triaged: 282 of 282; roadmap items intersected: 8, CONFLICT: 0, RELATED: 8; Serves: none 1/5 -- the intent hardens CI's package supply chain, which no north star names."
   - "Prototype: /mnt/project-files/hash-checked-installs/PROTOTYPE-2-workflows.diff (outside the repository), on top of PROTOTYPE-1-script.diff. Steps 1 to 5 pass on it."
-  - "red_overlap: blocked by rec-7988 and rec-8005 on 2026-12-31 17:25Z, deferred under Decision 226's note on owned reds: both repairs are on main (pull requests 4210 and 4215) and wait for a green run. Neither touches a file of this scope."
+  - "red_overlap: clear on 2027-01-01."
   - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
 gate_rounds:
   - gate: decision-scout
@@ -607,8 +622,8 @@ pre_implementation_checklist:
   - rec-7952 closed, and its merge commit in a green run of main
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - "Recompile, in this order: `pip-compile --generate-hashes --allow-unsafe --strip-extras --output-file=requirements.txt requirements.in`, then the same for requirements-dev with `-P setuptools==<the version packages/ontheloop-py/pyproject.toml requires>` added, 84.2.1 on 2026-12-31; requirements.txt needs no -P, because nothing in it asks for setuptools and it records none. The package's build takes exactly that version from this file, so a newer one would stop every install. Step 2 shows no version moved, and step 1's test that the two agree."
-  - Convert each install line to the script's call with the set the scope names, remove the four cache steps (`git grep -n cache/pip -- .github` then prints nothing; say so in the pull request body), add the owner line as the sidecar's block has it, then the tests.
+  - "Recompile, in this order: `pip-compile --generate-hashes --allow-unsafe --strip-extras --output-file=requirements.txt requirements.in`, then the same for requirements-dev with `-P setuptools==<the version packages/ontheloop-py/pyproject.toml requires>` added, 84.2.1 on 2026-12-31; requirements.txt needs no -P, because nothing in it asks for setuptools and it records none; if it ever does, give it the same -P. The package's build takes exactly that version from this file, so a newer one would stop every install. Step 2 shows no version moved, and step 1's test that the two agree."
+  - Convert each install line to the script's call with the set the scope names, remove the four cache steps (`git grep -n cache/pip -- .github` then prints nothing; say so in the pull request body), add the owner line as the sidecar's block has it, then the tests. The two declared inputs in ontheloop/ci_rca/coverage.yaml go in together with the lines of ci-rca.yml and ci-rca-smoke.yml, because beside the old lines the table's own test refuses them as already derivable.
   - Lower the ceilings in ontheloop/checks/composite_action_body_baseline.yaml to the measured bodies, then add the graduation shard of step 1.
   - Before editing, count reconcile.yml, terraform-apply-sandbox.yml and tests/checks/structural/test_size_limits.py on that day's main with plan_obligations. The two workflows end at the count they had; if the new test would pass the limit, put it in a new file beside that one and name it in the pull request body, never raise the limit.
   - Execute Verification Plan steps 1 to 5 -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
