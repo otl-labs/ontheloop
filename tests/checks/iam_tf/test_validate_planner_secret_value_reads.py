@@ -260,22 +260,32 @@ def test_trusted_plan_without_the_neon_wrapper_fails(tree: Path) -> None:
     assert any("not run through" in f for f in _run(tree))
 
 
-def test_dispatch_plan_without_run_prefix_fails(tree: Path) -> None:
+def test_preview_plan_without_run_prefix_fails(tree: Path) -> None:
     _edit(
         tree,
         ".github/workflows/terraform-apply-sandbox.yml",
-        'bash "$GITHUB_WORKSPACE/scripts/ci/neon_api_key.sh" run -- terraform plan',
-        "terraform plan",
+        'bash "$GITHUB_WORKSPACE/scripts/ci/neon_api_key.sh" run --\n',
+        "",
     )
     assert any("not run through" in f for f in _run(tree))
+
+
+def test_refresh_false_on_preview_plan_fails(tree: Path) -> None:
+    _edit(
+        tree,
+        ".github/workflows/terraform-apply-sandbox.yml",
+        "terraform plan -lock=false",
+        "terraform plan -refresh=false -lock=false",
+    )
+    assert any("-refresh=false on a personal-root plan" in f for f in _run(tree))
 
 
 def test_apply_without_run_prefix_fails(tree: Path) -> None:
     _edit(
         tree,
-        ".github/workflows/reconcile.yml",
-        'bash "$GITHUB_WORKSPACE/.dispatch-tooling/scripts/ci/neon_api_key.sh" run -- terraform apply',
-        "terraform apply",
+        ".github/workflows/terraform-apply-sandbox.yml",
+        'bash "$GITHUB_WORKSPACE/scripts/ci/neon_api_key.sh" run -- python3',
+        "python3",
     )
     assert any("not run through" in f for f in _run(tree))
 

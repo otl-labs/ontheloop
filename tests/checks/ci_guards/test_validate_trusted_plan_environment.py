@@ -481,7 +481,7 @@ def _preview(workflows: dict[str, dict[str, Any]]) -> dict[str, Any]:
 
 def test_trusted_workflows_are_unchanged_and_the_apply_workflow_may_declare_env() -> None:
     assert frozenset({"terraform-plan-trusted.yml", "terraform-github-plan.yml"}) == v.TRUSTED_WORKFLOWS
-    assert v.ENV_WORKFLOWS == v.TRUSTED_WORKFLOWS | {_APPLY_WF, "terraform-bootstrap-apply.yml"}
+    assert v.ENV_WORKFLOWS == v.TRUSTED_WORKFLOWS | {_APPLY_WF, "terraform-bootstrap-apply.yml", "terraform-apply-sandbox.yml"}
 
 
 def test_bootstrap_apply_preview_is_governed(real_workflows) -> None:
@@ -564,3 +564,16 @@ def test_manifest_pre_globs_cover_the_github_job_scripts() -> None:
 def test_a_non_minting_job_in_a_trusted_workflow_needs_no_environment(wfs) -> None:
     wfs[_TRUSTED]["jobs"]["lint"] = {"permissions": {"contents": "read"}, "steps": []}
     assert v.check_minting_jobs(wfs) == []
+
+
+def test_the_apply_workflow_environment_rule_names_one_job_on_main() -> None:
+    apply_file = "terraform-apply-sandbox.yml"
+    real = _load(str(Path(__file__).resolve().parents[3] / ".github/workflows" / apply_file))
+    other = {"jobs": {"gated-apply": {"environment": v.ENV, "steps": []}}}
+    assert v.check_environment_references({apply_file: other}) == [
+        f"a: {apply_file}:gated-apply references {v.ENV}; only the preview job may"
+    ]
+    real["jobs"]["preview"]["if"] = "github.event_name != 'pull_request'"
+    assert v.check_environment_references({apply_file: real}) == [
+        f"a: {apply_file}:preview can run for a pull request or off main"
+    ]

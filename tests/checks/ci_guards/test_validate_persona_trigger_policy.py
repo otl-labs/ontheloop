@@ -81,11 +81,13 @@ def test_live_floor_review_workflows_are_gated() -> None:
         if "workflow_dispatch" in v.triggers(d)
         and any("subagent-plan-review" in str(s.get("uses")) for _, _, s in v._steps(d))
     }
-    assert users, "no dispatchable workflow uses subagent-plan-review"
+    assert not users & {"terraform-apply-sandbox.yml", "reconcile.yml"}, "no apply run starts the plan review"
     policy = v.Policy(LIVE, workflows, LIVE)
     for f in users:
         assert policy.gate_problems(f, workflows[f]) == [], f
         assert policy.llm_steps(workflows[f])
+    for f in ("terraform-apply-sandbox.yml", "reconcile.yml"):
+        assert policy.llm_steps(workflows[f]) == [] and policy.gate_problems(f, workflows[f]) == [], f
 
 
 def test_registered_check_reports_failures_and_examined(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -7,7 +7,7 @@ Some rules below restate root rules for proximity. Root `CLAUDE.md` is authorita
 ## Hard rules
 - **Optional artifacts**: `try()`-wrap `filemd5()`/`file()`. Terraform never reads a build artifact (no `source_code_hash`; guard `validate_terraform_no_build_artifact_reads`; environment-taxonomy.yaml conformance).
 - **Tag value charset**: Every literal tag value must stay inside the S3 TagValue charset -- letters, digits, whitespace, and `+ - = . _ : / @` only. No parentheses, no commas, no em dashes; use plain ASCII hyphens. S3 is the strictest AWS tag-value charset in this repo's tree (other services tolerate parentheses/commas), so authoring to the S3 charset everywhere is the safe default rather than tracking a per-service exception. Enforced by `validate_terraform_tag_charset` (scripts/checks/iam_tf/).
-- **Plan before apply**: Plans modifying `.tf` files must present `terraform plan` output to the human before any `terraform apply`. Apply model: see `environment-taxonomy.yaml` Axis A + Guard classification subsection (sole SoT, Decision 77). Short form: every sandbox apply waits for the operator's `tf-gated-apply` approval (Decision 329); a plan the guard blocks (trust/destroy/out-of-budget IAM) needs a second one. SIT/PROD remain human-gated and are future-state. See `planning` skill, Step 4 (Infrastructure Assessment).
+- **Plan before apply**: Plans modifying `.tf` files must present `terraform plan` output to the human before any `terraform apply`. Apply model: see `environment-taxonomy.yaml` Axis A + Guard classification subsection (sole SoT, Decision 77). Short form: every sandbox apply asks for one `tf-gated-apply` approval, given on a page that lists the plan's risky changes first (Decision 339). SIT/PROD remain human-gated and are future-state. See `planning` skill, Step 4 (Infrastructure Assessment).
 - **IAM precedence**: If a change modifies IAM (`*.tf` IAM resources or roles attached to Lambdas), `terraform apply` must precede any Lambda code deploy.
 
 ## AWS context
@@ -35,15 +35,14 @@ reviews it and runs the apply (Decision 283 cl.3, Decision 256 cl.3).**
 path. Local/manual apply is operator-only break-glass, not a routine agent action -- see
 `docs/contracts/terraform-cc-web-operations.yaml`'s operator-only / break-glass section. Full
 intent -> trigger -> recovery wayfinding: `docs/contracts/deploy-paths.yaml`. Guard classification
-(what needs a second approval) is authoritative SOLELY in `environment-taxonomy.yaml` Axis A +
+(what the guard blocks) is authoritative SOLELY in `environment-taxonomy.yaml` Axis A +
 Guard classification (T2.25 / Decision 92 point 5) -- the table below names the channel, it does
 not restate that classification.
 
 | Want | Do | If blocked |
 |---|---|---|
-| Apply a guard-PASS (non-IAM or in-budget IAM) `terraform/personal` change | Open a PR; CD (`terraform-apply-sandbox.yml`) plans on the PR and, after the merge and one approval, applies the SAME reviewed plan.bin (T2.21, no re-plan) | Approve in GitHub Actions (benjamin-blake) |
-| Apply an out-of-budget IAM / trust / destroy `terraform/personal` change | Open a PR; CD routes to the `tf-gated-apply` GitHub Environment | Approve in GitHub Actions (benjamin-blake); CD applies the same reviewed plan.bin -- never from a laptop |
-| Recover from a red convergence record (failed/refused apply, or drift) | Red commit's HCL still right: dispatch Reconcile (`reconcile.yml`). Fix merged after the red commit: `terraform-apply-sandbox` `workflow_dispatch` acknowledge-and-retry. Rule + admin split-apply (never for PlatformDev/PlatformAdmin IAM, a `terraform/bootstrap` apply): `docs/contracts/deploy-paths.yaml` reconcile row | None |
+| Apply a `terraform/personal` change | Open a PR; the trusted plan previews it on the PR. After the merge, CD (`terraform-apply-sandbox.yml`) plans main with the read-only plan role, shows the approval page and, after one approval, applies exactly that plan | Approve in GitHub Actions (benjamin-blake) -- never from a laptop |
+| Recover from a red convergence record (failed/refused apply, or drift) | `terraform-apply-sandbox` `workflow_dispatch` acknowledge-and-retry on main; `reconcile.yml` names the red commit. Rule + admin split-apply (never for PlatformDev/PlatformAdmin IAM, a `terraform/bootstrap` apply): `docs/contracts/deploy-paths.yaml` reconcile row | None |
 | Apply `terraform/` (legacy hashicorp/*-only roots) or `terraform/github` | Same PR -> CD path where a workflow exists | See `docs/contracts/terraform-cc-web-operations.yaml`'s operator-only / break-glass section |
 | Apply `terraform/bootstrap` | PR; `terraform-bootstrap-apply.yml` applies it on one approval (`tf-bootstrap-apply`); a CLOUDSHELL_REQUIRED preview goes to the operator (`deploy-paths.yaml` `admin_out_of_band.bootstrap_ci_apply`) | Approve in GitHub Actions |
 | Apply `terraform/personal` by hand (reversing a manual admin change, or a guard-BLOCKed case with no CD path) | Operator action only | See `terraform-cc-web-operations.yaml`'s operator-only section |

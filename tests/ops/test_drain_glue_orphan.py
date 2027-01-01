@@ -480,9 +480,9 @@ class TestWorkflowInvariants:
         with pytest.raises(WorldMovedError, match=r"\(a\)"):
             assert_workflow_invariants(tmp_path)
 
-    def test_invariant_b_fails_when_gated_apply_reconcile_gains_push_condition(self, tmp_path: Path) -> None:
+    def test_invariant_b_fails_when_resolve_target_gains_push_condition(self, tmp_path: Path) -> None:
         apply_sandbox, reconcile_wf, budget = _real_docs()
-        reconcile_wf["jobs"]["gated-apply-reconcile"]["if"] += " && github.event_name == 'push'"
+        reconcile_wf["jobs"]["resolve-target"]["if"] += " && github.event_name == 'push'"
         _write_mutated_tree(tmp_path, apply_sandbox=apply_sandbox, reconcile_wf=reconcile_wf, budget=budget)
         with pytest.raises(WorldMovedError, match=r"\(b\)"):
             assert_workflow_invariants(tmp_path)
@@ -505,30 +505,31 @@ class TestWorkflowInvariants:
 
     def test_invariant_d_fails_when_checkout_pins_a_ref(self, tmp_path: Path) -> None:
         apply_sandbox, reconcile_wf, budget = _real_docs()
-        apply_sandbox["jobs"]["apply-sandbox"]["steps"][0]["with"] = {"ref": "some-other-ref"}
+        apply_sandbox["jobs"]["preview"]["steps"][0]["with"] = {"ref": "some-other-ref"}
         _write_mutated_tree(tmp_path, apply_sandbox=apply_sandbox, reconcile_wf=reconcile_wf, budget=budget)
         with pytest.raises(WorldMovedError, match=r"\(d\).*ref"):
             assert_workflow_invariants(tmp_path)
 
-    def test_invariant_d_fails_when_fresh_plan_step_loses_dispatch_gate(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("conditional", [True, False])
+    def test_invariant_d_fails_when_the_plan_step_is_conditional_or_gone(self, tmp_path: Path, conditional: bool) -> None:
         apply_sandbox, reconcile_wf, budget = _real_docs()
-        steps = apply_sandbox["jobs"]["apply-sandbox"]["steps"]
+        steps = apply_sandbox["jobs"]["preview"]["steps"]
         plan_step = next(s for s in steps if s.get("id") == "plan")
-        plan_step["if"] = "success()"
+        if conditional:
+            plan_step["if"] = "github.event_name == 'push'"
+        else:
+            steps.remove(plan_step)
         _write_mutated_tree(tmp_path, apply_sandbox=apply_sandbox, reconcile_wf=reconcile_wf, budget=budget)
         with pytest.raises(WorldMovedError, match=r"\(d\).*dispatch"):
             assert_workflow_invariants(tmp_path)
 
-    def test_invariant_d_regate_false_positive_would_have_matched_a_comment(self) -> None:
-        """Documents the second failure mode the plan calls out: reconcile.yml's own line-31
-        COMMENT about apply-sandbox contains the literal text 'github.event_name == 'push'' --
-        a file-level grep for it false-positives on the job that genuinely lacks the condition.
-        assert_workflow_invariants never file-greps; it reads jobs['gated-apply-reconcile']['if']
-        specifically, via yaml.safe_load."""
-        _, reconcile_wf, _ = _real_docs()
-        raw_text = (_ROOT / ".github" / "workflows" / "reconcile.yml").read_text(encoding="utf-8")
-        assert "github.event_name == 'push'" in raw_text, "the comment mentioning it must still exist"
-        assert "github.event_name == 'push'" not in str(reconcile_wf["jobs"]["gated-apply-reconcile"]["if"])
+    def test_invariant_a_file_grep_would_have_matched_another_step(self) -> None:
+        """A file-level grep for the push condition false-positives on a step that reads the event name for another
+        purpose. assert_workflow_invariants never file-greps; it reads jobs['gated-apply']['if'] specifically."""
+        apply_sandbox, _, _ = _real_docs()
+        raw_text = (_ROOT / ".github" / "workflows" / "terraform-apply-sandbox.yml").read_text(encoding="utf-8")
+        assert "github.event_name == 'push'" in raw_text, "a step reading the event name must still exist"
+        assert "github.event_name == 'push'" not in str(apply_sandbox["jobs"]["gated-apply"]["if"])
 
     def test_package_source_carries_no_hardcoded_fluent(self) -> None:
         scannable = _package_source_minus_removal_rec_constants()

@@ -1,10 +1,8 @@
 name: write-convergence-record
 description: >-
   Always-run, red-on-failure convergence record write (CD.35 5.5 integrity anchor) with a
-  post-write read-back verify. Single copy of the highest-risk duplicated block -- it existed 4x
-  across terraform-apply-sandbox.yml (apply-sandbox, gated-apply) and reconcile.yml
-  (apply-reconcile, gated-apply-reconcile), DEP-08/rec-2663 -- "the exact code the audit warns
-  must not drift; one copy is the point." Carries the always-run skip conditions verbatim
+  post-write read-back verify. The one copy of this block (DEP-08/rec-2663); its one caller is
+  terraform-apply-sandbox.yml's gated-apply job. Carries the always-run skip conditions verbatim
   (refused / still-actionable / routed / pre-apply-failure / STARVED review), green iff apply
   succeeded, the CONVERGENCE_WRITE_VERIFY read-back verify, and plan_sha=sha256(plan.bin).
   Decision 154 / rec-2862: a THREE-branch write semantics -- green on apply success, red on a
@@ -14,13 +12,13 @@ description: >-
 
 inputs:
   sha:
-    description: "The commit_sha to record -- github.sha for the sandbox jobs, the red commit sha (RED_SHA) for Reconcile's jobs."
+    description: "The commit_sha to record -- github.sha, the commit the apply run planned and applied."
     required: true
   apply-outcome:
     description: "steps.apply.outcome -- 'success' writes green, anything else writes red."
     required: true
   refused:
-    description: "'true' skips the write without overwriting (apply-sandbox's convergence precondition refused on a red record, or gated-apply's drift guard refused a green write)."
+    description: "'true' skips the write without overwriting (gated-apply's convergence precondition refused on a red record, or its drift guard refused a green write)."
     required: false
     default: "false"
   dispatch-refused:
@@ -31,11 +29,11 @@ inputs:
     required: false
     default: "false"
   still-actionable:
-    description: "'false' skips the write without overwriting (Reconcile's race-guard recheck found the target already resolved by another run). Not applicable outside apply-reconcile."
+    description: "'false' skips the write without overwriting (the target was already resolved by another run). No caller sets it."
     required: false
     default: "true"
   routed:
-    description: "'true' skips the write without overwriting (the guard routed to gated-apply; the gated-apply job writes the record after human approval instead)."
+    description: "'true' merges a pending_gated marker and leaves the status as it was (an apply sent to a second approval). No caller sets it."
     required: false
     default: "false"
   pre-apply-failure:
@@ -63,7 +61,7 @@ inputs:
     description: >-
       Decision 162 / rec-2923. The calling job's `steps.review.outcome` (GitHub's own per-step
       conclusion, success|failure|skipped|cancelled) -- default "" means "no review step ran in
-      this job" (the guard-routed and gated-apply call sites). Paired with review-outcome and
+      this job" (the gated-apply call site). Paired with review-outcome and
       enforced by assert_review_outcome.sh BEFORE any write: when a review step ran,
       review-outcome must be exactly one of proceed|revise|starved; when none ran, review-outcome
       must be empty. Closes the false-red path where a review step's outcome output is left
@@ -73,15 +71,13 @@ inputs:
   plan-sha-mode:
     description: >-
       'event-gated' computes plan_sha via sha256sum only when plan.bin exists AND
-      github.event_name == 'push'; on the sandbox jobs, plan_sha is recorded on push and null on a
-      workflow_dispatch -- including the dispatch-routed gated apply (Decision 183), which
-      downloads a real plan.bin (SANDBOX_FRESH_PLAN_ARTIFACT) but still records plan_sha=null,
+      github.event_name == 'push'; plan_sha is recorded on push and null on a
+      workflow_dispatch, which applies a real plan.bin but still records plan_sha=null (Decision 183),
       kept event-gated on purpose: a missing plan.bin must still let the always-run write latch
-      red (fail-closed), which 'unchecked' would turn into a failed write. Used by the two sandbox
-      call sites. 'unchecked' computes plan_sha via
-      sha256sum with NO existence check (matches Reconcile's two call sites, which expect plan.bin
-      to already exist by this point -- an absent file fails the step under the shell's default
-      errexit, exactly as the original inline code did).
+      red (fail-closed), which 'unchecked' would turn into a failed write. Used by the one
+      call site. 'unchecked' computes plan_sha via
+      sha256sum with NO existence check (an absent file fails the step under the shell's default
+      errexit); no caller sets it.
     required: false
     default: "event-gated"
   working-directory:

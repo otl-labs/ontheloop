@@ -51,8 +51,8 @@ locals {
   transcript_staging_data_prefix            = "transcript-staging"
   transcript_staging_persona_verdict_prefix = "${local.transcript_staging_data_prefix}/persona-verdict"
 
-  # A routed manual run's plan file waits here for its approved job (Decision 158); the push route's saved plans are
-  # under tfplan/personal/, which this rule-carrying prefix must not reach.
+  # No run writes here (Decision 339): every apply run stores its plan under tfplan/personal/apply/, which the expiry
+  # rule on this prefix must not reach.
   dispatch_plan_data_prefix = "tfplan/dispatch"
 
   # Build packages (rec-4729): every main build overwrites the fixed keys under this prefix that the s3_key values

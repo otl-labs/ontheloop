@@ -39,7 +39,14 @@ def _gates(job: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def test_gated_jobs_exist_in_every_dispatchable_llm_path() -> None:
-    assert len(_gated_jobs()) >= 4
+    gated = {(file, job_id) for file, job_id, _ in _gated_jobs()}
+    assert {("ci-rca.yml", "rca"), ("subagent-review-smoke.yml", "smoke")} <= gated
+
+
+def test_no_apply_workflow_runs_a_model_step_or_its_gate() -> None:
+    for name in ("terraform-apply-sandbox.yml", "reconcile.yml"):
+        text = (WORKFLOWS / name).read_text(encoding="utf-8")
+        assert "persona_gate" not in text and "CLAUDE_CODE_OAUTH_TOKEN" not in text and "subagent-plan-review" not in text
 
 
 def test_every_gate_name_starts_with_the_designed_refusal_prefix() -> None:
@@ -57,7 +64,7 @@ def test_record_writes_pass_every_gate_refused_output() -> None:
                 for gate in _gates(job):
                     assert f"steps.{gate['id']}.outputs.refused" in passed, (file, job_id, gate["id"])
                 checked += 1
-    assert checked >= 2
+    assert checked == sum(1 for _, _, job in _gated_jobs() for step in job["steps"] if WRITER in str(step.get("uses", "")))
 
 
 def test_each_llm_step_if_is_its_gates_if_plus_the_refused_conjunct() -> None:
@@ -72,7 +79,7 @@ def test_each_llm_step_if_is_its_gates_if_plus_the_refused_conjunct() -> None:
             got = and_terms(gate.get("if"))
             assert got == want or got - {DISPATCH_TERM} == want, (file, job_id, step.get("name"))
             checked += 1
-    assert checked >= 5
+    assert checked >= 2
 
 
 def test_ci_rca_gate_passes_the_own_failure_arguments_and_its_job_if_is_unchanged_in_substance() -> None:

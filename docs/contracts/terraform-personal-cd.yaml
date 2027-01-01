@@ -31,6 +31,7 @@ contract:
     check: validate_terraform_personal_cd
 
 amendment_log:
+  - {date: "2027-01-01", semantic_break: false, change_class: correction, summary: "PLAN-one-approval-per-apply (Decision 339)"}
   - {date: "2026-12-30", semantic_break: false, change_class: correction, summary: "PLAN-applies-wait-for-approval (Decision 329)"}
   - {date: "2026-12-27", semantic_break: false, change_class: prose_improvement, summary: "PLAN-clear-role-and-agent-titles (rec-7435): github_ci_planner is written drift-check AWS role; no value changes."}
   - {date: "2026-12-26", semantic_break: true, change_class: correction, summary: "PLAN-drift-check-reads-plan (rec-4255, rec-4631): only acting drift turns the record red; unexpected_drift_alert added."}
@@ -84,17 +85,17 @@ sticky_and_observed: >-
 concurrency_tradeoff: >-
   (correct-by-design) A job pending human approval holds the
   `terraform-apply-sandbox` concurrency group (`cancel-in-progress: false`), so later applies
-  queue behind it. Every apply waits (Decision 329), and GitHub keeps only the newest run queued behind a waiting one. This is intentional: serialisation prevents the saved plan.bin from going
-  stale during the pending window, and applies must serialise on shared tfstate regardless.
-  Approve one change before merging the next. If an approval is abandoned, reject it in the
+  queue behind it. Every apply waits (Decision 339), and `queue: max` keeps up to 100 waiting runs, GitHub's limit. This
+  is intentional: applies must serialise on shared tfstate, and each run plans its own commit when its turn comes.
+  Changes are applied in the order they merged. If an approval is abandoned, reject it in the
   GitHub Actions UI to release the queue.
 
 speculative_plan_and_apply_the_saved_plan:
   heading: "Speculative plan + apply-the-saved-plan (CD.35 / T2.21 Wave 2)"
   summary: >-
-    Wave 2 closes the review->apply loop: a PR that touches `terraform/personal/**` now gets a
-    speculative plan (human-readable, guard-verdict-annotated) BEFORE it lands, and at merge the
-    SAME reviewed plan.bin is applied -- not a re-plan.
+    A PR that touches `terraform/personal/**` gets a
+    speculative plan (human-readable, guard-verdict-annotated) BEFORE it lands. After the merge the apply run
+    plans main with the same read-only role, shows that plan and applies exactly it (Decision 339).
   speculative_plan_job:
     name: "plan in terraform-plan-trusted.yml (Decision 238)"
     steps:
@@ -105,32 +106,32 @@ speculative_plan_and_apply_the_saved_plan:
       - "Persists plan.bin to s3://agent-platform-data-lake/tfplan/personal/<pr>/<pr-head-sha>.bin and posts the terraform-plan-digest status on the head sha."
       - "After persisting plan.bin and posting its digest status, fails the job (red; still no required check) when the reviewer-digest fit check reports OPAQUE (an IAM policy unknown at plan time) or OVERFLOW."
       - "Posts a names-only PR comment (addresses, actions, counts, attribute names); errors are a fixed category. No plan text or value reaches the PR or the log."
-      - "Last, on a guard PASS, uploads terraform-plan-reviewer-digest: the digest the merge-time reviewer reads, plus the PR, head, saved-plan and digest hashes; never plan.json or plan.bin."
+      - "Last, on a guard PASS, uploads terraform-plan-reviewer-digest: the digest the Terraform reviewer reads, plus the PR, head, saved-plan and digest hashes; never plan.json or plan.bin."
       - "Does NOT add a required status check (Decision 83 / CD.20)."
-      - "A screen-refused PR gets no saved plan; its merge leaves an infra_error marker and is applied by a blank workflow_dispatch."
+      - "A screen-refused PR gets no saved plan; after its merge the apply run's own screen refuses the same text before any credential."
   apply_the_saved_plan_path:
-    name: "push to main in apply-sandbox"
+    name: "preview and gated-apply, on a push to main and on a workflow_dispatch"
     steps:
-      - "Resolves the PR head SHA from the merge commit (gh api .../commits/<sha>/pulls)."
-      - "Fetches tfplan/personal/<pr-head-sha>.bin from S3; terraform show -json -> plan.json."
-      - "No re-plan: if no PR is found or no saved object exists, the step fails closed (exit 1). Recovery is the existing workflow_dispatch acknowledge-and-retry (which re-plans fresh -- the only human-reviewed re-plan path)."
-      - "Runs the guard against the saved plan's plan.json at merge time (authoritative verdict; no continue-on-error -- Decision 77 no-TOCTOU preserved)."
-      - "Applies plan.bin -- the exact artefact reviewed on the PR."
-      - "Convergence record plan_sha is set to sha256(plan.bin) on the push path; null on workflow_dispatch (dispatch uses a fresh plan; a routed one is handed over under tfplan/dispatch/, never as a saved plan)."
+      - "Before any credential both jobs refuse a second attempt of the run, so an approval never reaches another plan, and a run that a newer applied run has overtaken; the heal is a dispatch on main."
+      - "preview assumes agent-platform-github-ci-trusted-plan in environment tf-trusted-plan and plans the run's own commit; it never reads the pull request's saved plan."
+      - "preview stores plan.bin at tfplan/personal/apply/<run id>-<run attempt>.bin (create-only) and emits its sha256, the page's sha256 and the key as job outputs."
+      - "preview runs the guard for the verdict the page shows (PASS or BLOCKED); guard exit 1 fails the job."
+      - "gated-apply waits for the one approval, then fetches that key, compares the sha256, rebuilds the page and stops on any difference."
+      - "Applies plan.bin -- the exact artefact the approval page was written for (Decision 77 no-TOCTOU preserved)."
+      - "Convergence record plan_sha is set to sha256(plan.bin) on the push path; null on workflow_dispatch."
   workflow_dispatch_path:
-    name: "workflow_dispatch (unchanged except gating)"
+    name: "workflow_dispatch (same two jobs)"
     steps:
-      - "The Terraform plan step is now if: github.event_name == 'workflow_dispatch' -- dispatch is the only path in this workflow that re-plans."
+      - "A dispatch plans main exactly as a push does; no step of the workflow is specific to it except the red-record acknowledgement."
       - "Use dispatch for the acknowledge-and-retry unlatch (naming the red commit or rec-id) OR for out-of-band applies (e.g. rolling back a manual admin change)."
-      - "Every dispatch plan reaches gated-apply (SANDBOX_FRESH_PLAN_ARTIFACT hand-off, Decision 329), after its names are shown in the run summary; plan_sha stays null on the dispatch path (Decision 183)."
+      - "plan_sha stays null on the dispatch path (Decision 183)."
   stale_saved_plan: >-
-    (fail-closed, Decision 55 / CD.35) Terraform's native staleness check errors if the saved
+    (fail-closed, Decision 55 / CD.35) Terraform's native staleness check errors if the
     plan.bin's state serial is stale. The apply step exits non-zero -> the always-run convergence
     record write sets status=red -> ci-rca files a source=ci_rca rec. Recovery: workflow_dispatch
-    acknowledge-and-retry (re-plans fresh, human-reviewed). NO silent re-plan-and-apply; the push
-    path has no fallback.
+    acknowledge-and-retry (plans main again, one approval). NO silent re-plan-and-apply.
   tfplan_s3_prefix: >-
-    `s3://agent-platform-data-lake/tfplan/personal/<pr>/<pr-head-sha>.bin` -- written by the trusted plan job under agent-platform-github-ci-trusted-plan (Decision 238). Read is `github_ci_apply` via its existing `DataLakeObjectIO` bucket-wide grant.
+    `s3://agent-platform-data-lake/tfplan/personal/<pr>/<pr-head-sha>.bin` -- the pull request's preview, written by the trusted plan job under agent-platform-github-ci-trusted-plan (Decision 238); nothing applies it. The apply run's plan is `tfplan/personal/apply/<run id>-<run attempt>.bin`, written by the same role (Decision 339). Read is `github_ci_apply` via its existing `DataLakeObjectIO` bucket-wide grant.
   capability_split: >-
     (github_ci_pr vs the drift-check AWS role) `github_ci_pr`: convergence record
     read, provider-mirror read, DuckLake build inputs read, PutObject on that build's own object names under lambda-packages/pr/ (rec-6598, rec-6662; the ducklake-artifacts job runs under it since rec-6599), DuckLake invoke. No tfstate read (fork-safe;
@@ -141,8 +142,8 @@ speculative_plan_and_apply_the_saved_plan:
     narrow policy together give the desired fork isolation.
   role_creation_guard_blocked: >-
     (gated-apply, T2.48 c2 / T2.49) `github_ci_planner` (T2.49 / DEP-12: replaces
-    `github_ci_plan` + `github_ci_drift`) is IAM-sensitive -- the guard exits 2 and routes to the
-    `tf-gated-apply` Environment (Decision 92; approve in GitHub Actions). Slice E's T2.48
+    `github_ci_plan` + `github_ci_drift`) is IAM-sensitive -- the guard exits 2 and the approval
+    page shows BLOCKED (Decision 339; approve in GitHub Actions). Slice E's T2.48
     inversion made gated `iam:CreateRole` executable for a new boundary-carrying
     `agent-platform-*` role -- github_ci_planner + github_ci_deploy both declare the mandatory boundary in HCL, so
     the gated create succeeds with no admin-apply detour. The drift workflow's
@@ -232,8 +233,8 @@ convergence_anchor:
     IAM-sensitive, and the CI apply role may not make it on this role: an admin split-apply,
     Decision 223 cl.4). BUT
     ConvergenceRecordWrite's aws:userid condition lives in that role's INLINE policy -- an
-    in-budget UPDATE on a boundary-carrying role passes the guard (T2.25), so NO second approval
-    asks about it. Its real protection is the standing check
+    in-budget UPDATE on a boundary-carrying role passes the guard (T2.25), so the approval page shows it
+    under a PASS verdict. Its real protection is the standing check
     scripts/checks/iam_tf/validate_convergence_writer_isolation.py (validate --pre/full), which
     asserts the condition holds and no 2nd unconditioned Allow exists.
   red_record_refusal: >-
@@ -249,19 +250,19 @@ convergence_anchor:
     admin-bypassed anyway (main-protection strict=false, admin bypass_mode=always, Decision 83).
     Do NOT add it to the ruleset's required_status_checks.
   dispatch_ack_unlatch: >-
-    A red record clears only when an apply succeeds on a heal verb (Decision 183: this
-    workflow_dispatch acknowledge-and-retry run, or Reconcile) or as an approved gated apply that the
-    gated-apply drift guard admits (environment-taxonomy.yaml axis_a.sandbox_gated_apply; a
-    stale_gated_approval red is one such case). An acknowledge-and-retry run's acknowledge_red_commit
+    A red record clears only when an apply succeeds on the heal verb (Decision 339: this
+    workflow_dispatch acknowledge-and-retry run). An acknowledge-and-retry run's acknowledge_red_commit
     input names the red commit SHA (or the open rec id). A plain push never clears red (auto-allow-descendants is rejected -- on
     linear-history main every commit is a descendant). The dispatch actor + input are the audit
     trail; the agent may dispatch via the GitHub MCP actions trigger AFTER the ci-rca rec is
     reviewed (Decision 55/72) -- nothing auto-remediates. Refusals-while-red dedupe to the one
     open red-record rec (ci-rca anchors on the record's commit). Serialisation is the existing
-    workflow concurrency group (cancel-in-progress: false). The fresh plan the dispatch builds at
-    main HEAD is routed whatever the guard says (Decisions 183 and 329): the same run's gated-apply job picks it up via
-    SANDBOX_FRESH_PLAN_ARTIFACT and waits for the tf-gated-apply Environment approval, same as the
-    routine push-path guard-BLOCK route -- see docs/contracts/environment-taxonomy.yaml
+    workflow concurrency group (cancel-in-progress: false). The dispatch plans main in its preview job and
+    its gated-apply job waits for the tf-gated-apply Environment approval, as a push does. Reconcile
+    (reconcile.yml) names the red commit and applies nothing. The gated-apply drift guard refuses a green write
+    over a drift red that arrived during the apply; that red, and one carrying stale_gated_approval, heal by the
+    same dispatch -- see
+    docs/contracts/environment-taxonomy.yaml
     axis_a.sandbox_gated_apply for the mechanism. plan_sha on the write-convergence-record call
     stays null on this route (event-gated mode kept, fail-closed) even though a real plan.bin was
     applied.
@@ -270,41 +271,33 @@ convergence_anchor:
 # when they compacted (Decision 149); Decision 277 delegates this key.
 convergence_write_mechanism:
   pre_apply_failure: >-
-    write-convergence-record's pre-apply-failure input is computed inline at each of its four call sites (apply-sandbox,
-    gated-apply, apply-reconcile, gated-apply-reconcile), never by a job-level aggregator. It is true only when every
+    write-convergence-record's pre-apply-failure input is computed inline at its one call site (gated-apply), never
+    by a job-level aggregator. It is true only when the
     apply step of the job was skipped and a step from the closed
     allow-list {artifact_sha, tfvars, tf_init, build_ducklake, fetch_plan} failed; the writer then read-modify-writes
-    status unchanged and verifies the write against the prior status. plan, replan, guard, guard_fresh, review and
-    review_fresh are not in the list, so their step failures latch red: guard exit 1 (internal error), a plan or replan
-    failure, and a REVISE off the push path. A STARVED review also fails its step, but the writer skips the write
-    (Decision 126 pt5). A guard BLOCK (exit 2) does not fail its step: it routes with pending_gated
-    (environment-taxonomy.yaml axis_a.sandbox_gated_apply; Reconcile's routes are Decision 158's), as a push REVISE does.
-    Two properties are deliberate: the list is under-inclusive (a plan failure latches red), and fetch_plan's failures
-    include the saved-plan digest mismatch, so a tamper signal on the saved plan leaves a marker and a red job, not a red
-    record; a fresh-plan sha256 mismatch on a dispatch route is outside the list and latches red.
+    status unchanged and verifies the write against the prior status. same_plan, guard and same_page are not in the
+    list, so their step failures latch red: a plan whose sha256 differs from the one shown, guard exit 1 (internal
+    error) and a page that differs. A guard BLOCK (exit 2) does not fail its step: the page shows it.
+    The list is under-inclusive on purpose. A failure in the preview job happens before any apply credential and
+    writes nothing; ci-rca's watch of the run files it.
   reviewed_bytes: >-
-    The fetch route itself is environment-taxonomy.yaml conformance.ducklake_detail's (gated-apply and both reconcile.yml
-    apply jobs fetch, never rebuild); this key holds what that route relies on. The fetched bytes were built by
-    main's push run or by the dispatch run that made the fresh plan, and only main's jobs write them (rec-6662: a pull
-    request's upload goes to lambda-packages/pr/, which the push run compares its build with and nothing installs from); the push apply-sandbox
-    job keeps mode assert as a same-inputs canary. reconcile.yml's root checkout is the red commit: Terraform and the
-    ./.github/actions composites (materialise-tfvars, terraform-init-retry, fetch-saved-plan, deterministic-guard,
-    subagent-plan-review, write-convergence-record) run that commit's code. The artifact fetch (composite action and
-    working-directory both .dispatch-tooling) and the helper scripts a step calls by a .dispatch-tooling path run from a
-    side checkout of the dispatch ref, so a fix to those reaches a heal and a fix to one of the six red-commit composites
-    does not. The DuckLake deps layer's packages are exact-pinned in scripts/build_lambda_config.py DUCKLAKE_DEPS.
-    fetch_reviewed (scripts/ci/ducklake_artifacts.py) fails closed (DucklakeArtifactError) on any missing per-sha object;
-    with the PR-time byte-identical assert this keeps Decision 77's no-TOCTOU guarantee without a rebuild. A push-time
-    rebuild happens only when every difference traces to inputs moved on main (DUCKLAKE_ZIP_INPUTS_MOVED); any other
+    The one apply job rebuilds the DuckLake packages after its approval (environment-taxonomy.yaml
+    conformance.ducklake_detail); this key holds what that relies on. Only main's jobs write the per-sha and fixed keys
+    (rec-6662: a pull request's upload goes to lambda-packages/pr/, which the push run compares its build with and
+    nothing installs from); on a push the job runs mode assert as a same-inputs canary.
+    The job checks out the commit of its own run, with no .dispatch-tooling side checkout, so Terraform, the
+    composites and the helper scripts all run that commit's code. The DuckLake deps layer's packages are exact-pinned
+    in scripts/build_lambda_config.py DUCKLAKE_DEPS. No apply job calls fetch_reviewed
+    (scripts/ci/ducklake_artifacts.py). A push-time rebuild is applied only when its bytes match the pull request's
+    or every difference traces to inputs moved on main (DUCKLAKE_ZIP_INPUTS_MOVED); any other
     difference, or a missing reference or record, fails closed as DUCKLAKE_ZIP_MISMATCH.
   anti_masking: >-
     On the sandbox paths ci-rca watches terraform-apply-sandbox.yml independently of the record (Decision 142), and a
     marker that leaves an older green while a merged change stays unapplied trips stale_green_backlog at high severity
     once no apply run waits or works (a wait of six hours is a stuck approval, also high).
-    On the reconcile paths the record is already red, so an unchanged status stays red; the PR wake comment and the
-    record wake the operator. The record step runs always, so most failures before it still write red or a marker; a
-    failure at or before the credentials step leaves it unable to reach the record, so nothing is written, and on the
-    sandbox paths ci-rca's independent watch files it.
+    The record step runs always, so most failures before it still write red or a marker; a
+    failure at or before the credentials step leaves it unable to reach the record, so nothing is written, and
+    ci-rca's independent watch files it.
   health_signals: >-
     scripts/convergence_health/assess.py floors severity at low when an infra_error marker is present (a pending_gated
     marker does not). A red record with a non-zero backlog scores high whatever its age, and escalate's over_threshold

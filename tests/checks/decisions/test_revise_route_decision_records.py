@@ -60,10 +60,15 @@ def test_compacted_154_stub_names_the_revise_route_decision() -> None:
     assert "**Status:** Superseded" in stub and f"Decision {_number(text)}" in stub
 
 
-def test_taxonomy_names_the_push_revise_route() -> None:
-    number = _number(_decisions_text())
+def test_taxonomy_names_no_revise_route_on_an_apply() -> None:
+    """The route this Decision added ended with the one-approval Decision; its entry carries that amended-by line."""
+    text = _decisions_text()
+    entry = decision_entry(text, _number(text))
+    amended = [line for line in entry.splitlines() if line.startswith("> **Amended by Decision ")]
+    assert any("no apply run starts the plan review or reads its answer" in line for line in amended)
     taxonomy = yaml.safe_load((_REPO / "docs/contracts/environment-taxonomy.yaml").read_text(encoding="utf-8"))
     sandbox = taxonomy["axis_a"]["sandbox"]
-    assert "REVISE" in sandbox["apply_gating"] and f"Decision {number}" in sandbox["apply_gating"]
+    gating = " ".join(sandbox["apply_gating"].split())
+    assert "no plan review runs on an apply" in gating and "ended the REVISE route of Decision" in gating
     gated = " ".join(str(taxonomy["axis_a"]["sandbox_gated_apply"]).split())
-    assert "REVISE" in gated and "push path" in gated
+    assert "the push path has no REVISE route" in gated and "one approval for every plan" in gated

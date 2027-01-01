@@ -154,8 +154,8 @@ class TestSimpleSingleLineViolator:
 
 
 class TestRealNearMissesStaySilent:
-    """Negatives drawn byte-for-byte from the real tree (the two reconcile wake bodies are frozen fixtures, because the
-    live steps became one-line apply_wake delegates) -- the discrimination this plan's zero
+    """Negatives drawn byte-for-byte from the real tree (the two reconcile wake bodies are frozen fixtures: the
+    steps they were taken from are gone) -- the discrimination this plan's zero
     population is earned by: every one of these passes for a SUBSTANTIVE reason (|| true,
     || echo "", && break || sleep 3, a single-line trailing || echo ""), not by narrowing."""
 
@@ -174,25 +174,13 @@ class TestRealNearMissesStaySilent:
         assert "|| true" in body
         joined = _join_backslash_continuations(body)
         assert _unguarded_assignments(joined) == []
-        live = _step_run(
-            _RECONCILE_WORKFLOW,
-            "apply-reconcile",
-            step_name="Best-effort wake comment on the red commit's originating PR",
-        )
-        assert live.strip() == "python3 -m scripts.ci.apply_wake --job apply-reconcile"
 
     def test_reconcile_gated_apply_reconcile_wake_comment_is_silent(self) -> None:
         joined = _join_backslash_continuations(_FROZEN_GATED_APPLY_RECONCILE_WAKE_BODY)
         assert _unguarded_assignments(joined) == []
-        live = _step_run(
-            _RECONCILE_WORKFLOW,
-            "gated-apply-reconcile",
-            step_name="Best-effort wake comment on the red commit's originating PR",
-        )
-        assert live.strip() == "python3 -m scripts.ci.apply_wake --job gated-apply-reconcile"
 
     def test_terraform_apply_sandbox_artifact_sha_is_silent(self) -> None:
-        live = _step_run(_TF_APPLY_SANDBOX_WORKFLOW, "apply-sandbox", step_id="artifact_sha")
+        live = _step_run(_TF_APPLY_SANDBOX_WORKFLOW, "gated-apply", step_id="artifact_sha")
         delegate = "scripts/ci/resolve_artifact_sha.sh"
         assert live.strip() == f'bash {delegate} >> "$GITHUB_OUTPUT"'
         body = (Path(__file__).resolve().parents[3] / delegate).read_text(encoding="utf-8")

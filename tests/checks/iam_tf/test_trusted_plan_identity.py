@@ -11,7 +11,12 @@ import fnmatch
 import re
 from pathlib import Path
 
-from scripts.checks.ci_guards._trusted_plan_role_partition import GITHUB_WORKFLOW, PERSONAL_WORKFLOW
+from scripts.checks.ci_guards._trusted_plan_role_partition import (
+    APPLY_WORKFLOW,
+    GITHUB_WORKFLOW,
+    PERSONAL_WORKFLOW,
+    SHARED_ROLE_WORKFLOWS,
+)
 from scripts.checks.ci_guards.validate_trusted_plan_environment import ENV
 from tests.checks.iam_tf._ci_platform_role_iam import (
     _attr_raw,
@@ -107,8 +112,8 @@ def trust_problems(text: str) -> list[str]:
             problems.append(f"job_workflow_ref value {ref!r} is not an exact refs/heads/main workflow ref")
         else:
             files.add(m.group(1))
-    if files != {PERSONAL_WORKFLOW}:
-        problems.append(f"job_workflow_ref files {sorted(files)} are not {PERSONAL_WORKFLOW} alone")
+    if files != set(SHARED_ROLE_WORKFLOWS) or len(refs) != len(files):
+        problems.append(f"job_workflow_ref files {sorted(files)} are not {sorted(SHARED_ROLE_WORKFLOWS)} alone")
     return problems
 
 
@@ -252,11 +257,12 @@ def test_planner_grants_nothing_on_tfplan() -> None:
     assert _planner_tfplan_grants(_read(_PERSONAL / "oidc_pipeline_roles.tf")) == []
 
 
-def test_trusted_plan_role_trust_pins_exactly_one_workflow_ref() -> None:
+def test_trusted_plan_role_trust_pins_exactly_its_two_workflow_refs() -> None:
     match = re.search(r"trusted_plan_workflow_refs\s*=\s*\[(.*?)\]", _strip_comments(_read(_ROLE_FILE)), re.S)
     assert match
     assert re.findall(r'"([^"]+)"', match.group(1)) == [
         "otl-labs/ontheloop/.github/workflows/terraform-plan-trusted.yml@refs/heads/main",
+        "otl-labs/ontheloop/.github/workflows/terraform-apply-sandbox.yml@refs/heads/main",
     ]
 
 
@@ -285,7 +291,17 @@ def test_red_wildcard_or_unknown_workflow_ref() -> None:
     )
 
 
-def test_red_second_workflow_ref() -> None:
+def test_red_apply_workflow_ref_missing_or_off_main() -> None:
+    entry = f'    "otl-labs/ontheloop/.github/workflows/{APPLY_WORKFLOW}@refs/heads/main",\n'
+    text = _read(_ROLE_FILE)
+    assert text.count(entry) == 1
+    assert any("alone" in p for p in trust_problems(text.replace(entry, "")))
+    assert trust_problems(text.replace(entry, entry.replace("refs/heads/main", "refs/heads/dev")))
+    assert trust_problems(text.replace(entry, entry.replace(APPLY_WORKFLOW, "reconcile.yml")))
+    assert any("alone" in p for p in trust_problems(text.replace(entry, entry + entry)))
+
+
+def test_red_third_workflow_ref() -> None:
     entry = f'    "otl-labs/ontheloop/.github/workflows/{PERSONAL_WORKFLOW}@refs/heads/main",\n'
     text = _read(_ROLE_FILE)
     assert text.count(entry) == 1

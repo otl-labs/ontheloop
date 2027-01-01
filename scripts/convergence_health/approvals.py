@@ -1,7 +1,7 @@
 """GitHub-Actions signal helpers for the convergence-health sensor (CD.35 Wave 6 / T2.35).
 
-Queries GitHub Actions for stuck gated-apply approvals and recent Reconcile
-episodes. All external dependencies (GitHub API caller) are injected so
+Queries GitHub Actions for stuck gated-apply approvals and recent heal dispatches
+of a red episode. All external dependencies (GitHub API caller) are injected so
 unit tests can mock them without live network access. Part of the
 scripts.convergence_health package -- see scripts/convergence_health/__init__.py
 for the full public surface.
@@ -137,10 +137,12 @@ def find_reconcile_runs_since(
     repo: Optional[str] = None,
     per_page: int = 10,
 ) -> list[dict[str, Any]]:
-    """Query recent .github/workflows/reconcile.yml Actions runs (any status), newest first.
+    """Query recent heal dispatches (any status), newest first: terraform-apply-sandbox.yml's workflow_dispatch runs on main.
 
-    T2.37 c4: this is the signal used to detect an in-flight/recent Reconcile episode so the
-    stale-rec escalation below does not double-file. gh_caller is injected for testability, same
+    T2.37 c4: this is the signal used to detect an in-flight/recent heal of a red episode so the
+    stale-rec escalation below does not double-file. reconcile.yml applies nothing (Decision 339),
+    so its runs are no such signal. GitHub's filtered listing can lag (rec-5909), which costs one
+    extra rec. gh_caller is injected for testability, same
     pattern as find_stuck_gated_approvals / diagnose_stuck_approvals. Returns [] on any error, a
     None caller result, or a missing GH_TOKEN/GITHUB_TOKEN -- graceful degradation, since this
     signal only ever SUPPRESSES a file action, it never itself triggers escalation.
@@ -152,8 +154,8 @@ def find_reconcile_runs_since(
     caller = gh_caller or _make_github_caller(token)
 
     try:
-        url = f"https://api.github.com/repos/{owner}/{repo}/actions/workflows/reconcile.yml/runs?per_page={per_page}"
-        data = caller(url)
+        workflow = f"https://api.github.com/repos/{owner}/{repo}/actions/workflows/terraform-apply-sandbox.yml"
+        data = caller(f"{workflow}/runs?event=workflow_dispatch&branch=main&per_page={per_page}")
         if not data:
             return []
         return data.get("workflow_runs", []) or []
@@ -167,10 +169,10 @@ def has_in_flight_reconcile_for_episode(
     red_since: datetime,
     now: Optional[datetime] = None,
 ) -> bool:
-    """True iff any reconcile.yml run's created_at falls within [red_since, now].
+    """True iff any heal dispatch's created_at falls within [red_since, now].
 
     That window IS "in-flight/recent... within the current red episode window" (T2.37 c4): a
-    Reconcile dispatch that started (or already completed) after this episode went red is
+    heal dispatch that started (or already completed) after this episode went red is
     evidence the episode is already being worked, regardless of whether that run is still
     running right now. Deliberately NOT matched by head_sha equality -- a workflow_dispatch run's
     head_sha is the branch tip at dispatch time and will not reliably equal the red commit once

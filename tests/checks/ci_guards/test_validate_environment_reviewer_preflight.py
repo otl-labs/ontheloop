@@ -50,7 +50,6 @@ _GATED_FLOOR = (
     ("approved-text-approval.yml", "approve"),
     ("persona-verdict-override.yml", "approve"),
     ("publish-ontheloop.yml", "publish"),
-    ("reconcile.yml", "gated-apply-reconcile"),
     ("terraform-apply-sandbox.yml", "gated-apply"),
     ("terraform-bootstrap-apply.yml", "apply"),
     ("terraform-github-apply.yml", "apply"),
@@ -289,8 +288,9 @@ def test_c_continue_on_error_on_the_upstream_check_is_refused_but_if_is_allowed(
 
 
 def test_c_gated_job_with_a_ref_checkout_needs_the_side_checkout(wfs, declared) -> None:
-    job = _gated(wfs, "reconcile.yml", "gated-apply-reconcile")
-    job["steps"] = [s for s in job["steps"] if (s.get("with") or {}).get("path") != v.SIDE_CHECKOUT]
+    job = _gated(wfs, "terraform-apply-sandbox.yml", "gated-apply")
+    checkout = next(s for s in job["steps"] if v._is_checkout(s))
+    checkout["with"] = {"ref": "${{ env.RED_SHA }}"}
     assert any("needs a .dispatch-tooling side checkout" in x for x in v.check_gated_jobs(wfs, declared)[0])
 
 

@@ -10,7 +10,12 @@ import pytest
 import yaml
 
 from scripts.checks import registry
-from scripts.checks.ci_guards._trusted_plan_role_partition import GITHUB_WORKFLOW, PERSONAL_WORKFLOW
+from scripts.checks.ci_guards._trusted_plan_role_partition import (
+    APPLY_WORKFLOW,
+    GITHUB_WORKFLOW,
+    PERSONAL_WORKFLOW,
+    SHARED_ROLE_WORKFLOWS,
+)
 from scripts.checks.contracts import _manifest, _retired_identity
 from scripts.checks.contracts import validate_github_org_transfer as module
 from scripts.checks.contracts.validate_github_org_transfer import validate_github_org_transfer
@@ -219,10 +224,20 @@ def test_rec_3903_rows_are_evaluated_not_pending() -> None:
     assert all(module.ROW_EVALUATORS[rid] is _retired_identity.ROW_EVALUATORS[rid] for rid in rows)
 
 
+def test_environment_fail_open_lists_only_workflows_that_name_an_environment() -> None:
+    contract = yaml.safe_load((_REAL_ROOT / _CONTRACT).read_text(encoding="utf-8"))
+    (row,) = [row for row in contract["breakage_map"] if row["id"] == "environment_fail_open"]
+    listed = [name for name in row["locations"] if name.startswith(".github/workflows/")]
+    assert ".github/workflows/terraform-apply-sandbox.yml" in listed
+    for name in listed:
+        jobs = yaml.safe_load((_REAL_ROOT / name).read_text(encoding="utf-8"))["jobs"]
+        assert any("environment" in job for job in jobs.values()), name
+
+
 _ROLE = "terraform/personal/oidc_trusted_plan_role.tf"
 
 
-def _refs(*slugs: str, files: tuple[str, ...] = (PERSONAL_WORKFLOW,)) -> list[str]:
+def _refs(*slugs: str, files: tuple[str, ...] = SHARED_ROLE_WORKFLOWS) -> list[str]:
     return [f"{slug}/.github/workflows/{name}@refs/heads/main" for slug in slugs for name in files]
 
 
@@ -256,7 +271,16 @@ class TestTrustedPlanWorkflowRef:
     def test_phase_matrix(self, tmp_path: Path, phase: str, staged: str | None, slugs: list[str], ok: bool) -> None:
         assert (_evaluate_refs(tmp_path, _refs(*slugs), phase, staged) == []) is ok
 
-    @pytest.mark.parametrize("files", [(), (GITHUB_WORKFLOW,), (PERSONAL_WORKFLOW, GITHUB_WORKFLOW)])
+    @pytest.mark.parametrize(
+        "files",
+        [
+            (),
+            (GITHUB_WORKFLOW,),
+            (PERSONAL_WORKFLOW,),
+            (APPLY_WORKFLOW,),
+            (PERSONAL_WORKFLOW, APPLY_WORKFLOW, GITHUB_WORKFLOW),
+        ],
+    )
     def test_any_other_file_set_fails(self, tmp_path: Path, files: tuple[str, ...]) -> None:
         assert _evaluate_refs(tmp_path, _refs("alpha/proj", files=files))
 

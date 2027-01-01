@@ -1,9 +1,8 @@
 name: deterministic-guard
 description: >-
   Three-way exit-code branch around scripts/terraform_apply_guard.py (exit 0 PASS / exit 2
-  routed=true / exit 1 fail-closed). Single copy of the "Deterministic apply guard (fail-closed)"
-  step that existed in both terraform-apply-sandbox.yml (apply-sandbox) and reconcile.yml
-  (apply-reconcile) (DEP-08). Preserves Decision-92-pt1 authorization-division semantics (the
+  routed=true / exit 1 fail-closed). The one copy of the "Deterministic apply guard (fail-closed)"
+  step (DEP-08); its caller is terraform-apply-sandbox.yml's gated-apply job. Preserves Decision-92-pt1 authorization-division semantics (the
   guard is a plan-content policy check, never the authorization lock). Path to the guard resolved
   via the github.workspace runner context (composite-action path discipline).
 
@@ -15,7 +14,7 @@ inputs:
 
 outputs:
   routed:
-    description: "'true' when the guard exits 2 (out-of-budget IAM / trust diff / destroy) -- the caller routes to its gated-apply job. Empty/unset otherwise."
+    description: "'true' when the guard exits 2 (out-of-budget IAM / trust diff / destroy) -- the caller states the verdict BLOCKED when it rebuilds the approval page. Empty/unset otherwise."
     value: ${{ steps.guard.outputs.routed }}
 
 runs:
@@ -23,10 +22,10 @@ runs:
   steps:
     - name: Deterministic apply guard (fail-closed)
       id: guard
-      # Exit codes: 0 = PASS (non-IAM or in-budget IAM, T2.25); apply proceeds. 2 = BLOCKED
-      # (out-of-budget IAM / trust diff / destroy); sets routed=true and exits 0 -- routing is
-      # not a failure, the caller's gated-apply job takes over and record-write SKIPS (Decision
-      # 55 anti-masking). 1 = internal guard error; fails closed.
+      # Exit codes: 0 = PASS (non-IAM or in-budget IAM, T2.25). 2 = BLOCKED (out-of-budget IAM /
+      # trust diff / destroy); sets routed=true and exits 0 -- a verdict is not a failure: the
+      # approval page shows it and never decides who applies (Decision 339). 1 = internal guard
+      # error; fails closed.
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       run: |
@@ -35,7 +34,7 @@ runs:
         rc=$?
         set -e
         if [ "$rc" -eq 2 ]; then
-          echo "Guard BLOCKED (exit 2): out-of-budget IAM / trust diff / destroy; routing to the gated-apply job." >&2
+          echo "Guard BLOCKED (exit 2): out-of-budget IAM / trust diff / destroy; the approval page shows this verdict." >&2
           echo "routed=true" >> "$GITHUB_OUTPUT"
           exit 0
         fi
