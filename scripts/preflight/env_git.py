@@ -12,20 +12,18 @@ from scripts import paths
 
 def _print_activate_hint() -> None:
     if sys.platform == "win32":
-        print("Run: source .venv/Scripts/activate  # CD.3 -- Git Bash on Windows compute-node")
+        print("Run: source .venv/Scripts/activate  # Git Bash on Windows")
     else:
         print("Run: source .venv/bin/activate")
 
 
 def check_venv() -> bool:
-    """Return True if sys.executable is the correct venv for this repo.
+    """Return True if sys.executable is the venv of this project.
 
-    Primary check: resolve sys.executable's parent chain to find a .venv directory
-    and compare it against ROOT / ".venv". Accepts any platform venv layout
-    (`bin/python` on Linux/macOS (CD.2 primary), `Scripts/python.exe` on Windows (CD.3 compute-node)).
+    Primary check: resolve sys.executable's parent chain to find a .venv directory and compare it against the project
+    root's .venv. Accepts any platform's layout (`bin/python` on Linux and macOS, `Scripts/python.exe` on Windows).
 
-    Fallback: accepts any venv whose path contains the repo folder name, preserving
-    the worktree scenario where the venv lives at the main-repo root rather than CWD.
+    Fallback: accepts any interpreter when the project root has a venv of its own, whatever the folder is called.
     """
     exe = Path(sys.executable).resolve()
     # Walk parents to find the enclosing .venv directory
@@ -34,9 +32,7 @@ def check_venv() -> bool:
             if parent == (paths.current().project_root / ".venv").resolve():
                 return True
             break
-    # Fallback: accept if ROOT has its own venv. This is name-independent -- the on-disk
-    # directory name may stay "agent-platform" (or anything) after a GitHub rename, so a
-    # match against the repo/directory name is unreliable.
+    # Never matched against the folder's name: a clone may keep an old name after the repository is renamed.
     return (paths.current().project_root / ".venv" / "pyvenv.cfg").exists()
 
 
@@ -189,13 +185,8 @@ def check_main_freshness() -> dict:
     }
 
 
-# Correlation window the ci_rca likely-resolved engine is served. It must outlive the
-# fix-to-triage lag, which the retired five-commit default did not: see
-# audits/planning-decision-burden-735e69fc.yaml section B5, finding PDB-06, carried at
-# HYPOTHESIS confidence after that audit's round-4 self-verification cap. Its empirical
-# half is re-measured here and is the falsifiable one -- the two motivating fix commits
-# sat 117 and 116 commits behind origin/main on 2026-09-05; no commits-per-day rate is
-# carried, that conversion being averaging-window sensitive where the commit lag is not.
+# How many commits the likely-resolved correlation is given. It must outlive the lag between a fix and its triage, which the
+# earlier default of five commits did not.
 MAIN_COMMIT_CORRELATION_WINDOW: int = 60
 
 

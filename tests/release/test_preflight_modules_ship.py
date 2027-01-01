@@ -1,4 +1,4 @@
-"""The reversal-condition monitor and the emergent north stars ship; the predicates that read this repository stay."""
+"""The preflight modules that hold nothing of this repository ship; the predicates and sections that read it stay."""
 
 from __future__ import annotations
 
@@ -14,9 +14,19 @@ from scripts.checks import _common
 from scripts.checks.contracts import release_import_boundary, release_table
 from scripts.checks.ops_governance.validate_reversal_stanzas import validate_reversal_stanzas
 from scripts.preflight import decision_conditions as dc
+from scripts.session import preflight
 
 _CHECKOUT = Path(__file__).resolve().parents[2]
 _SHIPPED = ("decision_conditions", "emergent_north_star", "review_dates")
+_GENERIC = (
+    "_common",
+    "awaiting_proof",
+    "env_git",
+    "priority_queue",
+    "recs_signals_source",
+    "session_history",
+    "telemetry_health",
+)
 _OWN = {"roadmap_items_complete", "decision_index_bytes_exceed", "decision_entries_per_plan_exceed"}
 
 
@@ -112,3 +122,27 @@ def test_a_module_that_cannot_be_loaded_is_never_read_as_absent(
 def test_a_predicate_is_never_registered_twice() -> None:
     with pytest.raises(ValueError, match="'roadmap_items_complete' is registered twice"):
         dc.predicate_registry() and dc.register_predicate("roadmap_items_complete")(lambda: True)
+
+
+def test_the_generic_modules_import_only_shipped_code() -> None:
+    table = release_table.load(_common.ROOT / release_table.CONTRACT_REL)
+    for name in _GENERIC:
+        row = table.resolve(f"scripts/preflight/{name}.py")
+        assert row and (row.kind, row.bucket) == ("bucket", "core_engine"), name
+    side = release_import_boundary.read_side(_common.ROOT)
+    modules = {f"scripts.preflight.{name}" for name in _GENERIC}
+    assert modules <= set(side.imports["scripts.session.preflight"])
+    assert sorted(edge for edge in side.edges if modules & set(edge)) == []
+
+
+def test_the_entry_no_longer_passes_on_the_log_stores_names() -> None:
+    assert [name for name in ("get_backend", "read_jsonl") if hasattr(preflight, name)] == []
+
+
+def test_the_generic_modules_load_without_the_log_store_that_stays() -> None:
+    code = (
+        "import importlib, sys; sys.modules['scripts.s3_log_store'] = None\n"
+        f"for name in {_GENERIC!r}: importlib.import_module('scripts.preflight.' + name)"
+    )
+    done = subprocess.run([sys.executable, "-c", code], cwd=_CHECKOUT, capture_output=True, text=True, encoding="utf-8")
+    assert done.returncode == 0, done.stderr
