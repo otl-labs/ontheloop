@@ -47,7 +47,7 @@ def _in_session_base() -> dict[str, str]:
 
 
 def test_rows_read_the_flipped_sources() -> None:
-    assert _real_sources() == dict.fromkeys(mc.PERSONA_CLASSES, "actions")
+    assert _real_sources() == dict.fromkeys(mc.PERSONA_CLASSES, "actions") | {"closing_list_reviewer": "in_session"}
 
 
 def test_one_field_flip_requires_the_persona_check() -> None:
