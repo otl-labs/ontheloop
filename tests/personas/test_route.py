@@ -66,9 +66,10 @@ def _route(files: list[dict[str, Any]], root: Path, draft: bool = False, unknown
 
 
 def test_live_tree_binds_no_verdict_persona() -> None:
-    assert route.bound_personas(ROOT) == {"code_reviewer", "decision_scout", "plan_critic"}
+    assert route.bound_personas(ROOT) == set(merge_checks.PERSONA_CLASSES)
     assert _route([_f("scripts/x.py")], ROOT) == ["code_reviewer"]
     assert _route([_f(PLAN, "added")], ROOT) == ["decision_scout", "plan_critic"]
+    assert _route([_f("docs/plans/closing-lists/2027-01-04.yaml", "added")], ROOT) == ["closing_list_reviewer"]
 
 
 def test_plan_class_pr_routes_scout_and_critic_on_every_head(bound_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:

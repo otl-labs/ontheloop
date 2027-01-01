@@ -145,6 +145,17 @@ def test_verdict_sources_missing_row() -> None:
     assert "gates.plan_critic.verdict_source has no row" in str(mc.verdict_sources(yaml.safe_dump(cfg)))
 
 
+def test_a_persona_without_a_row_yet_reads_in_session_and_its_row_wins_once_there() -> None:
+    assert mc.ROWLESS_PERSONAS < set(mc.PERSONA_CLASSES)
+    for persona in mc.ROWLESS_PERSONAS:
+        assert f"gates.{persona}." not in _config()
+        assert mc.verdict_sources(_config())[persona] == "in_session"  # type: ignore[index]
+        assert mc.advisory_runs(_config(), persona) == ("enabled", "")
+        cfg = yaml.safe_load(_config())
+        cfg["settings"].append({"id": f"gates.{persona}.verdict_source", "defaults": {"local": "actions", "cloud": "actions"}})
+        assert mc.verdict_sources(yaml.safe_dump(cfg))[persona] == "actions"  # type: ignore[index]
+
+
 def test_verdict_sources_unknown_persona() -> None:
     cfg = yaml.safe_load(_config())
     cfg["settings"].append({"id": "gates.plan_agent.verdict_source", "defaults": {"local": "actions", "cloud": "actions"}})
@@ -188,6 +199,14 @@ def test_persona_class_sorts_proof_only_diffs() -> None:
     assert mc.persona_class([proof, "scripts/x.py"]) == "code"
     every = mc.verdict_sources(_config(scout="actions", critic="actions"))
     assert mc.persona_checks(every, "proof") == []
+
+
+def test_persona_class_sorts_a_closing_list_on_its_own() -> None:
+    listed = "docs/plans/closing-lists/2027-01-04.yaml"
+    assert mc.persona_class([listed]) == "closing_list"
+    assert mc.persona_class([listed, "docs/plans/PLAN-x.yaml"]) == "plan"
+    assert mc.persona_class([listed, "scripts/a.py"]) == "code"
+    assert mc.persona_class(["docs/plans/closing-lists/next.yaml"]) == "plan"
 
 
 def test_persona_checks_per_class() -> None:

@@ -24,7 +24,9 @@ def test_the_contract_ships_without_this_repositorys_personas() -> None:
     assert ours == {"canary_persona", "terraform_plan_reviewer"}
     assert not ours & {row["persona"] for row in form["personas"]}
     table = release_table.load()
-    assert all(table.files[row["contract"]].kind == "split" for row in form["personas"])
+    whole = {row["contract"] for row in form["personas"] if table.files[row["contract"]].kind != "split"}
+    assert whole == {"docs/contracts/personas/closing_list_reviewer.yaml"}
+    assert {table.files[contract].bucket for contract in whole} == {"release_schema_defaults"}
     assert all(table.files[row["contract"]].bucket == "repository_only" for row in own["personas"])
 
 

@@ -8,6 +8,8 @@ mention. machine_json() keeps a machine line's JSON inside its HTML comment.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 SPAN_LIMIT = 500
@@ -16,6 +18,8 @@ CUT_LINE = "[cut at the text limit]"
 MACHINE_PREFIX = "<!-- persona-verdict"
 FENCE = "```"
 FENCE_OPEN = FENCE + "text"
+# route -> what its check's text adds, worked out from a valid result: (root, resolution, output, repo, read token) -> text.
+REPORTS: dict[str, Callable[[Path, dict[str, Any], dict[str, Any], str, str | None], str]] = {}
 
 
 def one_line(value: str) -> str:
@@ -62,3 +66,27 @@ def block(text: str | None, limit: int) -> str | None:
     if len("\n".join([*opened, CUT_LINE, FENCE])) > limit:
         return "\n".join(lines[:head])
     return "\n".join([*opened, *kept, CUT_LINE, FENCE])
+
+
+def with_report(text: str | None, report: str) -> str:
+    """The text with a report's machine line after its leading machine lines and the rest of the report at the end."""
+    lines = text.split("\n") if text else []
+    head = 0
+    while head < len(lines) and lines[head].startswith(MACHINE_PREFIX):
+        head += 1
+    machine, *shown = report.split("\n")
+    return "\n".join([*lines[:head], machine, *lines[head:], *shown])
+
+
+def reported(
+    text: str | None,
+    route_id: str,
+    root: Path,
+    resolution: dict[str, Any],
+    output: dict[str, Any],
+    repo: str,
+    token: str | None,
+) -> str | None:
+    """The text with its route's report, or as it was for a route that has none."""
+    report = REPORTS.get(route_id)
+    return with_report(text, report(root, resolution, output, repo, token)) if report else text

@@ -16,6 +16,7 @@ from typing import Any
 
 import yaml
 
+from scripts.paths import contract_rel
 from scripts.personas import (
     critique_coupling,
     empty_run,
@@ -37,7 +38,7 @@ PLAN_PATH = re.compile(r"docs/plans/PLAN-[^/]+\.yaml")
 PLAN_SIZE_CAP = 512 * 1024
 COMPARE_LIMIT = 300
 MOVED_UNCHANGED = move_listing.MOVED_UNCHANGED
-SCOPE_CONTRACT = "docs/contracts/implement-scope-boundary.yaml"
+SCOPE_CONTRACT = contract_rel("implement-scope-boundary.yaml")
 PERSONAS_CONTRACT = persona_index.INDEX_REL
 ROUTES = Path("prepared") / "routes.json"
 PLAN_INPUTS = "plan_inputs.json"
@@ -341,7 +342,8 @@ def is_keyed(routes: list[str], upstream: str | None, root: Path) -> bool:
     if len(routes) != 1:
         return False
     if upstream == "trigger":
-        return routes[0] in execute.fixture_personas(root) or routes[0] in merge_checks.TRIGGER_KEYED_PERSONAS
+        declared = merge_checks.TRIGGER_KEYED_PERSONAS | merge_checks.SOLO_KEYED_PERSONAS
+        return routes[0] in execute.fixture_personas(root) or routes[0] in declared
     return upstream == "ci" and routes[0] in code_personas()
 
 
