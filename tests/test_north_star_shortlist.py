@@ -85,7 +85,7 @@ class TestMain:
     def wired(self, doc: NorthStarDocument, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         index = tmp_path / "decisions-index.json"
         index.write_text(json.dumps({"decisions": ROWS}), encoding="utf-8")
-        monkeypatch.setattr(ns, "DEFAULT_INDEX_PATH", index)
+        monkeypatch.setattr(ns, "index_path", lambda: index)
         monkeypatch.setattr(ns, "load_north_star", lambda: doc)
         return index
 
@@ -125,13 +125,13 @@ class TestMain:
         assert "unreadable" in capsys.readouterr().err
 
     def test_load_failure_is_checked_before_ids_are_resolved(self, wired: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(ns, "DEFAULT_INDEX_PATH", wired.with_name("missing.json"))
+        monkeypatch.setattr(ns, "index_path", lambda: wired.with_name("missing.json"))
         assert ns.main(["NS.0"]) == 1
 
     def test_missing_index_file_exits_one(
         self, wired: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        monkeypatch.setattr(ns, "DEFAULT_INDEX_PATH", wired.with_name("missing.json"))
+        monkeypatch.setattr(ns, "index_path", lambda: wired.with_name("missing.json"))
         assert ns.main(["NS.1"]) == 1
         assert "missing.json" in capsys.readouterr().err
 
@@ -150,7 +150,7 @@ class TestMain:
 
 
 class TestImportHygiene:
-    def test_only_first_party_import_is_north_star_models(self) -> None:
+    def test_only_first_party_imports_are_the_models_and_the_resolver(self) -> None:
         tree = ast.parse(MODULE.read_text(encoding="utf-8"))
         first_party = set()
         for node in ast.walk(tree):
@@ -158,7 +158,7 @@ class TestImportHygiene:
                 first_party.add(node.module)
             elif isinstance(node, ast.Import):
                 first_party |= {a.name for a in node.names if a.name.split(".")[0] == "scripts"}
-        assert first_party == {"scripts.north_star_models"}
+        assert first_party == {"scripts.north_star_models", "scripts.paths"}
 
     def test_import_has_no_side_effects(self) -> None:
         proc = subprocess.run(
