@@ -32,6 +32,10 @@ scope:
   purpose: 'rec-5042''s acceptance node and its neighbours: every step is reported in order with a slow one on its own row;
     a reused connection prints nothing and a reopen counts up; a failed connect names the step it stopped at and carries
     no value; a connect outside the warm cache prints nothing.'
+- file: tests/common/test_ducklake_metrics.py
+  action: Modify
+  purpose: 'One added node for the two helpers: a step is recorded, with its four numbers, inside record_connect, and a
+    step outside one is neither recorded nor printed.'
 bundled_recommendations:
 - rec-5042
 followon_recs:
@@ -49,8 +53,9 @@ acceptance_criteria:
 - A reused connection, and a connection opened outside the warm cache, log nothing.
 - At least 20 first connects of new copies of the smoke twin are read back from its live log, with those of the four live
   functions beside them, and less than a fifth of the twin's connect time is outside a named step.
-- The read-back names each slow step's cause (storage, network or processor) and says whether slow file reads are the main
-  one, so the file-fetch guess is confirmed or ruled out. Its table is on the proof PR and in rec-8150.
+- The read-back gives each step's median and the share of time per cause (processor, storage, network, or storage or network
+  where the two can't be told apart), and says whether slow file reads are the main cause or are not shown to be. Its table
+  is on the proof PR and in rec-8150.
 - 'Nothing test-only ships: no new action, switch, script or workflow, so there is nothing to remove afterwards.'
 verification_plan:
 - step: 1
@@ -78,12 +83,11 @@ verification_plan:
     runs=repos/otl-labs/ontheloop/actions
     jobs=$(gh api "$runs/runs/$DUCKLAKE_RUN/jobs?per_page=100")
     echo "$jobs" | jq -r '.jobs[] | "\(.name) \(.conclusion)"'
-    for want in deploy-serving smoke deploy-telemetry-twin telemetry-twin-smoke deploy-telemetry telemetry-smoke; do echo "$jobs" | jq -e --arg w "$want" 'any(.jobs[]; .name == $w and .conclusion == "success")' >/dev/null || exit 1; done
+    for want in deploy-maintenance maintenance-smoke deploy-serving smoke deploy-telemetry-twin telemetry-twin-smoke deploy-telemetry telemetry-smoke; do echo "$jobs" | jq -e --arg w "$want" 'any(.jobs[]; .name == $w and .conclusion == "success")' >/dev/null || exit 1; done
     gate=$(echo "$jobs" | jq -r '[.jobs[] | select(.name | test("^gate"))][0].id')
     sha=$(gh api "$runs/jobs/$gate/logs" | grep -o 'DEPLOY-GATE deploy reason=[^ ]* sha=[0-9a-f]*' | sed 's/.*sha=//')
     test -n "$sha" && git merge-base --is-ancestor "$MERGE_SHA" "$sha" && echo ducklake_deploy_ok
-  expected: The job list with the six serving and telemetry deploy and smoke jobs at success, then ducklake_deploy_ok, exit
-    0.
+  expected: The job list with the eight deploy and smoke jobs at success, then ducklake_deploy_ok, exit 0.
   fix_if: a telemetry production hold (deploy-telemetry or telemetry-smoke skipped) is a wait, so run again on the first
     run after it clears; a failed deploy or smoke job is this plan's to root-cause (Decision 55), never to deploy by hand
   hermetic: false
@@ -147,7 +151,7 @@ verification_plan:
   graduation: not-applicable
   after_merge: true
   after_merge_reason: The lines exist only once the deployed functions have opened new connections.
-  after_merge_due_days: 7
+  after_merge_due_days: 14
 test_obligations:
 - source: src/common/ducklake_runtime.py
   behavior: a new connection reports every step of the connect, each on its own row
@@ -155,7 +159,7 @@ test_obligations:
   test_selector: tests/common/test_ducklake_cold_connect_timers.py::test_open_connection_reports_each_cold_step_timer
   red_green_expectation: red before (no line is printed), green after
 - source: src/common/ducklake_metrics.py
-  behavior: steps are recorded inside a connect only, and a failed connect still prints its line
+  behavior: steps are recorded inside a connect and nowhere else
   verification_step: 1
   test_selector: tests/common/test_ducklake_metrics.py::test_connect_steps_are_recorded_inside_a_connect_and_nowhere_else
   red_green_expectation: red before (no line is printed), green after
@@ -164,6 +168,8 @@ constraints:
   any running cost, needs his word first.
 - No Terraform, IAM, workflow, handler, memory, layer or retry change, and no change to what a connect does or in which
   order.
+- All 20 starts run on today's DuckDB 1.5.4 layers. PR 3909 (rec-4253) keeps them and may merge any time; the later switch
+  to DuckDB 2.0 layers waits for step 3.
 - 'No forced redeploy to hurry the count: a dispatch of the deploy workflow also restarts the live functions.'
 - No rescue agents or workaround loops (Decision 55).
 context:
@@ -172,8 +178,8 @@ context:
   fewer telemetry calls, shares no file with this one.'
 - 'Measurements, prototype.patch (applies to main 4d58cfccd) and the local script: /mnt/project-files/telemetry-cold-start-rec-5042/.'
 - 'No test-only code is needed for the 20: the deploy''s own smoke job starts 4 to 5 new copies of the twin each time (182
-  in the 12 days to 2026-12-31, INIT_START lines of its log), so 20 take about two working days. The live functions add
-  about 100 each a day.'
+  in the 12 days to 2026-12-31, INIT_START lines of its log), so 20 take about two days of normal deploys; it was 0 on 2027-01-01,
+  when no deploy shipped code. The live functions add about 100 each a day.'
 - 'Why the live functions too: a copy started just after a deploy may read its files differently from one started after
   a quiet spell, and the twin has 3,008 MB where the readers have 1,024 MB.'
 - 'How a cause is read: processor time of at least half the wall time is processor (1,024 MB gives 0.58 of one). Below that
@@ -184,26 +190,78 @@ context:
   and the same order of work.'
 - 'UNPROVEN until step 3: that Lambda''s kernel fills ru_inblock and ru_majflt for layer files. The storage verdict on imports
   and LOADs rests on wall against processor time, so it holds if both read 0.'
-- The line goes through get_warm_connection, which no script calls. Maintenance functions and the 8-thread churn gate open
-  connections outside it and stay silent. The step list travels in a ContextVar, so a thread never sees another's.
+- The line goes through get_warm_connection, which no script calls. The maintenance functions, ducklake_catalog_dr and the
+  8-thread churn gate open connections outside it and stay silent. The step list travels in a ContextVar, so a thread never
+  sees another's.
 - 'The transcript content reader bundles both files but deploys only behind the operator''s approval when its own protective
   set changes (Decision 272), which this does not touch: it gains the line at its next deploy. Its log is not readable here,
   so step 3 leaves it out.'
 - 'tests/common/test_ducklake_runtime.py kept: its existing tests reach every changed line of ducklake_runtime.py (measured
   on the prototype).'
 - 'Decision-scout round 1: NO_FLAGS. CITE dec:214 (cl.4, cold attach p95 against 3 s is the latency signal these timers
-  feed) and dec:253 (cl.3 keeps that signal on RDS; its Problem names rec-5042).'
+  feed) and dec:253 (cl.3 keeps that signal on RDS; its Problem names rec-5042). Serves: NS.3 4/5 -- the per-step measurement
+  of the cold attach that placement decisions rest on.'
+- 'Graduated shards that name tests/common/test_ducklake_metrics.py, unchanged by an added node: ducklake-invocation-log-line
+  kept, preflight-summary-unavailable-and-agent-facing kept, telemetry-failure-alarms-are-wired kept.'
 - 'red_overlap 2027-01-01: blocked by rec-8005 alone, no shared file. Deferral: rec-8005, fixed by ed984211, owned by CI
   Reform.'
 - 'selection_budget 2027-01-01: breadth_waived, 230 tests selected, predicted test half 235 to 898 s of 898 s; every DuckLake
   function bundles both files.'
-- 'Size: ducklake_runtime.py 381 to 392 and ducklake_metrics.py 96 to 156 of 500 lines of code.'
+- 'Step 3''s numeric filter term was tried 2027-01-01 on the live reader''s log: $.status = 200 matched 987 lines and =
+  201 none.'
+- 'Size: ducklake_runtime.py 381 to 392 and ducklake_metrics.py 96 to 156 of 500 lines of code on the prototype; measure
+  again at build.'
 gate_rounds:
 - gate: decision-scout
   round: 1
   verdict: NO_FLAGS
   scout_input_fingerprint: v1:6547352ef9c520448f280d850b6fb276ad89bf868a3c53c2a067bbb2f805351a
   gate_run_id: https://github.com/otl-labs/ontheloop/runs/164774913969
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/164778145074
+  blocking: 1
+  nits: 5
+  category_consistency: []
+  findings:
+  - id: 5b:scope
+    severity: blocking
+    origin: mechanical
+    anchor: scope
+    subject: tests/common/test_ducklake_metrics.py now has its own scope row
+    disposition: fixed
+  - id: 7:context
+    severity: nit
+    origin: judgement
+    anchor: context
+    subject: the scout's Serves line is in context
+    disposition: fixed
+  - id: 11:acceptance_criteria
+    severity: nit
+    origin: judgement
+    anchor: acceptance_criteria
+    subject: criterion 5 promises only what step 3 prints, with its four causes
+    disposition: fixed
+  - id: 12c-1:test_obligations[1]
+    severity: nit
+    origin: judgement
+    anchor: test_obligations[1]
+    subject: the behaviour names only what its selector asserts
+    disposition: fixed
+  - id: 12b:affected_artifacts
+    severity: nit
+    origin: judgement
+    anchor: affected_artifacts
+    subject: catalog-dr is named as silent and step 2 wants the two maintenance jobs
+    disposition: fixed
+  - id: 12c:verification_plan[3].command
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[3].command
+    subject: 'Outside tool: tried on the live reader log, the numeric term = 200 matched 987 lines and = 201 none; the command
+      stays'
+    disposition: disputed
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
