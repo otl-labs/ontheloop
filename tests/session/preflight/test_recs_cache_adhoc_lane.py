@@ -262,6 +262,7 @@ class TestOrientAdHocLaneContract:
 
     _COMMAND = ROOT / ".claude" / "commands" / "orient.md"
     _SKILL = ROOT / ".claude" / "skills" / "orient" / "SKILL.md"
+    _GUIDANCE = ROOT / "ontheloop" / "guidance" / "skills" / "orient.md"
     _LEDGER = ROOT / "docs" / "contracts" / "exit-criteria-ledger.yaml"
 
     def test_command_carries_the_capped_lane_rule(self) -> None:
@@ -280,6 +281,8 @@ class TestOrientAdHocLaneContract:
         assert "critical recs" in text.lower()
         assert "non-blocking" in text.lower()
         marker = 'Preserve the "do NOT surface'
+        assert marker not in text
+        text = self._GUIDANCE.read_text(encoding="utf-8")
         assert text.count(marker) == 1, f"expected the restatement marker exactly once, found {text.count(marker)}"
 
     def test_ledger_contract_documents_followon_readiness(self) -> None:
