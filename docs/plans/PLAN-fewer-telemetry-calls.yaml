@@ -1,0 +1,276 @@
+schema_version: 7
+slug: fewer-telemetry-calls
+intent: >-
+  A session's start-up preflight makes no telemetry read, and the command that reads a whole transcript asks for 1,000 rows a
+  page instead of 200, so that the two telemetry read functions get fewer needless calls and fewer calls are refused
+  (rec-8148; towards rec-8130 and rec-8132, NS.6). Client code only. Preflight's recent-session list goes, as the operator chose
+  on 2027-01-01; its telemetry gauge stays as preflight --health, and the scheduled telemetry check keeps watching the store.
+  No alarm, limit or deployed function changes.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-fewer-telemetry-calls.yaml
+phase: >-
+  rec-8148: re-grounds T3.20 c6 and annotates T2.36 c3, both met; closes no criterion.
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+  - file: scripts/session/preflight.py
+    action: Modify
+    purpose: >-
+      Start-up drops the session-history read and the telemetry gauge, and with them the report keys last_session,
+      session_history, telemetry_health and context.recent_sessions. --health still prints the gauge.
+  - file: scripts/preflight/session_history.py
+    action: Delete
+    purpose: The recent-session list has no reader left.
+  - file: scripts/preflight/telemetry_health.py
+    action: Modify
+    purpose: The module docstring says the gauge runs on demand, never at start-up. No code changes.
+  - file: scripts/telemetry_content.py
+    action: Modify
+    purpose: PAGE_ROWS becomes 1000. The halving on a 413 answer stays.
+  - file: .claude/commands/plan.md
+    action: Modify
+    purpose: Step 2 stops naming recent_sessions and session_history.status; Step 6, the only gated heading, is not touched.
+  - file: docs/ROADMAP-PLATFORM.yaml
+    action: Modify
+    purpose: >-
+      T3.20 c6 gains a dated re-grounding (preflight drops the list and reads no telemetry at start-up) and T2.36 c3 a dated
+      annotation (the check runs on demand, as preflight --health). Both stay met.
+  - file: tests/session/preflight/test_session_history.py
+    action: Delete
+    purpose: Tests only the deleted module.
+  - file: tests/session/preflight/test_main_session_history.py
+    action: Delete
+    purpose: Tests only the removed start-up read.
+  - file: tests/session/preflight/test_telemetry_health.py
+    action: Modify
+    purpose: >-
+      test_preflight_start_makes_no_telemetry_read, with and without credentials, replaces the two tests of the start-up gauge.
+      The gauge's own tests and the --health test stay.
+  - file: tests/test_session_preflight_cache_serving.py
+    action: Modify
+    purpose: The census of start-up reader calls expects the two recs reads and no telemetry verb.
+  - file: tests/test_session_preflight_decomposition.py
+    action: Modify
+    purpose: The frozen report keys go from 57 to 54, and the stubs of the removed reads go.
+  - file: tests/test_telemetry_content.py
+    action: Modify
+    purpose: >-
+      test_a_thousand_row_session_is_read_in_one_call is added; two tests read PAGE_ROWS instead of a literal 200.
+  - file: tests/common/test_ducklake_content_read_memory.py
+    action: Modify
+    purpose: The memory tests of whole-transcript reads use the client's PAGE_ROWS, so that they hold for the page it asks for.
+    new_imports: [scripts.telemetry_content]
+  - file: tests/session/preflight/test_main_report.py
+    action: Modify
+    purpose: Drop the two removed keys and the patches of the deleted module.
+  - file: tests/session/preflight/test_aws_infra.py
+    action: Modify
+    purpose: Drop the patch of the deleted module.
+  - file: tests/session/preflight/test_ci_rca_gauges.py
+    action: Modify
+    purpose: Drop the patches of the deleted module.
+  - file: tests/session/preflight/test_ci_rca_signals_deferrals.py
+    action: Modify
+    purpose: Drop the patch of the deleted module.
+  - file: tests/session/preflight/test_emergent_north_star.py
+    action: Modify
+    purpose: Drop the patch of the deleted module.
+  - file: tests/session/preflight/test_env_git.py
+    action: Modify
+    purpose: Drop the patch of the deleted module.
+  - file: tests/session/preflight/test_main_branches.py
+    action: Modify
+    purpose: Drop the patches of the deleted module.
+  - file: tests/session/preflight/test_priority_queue.py
+    action: Modify
+    purpose: Drop the patches of the deleted module.
+  - file: tests/session/preflight/test_recs_cache.py
+    action: Modify
+    purpose: Drop the patches of the deleted module.
+  - file: tests/session/preflight/test_recs_cache_adhoc_lane.py
+    action: Modify
+    purpose: Drop the patch of the deleted module.
+  - file: tests/session/preflight/test_recs_unavailable_report.py
+    action: Modify
+    purpose: Drop the patch of the deleted module.
+bundled_recommendations: [rec-8148]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - Preflight's start-up builds no telemetry reader and calls no telemetry verb, with or without credentials.
+  - preflight --health still prints the telemetry gauge.
+  - The preflight report and plan.md no longer name the recent-session list, and no file under scripts, tests or .claude imports
+    or patches its module.
+  - A 1,000-row transcript is read in one content call, and a page too large to answer is still halved.
+  - The whole-transcript memory tests pass at the page size the client asks for.
+  - On a live transcript of more than 1,000 rows, the session command makes fewer calls than one per 200 rows.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Start-up reads no telemetry, and one page holds 1,000 rows.
+    command: >-
+      bin/venv-python -m pytest -q --no-cov
+      tests/session/preflight/test_telemetry_health.py::test_preflight_start_makes_no_telemetry_read
+      tests/test_telemetry_content.py::test_a_thousand_row_session_is_read_in_one_call
+    expected: exit 0. Red before - neither node exists on main, so pytest exits 4.
+    fix_if: a telemetry reader is built at start-up, or the session takes more than one call
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: preflight-start-reads-no-telemetry
+  - step: 2
+    phase: pre-deploy
+    action: Every preflight and transcript-client test passes, the memory tests included.
+    command: >-
+      bin/venv-python -m pytest -q --no-cov -n 4 tests/session/preflight tests/test_session_preflight_decomposition.py
+      tests/test_session_preflight_cache_serving.py tests/test_telemetry_content.py
+      tests/common/test_ducklake_content_read_memory.py
+    expected: exit 0. It passes on main too, since it guards what already stands; step 1 holds what is new.
+    fix_if: a test still patches the deleted module or expects a removed report key
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: Whole test files that every full run already runs; a saved check would repeat them.
+  - step: 3
+    phase: pre-deploy
+    action: Nothing live names the deleted module, its report fields or its verb call.
+    command: >-
+      test ! -e scripts/preflight/session_history.py && test -z "$(git grep -lE 'preflight[./]session_history|start_session_history|session_history\.status|recent_sessions.{0,3} comes'
+      -- scripts src tests .claude ontheloop config)"
+    expected: exit 0. Red before - main's preflight, plan.md and tests name them.
+    fix_if: a file is left that names the module; remove the reference
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: A one-time sweep after a deletion; an import of a missing module fails every preflight test.
+  - step: 4
+    phase: post-deploy
+    action: A live start-up sends no telemetry read, and its report carries none of the removed fields.
+    command: >-
+      bin/venv-python -m scripts.session.preflight 2>&1 | tee /tmp/preflight.txt; ! grep -E 'Telemetry store|Session history'
+      /tmp/preflight.txt && bin/venv-python -c "import json; r = json.load(open('ontheloop/.local/logs/.preflight-report.json'));
+      assert not {'telemetry_health', 'session_history', 'last_session'} & r.keys() and 'recent_sessions' not in r['context']"
+    expected: exit 0
+    fix_if: either line prints or a field is present
+    hermetic: false
+  - step: 5
+    phase: post-deploy
+    action: >-
+      Read one live transcript of more than 1,000 rows whole, on its own and with no other transcript read running, and count
+      the calls.
+    command: >-
+      bin/venv-python -c "import math; from datetime import date, timedelta; from scripts import telemetry_content as tc; from
+      scripts.preflight import _common; day = (date.today() - timedelta(days=1)).isoformat(); rows =
+      _common._make_event_reader().named('sessions_window', day_from=day, day_to=day, as_of=day + 'T23:59:59+00:00'); rows =
+      sorted((r for r in rows if r.get('duration_seconds')), key=lambda r: -float(r['duration_seconds']))[:12]; reader =
+      tc._Counting(tc.content_reader()); total = lambda s: reader.named('session_transcript_masked', session_id=s, offset=0,
+      max_rows=1)[0]['total_rows']; sid = next(r['session_id'] for r in rows if total(r['session_id']) > 1000); reader.calls = 0;
+      got, env = tc.fetch_session(reader, sid, False); print(env['total_rows'], 'rows', reader.calls, 'calls'); assert
+      reader.calls < math.ceil(env['total_rows'] / 200)"
+    expected: exit 0, and it prints the rows and the calls
+    fix_if: the calls are no fewer; read the page sizes before changing the constant
+    hermetic: false
+test_obligations:
+  - source: scripts/session/preflight.py
+    behavior: start-up makes no telemetry read
+    verification_step: 1
+    test_selector: tests/session/preflight/test_telemetry_health.py::test_preflight_start_makes_no_telemetry_read
+    red_green_expectation: red on main, which builds the telemetry reader twice at start-up; green after
+  - source: scripts/telemetry_content.py
+    behavior: a 1,000-row transcript is one call
+    verification_step: 1
+    test_selector: tests/test_telemetry_content.py::test_a_thousand_row_session_is_read_in_one_call
+    red_green_expectation: red on main, which makes five calls; green after
+  - source: scripts/preflight/session_history.py
+    behavior: the deleted module is named nowhere
+    verification_step: 3
+    command: test ! -e scripts/preflight/session_history.py
+    red_green_expectation: red while the module exists; green after
+  - source: scripts/preflight/telemetry_health.py
+    behavior: the gauge still works on demand
+    verification_step: 2
+    test_selector: tests/session/preflight/test_telemetry_health.py::test_health_flag_prints_the_telemetry_gauge
+    waiver_reason: Only the module docstring changes; the on-demand test passes before and after.
+weakening_dispositions:
+  - {candidate: "[assertion-changed] tests/common/test_ducklake_content_read_memory.py::test_a_session_tree_read_of_a_busy_day_fits", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[assertion-changed] tests/test_session_preflight_cache_serving.py::TestPhaseBAbsenceOfReaderCalls::test_main_phase_b_makes_no_reader_calls", disposition: planned-change, cite: "acceptance_criteria[0]"}
+  - {candidate: "[assertion-changed] tests/test_session_preflight_decomposition.py::TestMockInterceptionThroughFacade::test_one_home_module_function_per_domain_intercepts_via_main", disposition: planned-change, cite: "acceptance_criteria[2]"}
+  - {candidate: "[assertion-changed] tests/test_session_preflight_decomposition.py::TestReportSchemaFreeze::test_report_key_set_matches_frozen_keys", disposition: planned-change, cite: "acceptance_criteria[2]"}
+  - {candidate: "[assertion-changed] tests/test_telemetry_content.py::test_a_no_progress_page_is_retried_once_then_fails", disposition: planned-change, cite: "acceptance_criteria[3]"}
+  - {candidate: "[assertion-changed] tests/test_telemetry_content.py::test_session_pages_to_completion_and_halves_on_413", disposition: planned-change, cite: "acceptance_criteria[3]"}
+  - {candidate: "[constant-changed] scripts/telemetry_content.py::PAGE_ROWS", disposition: planned-change, cite: "acceptance_criteria[3]"}
+  - {candidate: "[test-file-deleted] tests/session/preflight/test_main_session_history.py::*", disposition: retirement, cite: "scripts/preflight/session_history.py"}
+  - {candidate: "[test-file-deleted] tests/session/preflight/test_session_history.py::*", disposition: retirement, cite: "scripts/preflight/session_history.py"}
+  - {candidate: "[test-removed] tests/session/preflight/test_main_session_history.py::test_creds_degraded_makes_no_reader_call", disposition: retirement, cite: "scripts/preflight/session_history.py"}
+  - {candidate: "[test-removed] tests/session/preflight/test_main_session_history.py::test_ok_history_fills_both_fields", disposition: retirement, cite: "scripts/preflight/session_history.py"}
+  - {candidate: "[test-removed] tests/session/preflight/test_main_session_history.py::test_read_starts_before_warm_sync", disposition: retirement, cite: "scripts/preflight/session_history.py"}
+  - {candidate: "[test-removed] tests/session/preflight/test_main_session_history.py::test_unavailable_history_writes_null_never_empty", disposition: retirement, cite: "scripts/preflight/session_history.py"}
+  - {candidate: "[test-removed] tests/session/preflight/test_session_history.py::test_deadline_counts_from_start_with_fake_clock", disposition: retirement, cite: "scripts/preflight/session_history.py"}
+  - {candidate: "[test-removed] tests/session/preflight/test_session_history.py::test_empty_is_empty_list_and_empty_string", disposition: retirement, cite: "scripts/preflight/session_history.py"}
+  - {candidate: "[test-removed] tests/session/preflight/test_session_history.py::test_exception_and_typed_deadline_error_are_unavailable_null", disposition: retirement, cite: "scripts/preflight/session_history.py"}
+  - {candidate: "[test-removed] tests/session/preflight/test_session_history.py::test_format_history_lines", disposition: retirement, cite: "scripts/preflight/session_history.py"}
+  - {candidate: "[test-removed] tests/session/preflight/test_session_history.py::test_malformed_row_values_never_raise_or_read_as_timeout", disposition: retirement, cite: "scripts/preflight/session_history.py"}
+  - {candidate: "[test-removed] tests/session/preflight/test_session_history.py::test_ok_orders_newest_first_and_caps_at_limit", disposition: retirement, cite: "scripts/preflight/session_history.py"}
+  - {candidate: "[test-removed] tests/session/preflight/test_session_history.py::test_rendered_line_shape_with_nulls_and_running", disposition: retirement, cite: "scripts/preflight/session_history.py"}
+  - {candidate: "[test-removed] tests/session/preflight/test_session_history.py::test_rendered_line_with_values", disposition: retirement, cite: "scripts/preflight/session_history.py"}
+  - {candidate: "[test-removed] tests/session/preflight/test_session_history.py::test_result_ok_through_thread", disposition: retirement, cite: "scripts/preflight/session_history.py"}
+  - {candidate: "[test-removed] tests/session/preflight/test_session_history.py::test_sleeping_reader_returns_within_deadline_from_start", disposition: retirement, cite: "scripts/preflight/session_history.py"}
+  - {candidate: "[test-removed] tests/session/preflight/test_session_history.py::test_verb_and_params_exact_and_no_limit", disposition: retirement, cite: "scripts/preflight/session_history.py"}
+  - {candidate: "[test-removed] tests/session/preflight/test_session_history.py::test_worker_crash_reports_its_own_reason_not_a_timeout", disposition: retirement, cite: "scripts/preflight/session_history.py"}
+  - {candidate: "[test-removed] tests/session/preflight/test_session_history.py::test_worker_logs_are_silenced_main_thread_logs_remain_and_filter_removed", disposition: retirement, cite: "scripts/preflight/session_history.py"}
+  - {candidate: "[test-removed] tests/session/preflight/test_telemetry_health.py::test_no_reader_call_without_credentials", disposition: planned-change, cite: "acceptance_criteria[0]"}
+  - {candidate: "[test-removed] tests/session/preflight/test_telemetry_health.py::test_preflight_main_writes_telemetry_health_once", disposition: planned-change, cite: "acceptance_criteria[0]"}
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    Preflight and the transcript command only read; no item is taken from a source and acted on.
+constraints:
+  - Client code only. No Lambda, Terraform, alarm, concurrency or memory change.
+  - The whole-transcript command keeps its halving on a 413 answer and its hash check.
+  - The reader's sessions_window and telemetry_health_count verbs stay; other callers use them.
+  - Files of rec-5042's plan (src/common/ducklake_*.py and the Lambda handlers) are not touched.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - >-
+    Operator approval, 2027-01-01T22:08Z: "yes for both plans". The question named both changes and the loss of the recent-session
+    list. The other plan is rec-5042's live timing test, in its own thread.
+  - "Evidence: rec-8148 holds the replay of the reader's 18 pile-ups and the live page-size measurement."
+  - >-
+    Why 1,000 rows: on a live 2,596-row transcript 200 rows needed 13 calls, 1,000 rows 3 calls and 29 seconds, and 2,000 rows
+    also 3, because the function's answer budget ends the page first. The memory tests pass at 1,000 and 2,000 rows.
+  - >-
+    Not fixed here: jobs that read transcripts at the same time can still collide (rec-8130), and refused saves (rec-8135) wait
+    for faster starts (rec-5042). The three alarm recs stay open until their own evidence is in.
+  - >-
+    red_overlap blocks on rec-8005 alone (repair time passed, nothing shared): rec-8005, fixed by ed984211, owned by CI Reform.
+  - Trial build of every scope row, 2027-01-01, on main 4d58cfccd; /mnt/project-files/fewer-telemetry-calls-rec-8148/TRIAL.patch.
+  - >-
+    Registry shards kept, since each test they name stays: emergent-north-star-bucket, emergent-north-star-coverage,
+    landed-followon-plan-parse-libyaml, orient-adhoc-lane-renders-preflight-rec-keys,
+    orient-ci-rca-triage-rendering-single-home, persona-listing-returns-counts, persona-runs-window-binding-and-cli,
+    preflight-ci-rca-liveness-rendered, preflight-derives-followon-and-critical-rec-keys,
+    preflight-live-roadmap-state-wiring, preflight-plan-walk-stubbed, preflight-prior-deferrals-census-fidelity,
+    preflight-report-carries-adhoc-lane-keys, preflight-summary-unavailable-and-agent-facing, rec-pause-and-blockers,
+    session-cli-retired-tombstone, session-steps-leave-logs-uncommitted, telemetry-content-row-byte-range,
+    telemetry-health-gauge, telemetry-read-clients-build-the-routed-reader, transcript-search-unit, transcript-slice-unit.
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Write the two new tests; see them fail.
+  - Remove the start-up reads and the module, set PAGE_ROWS, and bring every named test along (the trial patch shows each edit).
+  - Edit plan.md Step 2, which then reads "Use the preflight JSON `context` field (`roadmap_phase`, `open_decisions_count`)."
+  - >-
+    Append to T3.20 c6 "[Re-grounded 2027-01-01, PLAN-fewer-telemetry-calls: preflight drops the recent-session list and reads
+    no telemetry at start-up.]" and to T2.36 c3 "[Annotated 2027-01-01, PLAN-fewer-telemetry-calls: the check runs on demand, as
+    preflight --health; start-up makes no telemetry read.]"
+  - Write the registry shard that step 1 owes.
+  - Execute Verification Plan -- run each pre-deploy step; loop until pass
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says
+  - After the merge run steps 4 and 5 once, from one session, and record them.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the merge commit; nothing is deployed and no stored data changes.
