@@ -57,6 +57,7 @@ CLOSERS: dict[str, str] = {
     "scripts/ops_portal/awaiting_proof_tag.py": NON_CLOSING,
     "scripts/telemetry_verify/alarms.py": NON_CLOSING,
     "scripts/ci/telemetry_alarm_recs.py": NON_CLOSING,
+    "scripts/session/telemetry_stop.py": NON_CLOSING,
     _MAINTENANCE: NON_CLOSING,
 }
 

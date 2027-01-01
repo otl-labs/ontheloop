@@ -41,6 +41,7 @@ UPSTREAM = {
     "terraform-github-apply.yml": ("preview", "apply"),
     "terraform-bootstrap-apply.yml": ("preview", "apply"),
     "deploy-telemetry-content.yml": ("build", "deploy"),
+    "telemetry-stop-release.yml": ("render", "approve"),
 }
 SIDE_CHECKOUT = ".dispatch-tooling"
 TOKEN_EXPR = "${{ github.token }}"

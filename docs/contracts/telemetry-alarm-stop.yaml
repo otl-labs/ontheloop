@@ -1,0 +1,71 @@
+# The stop a telemetry alarm puts on agent work (rec-7436). Decision 338's clauses 1 to 5 set the rules, the four hours included, and
+# change only by a Decision; this file says how the engine applies them and sets no rule of its own.
+contract:
+  id: telemetry-alarm-stop
+  class: D
+  contract_version: 1
+  status: ratified
+  ratified_via: "Decision 338 / PLAN-telemetry-alarm-stop"
+  description: >-
+    When an open telemetry alarm recommendation stops every agent's edits, commits and pushes, what carries on, and what ends it.
+  subject: telemetry-alarm-stop
+  evaluator:
+    agent_surface: docs/contracts/coordinator.yaml
+
+amendment_log:
+  - {date: "2027-01-01", semantic_break: false, change_class: field_add, summary: "PLAN-telemetry-alarm-stop (rec-7436): created."}
+
+values:
+  stop_after_hours: 4  # clause 2, held by tests/test_session_telemetry_stop.py
+  effective_from: "2027-01-01T00:00:00Z"  # clause 2
+  clear_verdict_minutes: 30  # at most 60, clause 2
+  recheck_minutes: 5  # while stopped or unreadable; a turn start and the CLI always read again while stopped
+  repair_hours: 24  # at most 24, clause 3
+  stops_per_release: 5  # keeps the run title near the longest one proven
+
+source:
+  recs: "Open recs of source telemetry_verify whose context starts with the header scripts/ci/telemetry_alarm_recs.py writes (rec-6855)."
+  alarms: CloudWatch DescribeAlarms under the session's own identity.
+  release: "Runs of .github/workflows/telemetry-stop-release.yml, proven by their approved entry for the approved-text Environment."
+
+rules:
+  starts: >-
+    stop_after_hours after a firing that no recorded cause covers, or after the newest firing while the alarm is still in ALARM.
+    Neither clock starts before the rec was filed.
+  cause: >-
+    A line on the rec, "ROOT CAUSE: <cause and fix> (firings up to <time>)", written by the cause verb. It covers the firings listed
+    when it was written; a later firing needs its own.
+  ends: The alarm is out of ALARM and a recorded cause covers every firing, or a release covers the newest firing, or the rec closes.
+  release: >-
+    A run names each stop as <rec>=<newest firing>, so a firing after it is not covered. For unreadable sources it names
+    reads=<time>, and covers them until then. Only the operator can approve it (Decision 310); the engine only reads it.
+  unreadable: >-
+    A failed read keeps the last verdict. stop_after_hours after the first failed read with none since succeeding, the clone stops
+    under the subject reads.
+  repair: >-
+    The repair verb lets one clone work for repair_hours for a rec that stops work or for an open ci_rca red, and writes a line on
+    that rec; a failed write grants nothing. While a source cannot be read, from the first failed read, the subject is reads: no
+    rec is written, the clone's permission lasts repair_hours and only while the reads fail, and the verb tells the agent to
+    declare it in its thread, which nothing checks.
+
+stops: [edits inside the repository, git commit, git push, file writes through the GitHub MCP server]
+# What the hook does with each form of input while work is stopped. Tests: tests/hooks/test_telemetry_stop.py and git_write's table.
+inputs:
+  shell_tools: [Bash, Monitor]
+  edit_tool: {path in the repository: refuse, path outside it: pass, path missing or not text: refuse}
+  shell_text_with_git_commit_or_push: >-
+    refuse; also after cd, git -C or -c, an assignment, or a wrapper (env, timeout, sudo, xargs), and inside sh -c, eval, $(), a
+    subshell, a pipeline or a loop
+  shell_other: >-
+    pass; so does git merge, whose push is refused, and a commit or push that the text does not show (a script, another language, a
+    variable, an alias)
+  shell_that_cannot_be_parsed: exit 1, shown and not blocked
+  github_mcp_file_write: refuse, whatever repository it names
+  github_mcp_other: pass, update_pull_request_branch included, since it only merges main into a pull request so that it can merge
+  unknown_tool: pass
+  tool_input_missing_or_not_a_mapping: read as empty
+carries_on: [reading, answering the operator, edits outside the repository, merging a finished pull request, CI, declared repairs]
+
+residuals:
+  - {what: "the cause and repair lines are agent-written and nobody but the operator checks them; the stop is a signal, not a barrier", accepted: Decision 338 cl.7}
+  - {what: "a clone whose checkout predates the hook, a runtime that loads no hooks, and a commit or push that a command's text does not show, a write through gh api, and a file changed by a shell command and not committed are not stopped", accepted: Decision 338 cl.7}

@@ -51,6 +51,7 @@ _GATED_FLOOR = (
     ("persona-verdict-override.yml", "approve"),
     ("publish-ontheloop.yml", "publish"),
     ("reconcile.yml", "gated-apply-reconcile"),
+    ("telemetry-stop-release.yml", "approve"),
     ("terraform-apply-sandbox.yml", "gated-apply"),
     ("terraform-bootstrap-apply.yml", "apply"),
     ("terraform-github-apply.yml", "apply"),
