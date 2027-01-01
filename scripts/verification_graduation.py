@@ -299,9 +299,9 @@ def materialize_check(row: dict) -> BaseCheck:
 # ---------------------------------------------------------------------------
 
 
-# Interpreter tokens the environment probe recognises, longest first so a virtualenv wrapper, with the folder it is named
-# in, is found before the "python" at its end -- see _probed_interpreter_tokens for why order alone isn't the whole story.
-_INTERPRETER_TOKEN_RE = re.compile(r"(?<![\w.+@~-])[\w.+@~-]+/+venv-python\b|\b(?:venv-python|python3|python|bash|sh)\b")
+# The interpreter names the environment probe recognises, the virtualenv wrapper first.
+_INTERPRETERS = ("venv-python", "python3", "python", "bash", "sh")
+_INTERPRETER_TOKEN_RE = re.compile(rf"(?<![\w.+@~-])[\w.+@~-]+/+{_INTERPRETERS[0]}\b|\b(?:{'|'.join(_INTERPRETERS)})\b")
 
 # Slots whose materialized check carries a `.command` list a subprocess actually execs.
 # test_selector always runs via sys.executable (verification_checks.py's TestSelectorCheck),
@@ -312,14 +312,17 @@ _PROBEABLE_SLOTS: frozenset[str] = frozenset({"command_exit_zero", "command_outp
 
 
 def _probed_interpreter_tokens(command: list[str]) -> list[str]:
-    """Distinct allowlisted interpreter tokens appearing anywhere in `command` (not just
-    argv[0]) -- a bash- or timeout-headed row can still invoke bin/venv-python in its body
-    (29 of 139 cohort rows have this shape; a head-only probe is blind to all 29). Matched on
-    regex word boundaries, never bare substrings: a naive substring scan finds "sh" inside
-    "shard", "push", "shell", "shutil", "sha256" (42 spurious hits across the live corpus).
-    Because re.finditer finds leftmost non-overlapping matches, a "bin/venv-python" occurrence
-    is consumed whole before the engine ever considers the "python" tail inside it as a
-    separate start position, so the same token instance is never double-counted.
+    """The distinct interpreters that `command` names, in the order it first names them.
+
+    The whole command is read, not argv[0] alone, because a bash- or timeout-headed row can call the wrapper in its
+    body. A name counts where the characters beside it aren't letters, digits or underscores, so "sh" isn't found in
+    "shard" or "push". The venv-python wrapper keeps the one folder it is named in, and the "python" at its end isn't
+    counted again.
+
+    Not covered: folders above that one are left off, and a folder name is cut or dropped at a space, "$", a bracket or
+    a backslash; a program whose name holds none of the names gives nothing, even if it starts an interpreter; and a
+    name beside a dot, hyphen or slash still counts inside a longer one, such as the "sh" of run.sh or the "python" of
+    my-python (rec-3347).
     """
     text = " ".join(command)
     seen: list[str] = []
@@ -357,16 +360,15 @@ def _probe_interpreter(token: str, revert_worktree: Path) -> tuple[bool, str]:
 
 def _probe_environment_on_fail(row: dict, check: BaseCheck, wt_root: Path) -> None:
     """Before a revert-leg FAIL is attributed to content, prove the revert worktree could
-    execute every allowlisted interpreter token the check's command references.
+    launch every interpreter that _probed_interpreter_tokens finds in the check's command.
 
     Raises GraduationError (fail-loud, Decision 55) naming the check_id, the unrunnable token,
     and its exit code/detail the moment any probed token cannot launch -- this is the gate
     that stops an environment defect (e.g. a missing .venv) from being misread as the check
-    discriminating between pre- and post-change content. A command whose interpreter falls
-    outside the allowlist, or that reaches here via a non-probeable slot, is simply not probed
-    -- the probe is a positive detector only and must never manufacture a failure for an
-    unrecognised head (two `timeout`-headed rows already live on main; their bodies still
-    surface bin/venv-python/bash and get probed via the whole-command scan).
+    discriminating between pre- and post-change content. A command that names no recognised
+    interpreter, or that reaches here via a non-probeable slot, is simply not probed -- the
+    probe is a positive detector only and must never manufacture a failure for an
+    unrecognised head.
     """
     if row.get("primitive_slot") not in _PROBEABLE_SLOTS:
         return

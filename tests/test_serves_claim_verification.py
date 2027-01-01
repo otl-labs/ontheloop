@@ -1,4 +1,4 @@
-"""PLAN-serves-claim-verification (rec-4915): 12p serves verdict pins and decision-entry.yaml contract pins."""
+"""PLAN-serves-claim-verification (rec-4915): step 12p serves verdict pins and decision-entry.yaml contract pins."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 
 REPO = Path(__file__).resolve().parents[1]
-_SKILL = REPO / ".claude/skills/plan-critique/SKILL.md"
+_CRITIC = REPO / "docs/contracts/personas/plan_critic.yaml"
 _ENTRY = REPO / "docs/contracts/decision-entry.yaml"
 
 
@@ -17,17 +17,15 @@ def _flat(text: str) -> str:
 
 class TestCritiquePins:
     def test_12p_adjudicates_each_serves_id(self) -> None:
-        text = _flat(_SKILL.read_text(encoding="utf-8"))
+        template = _flat(yaml.safe_load(_CRITIC.read_text(encoding="utf-8"))["prompt_template"])
+        text = template[template.index("[step 12p]") : template.index("Phase 2b")]
         for phrase in (
-            "kind and serves match its body",
-            "for each `serves` id",
-            "`serves.verification`",
-            "Any mismatch is REVISE-worthy on its own",
-            "does not fire it: an amendment carries no envelope",
-            "Fires when EITHER",
-            "AND the plan's drafted text contains a numbered",
-            "[row, kind, NS.n]",
-            "or no sentence supports it",
+            "when the plan drafts a numbered decision (in scope or in approved_text)",
+            "quote the body sentence that satisfies or fails",
+            "the clause deciding its kind under the kind test there",
+            "the sentence serves.verification requires for each serves id",
+            "any mismatch is blocking",
+            "Otherwise mark the check na",
         ):
             assert phrase in text, phrase
 

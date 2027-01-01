@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 
-from scripts.paths import role_rel
+from ontheloop.paths import role_rel
 
 PROOF_PATH_RE = re.compile(r"^docs/plans/proof/[a-z0-9][a-z0-9-]*[.]yaml$")
 
@@ -27,7 +27,7 @@ def merge_leg_refuses(changed: set[str] | None, plan_prefix: str | None = None) 
     code its trailer names -- refuse so a plan-only merge cannot close recs it never implemented.
     A path matching PROOF_PATH_RE is a post-merge proof file (docs/contracts/post-merge-proof.yaml): a merge
     holding one is not plan-only, so its trailer reaches the Decision 201 acceptance gate.
-    `plan_prefix` defaults to the current project's plans role at call time (scripts.paths.current() reads
+    `plan_prefix` defaults to the current project's plans role at call time (ontheloop.paths.current() reads
     OTL_PROJECT_ROOT or walks up from the cwd, and can raise ProjectRootNotFound or UnknownRole, failing closed: the recs
     stay open); a caller holding an explicit root passes the prefix itself.
     """

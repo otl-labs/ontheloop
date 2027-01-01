@@ -1,0 +1,194 @@
+schema_version: 7
+slug: slow-machine-asks-for-a-rerun
+intent: >-
+  A pull request can fail the 270-second limit on its checks other than tests only because GitHub handed it a slow machine. This
+  plan keeps the limit at 270 seconds for everyone and makes that failure say that the machine was slow and that the failed job
+  should be re-run once, so an agent neither fixes checks that are fine nor re-runs until it passes.
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V2
+plan_path: docs/plans/PLAN-slow-machine-asks-for-a-rerun.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-5435 (Medium, ws-ci-reform), whose readings rec-7765 records. No tier_item
+  criterion is claimed.
+closes_criteria: []
+cites: ["dec:182", "dec:208", "dec:235", "dec:55"]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/_budget_assertion.py
+    action: Modify
+    purpose: >-
+      assert_budget() calls runner_speed.measure() once, after elapsed is taken, and puts the reading into the extra keys, so
+      _record_budget_outcome no longer measures. A new private function words the last sentence of the non_test_breach message from
+      the reading, non_test_s and three variables. The slow-machine case needs all of these. GITHUB_REPOSITORY is an
+      owner/name of letters, digits, dots, hyphens and underscores, and GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT are whole numbers
+      above zero. slowness(reading) is above 1.2. non_test_s divided by it is at most NON_TEST_BUDGET_SECONDS. In that case on
+      attempt 1 it says SLOW MACHINE, both numbers, to change nothing, and to re-run the failed job once when the whole run has
+      finished, with the exact gh api rerun-failed-jobs command for this run, and that a pass then is explained by the machine and
+      is not a flaky check. In that case on a higher attempt it says SLOW MACHINE, both numbers, not to re-run again, and today's
+      sentence. In every other case, an unset, empty or malformed variable included, the sentence is today's alone, on any attempt.
+      The verdict, the limit, the exit code and every other message stay as they are. The file stays under 300 of 500 SLOC.
+    new_imports: []
+  - file: scripts/checks/deps/runner_speed.py
+    action: Modify
+    purpose: >-
+      One constant, USUAL_PARSE_MS 8.8, the median fastest parse sample of the 505 recorded readings, and one function,
+      slowness(reading), the fastest parse sample over it, None without a reading or when reading["version"] is not VERSION. The
+      reading comes only from measure() in the same process, so its samples are numbers. The docstring says that the reading never decides
+      a verdict and only words the message of a failed run, and that a new VERSION needs its own constant. The gauge's work does not
+      change, so VERSION stays 1.
+    new_imports: []
+  - file: tests/checks/test__budget_assertion.py
+    action: Modify
+    purpose: >-
+      Three new tests. test_only_a_slow_machines_first_failure_asks_for_one_re_run has seven cases, each of which still fails with
+      limit_s 270 and records the reading it used: slow on attempt 1 (the command, both numbers and the flaky-check sentence), slow
+      on attempt 2 (no command), a usual machine on attempt 2 (today's sentence alone), no GITHUB_RUN_ATTEMPT, over 270 s even at
+      usual speed, exactly 1.2 times, and no reading. test_a_run_github_does_not_name_whole_never_gets_a_re_run_command unsets,
+      empties and malforms each of the three variables in turn, nine cases, and sees today's sentence with no command.
+      test_a_slow_machine_changes_nothing_for_a_run_inside_the_budget keeps a passing run silent. No existing test changes.
+  - file: tests/checks/deps/test_runner_speed.py
+    action: Modify
+    purpose: >-
+      One new test, test_slowness_is_the_fastest_parse_sample_over_the_usual_one, and a usual_parse_ms value in the _PINNED row of
+      version 1. The test holds USUAL_PARSE_MS to the _PINNED row of the running VERSION, so a new version fails until it has its
+      own, and sees None for a reading of another version. No existing assertion changes.
+bundled_recommendations: [rec-5435]
+followon_recs: [rec-8000]
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One failure message of an existing check is worded by the machine's speed; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A run over 270 seconds of non-test time fails on every machine and on every attempt, with exit code 1 and limit_s 270, as today.
+  - On GitHub's first attempt, when the machine was more than 1.2 times slower than usual and the time at usual speed fits 270 seconds, the failure says so and gives one command that re-runs the failed job.
+  - On a later attempt in that same slow-machine case the failure never gives that command and says not to re-run again. In every other case, on any attempt, its last sentence is today's.
+  - A run whose GITHUB_REPOSITORY, GITHUB_RUN_ID or GITHUB_RUN_ATTEMPT is unset, empty or malformed never gets a command.
+  - No workflow, job, Decision, limit, existing test or saved check is changed.
+  - >-
+    Covers: a machine that is slow for the whole run, by the fastest of the reading's five parse samples. Not covered: a machine
+    that slows down and recovers before the reading at the end of the run, a breach of the test half, a job that spent its first
+    attempt on another failure, and an agent that re-runs without being told to.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Only a slow machine's first failure asks for a re-run, and every case still fails at 270 seconds.
+    command: bin/venv-python -m pytest tests/checks/test__budget_assertion.py::test_only_a_slow_machines_first_failure_asks_for_one_re_run tests/checks/test__budget_assertion.py::test_a_run_github_does_not_name_whole_never_gets_a_re_run_command tests/checks/test__budget_assertion.py::test_a_slow_machine_changes_nothing_for_a_run_inside_the_budget -q --no-cov
+    expected: exit 0. Red before - the tests do not exist, so pytest exits 4.
+    fix_if: a case names the wrong next step, or any verdict, limit or exit code differs from today's
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: slow-machine-failure-asks-for-one-rerun
+  - step: 2
+    phase: pre-deploy
+    action: The slowness is the fastest parse sample over the usual one, and the usual one belongs to its gauge version.
+    command: bin/venv-python -m pytest tests/checks/deps/test_runner_speed.py::test_slowness_is_the_fastest_parse_sample_over_the_usual_one -q --no-cov
+    expected: exit 0. Red before - the test does not exist, so pytest exits 4.
+    fix_if: another sample or another version's constant is used
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: runner-slowness-uses-its-versions-usual-speed
+  - step: 3
+    phase: pre-deploy
+    action: The standing budget and gauge tests pass with no existing test changed.
+    command: bin/venv-python -m pytest tests/validate tests/checks/deps/test_runner_speed.py tests/checks/deps/test_selection_budget.py tests/checks/test__budget_assertion.py tests/convergence_health/budget_ingest -q --no-cov -n 4
+    expected: exit 0, no failures
+    fix_if: an existing test fails; fix the code, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole test folders that every full run executes; a saved check would repeat them.
+  - step: 4
+    phase: pre-deploy
+    action: The fast tier on this branch.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails on a file this plan changes
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal).
+  - step: 5
+    phase: pre-deploy
+    action: >-
+      After the pr-validate run of the build pull request's pushed head completes, and before the merge, read that run's uploaded
+      artifact back and see that the reading is still recorded now that it is taken earlier.
+    command: |-
+      R=repos/otl-labs/ontheloop/actions; RUN=$(gh api -X GET "$R/workflows/ci.yml/runs?event=pull_request&head_sha=$(git rev-parse HEAD)&status=completed&per_page=30" --jq '.workflow_runs[0].id') && test -n "$RUN" && [ "$RUN" != null ] && ART=$(gh api "$R/runs/$RUN/artifacts" --jq '.artifacts[] | select(.name == "selection-manifest") | .id' | head -1) && D=$(mktemp -d) && gh api "$R/artifacts/$ART/zip" > "$D/a.zip" && unzip -q "$D/a.zip" -d "$D" && bin/venv-python -c '
+      import json, sys
+      from pathlib import Path
+      from scripts.checks.deps.runner_speed import slowness
+      budget = json.loads(next(Path(sys.argv[1]).rglob("selection-manifest.json")).read_text(encoding="utf-8"))["budget"]
+      assert budget["runner_speed"]["version"] == 1, budget["runner_speed"]
+      print("READING_RECORDED run", sys.argv[2], budget["outcome"], "slowness", round(slowness(budget["runner_speed"]), 2))
+      ' "$D" "$RUN"
+    expected: prints READING_RECORDED with the run id, the outcome and the slowness
+    fix_if: the reading is missing from the recorded block
+    hermetic: false
+    graduation: not-applicable
+test_obligations:
+  - source: scripts/checks/_budget_assertion.py
+    behavior: a slow machine's first failure asks for one re-run, a later one never does, and the verdict stays the same
+    verification_step: 1
+    test_selector: tests/checks/test__budget_assertion.py::test_only_a_slow_machines_first_failure_asks_for_one_re_run
+    red_green_expectation: red before (no message names the machine), green after
+  - source: scripts/checks/deps/runner_speed.py
+    behavior: slowness is the fastest parse sample over the usual one of the same gauge version
+    verification_step: 2
+    test_selector: tests/checks/deps/test_runner_speed.py::test_slowness_is_the_fastest_parse_sample_over_the_usual_one
+    red_green_expectation: red before (no such function), green after
+constraints:
+  - Nothing is loosened - the 270 seconds, its unwaivable arm and the test cap stay, and the re-run is judged by the same limit (Decisions 182, 208, 235).
+  - No workflow or job changes, so this build waits for no other ci.yml work. docs/contracts/fast-tier.yaml is not touched.
+  - The command in the message comes from GITHUB_REPOSITORY and GITHUB_RUN_ID, never from a repository name in the code.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator choice: Benjamin 2027-01-01 15:54Z, project thread: 'yes please, write the plan', to re-running once after a slow-machine failure. On 2026-12-31 he turned down a limit that follows the machine's speed."
+  - >-
+    This plan is the planning session that Decision 208 reversal condition (a) asks for, against the recorded series (505 pr-validate readings,
+    2026-12-30T13:37Z to 2026-12-31T15:46Z, each in its run's selection-manifest artifact, kept 14 days). The highest green half was
+    266.0 s, run 52814460646, on a machine 1.28 times slow. The answer is that 270 s stays: at equal size and speed there is no growth
+    over that window. rec-8000 owns re-deriving USUAL_PARSE_MS, when the recorded median fastest sample moves over 20 percent.
+  - >-
+    The four breaches with a reading, non-test seconds and slowness: 303.9 at 1.27, 278.7 at 1.33, 274.0 at 1.28, 270.6 at 0.94. The
+    first three get the re-run line; the last does not. PR 4184's same commit failed at 303.9 s and passed at 231.7 s on a usual machine.
+  - >-
+    Why not drop slow machines at the start: tried live 2026-12-31 on this branch. The reading works 8 s into a job, but the job that reports the result waits
+    for a machine of its own (median 17 s, mean 32 s), so the average run gets about 30 s longer to save about 2 failures a day.
+  - "A re-run draws another machine; about 1 in 4 is over 1.2 times slow, so replaying the recorded runs leaves about 1 breach in 505 runs after one re-run, against about 3."
+  - >-
+    Decision 208 cl.3 calls a green re-run never a rescue when it fits the test-cost coefficient. This re-run rescues no verdict: the first attempt stays
+    failed, and the second is judged alone by the same limit. It is Decision 55's deterministic recovery: one measured cause, one attempt.
+  - "The implement skill's nondeterminism rule is about an unexplained green of a plan step. Here the machine explains it, and the message says so, so the skill's text needs no edit."
+  - >-
+    Decision-scout round 1 (head 8cd25e2ca): FLAGS_FOUND, no contradiction. Decisions triaged: 283 of 283. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2.
+    CITE 55, 182, 208, 235. Serves: mission 2/5. spirit:208 NOTE folded: the two bullets above and the message's flaky-check sentence. The line also prints for
+    a plans-only push to main, which runs the same tier; one re-run is right there too.
+  - "Why words and not an automatic re-run: the red result wakes the agent either way, and a run cannot re-run itself, so automation needs a new workflow for about 3 runs a day."
+  - "Prototype on main 8609ef578: the new tests, tests/validate, test_runner_speed.py and test_selection_budget.py pass (457), budget_ingest too (103), ruff is clean. Step 5's artifact download and unzip work in a CC-web session (2027-01-01)."
+  - "Selection budget on the scope: breadth_waived, 74 test modules, test half 87 to 333 s against 333 s. The breadth is declared."
+  - "Kept shards whose files change (no node id moves): moved-runner-bodies-keep-their-verdicts, runner-speed-gauge-does-pinned-work."
+  - >-
+    red_overlap 2027-01-01: blocked on rec-8005 (past its repair SLO, no shared file; its repair plan, rec-7993, is merged) and rec-8111 (shared selected
+    tests only; a CloudWatch grant in terraform/personal). Deferral, logged per /plan Step 8: this plan neither touches nor repairs either.
+  - "Same files, other recs, not bundled: rec-7836 (a failed write_manifest import), rec-7777 (gauge typing)."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:0e31b76329bb429ae7a34ae8bb3353438c851d37371f173f6bf3b610cbaba3af"}
+  - {gate: plan-critique, round: 1, verdict: REVISE, blocking: 1, nits: 6, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164632076589", findings: [{id: "5c:scope[scripts/checks/_budget_assertion.py].purpose", severity: blocking, origin: judgement, anchor: "scope[scripts/checks/_budget_assertion.py].purpose", subject: "the message guard's input forms and outcomes are now listed, with nine cases for unset, empty and malformed variables", disposition: fixed}, {id: "5d:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "limited to the slow-machine case; a usual machine on attempt 2 is a test case", disposition: fixed}, {id: "5d:scope[scripts/checks/_budget_assertion.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/_budget_assertion.py].purpose", subject: "the row names non_test_s and NON_TEST_BUDGET_SECONDS", disposition: fixed}, {id: "5d:context[1]", severity: nit, origin: judgement, anchor: "context[1]", subject: "the highest green reading and its run are named, and rec-8000 owns re-deriving USUAL_PARSE_MS", disposition: fixed}, {id: "5d:verification_plan[2].expected", severity: nit, origin: judgement, anchor: "verification_plan[2].expected", subject: "step 3's suites pass on the prototype; the build runs step 4", disposition: fixed}, {id: "5d:verification_plan[4].command", severity: nit, origin: judgement, anchor: "verification_plan[4].command", subject: "the artifact zip download and unzip ran in a CC-web session", disposition: fixed}, {id: "12c-1:test_obligations[1]", severity: nit, origin: judgement, anchor: "test_obligations[1]", subject: "the scope rows say None for another version and hold the constant to the _PINNED row", disposition: fixed}]}
+  - {gate: plan-critique, round: 2, verdict: PROCEED, blocking: 0, nits: 4, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164636498322", findings: [{id: "5c:verification_plan[4]", severity: nit, origin: judgement, anchor: "verification_plan[4]", subject: "step 5 makes read-only gh api GETs under the build session's gh token and writes only to its mktemp -d folder; no secret is read", disposition: build-note}, {id: "5d:context[1]", severity: nit, origin: judgement, anchor: "context[1]", subject: "the 505 readings are only in run artifacts kept 14 days (until 2027-01-13); take USUAL_PARSE_MS 8.8 as given, rec-8000 re-derives it", disposition: build-note}, {id: "5d:scope[tests/checks/test__budget_assertion.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/checks/test__budget_assertion.py].purpose", subject: "every new case sets or deletes GITHUB_REPOSITORY, GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT with monkeypatch, so CI and a session agree", disposition: build-note}, {id: "5d:scope[scripts/checks/_budget_assertion.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/_budget_assertion.py].purpose", subject: "the command is exactly: gh api -X POST repos/<GITHUB_REPOSITORY>/actions/runs/<GITHUB_RUN_ID>/rerun-failed-jobs; the test asserts that whole text", disposition: build-note}]}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Write the new tests in test__budget_assertion.py and test_runner_speed.py; see them fail.
+  - Change runner_speed.py, then _budget_assertion.py; see them pass.
+  - Break step -- try to get the re-run line out of a case the Covers criterion excludes, a run id or repository name of an odd form included.
+  - Execute Verification Plan -- run each step; loop until pass
+  - Graduation walk for steps 1 and 2 -- write their entries under ontheloop/verification_registry/entries/ as the implement skill says
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says
+  - 'Report: what was implemented, verification results, and step 5''s printed line'
+rollback: Revert the merge; the message goes back to today's and no verdict changes.

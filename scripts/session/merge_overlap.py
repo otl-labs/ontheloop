@@ -84,7 +84,7 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--base", default="origin/main")
     check.add_argument("--root", type=Path)
     args = parser.parse_args(argv)
-    from scripts.paths import ProjectRootNotFound, current  # noqa: PLC0415
+    from ontheloop.paths import ProjectRootNotFound, current  # noqa: PLC0415
 
     try:
         verdict = overlap(args.root or current().project_root, args.head, args.base)

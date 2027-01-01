@@ -17,9 +17,8 @@ HASHES = " \\\n    --hash=sha256:aa \\\n    --hash=sha256:bb\n    # via x\n"
 
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
-    runtime = "".join(
-        f"{name}=={version}{HASHES}" for name, version in {"boto3": "1.2", "pydantic": "2.0", "pyyaml": "6.0"}.items()
-    )
+    versions = {"boto3": "1.2", "networkx": "3.4", "pydantic": "2.0", "pyyaml": "6.0", "requests": "2.32"}
+    runtime = "".join(f"{name}=={version}{HASHES}" for name, version in versions.items())
     (tmp_path / installer.RUNTIME).write_text(f"# compiled\n{runtime}", encoding="utf-8")
     dev = "".join(f"{name}=={version}{HASHES}" for name, version in {"pyjwt": "2.9", "pytest": "9.1", "uv": "0.14.0"}.items())
     (tmp_path / installer.DEV).write_text(f"# compiled\n{dev}", encoding="utf-8")
@@ -39,8 +38,6 @@ def test_every_set_checks_hashes_and_then_builds_the_package_with_a_checked_back
         if name == "uv":
             assert installer.commands(name, "py", root) == []
             continue
-        if name == "clients":
-            continue
         checked, package = installer.commands(name, "py", root)
         uv = [sys.executable, "-m", "uv", "pip", "install", "--python", "py"]
         locks = ["-c", str(root / installer.RUNTIME), "-c", str(root / installer.DEV)]
@@ -53,6 +50,8 @@ def test_every_set_checks_hashes_and_then_builds_the_package_with_a_checked_back
 def test_a_set_takes_its_files_and_the_recorded_version_of_each_name(root: Path) -> None:
     floors = ["pytest==9.1", "pyjwt[crypto]==2.9"]
     assert _named(root, "light") == ([], ["pyyaml==6.0", "pydantic==2.0"])
+    clients = ["pyyaml==6.0", "pydantic==2.0", "boto3==1.2", "requests==2.32", "networkx==3.4"]
+    assert _named(root, "clients") == ([], clients)
     assert _named(root, "runtime") == ([installer.RUNTIME], [])
     assert _named(root, "acceptance") == ([installer.RUNTIME], floors)
     assert _named(root, "pull-request") == ([installer.DEV], floors)
@@ -60,8 +59,16 @@ def test_a_set_takes_its_files_and_the_recorded_version_of_each_name(root: Path)
 
 
 def test_a_package_no_compiled_file_records_is_refused_by_name(root: Path) -> None:
+    runtime = (root / installer.RUNTIME).read_text(encoding="utf-8")
+    (root / installer.RUNTIME).write_text(runtime.replace(f"requests==2.32{HASHES}", ""), encoding="utf-8")
     with pytest.raises(SystemExit, match="records requests"):
         installer.commands("clients", "py", root)
+
+
+def test_a_missing_uv_record_is_refused_by_name(root: Path) -> None:
+    (root / installer.DEV).write_text(f"uvloop==0.21{HASHES}", encoding="utf-8")
+    with pytest.raises(SystemExit, match=f"{installer.DEV} does not record uv"):
+        installer._uv_entry(root)
 
 
 @pytest.mark.parametrize("venv", [True, False])

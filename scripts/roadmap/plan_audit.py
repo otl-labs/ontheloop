@@ -4,7 +4,8 @@
 Also provides --check-pr-urls to audit closed recommendations for missing
 PR URL metadata.
 
-Always exits 0 -- informational only.
+Informational only: no finding changes the exit code, which is 0. Only a failed write of the scope-drift record
+raises, and the command then exits non-zero.
 """
 
 import argparse
@@ -20,7 +21,6 @@ import yaml
 
 from scripts.paths import current
 from scripts.roadmap.find_plan import find_plan_file
-from scripts.s3_log_store import append_jsonl, get_backend
 from scripts.session.session_logs import PLAN_AUDIT_LOG_NAME, append_line, log_path
 
 logger = logging.getLogger(__name__)
@@ -295,10 +295,7 @@ def _run_scope_drift_audit() -> None:
         "missing": len(missing_files),
         "action_mismatches": len(mismatches),
     }
-    if get_backend() == "s3":
-        append_jsonl(PLAN_AUDIT_LOG_NAME, record)
-    else:
-        append_line(log_path(PLAN_AUDIT_LOG_NAME), record)
+    append_line(log_path(PLAN_AUDIT_LOG_NAME), record)
 
     sys.exit(0)
 

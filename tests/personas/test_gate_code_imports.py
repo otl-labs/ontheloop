@@ -9,9 +9,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from ontheloop.paths import contracts, roles, roots
 from scripts.ci import push_scope
 from scripts.ops_portal import trailer_closure_gate
-from scripts.paths import contracts, roles, roots
 from scripts.personas import gate_check, github_client, run
 from scripts.session import merge_checks, merge_overlap, session_trailer
 from tests.fixtures import loaded_files

@@ -320,7 +320,7 @@ def test_a_block_is_refused_only_in_the_contract_that_names_it() -> None:
         ("a slice of rows, the plan, slice-2 and floorplan 3", None),
         ("retried by scripts/checks/_terraform.py", "code that does not ship (scripts/checks/_terraform.py)"),
         ("tests/release/test_x.py::test_y holds it", "code that does not ship (tests/release/test_x.py)"),
-        ("scripts.rec_relevance.probe decides", "code that does not ship (scripts.rec_relevance.probe)"),
+        ("scripts.cost_reconciliation.probe decides", "code that does not ship (scripts.cost_reconciliation.probe)"),
         ("tests.release", "code that does not ship (tests.release)"),
         (
             "enforced by validate_hermetic_fast_tier_collectability, daily",

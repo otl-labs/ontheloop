@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 from scripts import verification_graduation as vg
 from scripts.checks import _common
@@ -75,5 +77,30 @@ def test_the_probe_names_a_wrapper_with_the_folder_the_command_names_it_in() -> 
         "x=a+b/venv-python": ["a+b/venv-python"],
         "~/venv-python": ["~/venv-python"],
         "bin//venv-python": ["bin//venv-python"],
+    }
+    assert {command: vg._probed_interpreter_tokens([command]) for command in expected} == expected
+
+
+def test_the_probe_wording_matches_the_pattern() -> None:
+    contract = yaml.safe_load((_common.ROOT / "docs/contracts/verification-registry.yaml").read_text(encoding="utf-8"))
+    listed = re.findall(r"every recognised interpreter\s+\(([^;)]+);", contract["governance_notes"])
+    assert [names.split(", ") for names in listed] == [list(vg._INTERPRETERS)]
+    assert vg._probed_interpreter_tokens([" ".join(vg._INTERPRETERS)]) == list(vg._INTERPRETERS)
+
+
+def test_the_probe_leaves_the_uncovered_forms_as_documented() -> None:
+    expected = {
+        "/opt/tools/bin/venv-python -m x": ["bin/venv-python"],
+        "./custom-tool -m x": [],
+        "tools/venv-python2 -m x": [],
+        "pythonic shard push": [],
+        "./run.sh": ["sh"],
+        "tools/my-python -m x": ["python"],
+        "tools/python-wrapper -m x": ["python"],
+        "lib/python/run -m x": ["python"],
+        "tools/venv-python3 -m x": ["python3"],
+        "python3.12 -m x": ["python3"],
+        "my dir/venv-python -m x": ["dir/venv-python"],
+        "${VENV}/venv-python -m x": ["venv-python"],
     }
     assert {command: vg._probed_interpreter_tokens([command]) for command in expected} == expected
