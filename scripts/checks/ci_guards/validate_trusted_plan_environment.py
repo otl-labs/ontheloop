@@ -234,7 +234,11 @@ def check_environment_references(workflows: dict[str, dict[str, Any]]) -> list[s
             if env == ENV and name == _partition.APPLY_WORKFLOW:
                 if jid != _partition.PREVIEW_JOB:
                     out.append(f"a: {name}:{jid} references {ENV}; only the {_partition.PREVIEW_JOB} job may")
-                elif not all(_NOT_PR in d and _ON_MAIN in d for d in map(_flat, _disjuncts(job.get("if")))):
+                # Each || alternative is a list of conjuncts, so `in` is membership: an alternative needs one conjunct
+                # equal to each text, whatever others it holds. No condition is one empty list, which is refused.
+                elif not all(
+                    _NOT_PR in conjuncts and _ON_MAIN in conjuncts for conjuncts in map(_flat, _disjuncts(job.get("if")))
+                ):
                     out.append(f"a: {name}:{jid} can run for a pull request or off main")
     return out
 
