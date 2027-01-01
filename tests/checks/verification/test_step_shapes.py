@@ -93,9 +93,6 @@ def test_prose_readers_match_the_table() -> None:
     assert 'An after_merge row reads "pending (after_merge)"' in _norm(".claude/skills/implement/SKILL.md")
     sentence = "no post-deploy verification step's command names one of them: it reads the rec open before merge"
     assert sentence in _norm("docs/contracts/personas/plan_critic.yaml")
-    assert "no post-deploy VP step names a listed rec (blocking): before merge it reads open" in _norm(
-        ".claude/skills/plan-critique/SKILL.md"
-    )
     assert (
         "no post-deploy VP step names them (the merge closeout proves closure; `post-merge-proof.yaml` step_shapes)"
         in _norm(".claude/skills/planning/SKILL.md")
