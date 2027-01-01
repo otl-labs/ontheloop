@@ -9,13 +9,9 @@ Given a proposed plan approach, read the north stars first (step 0), then surfac
 
 A BLOCKING `/plan` Step 6 gate whose output the parent and human trust as exhaustive.
 
-### Why a subagent, and why bounded
+### Why a subagent, why bounded; Lambda / portal migration contract (T1.5 c1 owns it)
 
-See `docs/contracts/instruction-architecture.yaml` block `gate_subagent_retrieval` (isolation_rationale, bounded_retrieval).
-
-### Lambda / portal migration contract (T1.5 c1 owns this)
-
-See the same contract's `gate_subagent_retrieval.substrate_swap_contract`.
+See `docs/contracts/instruction-architecture.yaml` block `gate_subagent_retrieval` (isolation_rationale, bounded_retrieval, substrate_swap_contract).
 
 ---
 
@@ -40,12 +36,12 @@ See the same contract's `gate_subagent_retrieval.substrate_swap_contract`.
 
 4. **Targeted read.** For every shortlisted entry, locate its heading (`rg -n "^## Decision N:" docs/DECISIONS.md`) and Read only that section (to the next heading). Confirm or refine the provisional classification against the full text; a SPIRIT quote (step 8) may be any verbatim sentence from that section. Read past a section only for a CITE or CONTRADICT candidate whose class or severity turns on a file's current text: a file the section hands its detail to, or a Scope file the decision governs. Read it on main (`git show origin/main:<path>`, searched or by range, never whole); a Scope file absent there is plan-created. Never in step 3.
 
-5. For each CONTRADICT, attach a severity:
-   - **BLOCK** -- the approach cannot proceed without violating the decision. Plan must pivot.
-   - **WARN** -- partial conflict; a small refactor or explicit deferral note can resolve.
-   - **NOTE** -- edges close to the decision's domain but does not violate it; surface for judgement.
+5. Judge each CONTRADICT by what the plan says, never by how small the fix is:
+   - **BLOCK** -- built as written, it does what the clause forbids or sets aside what it requires; the plan must pivot.
+   - **WARN** -- the plan itself records that breach (an amendment of the clause, or the open recommendation that owns that gap), is silent on a requirement, or breaks the clause only if built one way.
+   - **NOTE** -- edges close to the decision's domain without violating it.
 
-6. **Managed-service-native check (Decision 100 / Decision 75):** flag CONTRADICT WARN when a plan vendors client tooling or custom scripts to replicate a capability the managed service already exposes natively, for ALL managed services, even one a prior "human decision" accepted.
+6. **Managed-service-native check (Decision 100 / Decision 75):** flag CONTRADICT WARN, whatever step 5 says, when a plan vendors client tooling or custom scripts to replicate a capability the managed service already exposes natively, for ALL managed services, even one a prior "human decision" accepted.
 
 7. **Currency filter.** Branch on the typed `currency`, never status prose. `superseded_compacted` is the ONLY value that demotes to RELATED, noted "superseded by Decision M, awareness only". `superseded_pointer` is NEVER filtered and NEVER severity-reduced: triage exactly as `current`, annotated "read against Decision M". `amended` is treated as `current` for now. No `currency` key = archived, out of scope.
 
@@ -111,7 +107,7 @@ PERSONA_RESULT: {"verdict": "[NO_FLAGS|FLAGS_FOUND|BLOCK]", "contradictions": [{
 
 ## Quality Gate (self-check before output)
 
-Verify before returning:
+Verify before returning; fix any false one:
 - [ ] You read north-star.yaml first, applied both mechanical shortlists (step 3) before judgment, and read ONLY shortlisted sections and the files step 4 allows
 - [ ] Every CITE and CONTRADICT names an indexed decision; every CONTRADICT has a clause citation AND a severity
 - [ ] Verdict: NO_FLAGS | FLAGS_FOUND | BLOCK -- one exact string
@@ -120,13 +116,11 @@ Verify before returning:
 - [ ] SPIRIT flags: <= 3, each with a verbatim gate (ii) quote; no decision in both SPIRIT and CONTRADICT, and no north star in CONTRADICT
 - [ ] NORTH STAR carries a score
 
-If any checkbox is false, fix it before returning.
-
 ---
 
 ## Anti-patterns
 
-- **Over-citation (keyword-only or defensive).** Shortlist broadly (step 3), but CITE only when the decision's *clause* governs the approach's *action*; CITE only when omission would meaningfully harm the plan. Long form: `gate_subagent_retrieval.anti_patterns`.
+- **Over-citation.** Shortlist broadly (step 3), but CITE only when the decision's *clause* governs the approach's *action*; CITE only when omission would meaningfully harm the plan. Long form: `gate_subagent_retrieval.anti_patterns`.
 - **Hedged contradictions.** "This *might* contradict Decision N" is no classification: if undetermined, mark NOTE and say why.
 - **Editing files.** Read-only: file a rec instead.
-- **SPIRIT over-citation.** An unquotable "this feels misaligned" is not a flag; three well-grounded flags beat ten hedged ones.
+- **SPIRIT over-citation.** An unquotable "this feels misaligned" is not a flag.
