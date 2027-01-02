@@ -159,8 +159,8 @@ def validate_ducklake_layer_rows(failed: list[str]) -> None:
     try:
         import yaml  # noqa: PLC0415
 
+        from ontheloop.paths import role_rel  # noqa: PLC0415
         from scripts.build_lambda_config import ducklake_layer_key  # noqa: PLC0415
-        from scripts.paths import role_rel  # noqa: PLC0415
 
         texts = {p.name: p.read_text(encoding="utf-8") for p in sorted((_common.ROOT / "terraform" / "personal").glob("*.tf"))}
         version = yaml.safe_load((_common.ROOT / role_rel("ducklake_version")).read_text(encoding="utf-8"))
