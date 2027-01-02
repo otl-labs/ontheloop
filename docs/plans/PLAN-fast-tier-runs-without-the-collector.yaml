@@ -1,0 +1,131 @@
+schema_version: 7
+slug: fast-tier-runs-without-the-collector
+intent: >-
+  Broad pull requests run close to the 270-second limit on their checks other than tests, and about a tenth of the work in those
+  checks is Python's garbage collector re-reading objects that are still in use. This plan switches the collector off while the
+  fast tier's own process runs its checks. Every check, finding and limit stays as it is.
+plan_type: IMPLEMENTATION
+implementation_declared: false
+verification_tier: V2
+plan_path: docs/plans/PLAN-fast-tier-runs-without-the-collector.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8237 (High, ws-ci-reform). No tier_item criterion is claimed.
+closes_criteria: []
+cites: ["dec:169", "dec:182", "dec:208", "dec:235"]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/deps/fast_tier_env.py
+    action: Modify
+    purpose: >-
+      A new context manager, collector_off_for_pre(argv), switches Python's cyclic garbage collector off when --pre is among the
+      arguments and switches it back on at the end, also after an exception or SystemExit, if it was on before.
+    new_imports: []
+  - file: scripts/validate.py
+    action: Modify
+    purpose: >-
+      _entrypoint calls main() inside that context manager, which adds one line. main(), every other mode, the full tier and each child
+      process keep the collector as they have it today.
+    new_imports: []
+  - file: tests/checks/deps/test_fast_tier_env.py
+    action: Modify
+    purpose: >-
+      One added test (two cases) -- a --pre body that exits with a failure ran with the collector off, and the caller finds it as it was, on
+      or off. The test puts the state it met back.
+  - file: tests/validate/test_entrypoint_collector.py
+    action: Create
+    purpose: >-
+      main() runs with the collector off for --pre and on for the full tier. An autouse fixture switches it on before and after each test.
+bundled_recommendations: [rec-8237]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One process-wide switch around an existing run; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The fast tier's own process runs its checks with the garbage collector off.
+  - The full tier and every other mode run with the collector on, and a caller of _entrypoint finds it as it was.
+  - No check, finding, limit, allowance, test, workflow or job changes.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Only the fast tier switches the collector off, and a caller has its own state back after a failed run.
+    command: bin/venv-python -m pytest tests/validate/test_entrypoint_collector.py::test_only_the_fast_tier_switches_the_collector_off tests/checks/deps/test_fast_tier_env.py::test_the_caller_has_its_own_collector_state_back_after_a_failed_run -q --no-cov
+    expected: exit 0. Red before - neither test exists, so pytest exits 4.
+    fix_if: the fast tier's checks run with the collector on, or another mode runs with it off
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: fast-tier-runs-without-the-collector
+  - step: 2
+    phase: pre-deploy
+    action: The standing tests of the two tiers and of fast_tier_env.py pass with no existing test changed.
+    command: bin/venv-python -m pytest tests/validate tests/checks/deps/test_fast_tier_env.py -q --no-cov -n 4
+    expected: exit 0, no failures
+    fix_if: an existing test fails; fix the code, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole test files that every full run executes; a saved check would repeat them.
+  - step: 3
+    phase: pre-deploy
+    action: The fast tier on this branch.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails on a file this plan changes, or the process runs out of memory
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal).
+test_obligations:
+  - source: scripts/checks/deps/fast_tier_env.py
+    behavior: a caller has its own collector state back after a --pre run that exits with a failure
+    verification_step: 1
+    test_selector: tests/checks/deps/test_fast_tier_env.py::test_the_caller_has_its_own_collector_state_back_after_a_failed_run
+    red_green_expectation: red before (collector_off_for_pre does not exist), green after
+  - source: scripts/validate.py
+    behavior: the fast tier's checks run with the collector off, and no other mode's do
+    verification_step: 1
+    test_selector: tests/validate/test_entrypoint_collector.py::test_only_the_fast_tier_switches_the_collector_off
+    red_green_expectation: red before (the collector is on in both modes), green after
+constraints:
+  - Nothing is loosened - the 270 seconds, the test allowance, every check and every test stay (Decisions 182, 208, 235).
+  - No workflow or job changes. docs/contracts/fast-tier.yaml is not touched.
+  - rec-8226's build also edits scripts/validate.py (an import and the two test steps); this build starts after it merges.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator choice: Benjamin 2026-12-30 00:14Z, project thread: 'Cut checks, then adjust for speed', then 'write the plan'. The limit stays 270 s for everyone (his choice of 2027-01-01). This plan cuts cost by that choice and opens no new fork."
+  - >-
+    Saving, measured 2027-01-02 in a container on main 2831512fa: all 192 in-process checks, one after another, over the 119 files
+    PR 4204 changes, took 254.3 processor seconds with the collector on and 232.2 with it off (9 percent). That scales to about 12 s of the 270 on
+    PR 4204's run 53321578403. Scaled, not measured on GitHub; the build's own pr-validate run shows it.
+  - >-
+    Memory on the largest pull requests: in that same run the process peaked at 681 MB with the collector off and 667 MB with it on, 14 MB
+    more. At the end 17,587 objects (5 MB) were waiting to be collected. The largest users (the recommendation read topology, 184 MB, and
+    the roadmap and plan checks) read the whole tree whatever the change, so the peak hardly follows the number of changed files. That
+    run's GitHub machine had about 12 GB free at its busiest.
+  - "The test run, the type check and every other child process are separate processes: they collect as today, so their memory does not change."
+  - "Why off and not gc.freeze() or higher thresholds: on 27 of the checks off saved most (158.9 s against 171.1 and 165.7; 184.8 as today) and has no number to tune. Syntax trees hold no cycles, so they are still freed when a check ends."
+  - "Why --pre only: the full tier runs many more checks for about an hour and its memory use was not measured."
+  - >-
+    Why the switch is not in validate.py: the saved check validate-attributes-label-to-check-net-zero holds that file to 320 code lines. Main
+    has 316, rec-8226's build makes 319 and this plan 320. A rehearsal with the switch written inside _entrypoint went red there.
+  - "Why _entrypoint and not main(): many tests call main() in their own process (the comment there says so); tests/validate/test_ci_parity_flag.py calls _entrypoint with --pre, hence the restore."
+  - "Saved checks that name the edited test file stay as they are: fast-tier-env-child-env, fast-tier-env-install-matches-ci and fast-tier-env-reexec-decision are kept."
+  - "Breadth declared: selection_budget predicts breadth_waived (test half 154 to 590 s, no escalation to every file)."
+  - "Tested prototype: /mnt/project-files/slow-runner-limit/rec-8237-draft/prototype.diff (project folder, not in the repository)."
+  - "red_overlap 2027-01-02: blocked on age only, nothing shared. Deferral: rec-8157 was fixed by PR 4326 (45ca3e49b); only its closing is left."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Write the two tests; see them fail.
+  - Add collector_off_for_pre to fast_tier_env.py and use it in _entrypoint; see them pass.
+  - Break step -- try to leave the collector off in a caller's process, or on during a --pre run.
+  - Execute Verification Plan -- run each step; loop until pass
+  - Graduation walk for step 1 -- write its entry under ontheloop/verification_registry/entries/ as the implement skill says
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says
+  - 'Report: what was implemented and verification results, with the non-test seconds and machine of the pull request''s own run'
+rollback: Revert the merge; the checks run with the collector on again and no verdict changes.
