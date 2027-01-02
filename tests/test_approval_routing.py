@@ -17,12 +17,14 @@ MAP = {
     "gated": {
         "files": ["docs/DECISIONS.md", "**/CLAUDE.md"],
         "yaml_keys": {"docs/contracts/c.yaml": ["always_ask"]},
-        "md_sections": {"docs/s.md": ["## Gate", "12p."]},
+        "md_sections": {"docs/s.md": ["## Gate", "12p."], "docs/p.yaml": ["[step 12p]"]},
     },
     "notice": {"surfaces": ["docs/", ".claude/", "config/"], "wording_suffixes": [".md", ".yaml", ".yml", ".txt"]},
     "demotions": {"rows": [], "restorations": []},
 }
 MAP_TEXT = "# header\n" + yaml.safe_dump(MAP, sort_keys=False)
+ROOT = Path(__file__).resolve().parents[1]
+_LIVE = yaml.safe_load((ROOT / ar.MAP_REL).read_text(encoding="utf-8"))["gated"]
 
 
 def _run(root: Path, *args: str) -> str:
@@ -111,6 +113,40 @@ def test_selectors(repo: Path) -> None:
     missing = _commit(repo, {"docs/s.md": "# T\n## Other\nonly\n"})
     assert list(_gated(repo, only_item, missing, ["docs/s.md"])) == ["docs/s.md"]
     assert _gated(repo, base, head, ["scripts/x.py", "docs/note.md"]) == {}
+
+
+_PROMPT = "version: 1\nprompt: |-\n  [step 12o] a\n  [step 12p] old,\n  more [step 5d] text\n  [step 13] z\n\n  Phase\n"
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "gated"),
+    [
+        ("old,", "new,", True),
+        ("more [step 5d]", "less [step 5d]", True),
+        ("[step 12p] old,", "[step 12q] old,", True),
+        ("  more", "\n  more", True),
+        ("[step 12o] a", "[step 12o] b", False),
+        ("[step 13] z", "[step 13] y", False),
+        ("version: 1", "version: 2", False),
+    ],
+)
+def test_a_prompt_step_is_gated_up_to_the_next_step(repo: Path, before: str, after: str, gated: bool) -> None:
+    base = _commit(repo, {"docs/p.yaml": _PROMPT})
+    head = _commit(repo, {"docs/p.yaml": _PROMPT.replace(before, after)})
+    assert bool(_gated(repo, base, head, ["docs/p.yaml"])) is gated
+
+
+def test_a_prompt_step_already_split_on_the_base_is_not_gated_past_the_split(repo: Path) -> None:
+    split = _PROMPT.replace("  more", "\n  more")
+    base = _commit(repo, {"docs/p.yaml": split})
+    head = _commit(repo, {"docs/p.yaml": split.replace("more [step 5d]", "less [step 5d]")})
+    assert not _gated(repo, base, head, ["docs/p.yaml"])
+
+
+def test_a_prompt_step_ends_at_a_blank_line_or_the_end_of_the_file() -> None:
+    assert ar.section_span(["[step 12p] a", "b", "", "c"], "[step 12p]") == (0, 2)
+    assert ar.section_span(["[step 12p] a", "b"], "[step 12p]") == (0, 2)
+    assert ar.section_span(["see [step 12p]"], "[step 12p]") is None
 
 
 def test_demotions_and_malformed_rows(repo: Path) -> None:
@@ -246,3 +282,20 @@ def test_total_on_malformed_map_shapes_and_git_failures(repo: Path, monkeypatch:
         [],
         "git diff-tree failed at h",
     )
+
+
+def test_the_category_consistency_rule_is_gated_where_it_decides() -> None:
+    """Decision 279 cl.2 rests on step 12p, so its text keeps the operator's approval in the contract the critic runs."""
+    rel = "docs/contracts/personas/plan_critic.yaml"
+    lines = (ROOT / rel).read_text(encoding="utf-8").splitlines()
+    span = ar.section_span(lines, "[step 12p]")
+    assert span and _LIVE["md_sections"][rel] == ["[step 12p]"]
+    rule = " ".join(" ".join(lines[span[0] : span[1]]).split())
+    assert rule.startswith("[step 12p] Category consistency:") and rule.endswith("Otherwise mark the check na.")
+
+
+def test_every_listed_section_of_the_live_map_resolves() -> None:
+    for rel, entries in _LIVE["md_sections"].items():
+        lines = (ROOT / rel).read_text(encoding="utf-8").splitlines()
+        for entry in entries:
+            assert ar.section_span(lines, entry), (rel, entry)

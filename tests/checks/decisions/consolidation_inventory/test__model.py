@@ -115,6 +115,12 @@ def test_gate_reads_heading_and_list_item_sections(tmp_path: Path) -> None:
     assert not gate.is_gated("s.md", None, 14)
 
 
+def test_gate_reads_a_prompt_step(tmp_path: Path) -> None:
+    doc = "prompt: |-\n  [step 12o] a\n  [step 12p] b\n  more\n  [step 13] c\n"
+    gate = _gate(tmp_path, "gated:\n  md_sections:\n    p.yaml: ['[step 12p]']\n", {"p.yaml": doc})
+    assert [line for line in range(1, 6) if gate.is_gated("p.yaml", None, line)] == [3, 4]
+
+
 def test_gate_tolerates_a_missing_or_malformed_map(tmp_path: Path) -> None:
     assert not Gate(tmp_path).is_gated("AGENTS.md")
     assert not _gate(tmp_path / "x", "gated: [1, 2]\n").is_gated("AGENTS.md")

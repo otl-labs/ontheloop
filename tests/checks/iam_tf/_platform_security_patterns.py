@@ -23,6 +23,10 @@ ALARMS = {
     "platform-security-ducklake-api-change",
     "platform-security-agent-session-iam-change",
     "platform-security-telemetry-content-change",
+    "platform-security-admin-role-assumed",
+    "platform-security-signin-anomaly",
+    "platform-security-policy-change",
+    "platform-security-root-activity",
 }
 HEARTBEAT = "platform-security-iam-event-heartbeat"
 _REGEX_ALLOWED = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:_#=@/;,-^$?[]{}|\\*+.")
@@ -137,11 +141,18 @@ def _session_denied_regex_problems(pattern: str) -> list[str]:
     ]
 
 
+_POLICY = "platform-security-policy-change"
+_POLICY_EVENTS = (
+    "PutRolePolicy PutUserPolicy PutGroupPolicy AttachRolePolicy AttachUserPolicy AttachGroupPolicy AddUserToGroup "
+    "CreateAccessKey CreateRole UpdateAssumeRolePolicy AttachPolicy DetachPolicy UpdatePolicy DisablePolicyType"
+).split()
+
 _REQUIRED_CLAUSES = {
     "platform-security-platform-role-iam-change": (
         '$.eventSource = "iam.amazonaws.com"',
         "$.readOnly IS FALSE",
         '"*:policy/agent-platform-github-ci-apply-boundary"',
+        '"*:policy/agent-platform-github-ci-apply-role-boundary"',
         '"*:policy/platform-security-detector-admin"',
         '"CreatePolicyVersion"',
         '"SetDefaultPolicyVersion"',
@@ -191,6 +202,27 @@ _REQUIRED_CLAUSES = {
         '$.requestParameters.functionName = "*agent-platform-ducklake-telemetry-content*"',
         '$.errorMessage = "*agent-platform-ducklake-telemetry-content*"',
     ),
+    "platform-security-admin-role-assumed": (
+        '($.eventSource = "sts.amazonaws.com") && ($.eventName = "AssumeRole")',
+        '$.requestParameters.roleArn = "*:role/OrganizationAdmin"',
+        '($.eventSource = "signin.amazonaws.com") && ($.eventName = "SwitchRole")',
+        '$.additionalEventData.SwitchTo = "*:role/OrganizationAdmin"',
+    ),
+    "platform-security-signin-anomaly": (
+        '$.eventName = "ConsoleLogin"',
+        '$.responseElements.ConsoleLogin = "Failure"',
+        '$.additionalEventData.MFAUsed != "Yes"',
+        '$.userIdentity.userName = "org-admin-operator"',
+        "$.readOnly IS FALSE",
+        '$.eventSource != "signin.amazonaws.com"',
+        '$.eventName != "AssumeRole"',
+    ),
+    _POLICY: tuple(f'$.eventName = "{e}"' for e in _POLICY_EVENTS),
+    "platform-security-root-activity": (
+        '$.userIdentity.type = "Root"',
+        "$.userIdentity.invokedBy NOT EXISTS",
+        '$.eventType != "AwsServiceEvent"',
+    ),
 }
 
 
@@ -219,6 +251,13 @@ def pattern_problems(patterns: dict[str, str]) -> list[str]:
     problems += _content_regex_problems(patterns.get(_CONTENT, ""))
     if "userIdentity" in patterns.get(_CONTENT, ""):
         problems.append("content filter conditions on the actor (Decision 202 cl.6: never filtered by actor)")
+    policy = patterns.get(_POLICY, "")
+    if sorted(re.findall(r'eventName = "(\w+)"', policy)) != sorted(_POLICY_EVENTS):
+        problems.append("policy-change filter does not name exactly its fourteen events")
+    if any(c in policy for c in ("userIdentity", "errorCode", "requestParameters", "readOnly")):
+        problems.append("policy-change filter carries an actor, error, parameter or read clause")
+    if "errorCode" in patterns.get("platform-security-admin-role-assumed", ""):
+        problems.append("role-assumed filter conditions on errorCode")
     if "errorCode" in role:
         problems.append("role-change filter conditions on errorCode (denied attempts must match)")
     if set(re.findall(r"\$\.([\w.]+)", patterns.get(HEARTBEAT, ""))) != {"eventSource"}:

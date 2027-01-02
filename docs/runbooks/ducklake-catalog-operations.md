@@ -119,7 +119,7 @@ A 1.5.4 engine successfully reads a 1.5.3-authored catalog clone (no on-disk mig
 version_bump_surfaces:
   - config/lambda/ducklake/version.yaml          # SOLE EDITABLE -- duckdb_version (and verified_engine_versions)
   - requirements.in                               # DERIVED floor -- bin/venv-python -m scripts.sync.ducklake_version
-  - requirements.txt                              # DERIVED pin -- pip-compile --strip-extras --output-file=requirements.txt requirements.in
+  - requirements.txt                              # DERIVED pin -- the pip-compile command its header names
   - s3://agent-platform-data-lake/ducklake-extensions/<new-version>/  # re-seeded baked extensions
   - terraform/personal/ducklake_lambdas.tf        # new layer rows beside the live ones, then the engine selection (step 5)
   # (src/common/ducklake_runtime.py and scripts/build_lambda.py derive via pinned_duckdb_version() --
@@ -144,7 +144,7 @@ is a structural block, not a transient network error.
 
 1. **Pin candidate.** Edit `duckdb_version` in `config/lambda/ducklake/version.yaml` on a branch.
    Run `bin/venv-python -m scripts.sync.ducklake_version` to sync the `requirements.in` floor, then
-   `pip-compile --strip-extras --output-file=requirements.txt requirements.in` for the pin.
+   the pip-compile command its header names for the pin.
    Run `bin/venv-python -m scripts.validate --pre` to confirm the ducklake-version-lockstep gate passes.
 2. **Re-seed extensions.** Fetch `ducklake`/`httpfs`/`postgres_scanner` for `vX.Y.Z/linux_amd64` and upload to
    `s3://agent-platform-data-lake/ducklake-extensions/vX.Y.Z/` (the build's S3 fallback). Confirm the local

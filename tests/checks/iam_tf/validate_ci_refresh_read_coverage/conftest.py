@@ -130,7 +130,7 @@ _APPLY_POLICY_TAIL = """    ]
   })
 }
 
-resource "aws_iam_policy" "github_ci_apply_boundary" {
+resource "aws_iam_policy" "github_ci_apply_role_boundary" {
   name = "test-apply-boundary"
 
   policy = jsonencode({

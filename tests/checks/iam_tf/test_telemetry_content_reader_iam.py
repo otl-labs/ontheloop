@@ -1,8 +1,8 @@
 """rec-4696 acceptance: the telemetry content reader's lock, roles, route and placeholder (Decision 270).
 
 Credit-free text tests over terraform/bootstrap, terraform/github and the committed placeholder zip. The HCL policy
-documents are read by a small literal-object parser (comments, strings with ${...} interpolation, lists and objects), so
-the boundary's size is measured on the rendered JSON the way AWS measures it (whitespace-stripped, rec-2793). Every
+documents are read by _boundary_documents.py's parser, so the boundary's size is measured on the rendered JSON the way
+AWS measures it (whitespace-stripped, rec-2793). Every
 predicate returns a problem list and has a red twin driving the same predicate over mutated real text (Decision 235).
 """
 
@@ -19,19 +19,24 @@ from typing import Any
 
 import pytest
 
-from scripts.settings import load
+from tests.checks.iam_tf._boundary_documents import (
+    _ACCOUNT,
+    _FUNCTION,
+    _REGION,
+    _ROOT,
+    _env,
+    _local_json,
+    _minified,
+    _statements,
+)
 
 pytestmark = pytest.mark.unit
 
-_ROOT = Path(__file__).resolve().parents[3]
 _BOOTSTRAP = _ROOT / "terraform" / "bootstrap"
-_ACCOUNT = "".join(["1234", "5678", "9012"])
-_REGION = load(_ROOT, env={}).get("clouds.aws.region").value
 _PLACEHOLDER = _ROOT / "terraform" / "lambda-placeholders" / "telemetry_content_placeholder.zip"
 _PLACEHOLDER_SHA256 = "2a04334f468f2a85f1c683c3544127c070058ccf063fcb64b7a1fe7def167464"  # pragma: allowlist secret
 _PLACEHOLDER_MEMBER = "src/lambdas/ducklake_telemetry_content_reader/handler.py"
-_FUNCTION = "agent-platform-ducklake-telemetry-content"
-_BOUNDARY_PROD_BYTES = 5962
+_BOUNDARY_PROD_BYTES = 4282
 _BOUNDARY_LIMIT = 6144
 _PREFIXES = (
     "agent-platform-ducklake-writer*",
@@ -45,107 +50,8 @@ def _read(name: str) -> str:
     return (_BOOTSTRAP / name).read_text(encoding="utf-8")
 
 
-class _Hcl:
-    """Parse one `name = jsonencode({...})` literal into Python values; unresolved expressions stay strings."""
-
-    def __init__(self, text: str, env: dict[str, str]) -> None:
-        self.s, self.i, self.env = text, 0, env
-
-    def _ws(self) -> None:
-        s = self.s
-        while self.i < len(s):
-            if s[self.i] in " \t\r\n,":
-                self.i += 1
-            elif s[self.i] == "#" or s.startswith("//", self.i):
-                while self.i < len(s) and s[self.i] != "\n":
-                    self.i += 1
-            else:
-                return
-
-    def _string(self) -> str:
-        s, out = self.s, []
-        self.i += 1
-        while s[self.i] != '"':
-            if s[self.i] == "\\":
-                out.append(s[self.i + 1])
-                self.i += 2
-            elif s.startswith("${", self.i):
-                end = s.index("}", self.i)
-                out.append(self.env.get(s[self.i + 2 : end].strip(), s[self.i : end + 1]))
-                self.i = end + 1
-            else:
-                out.append(s[self.i])
-                self.i += 1
-        self.i += 1
-        return "".join(out)
-
-    def value(self) -> Any:
-        self._ws()
-        c = self.s[self.i]
-        if c == '"':
-            return self._string()
-        if c == "[":
-            self.i += 1
-            items: list[Any] = []
-            while self._ws() or self.s[self.i] != "]":
-                items.append(self.value())
-            self.i += 1
-            return items
-        if c == "{":
-            self.i += 1
-            obj: dict[str, Any] = {}
-            while self._ws() or self.s[self.i] != "}":
-                if self.s[self.i] == '"':
-                    key = self._string()
-                else:
-                    key = re.match(r"[\w.:-]+", self.s[self.i :]).group(0)  # type: ignore[union-attr]
-                    self.i += len(key)
-                self._ws()
-                assert self.s[self.i] == "=", self.s[self.i : self.i + 40]
-                self.i += 1
-                obj[key] = self.value()
-            self.i += 1
-            return obj
-        m = re.match(r"[^\s,\]\}]+", self.s[self.i :])
-        assert m is not None
-        self.i += len(m.group(0))
-        token = m.group(0)
-        return {"true": True, "false": False}.get(token, self.env.get(token, token))
-
-
-def _local_json(text: str, name: str, env: dict[str, str]) -> dict[str, Any]:
-    head = re.search(rf"^\s*{name}\s*=\s*jsonencode\(", text, re.M)
-    assert head is not None, name
-    parser = _Hcl(text, env)
-    parser.i = head.end()
-    value = parser.value()
-    assert isinstance(value, dict)
-    return value
-
-
-def _env(sit: bool = False) -> dict[str, str]:
-    suffix = "-sit" if sit else ""
-    return {
-        "var.account_id": _ACCOUNT,
-        "var.aws_region": _REGION,
-        "local.data_lake_bucket_arn": f"arn:aws:s3:::agent-platform-data-lake{suffix}",
-        "local.data_lake_bucket_name": f"agent-platform-data-lake{suffix}",
-        "local.ducklake_telemetry_content_function": _FUNCTION,
-        "local.telemetry_content_data_prefix": "ducklake-telemetry",
-        "local.telemetry_content_blob_prefix": "telemetry-blobs/ducklake_telemetry",
-    }
-
-
 def _boundary(text: str | None = None, sit: bool = False) -> dict[str, Any]:
     return _local_json(text or _read("github_ci_apply_boundary.tf"), "github_ci_apply_boundary_policy_json", _env(sit))
-
-
-def _minified(doc: dict[str, Any]) -> int:
-    return len(json.dumps(doc, separators=(",", ":")))
-
-
-def _statements(doc: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    return {s["Sid"]: s for s in doc["Statement"] if "Sid" in s}
 
 
 def _as_list(value: Any) -> list[str]:
@@ -185,10 +91,6 @@ def boundary_problems(text: str) -> list[str]:
     fence = sids["DenyTelemetryProdPrefixIO"]["Condition"]["ArnNotLike"]["aws:PrincipalArn"]
     if f"arn:aws:iam::{_ACCOUNT}:role/telemetry-content-reader" not in fence:
         problems.append("fence: role/telemetry-content-reader is not excepted")
-    outside = sids["DenyBoundedWriteOnProtectedRoles"]
-    reader = f"arn:aws:iam::{_ACCOUNT}:role/telemetry-content-reader"
-    if "Resource" in outside or any(fnmatch.fnmatch(reader, r) for r in _as_list(outside["NotResource"])):
-        problems.append("protected: role/telemetry-content-reader is not in the protected-role Deny")
     return problems
 
 
@@ -212,7 +114,6 @@ def test_boundary_predicate_is_red_on_each_mutation() -> None:
             '"arn:aws:iam::${var.account_id}:role/telemetry-content-reader"',
             '"arn:aws:iam::${var.account_id}:role/telemetry-x"',
         ),
-        ('NotResource = ["arn:aws:iam::*:role/agent-platform-*"', 'NotResource = ["arn:aws:iam::*:role/*"'),
         ('function:agent-platform-ducklake-writer*"', 'function:agent-platform-ducklake-writer"'),
         ('function:agent-platform-ducklake-reader*"', 'function:agent-platform-ducklake-reader:*"'),
         (

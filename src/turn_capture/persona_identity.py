@@ -14,7 +14,12 @@ from typing import Literal
 from src.turn_capture.streams import Stream, ToolUse
 
 PLUGIN_PREFIX = "ontheloop:"
-PERSONA_SKILLS = {"code-review": "code-review", "decision-scout": "decision-scout", "plan-critique": "plan-critique"}
+PERSONA_SKILLS = {
+    "closing-list-review": "closing-list-review",
+    "code-review": "code-review",
+    "decision-scout": "decision-scout",
+    "plan-critique": "plan-critique",
+}
 _HEADER = "Base directory for this skill: "
 
 

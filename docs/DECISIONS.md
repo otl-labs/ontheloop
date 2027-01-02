@@ -2,10 +2,10 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
-## Decision 339: A new DuckDB engine is published beside the live one and chosen in one place -- the pin says what is built, Terraform says what runs (amends Decision 99) (Decided)
+## Decision 343: A new DuckDB engine is published beside the live one and chosen in one place -- the pin says what is built, Terraform says what runs (amends Decision 99) (Decided)
 
 ```yaml
-number: 339
+number: 343
 status: Decided
 decided_date: "2026-12-31"
 kind:
@@ -25,7 +25,7 @@ significance:
 
 **Status:** Decided
 **Date:** 2026-12-31
-**Warehouse ID:** dec-339 (per Decision 84 backfill)
+**Warehouse ID:** dec-343 (per Decision 84 backfill)
 
 **Problem:** Under Decision 99 one version file decides at once what is built, which layers Terraform publishes and which
 engine each function accepts. Publishing a layer deletes the version the live functions use, and layers and function code
@@ -65,7 +65,7 @@ back could not name it. Layer rows generated from `version.yaml`: rejected, an e
 layer in use.
 
 ```yaml reversal-conditions
-decision: 339
+decision: 343
 review_by: 2027-06-25
 on_trigger: "re-decide via /plan"
 conditions:
@@ -81,6 +81,336 @@ conditions:
 
 ---
 
+
+## Decision 342: The one bounded role that writes IAM carries its own permissions boundary, and the boundary every other bounded role shares allows no IAM write (amends Decisions 257, 258, 270, 273, 285 and 303) (Decided)
+
+```yaml
+number: 342
+status: Decided
+decided_date: "2027-01-02"
+kind:
+  value: direction
+  justification: >-
+    Clause 1 keeps the authority to write IAM with one named role until a Decision names another, and clause 3 moves the
+    size at which the operator re-decides where a fence lives.
+amends: [257, 258, 270, 273, 285, 303]
+serves: [NS.9]
+plan: apply-role-own-boundary
+significance:
+  value: numbered_decision
+  justification: >-
+    It ends the one-boundary model of Decision 285 and moves a standing trigger. A dated note (amendment_forms, considered)
+    cannot change those clauses' meaning, and iam-simulate-fixture.yaml (considered) records expected decisions, not the
+    rule behind them.
+```
+
+**Status:** Decided
+**Date:** 2027-01-02
+**Warehouse ID:** dec-342 (per Decision 84 backfill)
+
+**Problem:** Every bounded role shares one permissions boundary, though one of them, the CI apply role, writes IAM. The
+rules that fence its IAM writes fill the shared policy to near AWS's size limit, so a new fence or a right SIT's pipeline
+needs has no room, and every other role's ceiling allows IAM writes that its own policy never grants.
+
+**Intent:** A role's ceiling allows only the kind of authority the role has, and a new fence has room.
+
+**Decision:**
+1. **A boundary per authority to write IAM (amends 285 cl.1 and cl.3).** The CI apply role carries its own boundary, and
+   every other role that must be bounded carries the shared one, which allows no IAM write. Another role comes to write IAM,
+   or to pass a role, only by a Decision that names it, as Decision 229 cl.3 names PlatformDev for iam:PassRole alone.
+2. **What one held, both hold (amends 257 cl.3, 270 cl.5, 273 cl.4).** A clause that says "the CI apply boundary" means both. A fence
+   in the shared boundary is the same in the apply role's, unless it names only other roles. Both are in the protected set:
+   only the operator changes either, and no CI identity can put the apply role's boundary on another role.
+3. **Headroom (amends 258 cl.2, 273 cl.6, 303 cl.2).** The operator re-decides where the fences live when either boundary's minified
+   PROD rendering passes 5,888 bytes, 256 under AWS's limit. This replaces the size pinned to the last fence added. 258 cl.3
+   stands.
+
+**Options considered:** no split, with the operator creating PROD's database (rejected by the operator: what can deploy
+through CI must); a boundary per family of roles (rejected: every fence would be copied into each); moving the shared
+fences to Organization policies now (rejected: PROD is not yet a member; 252 cl.8 remains their later home).
+
+**Coverage (Decision 181 cl.2):** cl.1 and cl.2: tests/checks/iam_tf/test_boundary_role_families.py for the roles, the fences
+and the shared ceiling, test_bootstrap_ci_roles.py for the protected set, and the live simulate after the apply. cl.3: the
+two size pins. Residual: a role made outside Terraform is seen by no test.
+
+```yaml reversal-conditions
+decision: 342
+review_by: 2027-06-17
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: second-iam-writer
+    kind: manual
+    description: "A bounded role that no Decision names needs to write IAM or pass a role: re-decide clause 1."
+  - id: boundary-headroom
+    kind: manual
+    description: "Either boundary passes clause 3's size: re-decide where the fences live."
+  - id: fences-move-to-the-organization
+    kind: manual
+    description: "PROD is a member of the Organization and its policies carry the shared fences: re-decide clause 2."
+```
+
+**Related:** Decisions 143, 181, 202, 223, 229, 230, 239, 252, 253, 257, 258, 270, 273, 285, 303; T2.57, T4.15; rec-5058, rec-6090, rec-6091.
+
+---
+
+## Decision 341: The fast tier also runs a saved check that names a file the change touches, within a small time limit; main's run stays the complete one (amends Decision 244 clause 1 and Decision 325 clause 4) (Decided)
+
+```yaml
+number: 341
+status: Decided
+decided_date: "2027-01-02"
+kind:
+  value: direction
+  justification: >-
+    Every clause is a check for all authors alike, which decision-kind.yaml calls mechanism, but clause 1 amends an entry
+    that has no kind and so reads as direction (approval-routing.yaml decision_entries).
+amends: [244, 325]
+plan: saved-checks-run-before-merge
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 244 cl.1's "The fast tier does not run it", and an earlier entry's clause changes only by Decision
+    (Decision 276 cl.7). A note in docs/contracts/verification-registry.yaml (considered) can say how the records run,
+    never lift the clause.
+```
+
+**Status:** Decided
+**Date:** 2027-01-02
+**Warehouse ID:** dec-341 (per Decision 84 backfill)
+
+**Problem:** A saved check (a live graduated record) runs in the full tier only, and since Decision 325 that tier first runs
+after the merge. On 2026-12-31 PR 4185 broke a saved check that caps a file's length. Its own checks passed, and main turned
+red (rec-7988).
+
+**Intent:** A change that breaks a saved check about a file it touches learns so on its pull request.
+
+**Decision:**
+1. **Before the merge (amends 244 cl.1, 325 cl.4).** The fast tier runs the saved checks that name a file the change adds,
+   edits or deletes, and fails when one is red. A check on 244 cl.2's list, or one that is red on the change's base too,
+   never fails it: merging does not wait on main's colour (Decision 254 cl.6). One that the base cannot answer in time is
+   left to main's run.
+2. **A small time limit.** So that the fast tier keeps its budget (Decision 208), the check's time is capped: a file that
+   many saved checks name, a slow saved check and one whose turn comes too late are left to main's run. The log names
+   each one left. The limits are settings of the check, kept in its code.
+3. **What stays.** The full tier still runs every saved check after the merge and is the only complete run. The 2026-11-09
+   Update's exception for records that read plans stays as it is. No CI job is added.
+
+**Rationale:** Decision 244 rejected this because a check can read files it does not name, and because the cost was minutes
+on every change to this file. Neither holds as a reason to run nothing: main's run still covers what is not named, and clause 2
+bounds the cost. Replayed on 528 pull request runs, four in five run no saved check, one in twenty gains 10 seconds or
+more, and no further run passes the 270-second limit.
+
+**Options considered:** Every saved check before the merge: rejected, minutes on every pull request. Only the checks whose
+guard_target is a changed file: rejected, most name their files in the command. No limits: rejected, ten more of the
+528 runs pass 270 seconds. A second CI job: rejected, it costs a job slot.
+
+**Coverage (Decision 181 cl.2):** Covers: a changed file named by its whole path, or a Python file by its dotted module name,
+in a record's check_spec or guard_target. Not covered, left to the full tier: a file read through another file, a folder or
+a pattern; a path that is built from parts; a module imported by a relative name or as "from package import module"; and what
+clause 2 leaves. A saved check that is a plain pytest call is not run here either: its test ids are resolved, and its tests
+run when Decision 281's choice of tests, which does not change, picks them (rec-7994).
+
+```yaml reversal-conditions
+decision: 341
+review_by: 2027-03-31
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: pushes-runs-over-budget
+    kind: manual
+    description: "Two pull request runs in 30 days pass the 270-second non-test limit and would not have without this check: re-decide clause 2's limits."
+  - id: main-still-red-on-saved-checks
+    kind: manual
+    description: "Two main runs in 30 days go red on a saved check that names a file the culprit changed: re-decide what clause 2 leaves."
+```
+
+**Related:** Decisions 181, 208, 244, 254, 276, 281, 325, 328; rec-7988, rec-7994, rec-8026.
+
+---
+
+## Decision 340: A small job runs the rec loop first -- one rec at a time from a batch the operator approved, with the cloud engine left open (amends Decisions 39, 185, 229, 241, 247, 296, 324 and 330) (Decided)
+
+```yaml
+number: 340
+status: Decided
+decided_date: "2027-01-02"
+kind:
+  value: direction
+  justification: >-
+    Clause 4 lets agents start on recs nobody picked one by one, and clauses 5 and 7 change whose yes a plan
+    needs and what holds before an unattended run; those gates are the direction itself, as in Decision 324. Undone,
+    a person starts every run again.
+amends: [39, 185, 229, 241, 247, 296, 324, 330]
+serves: [NS.8, NS.9]
+plan: rec-loop-small-job-decision
+significance:
+  value: numbered_decision
+  justification: >-
+    Durable and reversal-relevant: it decides what starts unattended agents and drops a named engine, across eight
+    entries. A roadmap note on T4.1 (considered) cannot change a ratified clause, and no contract owns who starts an
+    agent.
+```
+
+**Status:** Decided
+**Date:** 2027-01-02
+**Warehouse ID:** dec-340 (per Decision 84 backfill)
+
+**Problem:** The operator wants small code review recs planned, built and merged without a start by hand. Decision 185
+cl.2 makes Step Functions the only cloud engine, so the agents (T4.15) and caps (T4.11) wait for machinery one run at a time
+does not need. Decision 229 cl.1 forbids a queue, and cl.2 has the operator approve every plan.
+
+**Intent:** Start on the least machinery that is safe, build on it, and choose the engine from what the loop teaches.
+
+**Decision:**
+1. **The job.** A timer wakes a small function in our AWS account. It reads where each rec in the batch stands and starts at
+   most one agent: a planning agent for a rec with no plan, an implementation agent for a merged plan with no build. Plan
+   and build stay two pull requests with today's reviews (Decision 205 cl.5). The job is the first form of Decision 241
+   cl.1's engine, so Decision 229 cl.2's coordinator for its batch: no agent or GitHub Actions workflow starts these agents.
+2. **What keeps it small.** The steps are fixed in code. Each wake works out the next one from plan files, merge
+   state, check runs, the approvals the human_approval port returns and the job's own append-only record, never from the
+   text of a pull request, issue or comment. It does not retry, wait on a callback or branch on what an agent wrote, a
+   reviewer's verdict apart, so no native state machine is needed; the timer and the agent launch are the cloud's own,
+   through ports (Decision 100). The steps also run locally (Decision 184).
+3. **The engine is open.** Step Functions is not assumed. T4.1, T4.19 and T4.20 are on hold behind T4.42. A new
+   Decision chooses the engine when the job needs anything clause 2 rules out or a second run at a time, and by
+   2027-04-30. Step Functions is one candidate; each step queuing the next, vendor-neutral, is another.
+4. **The batch.** The job takes work items, recs today, in order from a list the operator approved through the
+   human_approval port, never from the rec queue (Decision 197 cl.6) or a run's child recs. It runs one at a time and never
+   waits for a person: when an agent meets a choice not its own, the run stops, its question is recorded, the rec is set
+   aside and the job moves on. A rec whose work overlaps an unresolved red waits (Decision 226 cl.3). A failed or lost run
+   stops the batch and files an RCA rec (Decision 55). Picking later batches stays open.
+5. **Whose yes.** Approving a batch approves each rec's one line, bound by digest to the rec's text: the line stands in for
+   Decision 247 cl.4's parent plan, and the yes is the plan's alignment sign-off. A plan merges only when a deterministic
+   check (T4.42 c11) finds it adds nothing to the line: cl.4's tests, though a plan may cite Decisions and add its own file,
+   tests and saved checks; no check, hook, workflow or budget changed, no test loosened, no choice between approaches, and
+   no reviewer naming a simpler way. A plan that fails it, and a build that goes past its plan or needs a code owner or
+   Decision 246 cl.4's final word, is set aside, so recs that change our own checks stay out. The operator approves every
+   plan until they turn the check on from its measured record (Decision 211), for tests and small code fixes first. A
+   reverted change that rode it closes the path for its kind of rec until the operator reopens it.
+6. **Who acts.** The job launches under its own AWS role, never PlatformDev, and merges through the executor App by head
+   SHA, only past the gates of Decisions 245, 264 and 288 or a server-side rule that binds the same (Decision 307 cl.4).
+   That App's pull requests from this repository's branches are its own (Decision 324 cl.2). Decision 185 cl.3's leash binds
+   the job, and its code, batch, pin and clause 5's check are Decision 117 boundary paths.
+7. **Before the first unattended run.** T4.42 c3 to c13 hold. Until T2.58 c3 is met, the job and its agents run published
+   versions and image digests named by a tracked pin that only the operator merges, in place of Decision 296 cl.2's wait and
+   Decision 330 cl.1's promotion.
+8. **What stays out.** Recs that need a Decision or a person's choice, until a later Decision gives the loop a way to ask.
+   The loop never edits docs/DECISIONS.md.
+
+**Options considered:** building the Step Functions host first (rejected: it delays the first run for features one run at a time does not
+use); leaving Step Functions as the named end point (rejected by the operator: what the loop needs is not known yet); each agent starting
+the next (rejected: Decision 241's reason, the run cannot be replayed, and nobody holds the stop); waiting for T2.58 c3 (not taken: an
+operator-moved pin already keeps the loop off code it can edit); reading the job as outside Decision 296 cl.2 (rejected: one self-editing run is
+the hazard that clause names); the operator reading every plan in the batch (rejected by the operator: tests and small code fixes are
+better judged by agents); a way for the loop to ask the operator (deferred by the operator to OTL's own interface).
+
+**Coverage (Decision 181 cl.2):** the text, notes and roadmap rows -- tests/decisions/test_rec_loop_small_job_decision.py. Not covered
+until built: cl.1, cl.2, cl.4 to cl.7 -- T4.42 and the items it waits for. Residual: whoever plans a change to the job judges cl.3's triggers.
+
+```yaml reversal-conditions
+decision: 340
+review_by: 2027-04-25
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: engine-needed
+    kind: manual
+    description: "A change to the job needs something clause 2 rules out, or a second run at a time: choose the engine (clause 3)."
+  - id: job-runs-code-it-changed
+    kind: manual
+    description: "An unattended run used code or a pin the loop changed without the operator's merge: stop the timer and re-decide clause 7."
+  - id: batch-misfit
+    kind: manual
+    description: "More than a quarter of a batch's first 20 recs are stale or set aside: re-decide clause 4's feed."
+  - id: skipped-plan-undone
+    kind: manual
+    description: "Two changes that rode clause 5's check are reverted in 90 days: re-decide that check."
+```
+
+**Related:** Decisions 39, 55, 93, 100, 117, 143, 184, 185, 197, 205, 211, 226, 229, 233, 235, 241, 244, 245, 246, 247, 256, 264, 288, 296, 307,
+310, 324, 330; rec-8136; T2.58, T4.1, T4.4, T4.11, T4.13, T4.15, T4.19, T4.20, T4.21, T4.31, T4.39, T4.42.
+
+---
+
+## Decision 339: A reviewer on GitHub advises which outdated Low and Medium recs can close, the recs on its lists become public for good, and the operator approves every list (amends Decisions 111, 197, 205 and 264) (Decided)
+
+```yaml
+number: 339
+status: Decided
+decided_date: "2027-01-01"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 2 makes the text of some stored recs public for good, a commitment on what data is exposed and to whom;
+    undone, no rec text could be published on a list. Clause 4's two gate rules, the operator's
+    approval of each list and the missing row the merge gate accepts, serve this reviewer alone, so they stay in this one
+    entry (Decision 279 cl.2).
+amends: [111, 197, 205, 264]
+plan: closing-list-reviewer
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 264 cl.3 and adds to Decision 205 cl.1's closed list, to what Decision 111 lets the public
+    surface hold and to Decision 197's private work-item rows, ratified text that changes only by an entry (Decision 276 cl.7); a note in
+    recommendation-relevance.yaml or a dated note (amendment_forms, both considered) cannot.
+delegates:
+  - key: docs/contracts/recommendation-relevance.yaml#closing_list_kept_off
+    change_rule: operator_approval
+    bounds: {text: "the words, tags and values that keep a rec off a list; no change lets a High or Critical rec or security work onto one"}
+  - key: docs/contracts/recommendation-relevance.yaml#closing_list_answers
+    change_rule: contract_amendment
+    bounds: {text: "close only when code found evidence on main for every part; a passing closing test is never a reason to close"}
+```
+
+**Status:** Decided
+**Date:** 2027-01-01
+**Warehouse ID:** dec-339 (per Decision 84 backfill)
+
+**Problem:** Many open recs ask for work that is done, replaced or without a subject, and nobody judges them at that
+volume. A rec's closing test cannot decide it alone: it often passes while part of what the rec wanted is missing.
+
+**Intent:** Outdated recs leave the backlog without losing the work that is still wanted.
+
+**Decision:**
+1. **The reviewer runs on GitHub (amends Decision 205 cl.1).** The eligible list gains closing-list-reviewer, on a
+   pull request that adds one closing list and changes nothing else. Clause 3 stands: no schedule starts it, and it
+   reads only the committed list and main, never the warehouse.
+2. **What becomes public (amends Decisions 111 and 197).** A closing list holds up to 20 open Low or Medium recs, each
+   with its title, file, context and closing test, and the same of the Low or Medium rec that covers it. That text is
+   public for good. A rec about security work, or whose text holds a value that may not be public, stays off. Whoever
+   makes the list judges that; code refuses by the words, tags and values the contract holds (`closing_list_kept_off`); the
+   reviewer's check fails on what both missed, which stops the closes but cannot make the text private again. Text
+   that passed is not the private operational data that Decision 290's list keeps out, which stands unchanged. Every
+   other work-item row stays private, and no list ships in a release.
+3. **Three answers.** The reviewer writes down each part of what a rec asks for, says whether main holds it and quotes
+   the line that shows it. Code checks each quote and works out the answer: close, needs a new closing test, or stays
+   open. A rec whose test would pass while a part is missing stays open and needs a new test.
+4. **Advice only (amends Decision 264 cl.3).** The answers close nothing. The operator's approval of the list's pull
+   request approves closing the recs answered close, and no others; a rec that changed since the list was made stays
+   open. Decisions 55, 103, 201 and 316 stand unchanged. Closing recs without that approval needs a passed test on
+   known cases, the operator's word after it and a Decision of its own. Until this reviewer has its own settings row,
+   the missing row reads as in_session with runs on: a merge waits for its run and no verdict of it stops one. Every
+   other persona's missing row still refuses.
+5. **Sizes and owners.** The skill `.claude/skills/closing-list-review/SKILL.md` is a new entry in the prose budgets
+   (`ontheloop/checks/prose_budgets.yaml`), at its size when built. The operator owns `docs/plans/closing-lists/` in
+   CODEOWNERS.
+6. **Coverage (Decision 181 cl.2).** Clause 1: tests/personas/test_closing_list_verdict.py (the route) and
+   validate_closing_list (the list travels alone). Clause 2: validate_closing_list, for the limit, the priorities, the
+   words and the values; tags are read only when the list is made, and security work in other words or a value in a
+   form the patterns miss is the maker's and the reviewer's to catch (rec-7953 measures the reviewer). Clause 3:
+   tests/personas/test_closing_list_verdict.py. Clause 4: that only recs answered close are closed is procedural, held
+   by the commands `scripts.closing_list ready` prints from the check that stands on the list's last head, posted by
+   the verdict App (Decisions 271 and 312; rec-6402 owns who approved), and rec-7955 owns the missing settings row.
+   Clause 5: validate_prose_limits and approval-routing.yaml. No list ships: validate_release_classification.
+
+**Options considered:** the code reviewer or the plan critic judging the lists (rejected: every other review would carry
+its instructions); only rec ids on the list, the text read from the warehouse by the review job (rejected: that job would
+need a warehouse login, and its public check would still quote the text); the model's own verdict per rec (rejected:
+nothing would tie it to main); closing at the merge with no approval per list (rejected by the operator until the reviewer
+has passed a test).
+
+**Related:** Decisions 55, 84, 103, 111 (amended), 165, 181, 197 (amended), 201, 205 (amended), 215, 229, 231, 235, 264
+(amended), 271, 276, 279, 280, 290, 302, 311, 312, 316, 320, 323; rec-6402, rec-7951, rec-7953, rec-7954, rec-7955.
+
+---
 
 ## Decision 338: A plan's author may answer a decision-scout BLOCK in the plan instead of pivoting, and the scout judges the answer on a new head (amends Decision 262 clause 2) (Decided)
 
@@ -548,6 +878,8 @@ conditions:
 **Related:** Decisions 24, 72, 77, 117, 143, 185, 222, 226, 229, 249, 252, 253, 254, 257, 272, 277, 281, 283, 284, 296;
 rec-4223, rec-5028, rec-5030, rec-5031, rec-5033, rec-7782; T2.57, T2.58, T4.21.
 
+> **Amended by Decision 340 (2027-01-02):** Clause 1's "The cloud executor's engine moves the same way" waits for T2.58 c3 where the rec loop's small job is concerned: until that is met, its code and its agents' images move by a tracked pin only the operator merges (Decision 340 cl.7).
+
 ---
 
 ## Decision 329: Every change to terraform/personal waits for the operator's approval before CI signs in to apply it; the guard and the plan review inform that approval (amends Decisions 77, 158, 249, 265, 277 and 283) (Decided)
@@ -930,6 +1262,8 @@ conditions:
 **Related:** Decisions 163, 203, 217, 226, 235, 244, 245, 249, 254, 264, 281, 307; rec-5019, rec-5109, rec-5640, rec-7747,
 rec-7748.
 
+> **Amended by Decision 341 (2027-01-02):** Clause 4's "244 cl.1's red record fails the full tier on main only" gains one case: a record that names a file the change touches fails the fast tier too (Decision 341 cl.1).
+
 ---
 
 ## Decision 324: Outside contributions help build the engine here -- the operator accepts each idea before its pull request and approves each change's exact version, and areas open one at a time (amends Decision 205 cl.2, 235 cl.1, 296 cl.3 and 311 cl.2) (Decided)
@@ -1038,6 +1372,8 @@ conditions:
 
 **Related:** Decisions 171, 195, 205, 209, 234, 235, 290, 296, 301, 307, 309, 310, 311 (205, 235, 296 and 311 amended);
 T4.21, T4.40, T4.41; rec-3921.
+
+> **Amended by Decision 340 (2027-01-02):** Clause 2 counts the executor App (T4.21 c3) with the operator and the agent account: a pull request it opens from a branch in this repository is this repository's own, unless it carries a contributor's change (Decision 340 cl.6). The App's id, which GitHub sets, is what code on main reads.
 
 ---
 
@@ -2681,6 +3017,8 @@ conditions:
 **Related:** Decisions 143, 192, 205, 209, 230 (amended), 236, 239, 257, 258 (amended), 263 (amended), 270 (amended),
 273, 277, 279, 291 (amended); rec-5058, rec-5358, rec-6079, rec-6081, rec-6084, rec-6085, rec-6090, rec-6091.
 
+> **Amended by Decision 342 (2027-01-02):** Clause 2's boundary trigger becomes Decision 342 cl.3's size. The condition boundary-split-lands is met once the apply role's own boundary is live; rec-6091 carries that re-decision.
+
 ---
 
 ## Decision 302: Retire the dormant scheduled-agent dispatcher and its repository surfaces; scheduled agents return only as a registered, fully captured rebuild under T4.12 (amends Decision 138) (Decided)
@@ -3266,7 +3604,7 @@ on_trigger: "re-decide via /plan"
 conditions:
   - id: promotion-gate-late
     kind: manual
-    description: "T4.1 is otherwise ready while T2.58 c3 is not built: re-decide whether the first run waits (clause 2)."
+    description: "T2.58 c3 is not built when an engine (T4.1) is otherwise ready, or 90 days after the small job (T4.42) first runs unattended on Decision 340 cl.7's pin: re-decide the wait and the pin (clause 2)."
   - id: pin-bump-churn
     kind: manual
     description: "Pin changes for shipped-check fixes outnumber other merges in a month: re-decide clause 3's scope."
@@ -3280,6 +3618,8 @@ rec-5593, rec-5594, rec-5683, rec-5849; T2.58, T4.1, T4.21, T4.22, T4.24.
 > **Amended by Decision 324 (2026-12-29):** Clause 3 also binds before the opening day for outside pull requests, if that comes before a public release. For each area opened to them, everything here but the area's own tests that judges a change or can reach a credential, agents' engine commands included, takes that area's code only from a build a pin names (Decision 324 cl.6).
 
 > **Amended by Decision 330 (2026-12-30):** Clause 2's "promoted behind the operator's approval" ends: PROD still runs only what ran on SIT, promoted with no operator approval once its batch passes (Decision 330 cl.1); a batch that changes PROD's Terraform waits for one (cl.2). So for the cloud executor the Intent's pin moves with the promotion, not by a human; it still may not change its own engine (Decisions 117 and 185). The other planes are unchanged.
+
+> **Amended by Decision 340 (2027-01-02):** Clause 2, as Decision 330 left it, no longer makes the small job's first unattended run wait for T2.58 c3. Until that is met the job and its agents run published versions and image digests named by a tracked pin only the operator merges; after it, their builds move with the promotion (Decision 340 cl.7).
 
 ---
 
@@ -3796,6 +4136,8 @@ procedural, held by scout and plan critique; the lists -- approval-routing.yaml'
 **Related:** Decision 286 (superseded), 127, 171 and 209 (amended), 198, 202, 237, 248, 257, 270 (carried forward), 75, 84,
 100, 101, 200, 214, 220, 221, 223, 232, 239, 252, 253, 255, 256; rec-4142, rec-5668.
 
+> **Update (2027-01-01):** Decision 339 cl.2 lets the screened text of Low and Medium recs stand on a public closing list; that text is not the private operational data clause 2 keeps out.
+
 ---
 
 
@@ -4189,6 +4531,8 @@ conditions:
 
 **Related:** Decisions 144 and 180 (superseded), 98 (amended), 202, 223, 225, 238, 252, 257 and 270 (carried
 forward), 77, 113, 129, 143, 157, 237, 240, 248, 255, 256, 277, 278, 283; T2.48; rec-3327, rec-5448.
+
+> **Amended by Decision 342 (2027-01-02):** The CI apply role carries its own permissions boundary. Every other role clause 3 binds carries the shared one, which allows no IAM write, so clause 1's three named statements stand in the apply role's boundary alone (Decision 342 cl.1).
 
 ---
 
@@ -5305,6 +5649,8 @@ conditions:
 
 > **Update (2026-12-28, PLAN-ci-role-trust-as-code, rec-7543):** The operator re-decided under Decision 258 clause 3: the boundary's IAM-write Denies reach every role outside agent-platform-*, the organization security roles and the apply role, and stay in the boundary. Clause 6's size becomes 5,962 bytes.
 
+> **Amended by Decision 342 (2027-01-02):** Clause 4's lock stands in both permissions boundaries, and clause 6's size becomes Decision 342 cl.3's, for either boundary.
+
 ---
 
 ## Decision 271: A persona verdict check counts only when the dedicated verdict GitHub App posted it -- the merge gate pins persona checks to the App id read from origin/main and ignores same-named runs from any other source (amends Decisions 264 and 205) (Decided)
@@ -5538,6 +5884,8 @@ conditions:
 > **Amended by Decision 273 (2026-11-18):** Clause 5's size reads as the boundary's minified PROD rendering with Decision 273's DenyVerdictAppKeyRead, as the build that lands that entry measures it; the operator re-decided on 2026-11-18 that the new fence also lives in the boundary.
 
 > **Amended by Decision 303 (2026-12-08):** Clause 5's "every fence stays in the boundary" does not cover transcript-staging/, which the data-lake bucket policy fences (Decision 303 cl.2).
+
+> **Amended by Decision 342 (2027-01-02):** Clause 5's "every fence stays in the boundary" means both permissions boundaries, the shared one and the apply role's own; each fence stands in the boundary of every role it binds (Decision 342 cl.2).
 
 ---
 
@@ -5951,6 +6299,8 @@ conditions:
 
 > **Amended by Decision 312 (2026-12-22):** Under clauses 1 and 4 a persona check that concluded BLOCK or REVISE decides that persona's result on its head whatever a later run there concludes; only a new head or the operator's override posted after it clears it (Decision 312 cl.1-3).
 
+> **Amended by Decision 339 (2027-01-01):** Clause 3 does not refuse on the missing rows of closing-list-reviewer alone: until they land they read as in_session with advisory runs on (Decision 339 cl.4).
+
 ---
 
 ## Decision 263: The verdict personas' GitHub jobs read their inference keys from SSM under one role that only main's persona-verdict.yml in the persona-verdict Environment can assume -- an accepted exception to the Actions-secret CI home (Decided)
@@ -6155,6 +6505,8 @@ conditions:
 
 > **Amended by Decision 303 (2026-12-08):** The operator re-decided under clause 3 on 2026-12-07: the transcript staging fence lives in the data-lake bucket policy, not the boundary; clause 2's trigger size is unchanged. Clauses 1 and 3 stand.
 
+> **Amended by Decision 342 (2027-01-02):** Clause 2's trigger size becomes Decision 342 cl.3's, for either boundary. Clauses 1 and 3 stand.
+
 ---
 
 ## Decision 257: terraform/bootstrap is CI-applied behind one operator approval; its protected set and root of trust stay the operator's (amends Decisions 92, 126, 144, 223, 225 and 238) (Decided)
@@ -6278,6 +6630,8 @@ conditions:
 > access only' stands for every other trust statement.
 
 > **Amended by Decision 270 (2026-11-17):** Clause 3's protected set gains the telemetry-content-* roles and their policies: bootstrap-apply's DenyProtectedRoleWrite and the apply classifier name role/telemetry-content-*, and bootstrap-apply holds no Lambda write on the content function.
+
+> **Amended by Decision 342 (2027-01-02):** Clause 3's "the CI apply boundary" and "the boundary" mean both permissions boundaries, the shared one and the apply role's own. bootstrap-apply may still write the apply role's inline policy and attach a policy to it, and cannot put the apply role's boundary on any role (Decision 342 cl.2).
 
 ---
 
@@ -6756,6 +7110,8 @@ conditions:
 
 > **Update (2026-12-30, PLAN-organization-in-its-own-account, rec-7724):** Clause 2's new workload-free management account now exists: the operator signed it up and created its Organization, with all features, in its console, and terraform/organization's first apply there adopts that Organization by import. Creating it joins the 2026-11-20 Update's list of acts the operator alone does outside Terraform. The first Organization, applied on 2026-11-20, is managed from today's account, so clause 2's invitation and clause 8's SCPs cannot reach that account until it is removed. Its Terraform stays as applied at commit db1aa0ec and changes only from that commit, each change reviewed in a pull request to main: rec-7723 retires its trail, rec-7725 moves SIT and rec-7726 removes it; rec-5065 then invites today's account. In the new account every block that writes first runs one account check: the operator types the account number, which this repository never holds, and the block stops unless it is the caller's number, the caller manages the Organization and no PlatformAdmin role exists there. OrganizationAdmin gains one read for that check, iam:GetRole on PlatformAdmin's ARN alone. Coverage (Decision 181 cl.2): a test runs every script in terraform/organization/sittings/ against a wrong account; the blocks that later write the tfvars value or detach a policy in an emergency (rec-7725) or send the PROD invitation (rec-5065) are held to the check by the procedure in terraform/organization/CLAUDE.md, not by a test, until their plans add them there.
 
+> **Update (2026-12-31, PLAN-sit-joins-new-organization, rec-7725):** An account moves to another Organization, and loses the role its old Organization entered it by, only while a way in that does not depend on that Organization is proven: the operator enters the account through it, with MFA, before the move and again after it, and only then is the old role deleted. For SIT that way in is role AccountAdmin, a full administrator that only the new management account's org-admin-operator may assume; no agent, CI job or other identity may. A script makes it in the one sitting that enters SIT the old way, as today's account's user/platform-breakglass switched to OrganizationAccountAccessRole, and rec-5027 later declares it in Terraform. SIT moves by script too, not by a change to the first Organization's Terraform. Once SIT has moved, that Terraform's next change (rec-7723 or rec-7726) first takes SIT out of its state, because any other plan there would create a second SIT account. The list of acts run outside Terraform, held until now by this entry's Updates of 2026-11-20, 2026-12-03 and 2026-12-30, moves to terraform/organization/CLAUDE.md and changes only by wording the operator approves, there or in a later Update of this entry. Its scripts write in three accounts, each behind the account check: the new management account, SIT, and today's account only to move SIT out of the first Organization's sit OU or back. Coverage (Decision 181 cl.2): one test runs every script in terraform/organization/sittings/ against wrong accounts, and another shows that the old role goes only after the move; the approval gate on CLAUDE.md files holds the list. By procedure alone, each with its owner: proving the way in before the next account's move and sending the PROD invitation (rec-5065), and taking SIT out of the first Organization's state (rec-7723, rec-7726).
+
 ---
 
 ## Decision 251: The SIT restore rehearsal runs as one human-directed ADMIN-agent sitting on ephemeral functions and a throwaway Neon branch, never on a production function, catalog or prefix (amends Decisions 81, 126 and 237) (Decided)
@@ -7172,6 +7528,8 @@ rec-4478, rec-4479.
 > **Update (2026-12-31, PLAN-ways-of-working-in-playbook, rec-7845):** cl.1's "the coordinator alone starts a planning or
 > implementation agent" stands. Decision 229's Update of the same date adds a drafting helper, which is neither.
 
+> **Amended by Decision 340 (2027-01-02):** Clause 4's tests also judge the plan of a rec in a batch the operator approved: the rec's approved line stands in the parent plan's place and the batch approval is the standing direction. For such a plan, test (c) lets it cite Decisions, tests (a) and (e) allow its own plan file, its tests and its saved checks, and Decision 340 cl.5 adds tests of its own. The ladder holds: the operator approves every plan until they turn the check on from its measured record, and a revert closes its kind of rec. Clause 4 stands as written for children of a decomposed item.
+
 ---
 
 ## Decision 246: Always-ask wording is approved on GitHub -- the operator approves an Environment gate for the sidecar's approved words, CI checks that record at the plan and the build, and a build carrying those words never asks again (amends Decision 83) (Decided)
@@ -7399,6 +7757,8 @@ conditions:
 
 > **Amended by Decision 328 (2026-12-30):** Clause 1's "not a plain pytest call" may also leave out a record that runs one plain pytest command and matches only a passed count; the full tier resolves its pinned test ids instead (Decision 328 cl.1).
 
+> **Amended by Decision 341 (2027-01-02):** Clause 1's "The fast tier does not run it" and the 2026-11-09 Update's "Every other record stays full-tier only" end for a record that names a file the change adds, edits or deletes: the fast tier runs it too, within a small time limit, and a record that is red on the base as well fails nothing there. Every record still runs in the full tier (Decision 341 cl.1, cl.2, cl.3).
+
 ---
 
 ## Decision 243: North stars are a Tier A file -- a mission and nine entries in the Decision 196 shape, each with a failure signal, a binding scope and its carrying Decisions, under a declared partial order (amends Decision 196 clause 3) (Decided)
@@ -7602,6 +7962,8 @@ conditions:
 **Coverage (Decision 181 cl.2):** every clause is residual until built, owned by forward work: cl.1 T4.1; cl.2-3 T4.37, T4.33; cl.4 T4.23; cl.5 T4.23, T4.3; cl.6 T4.4, T4.8; cl.7 T4.23, T4.30, T4.8. tests/decisions/test_coordination_model_decision.py pins each owner's citation.
 
 **Related:** Decisions 55, 84, 90, 93, 185, 197, 205, 206, 217, 221, 226, 229, 231, 232, 233, 235; CD.17, CD.37; rec-4478, rec-4823.
+
+> **Amended by Decision 340 (2027-01-02):** Clause 1's engine has a first form that is built now, not post-MVP: the small job. It owns admission from one approved batch, budgets and persona launch, and leaves out the loop definition, priority, per-epic WIP, leases, stall timers, deterministic retry and edge recording until an engine is chosen (Decision 340 cl.1-3). Clause 2's coordinator step is not part of it.
 
 ---
 
@@ -8590,6 +8952,8 @@ child criteria; the self-review gap -- rec-4476.
 > scout (nine plans with planted faults, each judged twice; audits/dual-run/decision_scout_seed_test/), not a locked
 > N. One of the 12 runs that had to be blocked got only a warning; the operator flipped anyway on 2027-01-01, and
 > rec-8107 tightens the severity rule. The in-session scout stays as cl.4's outage fallback.
+
+> **Amended by Decision 340 (2027-01-02):** Clause 1's "never fed from the rec queue" and its operator-chosen item, and clause 3's start under the operator's identity, stay for hand-started runs. The small job takes recs in order from a batch the operator approved and starts each agent under its own role (Decision 340 cl.4 and cl.6). Clause 2's plan "approved and merged by the human" reads, for a rec in that batch, approved by the operator's yes to the rec's line once Decision 340 cl.5's check passes the plan, and merged by the job; a plan that fails it is set aside, and until the operator turns the check on they approve each plan; no agent starts another.
 
 ---
 
@@ -10150,6 +10514,8 @@ conditions:
 
 > **Amended by Decision 317 (2026-12-24):** Clauses 1 and 2: a completed terraform-plan-trusted.yml run, main's definition on pull_request_target, may start the Terraform plan reviewer's verdict job, which also reads that run's one named digest artifact; no other pull_request_target workflow and no other artifact qualifies. Clause 4: that persona uses the API-key lane before T4.26; the merge-time subagent-plan-review keeps claude -p (Decision 317 cl.1-2).
 
+> **Amended by Decision 339 (2027-01-01):** Clause 1: the eligible list gains closing-list-reviewer, on a pull request that adds one closing list and changes nothing else (Decision 339 cl.1).
+
 > **Amended by Decision 324 (2026-12-29):** Clause 2's "failing, never skipping, off the author allowlist" changes for an outside pull request with an accepted proposal: the verdict job fails it until its checks pass, then the reviewers read it on a team API key within a monthly spending cap. Without an accepted proposal it still fails (Decision 324 cl.3-4).
 
 ---
@@ -10790,6 +11156,8 @@ conditions:
 > **Update (2026-11-02):** Where "platform" or "product" here names a side of On The Loop, read it through the read_as rows of docs/contracts/glossary.yaml (Decision 240); no clause changes.
 
 > **Update (2026-11-03):** Decision 244 reverses this entry's recorded Q1 verdict for decay that fails: graduated records are standing guards the full tier re-runs. T3.7 stays the remedy for records that pass for the wrong reason.
+
+> **Amended by Decision 339 (2027-01-01):** The operator's work-item rows stay private, except the screened text of the Low and Medium recs on a closing list and of those that cover them, which is public for good and never ships (Decision 339 cl.2).
 
 ---
 
@@ -11713,6 +12081,8 @@ conditions:
 > **Update (2026-11-02):** Promoted: this entry's intent is carried as NS.8 in docs/contracts/north-star.yaml; clauses unchanged.
 
 > **Amended by Decision 296 (2026-12-01):** Clause 3's last sentence, the trigger, is replaced: the released-version rule binds per plane, the cloud executor from its first autonomous run through the promotion train, this repository's shipped checks and hooks on the build config/engine_pin.yaml pins, and only the operator merges a pin (Decision 296 cl.1-7).
+
+> **Amended by Decision 340 (2027-01-02):** Clauses 1 and 2 no longer bind the rec loop's first form: it is a small job that runs no loop definition, clause 1's definition is not built until an engine is chosen, and Step Functions is no longer named as the sole cloud-tier engine (Decision 340 cl.3). Clause 3, the leash, stands and binds the small job too.
 
 ---
 
@@ -15826,6 +16196,8 @@ repo returns private) or the curated-portal-projection invariant is abandoned.
 (public-content boundary this ratification upholds), Decision 105 (the ratification lane executing
 this).
 
+> **Amended by Decision 339 (2027-01-01):** The public surface may also hold closing lists: the screened text of up to 20 Low or Medium recs each and of the Low or Medium recs that cover them, and nothing else of the operational tables (Decision 339 cl.2).
+
 ---
 
 ## Decision 110: Ratify CD.13 -- ROADMAP-PLATFORM.yaml is the realized agent-first structured-data exemplar (scoped, necessary not sufficient) (Decided)
@@ -16383,7 +16755,7 @@ as the cascade proof: one edit to `version.yaml`, then `sync_ducklake_version` t
 > addition fails presubmit until the config catches up. See the reversal-conditions stanza below
 > for the monitored retirement criteria this accepted cost is held against.
 
-> **Amended by Decision 339 (2026-12-31):** version.yaml stays the one home of the pin, and gains the list of engines that passed a rehearsal; Terraform names the engine production runs from that list, with its layers, and no longer reads the pin. A new engine is published beside the live one, so a bump is no longer one edit, and the runtime equality is with the engine each function was told (Decision 339 cl.1-5).
+> **Amended by Decision 343 (2026-12-31):** version.yaml stays the one home of the pin, and gains the list of engines that passed a rehearsal; Terraform names the engine production runs from that list, with its layers, and no longer reads the pin. A new engine is published beside the live one, so a bump is no longer one edit, and the runtime equality is with the engine each function was told (Decision 343 cl.1-5).
 
 ```yaml reversal-conditions
 decision: 99
@@ -18137,6 +18509,8 @@ This scales from the current 5 agents to 30+ workflows without architectural cha
 > **Update (2026-08-02):** ESB-10 (audit ad02653) -- CD.27's "Regular Lambdas are deterministic-only" discipline point is scoped to the executor's ITERATIVE persona loops (CD.27 personas satisfying P1/P2/P3); it does not narrow this Decision's `agent` state type for single-shot LLM-backed regular Lambdas, which continues to govern unchanged. This annotation does not amend the Decision above.
 
 > **Amended by Decision 185 (2026-09-04):** scoped, not superseded. "Custom DAG engine: Rejected" and "Each workflow is a Step Function state machine" govern the CLOUD host only: the executor loop's definition is a repo-authored ASL-subset document (the "Terraform-generated from YAML registry" future-state above, realised as a typed Python builder), executed natively by Step Functions in the cloud tier; a repo-owned interpreter is admitted solely as the free-tier host where no managed orchestrator exists (Decision 185 clause 2). Step Functions remains the sole cloud-tier engine.
+
+> **Amended by Decision 340 (2027-01-02):** The Decision 185 note above is scoped to the cloud host, and two things it keeps there no longer bind: "Each workflow is a Step Function state machine" for the rec loop, which starts on a small job with Decision 340 cl.2's limits, and Step Functions as the sole cloud-tier engine, which cl.3 leaves open. "Custom DAG engine: Rejected" and the free-tier host stand.
 
 ---
 

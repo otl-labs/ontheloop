@@ -1,0 +1,251 @@
+schema_version: 7
+implementation_declared: true
+slug: generic-preflight-modules-ship
+intent: >-
+  The seven session preflight modules that hold nothing of this repository ship: the shared helpers, git state, session history,
+  telemetry health, the priority queue, proofs still owed and the recs reads. Their one import of code that stays serves two names that
+  nothing uses, and goes (rec-8083, part 2 of 8 of session preflight in rec-6718).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-generic-preflight-modules-ship.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8083 (ws-release-prep), split from rec-6718. No tier_item is targeted and no exit
+  criterion closes.
+closes_criteria: []
+cites: ["dec:211", "dec:235", "dec:282", "dec:294"]
+amends: []
+introduces: []
+scope:
+  - file: scripts/preflight/_common.py
+    action: Modify
+    purpose: The import of get_backend and read_jsonl from scripts/s3_log_store.py goes. No code uses either name through this module.
+  - file: scripts/session/preflight.py
+    action: Modify
+    purpose: The same two names leave the export list that the entry passes on.
+  - file: scripts/preflight/env_git.py
+    action: Modify
+    purpose: The activate hint and the comments no longer name this repository's containers, folder name and audit. No logic changes.
+  - file: scripts/preflight/priority_queue.py
+    action: Modify
+    purpose: The printed error no longer cites a Decision of this repository by its bare number. No logic changes.
+  - file: config/release/classification_rows.yaml
+    action: Modify
+    purpose: Seven core_engine rows, for _common, awaiting_proof, env_git, priority_queue, recs_signals_source, session_history and telemetry_health, in the list's order.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: >-
+      One terse amendment_log row, first in the log, that names the plan. validate_release_classification asks for such a row whenever the
+      rows file changes. No rule and no other line changes.
+  - file: docs/contracts/structural-assumptions.yaml
+    action: Modify
+    purpose: Row SA-36 (preflight assumes a remote origin with a branch main, and a .venv folder at the project root), and a new amendment_log entry that names the plan and the row.
+  - file: tests/release/test_preflight_modules_ship.py
+    action: Modify
+    purpose: Two new tests, for the rows and the edges, and for loading the seven without the log store. No test that is there changes.
+  - file: tests/test_session_preflight_decomposition.py
+    action: Modify
+    purpose: The frozen export list loses get_backend and read_jsonl, which the operator approved. Nothing else in the file changes.
+bundled_recommendations: [rec-8083]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Labels, two unused imports and wording; nothing takes items from a source to act on.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The seven modules have core_engine rows, the eight imports of them by shipped code are gone from the boundary list, and no import of staying code by shipped code is new.
+  - The seven modules load where scripts/s3_log_store.py is not there.
+  - The preflight entry no longer offers get_backend and read_jsonl. Every other name on the frozen export list is still offered and still checked.
+  - The report and what preflight prints stay as they are, but for the end of the activate hint on Windows and of one error line.
+  - docs/contracts/structural-assumptions.yaml says what preflight takes for granted about the remote, its branch and the virtual environment.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The seven modules ship, no edge between them and staying code is left, and they load without the log store.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/release/test_preflight_modules_ship.py::test_the_generic_modules_import_only_shipped_code
+      tests/release/test_preflight_modules_ship.py::test_the_generic_modules_load_without_the_log_store_that_stays
+    expected: exit 0; red before (the two tests are absent; on main the modules have no row and _common needs the log store).
+    fix_if: an edge is named or a module needs the log store; remove the import, never the module from the test
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The graduated record reversal-monitor-ships already runs the whole test file that holds both tests, so a second record would run them twice.
+  - step: 2
+    phase: pre-deploy
+    action: Against the merge base, only the eight edges into the seven modules went and none is new; the export list lost the two names and nothing else. Run it on the committed build, after a fetch of origin/main.
+    command: |-
+      set -e
+      bin/venv-python - <<'EOF'
+      import ast
+      import subprocess
+
+      from scripts.checks import _common
+      from scripts.checks.contracts import release_import_boundary as boundary
+
+
+      def git(*args):
+          return subprocess.run(["git", *args], capture_output=True, check=True, text=True, encoding="utf-8").stdout
+
+
+      def frozen(text):
+          for node in ast.parse(text).body:
+              if isinstance(node, ast.Assign) and node.targets[0].id == "FROZEN_EXPORTS":
+                  return ast.literal_eval(node.value.args[0])
+
+
+      base = git("merge-base", "HEAD", "origin/main").strip()
+      now, before = boundary.read_side(_common.ROOT).edges, boundary._base_side(_common.ROOT, base).edges
+      names = ("_common", "awaiting_proof", "env_git", "priority_queue", "recs_signals_source", "session_history", "telemetry_health")
+      gone = before - now
+      assert not now - before, now - before
+      assert len(gone) == 8 and all(target in {f"scripts.preflight.{name}" for name in names} for _, target in gone), sorted(gone)
+      print("only the eight edges into the seven modules are gone")
+      path = "tests/test_session_preflight_decomposition.py"
+      old, new = frozen(git("show", f"{base}:{path}")), frozen((_common.ROOT / path).read_text(encoding="utf-8"))
+      assert old - new == {"get_backend", "read_jsonl"} and not new - old, old ^ new
+      print("the export list lost only the two names")
+      EOF
+    expected: exit 0 and both lines printed; red before (no edge has gone).
+    fix_if: an edge is new, another one went, or another name left the list; correct the change, never the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A claim about this branch's own diff; the registered boundary check and the frozen export list hold the result afterwards.
+  - step: 3
+    phase: pre-deploy
+    action: The suites of preflight, its importers and the release table, and the checks that judge the table, the logs, paths, exports and a shipping module's words.
+    command: |-
+      set -e
+      bin/venv-python -m pytest -q -n 4 --randomly-seed=20260710 tests/session/preflight tests/session/test_session_cli_retired.py tests/test_session_preflight_cache_serving.py tests/test_session_preflight_contracts.py tests/test_session_preflight_decomposition.py tests/test_session_preflight_platform_roadmap.py tests/test_session_preflight_report.py tests/release tests/checks/contracts/test_release_import_boundary.py tests/checks/contracts/test_validate_release_classification.py tests/checks/contracts/test_validate_ports_contract.py tests/checks/_common/test_project_resolver.py
+      bin/venv-python - <<'EOF'
+      from scripts.checks import registry
+
+      failed = []
+      for name in ("validate_release_classification", "validate_release_import_boundary", "validate_ports_contract", "validate_project_configuration", "validate_file_location_roots", "validate_contract_drift", "validate_decision_id_patterns", "validate_shipped_decision_citations", "validate_sloc_limits", "validate_verification_registry"):
+          registry.resolve(name)(failed)
+      assert not failed, failed
+      EOF
+    expected: every command exits 0. The same suites and checks pass on main with main's own test files, because they hold what must stay true.
+    fix_if: a check or a test fails; correct the code, the row or the log row, never the assertion or the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Suites and checks that every full tier already runs.
+test_obligations:
+  - source: scripts/preflight/_common.py
+    behavior: the shared helpers need no code that stays
+    verification_step: 1
+    test_selector: tests/release/test_preflight_modules_ship.py::test_the_generic_modules_load_without_the_log_store_that_stays
+    red_green_expectation: red before (the module imports the log store), green after
+  - source: scripts/session/preflight.py
+    behavior: the entry offers every name on the frozen list, which no longer holds the two
+    verification_step: 3
+    test_selector: tests/test_session_preflight_decomposition.py
+    red_green_expectation: green before and after; with the old list the suite fails, because the entry no longer has the two names
+  - source: scripts/preflight/env_git.py
+    behavior: the module ships, and the activate hint still names the command for each operating system
+    verification_step: 3
+    test_selector: tests/session/preflight/test_env_git.py
+    waiver_reason: Only comments and the trailing remark of one printed line change; the suite holds the command that the line gives.
+  - source: scripts/preflight/priority_queue.py
+    behavior: a failed read with working credentials still ends preflight with exit 1
+    verification_step: 3
+    test_selector: tests/session/preflight/test_priority_queue.py
+    waiver_reason: Only the trailing citation of one printed line changes; the suite holds the exit.
+  - source: config/release/classification_rows.yaml
+    behavior: the seven modules ship
+    verification_step: 1
+    test_selector: tests/release/test_preflight_modules_ship.py::test_the_generic_modules_import_only_shipped_code
+    red_green_expectation: red before (the modules have no row), green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: the amendment log names the plan and stays within its limits
+    verification_step: 3
+    test_selector: tests/checks/contracts/test_validate_release_classification.py
+    waiver_reason: One terse log row that changes no behaviour. validate_release_classification in the same step fails when the rows file changes without it.
+  - source: docs/contracts/structural-assumptions.yaml
+    behavior: the new row is well-formed and its owning item is open
+    verification_step: 3
+    test_selector: tests/checks/contracts/test_validate_ports_contract.py::test_real_contract_passes
+    waiver_reason: A recorded assumption changes no behaviour. The test holds the row's form, before and after.
+constraints:
+  - Nothing is loosened (Decision 235) beyond the two names that the operator approved on 2027-01-01. Every other name stays on the frozen list.
+  - No limit, default or report key changes; STRATEGIC_REVIEW_LOOKBACK_DAYS and the 250-rec soft cap ship as they are.
+  - release-classification.yaml gets one terse amendment row (Decisions 282 and 327); no rule, pin or budget changes.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Decision scout (round 1, on 659c3cb5): FLAGS_FOUND. CITE: 211, 235, 282, 294. NOTE on Decision 320 clause 3 (each shipped mechanism declares its enforces edges): it doesn't reach these modules, because clause 1 lists a check, contract, skill, command or hook as a mechanism, and they are library code. Decisions triaged: 284 of 284. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: NS.7 2/5."
+  - "Operator's approval: Benjamin, project chat, 2027-01-01 21:51Z, 'yes, you can update the tests', to the question whether tests/test_session_preflight_decomposition.py may drop the two unused names (and, for later parts, check 37 names at their new home)."
+  - "No consumer: outside the entry, its export list and _common.py itself, no tracked file reads get_backend or read_jsonl through scripts.preflight or scripts.session.preflight. scripts/s3_log_store.py keeps both for its own callers."
+  - "scripts/ci_rca/probe_health.py is the eighth edge: it ships and reads recs_signals_source."
+  - "Kept as they are: Decision numbers in comments and docstrings, which validate_shipped_decision_citations does not judge; the message it would judge loses its number. Nothing asserts either changed line's end."
+  - "Kept as they are, because each passes on the prototype: tests/session/preflight kept, and the graduated records session-cli-retired-tombstone and session-steps-leave-logs-uncommitted kept."
+  - "SA-36 records, and does not change, what an adopter meets: another default branch reads as a failed fetch, and no .venv as a wrong environment, which makes preflight exit 1. Making either a setting is T4.24's work."
+  - "Found and left: rec-7058 (a docstring in priority_queue.py), rec-3628 and rec-3629 (the commit window), rec-4364 (the gauge's reason). None is needed for the move."
+  - "PR 4204 (rec-7811) edits both classification files and structural-assumptions.yaml too. They share only the top of the logs and the lists; whichever merges second takes main in and keeps every row. If SA-36 is taken by then, use the next free number."
+  - "selection_budget: breadth_waived, 85 test files of 1802, because many tests read the release table. The scope is the smallest that ends the eight edges, so the breadth is declared."
+  - "red_overlap 2027-01-01: blocked by rec-8005 alone (slo_breached, no shared file). Deferral: it is fixed by PR 4215 (ed984211), owned by CI Reform and waits only for its closure. The build runs it again; an open telemetry alarm among rec-8128 to rec-8135 is the Agents in GitHub project's and is deferred the same way."
+  - "Prototype: /mnt/project-files/project-config/rec-8083/PROTOTYPE.diff (outside the repository; made on c41e23eb). Steps 1 to 3 pass on it; the boundary list goes from 64 to 56."
+  - "Nothing deploys: no changed path is in a Lambda manifest."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164767397625", scout_input_fingerprint: "v1:fbfdb34cac2219fdfa14262243d0a60a45c31cee601cca2a301867770e67dfc9"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164772152567"
+    findings:
+      - id: "5d:scope.docs/contracts/structural-assumptions.yaml"
+        severity: nit
+        origin: judgement
+        anchor: "scope[6].purpose"
+        subject: "SA-36 takes location scripts/preflight/, status open, owning_item T4.24:c9 and no paths field (the shape of SA-35)."
+        disposition: build-note
+      - id: "5d:scope.config/release/classification_rows.yaml"
+        severity: nit
+        origin: mechanical
+        anchor: "scope[4].purpose"
+        subject: "Put each of the seven rows in its sorted place among the existing scripts/preflight rows, not as one block."
+        disposition: build-note
+      - id: "5d:scope.scripts/preflight/env_git.py"
+        severity: nit
+        origin: judgement
+        anchor: "scope[2].purpose"
+        subject: "The comments are the activate hint remark and check_venv's docstring and comments; the correlation-window audit comment stays."
+        disposition: build-note
+      - id: "12c-1:test_obligations.scripts/session/preflight.py"
+        severity: nit
+        origin: judgement
+        anchor: "test_obligations[1]"
+        subject: "In the new release test, also assert that scripts.session.preflight has neither get_backend nor read_jsonl."
+        disposition: build-note
+      - id: "12c:verification_plan.step.3"
+        severity: nit
+        origin: judgement
+        anchor: "verification_plan[2]"
+        subject: "Fetch origin/main before step 3, as step 2 says, since five of its checks read a diff base."
+        disposition: build-note
+      - id: "12n:scope.tests/test_session_preflight_decomposition.py"
+        severity: nit
+        origin: judgement
+        anchor: "scope[8].purpose"
+        subject: "The decomposition test file only shrinks: add no line there, it is near its size cap."
+        disposition: build-note
+    category_consistency: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "scripts/preflight/_common.py and scripts/session/preflight.py: the two names go, and from the frozen list in tests/test_session_preflight_decomposition.py with them."
+  - "scripts/preflight/env_git.py and priority_queue.py: the wording only."
+  - The seven rows, the amendment row, row SA-36 and its log row.
+  - "tests/release/test_preflight_modules_ship.py: the two tests, and the file's docstring."
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-8083; read it back as closed. rec-6718 stays open for the other parts.
+  - 'Report: what was implemented, verification results, and how many imports the boundary list still holds'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.

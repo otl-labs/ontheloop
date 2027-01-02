@@ -1,5 +1,5 @@
 """rec-6253 acceptance (T4.29 c5, PLAN-plan-critic-flip): plan_critic reads actions on main, Step 9 is flag-conditional, the
-dual-run row is closed with its post-merge sample registered, and the Decisions and coordinator rows carry the words."""
+dual-run row is closed, and the Decisions and coordinator rows carry the words."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from pathlib import Path
 import yaml
 
 from scripts.checks.verification import proof_file
-from scripts.personas.dual_run import registration
 from scripts.session import merge_checks as mc
 
 _REPO = Path(__file__).resolve().parents[3]
@@ -36,18 +35,6 @@ def test_plan_critic_verdict_source_reads_actions() -> None:
     assert ".claude/commands/plan.md" in _row("gates.plan_critic.verdict_source")["readers"]
 
 
-def test_plan_critic_row_is_closed_and_the_sample_is_registered() -> None:
-    doc = yaml.safe_load(_text(registration.PATH))
-    row = doc["personas"]["plan_critic"]
-    assert row["status"] == "closed" and row["n"] is None
-    sample = doc["samples"]["plan_critic"]
-    assert sample["k"] == {"higher": 3, "small": 10}
-    for key in ("standing", "subject", "strata", "selection", "run_protocol", "starter", "judge", "run_surface", "routing"):
-        assert sample[key], key
-    assert set(sample["routing"]) == {"intent", "mechanics"}
-    assert "Decision 302" in sample["starter"] and "never T4.14 grades" in sample["standing"]
-
-
 def test_plan_md_step_9_has_the_actions_lane() -> None:
     text = _text(".claude/commands/plan.md")
     assert "### Actions critique lane (T4.29 c5)" in text
@@ -64,7 +51,7 @@ def test_plan_md_step_9_has_the_actions_lane() -> None:
         "Decision 287",
     ):
         assert phrase in lane, phrase
-    assert "run the Actions critique lane below instead of that dispatch" in text
+    assert "reads actions on origin/main, run the Actions critique lane below" in text
     assert "mark-ready starts no new critic run" in text
 
 
@@ -98,18 +85,15 @@ def test_coordinator_rows_read_the_draft_flow() -> None:
     steps = {s["step"]: s["rule"] for s in doc["lifecycle"]["steps"]}
     assert "or, before mark-ready, of the draft" in steps["critique"]
     assert steps["plan_pr"].startswith("Run validate_plan_documents as CI does before marking the plan PR ready")
-    sample_rule = " ".join(str(doc["coordinator_operations"]["persona_samples"]).split())
-    assert "samples key" in sample_rule and "Decision 302" in sample_rule
 
 
 def test_t4_29_records_the_discretion_flip() -> None:
     roadmap = yaml.safe_load(_text("docs/ROADMAP-PLATFORM.yaml"))
     item = next(i for i in _items(roadmap) if i.get("id") == "T4.29")
     crit = {c["id"]: c for c in item["exit_criteria"]}
-    assert item["status"] == "in_progress"
+    assert item["status"] == "complete"
     for cid in ("c1", "c2", "c4", "c5"):
         assert crit[cid]["status"] == "met" and crit[cid]["met_by"] == "plan-critic-flip", cid
-    assert crit["c6"]["status"] == "open"
     if _turn_budget_proof_is_all_pass():
         assert crit["c3"]["status"] == "met" and crit["c3"]["met_by"] == "plan-critic-turn-budget"
     else:
