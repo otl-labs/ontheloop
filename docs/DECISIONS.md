@@ -2,6 +2,88 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 339: A reviewer on GitHub advises which outdated Low and Medium recs can close, the recs on its lists become public for good, and the operator approves every list (amends Decisions 111, 197, 205 and 264) (Decided)
+
+```yaml
+number: 339
+status: Decided
+decided_date: "2027-01-01"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 2 makes the text of some stored recs public for good, a commitment on what data is exposed and to whom;
+    undone, no rec text could be published on a list. Clause 4's two gate rules, the operator's
+    approval of each list and the missing row the merge gate accepts, serve this reviewer alone, so they stay in this one
+    entry (Decision 279 cl.2).
+amends: [111, 197, 205, 264]
+plan: closing-list-reviewer
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 264 cl.3 and adds to Decision 205 cl.1's closed list, to what Decision 111 lets the public
+    surface hold and to Decision 197's private work-item rows, ratified text that changes only by an entry (Decision 276 cl.7); a note in
+    recommendation-relevance.yaml or a dated note (amendment_forms, both considered) cannot.
+delegates:
+  - key: docs/contracts/recommendation-relevance.yaml#closing_list_kept_off
+    change_rule: operator_approval
+    bounds: {text: "the words, tags and values that keep a rec off a list; no change lets a High or Critical rec or security work onto one"}
+  - key: docs/contracts/recommendation-relevance.yaml#closing_list_answers
+    change_rule: contract_amendment
+    bounds: {text: "close only when code found evidence on main for every part; a passing closing test is never a reason to close"}
+```
+
+**Status:** Decided
+**Date:** 2027-01-01
+**Warehouse ID:** dec-339 (per Decision 84 backfill)
+
+**Problem:** Many open recs ask for work that is done, replaced or without a subject, and nobody judges them at that
+volume. A rec's closing test cannot decide it alone: it often passes while part of what the rec wanted is missing.
+
+**Intent:** Outdated recs leave the backlog without losing the work that is still wanted.
+
+**Decision:**
+1. **The reviewer runs on GitHub (amends Decision 205 cl.1).** The eligible list gains closing-list-reviewer, on a
+   pull request that adds one closing list and changes nothing else. Clause 3 stands: no schedule starts it, and it
+   reads only the committed list and main, never the warehouse.
+2. **What becomes public (amends Decisions 111 and 197).** A closing list holds up to 20 open Low or Medium recs, each
+   with its title, file, context and closing test, and the same of the Low or Medium rec that covers it. That text is
+   public for good. A rec about security work, or whose text holds a value that may not be public, stays off. Whoever
+   makes the list judges that; code refuses by the words, tags and values the contract holds (`closing_list_kept_off`); the
+   reviewer's check fails on what both missed, which stops the closes but cannot make the text private again. Text
+   that passed is not the private operational data that Decision 290's list keeps out, which stands unchanged. Every
+   other work-item row stays private, and no list ships in a release.
+3. **Three answers.** The reviewer writes down each part of what a rec asks for, says whether main holds it and quotes
+   the line that shows it. Code checks each quote and works out the answer: close, needs a new closing test, or stays
+   open. A rec whose test would pass while a part is missing stays open and needs a new test.
+4. **Advice only (amends Decision 264 cl.3).** The answers close nothing. The operator's approval of the list's pull
+   request approves closing the recs answered close, and no others; a rec that changed since the list was made stays
+   open. Decisions 55, 103, 201 and 316 stand unchanged. Closing recs without that approval needs a passed test on
+   known cases, the operator's word after it and a Decision of its own. Until this reviewer has its own settings row,
+   the missing row reads as in_session with runs on: a merge waits for its run and no verdict of it stops one. Every
+   other persona's missing row still refuses.
+5. **Sizes and owners.** The skill `.claude/skills/closing-list-review/SKILL.md` is a new entry in the prose budgets
+   (`ontheloop/checks/prose_budgets.yaml`), at its size when built. The operator owns `docs/plans/closing-lists/` in
+   CODEOWNERS.
+6. **Coverage (Decision 181 cl.2).** Clause 1: tests/personas/test_closing_list_verdict.py (the route) and
+   validate_closing_list (the list travels alone). Clause 2: validate_closing_list, for the limit, the priorities, the
+   words and the values; tags are read only when the list is made, and security work in other words or a value in a
+   form the patterns miss is the maker's and the reviewer's to catch (rec-7953 measures the reviewer). Clause 3:
+   tests/personas/test_closing_list_verdict.py. Clause 4: that only recs answered close are closed is procedural, held
+   by the commands `scripts.closing_list ready` prints from the check that stands on the list's last head, posted by
+   the verdict App (Decisions 271 and 312; rec-6402 owns who approved), and rec-7955 owns the missing settings row.
+   Clause 5: validate_prose_limits and approval-routing.yaml. No list ships: validate_release_classification.
+
+**Options considered:** the code reviewer or the plan critic judging the lists (rejected: every other review would carry
+its instructions); only rec ids on the list, the text read from the warehouse by the review job (rejected: that job would
+need a warehouse login, and its public check would still quote the text); the model's own verdict per rec (rejected:
+nothing would tie it to main); closing at the merge with no approval per list (rejected by the operator until the reviewer
+has passed a test).
+
+**Related:** Decisions 55, 84, 103, 111 (amended), 165, 181, 197 (amended), 201, 205 (amended), 215, 229, 231, 235, 264
+(amended), 271, 276, 279, 280, 290, 302, 311, 312, 316, 320, 323; rec-6402, rec-7951, rec-7953, rec-7954, rec-7955.
+
+---
+
 ## Decision 338: A plan's author may answer a decision-scout BLOCK in the plan instead of pivoting, and the scout judges the answer on a new head (amends Decision 262 clause 2) (Decided)
 
 ```yaml
@@ -3716,6 +3798,8 @@ procedural, held by scout and plan critique; the lists -- approval-routing.yaml'
 **Related:** Decision 286 (superseded), 127, 171 and 209 (amended), 198, 202, 237, 248, 257, 270 (carried forward), 75, 84,
 100, 101, 200, 214, 220, 221, 223, 232, 239, 252, 253, 255, 256; rec-4142, rec-5668.
 
+> **Update (2027-01-01):** Decision 339 cl.2 lets the screened text of Low and Medium recs stand on a public closing list; that text is not the private operational data clause 2 keeps out.
+
 ---
 
 
@@ -5870,6 +5954,8 @@ conditions:
 > **Amended by Decision 311 (2026-12-22):** Clause 4's "adds nothing" for a row reading in_session now covers the verdict only: while that persona's advisory_runs row reads enabled, an agent merge also waits for its routed run on the exact head to complete, through the required persona-verdict-gate check (Decision 311 cl.1-3).
 
 > **Amended by Decision 312 (2026-12-22):** Under clauses 1 and 4 a persona check that concluded BLOCK or REVISE decides that persona's result on its head whatever a later run there concludes; only a new head or the operator's override posted after it clears it (Decision 312 cl.1-3).
+
+> **Amended by Decision 339 (2027-01-01):** Clause 3 does not refuse on the missing rows of closing-list-reviewer alone: until they land they read as in_session with advisory runs on (Decision 339 cl.4).
 
 ---
 
@@ -10070,6 +10156,8 @@ conditions:
 
 > **Amended by Decision 317 (2026-12-24):** Clauses 1 and 2: a completed terraform-plan-trusted.yml run, main's definition on pull_request_target, may start the Terraform plan reviewer's verdict job, which also reads that run's one named digest artifact; no other pull_request_target workflow and no other artifact qualifies. Clause 4: that persona uses the API-key lane before T4.26; the merge-time subagent-plan-review keeps claude -p (Decision 317 cl.1-2).
 
+> **Amended by Decision 339 (2027-01-01):** Clause 1: the eligible list gains closing-list-reviewer, on a pull request that adds one closing list and changes nothing else (Decision 339 cl.1).
+
 > **Amended by Decision 324 (2026-12-29):** Clause 2's "failing, never skipping, off the author allowlist" changes for an outside pull request with an accepted proposal: the verdict job fails it until its checks pass, then the reviewers read it on a team API key within a monthly spending cap. Without an accepted proposal it still fails (Decision 324 cl.3-4).
 
 ---
@@ -10710,6 +10798,8 @@ conditions:
 > **Update (2026-11-02):** Where "platform" or "product" here names a side of On The Loop, read it through the read_as rows of docs/contracts/glossary.yaml (Decision 240); no clause changes.
 
 > **Update (2026-11-03):** Decision 244 reverses this entry's recorded Q1 verdict for decay that fails: graduated records are standing guards the full tier re-runs. T3.7 stays the remedy for records that pass for the wrong reason.
+
+> **Amended by Decision 339 (2027-01-01):** The operator's work-item rows stay private, except the screened text of the Low and Medium recs on a closing list and of those that cover them, which is public for good and never ships (Decision 339 cl.2).
 
 ---
 
@@ -15745,6 +15835,8 @@ repo returns private) or the curated-portal-projection invariant is abandoned.
 **Related:** Decision 76 (the flip), Decision 83 (T2.12 GHAS + branch protection), Decision 101
 (public-content boundary this ratification upholds), Decision 105 (the ratification lane executing
 this).
+
+> **Amended by Decision 339 (2027-01-01):** The public surface may also hold closing lists: the screened text of up to 20 Low or Medium recs each and of the Low or Medium recs that cover them, and nothing else of the operational tables (Decision 339 cl.2).
 
 ---
 
