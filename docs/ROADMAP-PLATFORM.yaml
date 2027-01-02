@@ -1102,12 +1102,14 @@ candidate_decisions:
       advisory. Never-auto-delete holds until the lane's earned rung admits an evidence-gated drop (T3.7 c8).]
       [Amendment 2026-11-03, Decision 244: graduated records are standing guards the full tier re-runs; meta-validation
       (T3.7) stays alarm-not-gate.]
+      [Amendment 2027-01-02, Decision 342: scripts/verifiers/ is retired. "Verifiers" and "validation suite" here mean the
+      registered checks, the graduated records and the scheduled probes of Decision 342 clause 3.]
     gates: [T3.1, T3.6, T3.7, T0.12.5]
     state: pending
     filed_via: pending_log_decision_lambda
     discipline_points:
       - The `checks` kernel is a closed vocabulary governed by this CD; adding a 7th primitive requires a new candidate decision (mirrors CD.12's DQ-marker discipline). It is orthogonal to and does not consume the CD.12 marker budget.
-      - Verifiers and the graduation registry are platform machinery; recs touching scripts/verifiers/ or the registry are automatable: false (Decision 44).
+      - The registered checks and the graduation registry are platform machinery; recs touching the registry are automatable: false (Decision 44).
       - Per-rec verification graduates into validation only after the differential admission gate passes; the registry records the guard target so orphan detection (T3.7) is deterministic.
       - Hard-gate-by-default applies to the behavioural tier only after T3.6 (hermeticity); mechanical checks (command_exit_zero) are hermetic by construction and hard-gate immediately.
       - Scheduled meta-validation (T3.7) is alarm-not-gate and runs on a GitHub Actions schedule, NOT a Lambda. Decision 62 retired the Session E DQ-freshness routine (cron agent -> EC2 -> commit dq-latest.json -> auto-merge); meta-validation here is GH-Actions-scheduled, advisory, and not a merge gate, so it is not that routine. (Separately, 62's no-separate-routine conclusion for live-reader DQ is being revisited under T1.6 because its cheap-live-DQ-on-the-gate premise is invalidated -- CD.21 / Decision 73; that revisit is orthogonal to meta-validation.)
@@ -3515,23 +3517,19 @@ tier_items:
          session-log checks. Gated on telemetry_agent_turns going live (T3.2/T3.3) and
          CD.40 ratification.
 
-      3. CausalChainVerifier - deregistered from scripts/verifiers/__init__.py because
-         its target table (telemetry_process_events) is unprovisioned. On an OIDC runner
-         with valid credentials it emits a heartbeat into staging and then times out (180s
-         query poll), leaving an orphan heartbeat row. Reactivation requires a rewrite
-         against telemetry_agent_turns (owned by the T3.2 causal-chain verifier item) and
-         restoration of its covers globs in validate.py --coverage. Gated on
-         telemetry trust (T3.2/T3.3).
+      3. CausalChainVerifier - deregistered during that bootstrap. Done differently: T3.2's scheduled
+         production probe covers the telemetry chain, and the harness it would have rejoined is
+         retired (Decision 342).
     depends_on: [T2.13, T3.2]    # T3.2 added 2026-06-09 (audit F-022): two of three criteria require telemetry_agent_turns / the rewritten causal-chain verifier (T3.2-era); without the edge this item computed eligible while none of its criteria were satisfiable -- the remaining ops_execution_plans criterion stays T4.2-gated as annotated below
     files_in_scope:
       - config/agent/data_quality/ops.yaml
-      - scripts/verifiers/__init__.py
     exit_criteria:
       - id: c1
         text: "ops_execution_plans DQ block restored in ops.yaml (or table formally retired with rec via ops_data_portal) after provisioning in personal account; waits on T4.2's completion"
         status: open
         blocked_by: [{ref: T4.2, until: complete}]
-      - >-
+      - id: c2
+        text: >-
           Turn-grain telemetry DQ coverage registered in ops.yaml once CD.40 (T3.20's agent-turn
           telemetry capture) is ratified and the turn surface is live (T3.2/T3.3). [Re-grounded by
           PLAN-t2-26-retire-ops-session-log: the original clause framed this as REPLACING the
@@ -3539,12 +3537,14 @@ tier_items:
           at T2.26 having never been provisioned. This criterion's separate telemetry_agent_turns
           staleness, a table CD.40's own body forbids creating, is out of scope and routes to its
           own rec.]
-      - >-
-          CausalChainVerifier re-registered in scripts/verifiers/__init__.py, rewritten to target telemetry_agent_turns, and
-          its covers globs restored in validate.py --coverage (T3.2) [Annotated 2026-10-29, T3.2 completion: superseded by
-          T3.2's scheduled production probe (.github/workflows/telemetry-causal-chain.yml); validate.py runs every registered
-          verifier, so a registered production probe would write production rows on every PR. Re-ground this criterion when
-          T2.15 is planned.]
+        status: open
+      - id: c3
+        text: >-
+          A scheduled production probe proves the telemetry chain from producer to reader, with a separate alarm for
+          each way a session can be lost (T3.2, .github/workflows/telemetry-causal-chain.yml); no check in the
+          pull-request or full tier does it (Decision 342 clause 4).
+        status: met
+        met_by: verifier-harness-checks-stop
     related_candidate_decisions: [CD.17, CD.40]
     effort: M
     strategic: false
@@ -5401,7 +5401,7 @@ tier_items:
         text: "Forward work (audit 9d25d918 CSF-07, high): post-admission decay of a graduated check is detected on a bounded clock -- a graduated shard whose guard target is deleted, or whose check survives every on-target mutant, is flagged within one schedule period with no edit to the shard. Method: discharged by c1's scheduled mutation leg and c3's registry orphan detection; CD.29 mutation plus CD.12 mark-then-drop stay the adequacy mechanism, and a periodic PASS/FAIL standing run is not the remedy (it cannot see permanent-TRUE decay). Evidence: the observed 14-day and 32-day admission-to-retirement intervals are the residual this bounds. [Amendment 2026-11-03, Decision 244: the full tier now re-runs every graduated record and fails on a red one, which bounds decay that fails; this criterion keeps decay that passes (c1 mutation, c3 orphan legs).]"
         status: open
       - id: c8
-        text: "Decision 235 removal rung (forward work): the scheduled meta-validation run also writes a redundancy evidence record per shadowed check -- mutation-on-target subsumption by a retained blocking check, computed by deterministic code from paths in Decision 117 boundary_patterns at the base ref, never an LLM; an empty kill set is never evidence, and a target mutation does not reach stays at the per-change human gate while this item's per-hunk or per-key revert operator at the base ref (from the covered_changed revert in run_verifier_differential) is unbuilt -- and a shadowed check is dropped only with that record and a live, examined shadow window at the lane's earned rung; a shadowed check that fails where every blocking check passed is restored and the lane returns to read_all."
+        text: "Decision 235 removal rung (forward work): the scheduled meta-validation run also writes a redundancy evidence record per shadowed check -- mutation-on-target subsumption by a retained blocking check, computed by deterministic code from paths in Decision 117 boundary_patterns at the base ref, never an LLM; an empty kill set is never evidence, and a target mutation does not reach stays at the per-change human gate while this item's per-hunk or per-key revert operator at the base ref (from the covered_changed revert of run_verifier_differential, in git history since Decision 342 retires it) is unbuilt -- and a shadowed check is dropped only with that record and a live, examined shadow window at the lane's earned rung; a shadowed check that fails where every blocking check passed is restored and the lane returns to read_all."
         status: open
     related_candidate_decisions: [CD.29]
     related_decisions: [235]
@@ -6354,9 +6354,9 @@ tier_items:
       Google-TAP-style flow (merge on the fast presubmit, escalate/close/promote on full validate) so no
       future plan reintroduces an "AWS verifier runner".
 
-      [Status-alphabet note, VF-14, 2026-07-03]: three overlapping status alphabets exist today --
-      PASS/FAIL/WARN/SKIPPED (verifier harness, scripts/verifiers/harness.py), PASS/FAIL (typed-checks
-      kernel, scripts/verification_checks.py), PASS/FAIL/BLOCKED (implement-skill VP table) -- and this
+      [Status-alphabet note, VF-14, 2026-07-03; Decision 342 retires a third, the verifier harness's]: two
+      overlapping status alphabets exist -- PASS/FAIL (typed-checks kernel,
+      scripts/verification_checks.py) and PASS/FAIL/BLOCKED (implement-skill VP table) -- and this
       contract (docs/contracts/executor-ci-handshake.yaml) owns mapping them onto the single callback
       verdict vocabulary the executor consumes (T3.10's acceptance[] unification is the roadmap carrier
       for retiring the standalone `verification` projection this alphabet skew partly reflects).
@@ -6373,7 +6373,7 @@ tier_items:
         text: "FULL_PASS permits promotion / escalation / rec closure; PRE_FAIL / FULL_FAIL routes to ci-rca (Decision 72) -- the main full-validate leg beyond the T4.9a PR --pre / merge MVP slice"
         status: open
       - id: c3
-        text: "VF-14: the contract maps the three overlapping status alphabets (verifier harness PASS/FAIL/WARN/SKIPPED, typed-checks kernel PASS/FAIL, implement-skill VP PASS/FAIL/BLOCKED) onto the single callback verdict vocabulary the executor consumes"
+        text: "VF-14: the contract maps the two overlapping status alphabets (typed-checks kernel PASS/FAIL, implement-skill VP PASS/FAIL/BLOCKED) onto the single callback verdict vocabulary the executor consumes"
         status: open
       - id: c4
         text: "Full test matrix: unit tests cover callback authentication, duplicate-callback idempotency, stale-callback rejection, failed-workflow handling, and SHA-mismatch edge cases beyond the T4.9a MVP slice"

@@ -32,8 +32,8 @@ fixtures -- never imported from another `test_*` module.
 **Later-wave hand-offs (read before decomposing a roster home):**
 (a) The retired executor's three roster homes were deleted with it (rec-5868); nothing remains to decompose
 there.
-(b) Drop-root is safe/chosen because it matches repo precedent (`tests/checks/`,
-`tests/test_verifiers/`) and is collision-free for the fixed 24-home roster (no `scripts/<x>/` vs
+(b) Drop-root is safe/chosen because it matches repo precedent (`tests/checks/`)
+and is collision-free for the fixed 24-home roster (no `scripts/<x>/` vs
 `src/<x>/` subdirectory-name overlap exists). A future collision needs a preserve-root
 exception -- out of scope, flagged on the map itself.
 
