@@ -1,0 +1,330 @@
+schema_version: 7
+slug: changed-files-covered-before-merge
+intent: >-
+  The rule that every changed source file has 100 percent test coverage is enforced only after the merge, so a gap turns main
+  red. With this change the pull request holds each file it changes to the same floor, measured the same way, so the gap shows
+  before the merge (rec-3221).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-changed-files-covered-before-merge.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category: rec-3221, High). No tier_item is claimed.
+closes_criteria: []
+cites: ["dec:159", "dec:208", "dec:281", "dec:325"]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/misc/validate_diff_coverage.py
+    action: Modify
+    purpose: >-
+      Rewritten. measure_changed_files(tests_failed=...) measures each changed source file with the full tier's own functions
+      (test_coverage_checker.check_test_file_exists and check_per_file_coverage) and writes logs/debug/changed-file-coverage.json.
+      missing_package(home) runs a short file's own tests once more and names a left-out, absent package that one of them skips
+      or fails for; such a file is listed as left to the full tier. validate_diff_coverage keeps its name and place, reads that
+      file once, prints each shortfall and each file left, and fails on a shortfall or when nothing was written. Nothing is measured
+      after a failed test run or inside a coverage child (registry.skipped). The added-line report and its CLI modes go.
+    new_imports: [scripts.test_coverage_checker]
+  - file: scripts/validate.py
+    action: Modify
+    purpose: >-
+      The pytest_diff scaffold calls measure_changed_files right after run_pytest_diff and tells it when the selected tests failed,
+      so the measurement is timed in the test half of the budget (Decision 208). The call is here and not in _pytest_diff.py because
+      six glob-gated checks import that module, and validate_pre_glob_closure would then want seven more files in their globs.
+    new_imports: [scripts.checks.misc.validate_diff_coverage]
+  - file: scripts/checks/_pytest_diff.py
+    action: Modify
+    purpose: >-
+      The tracing of the test run and the deferral map go, because only the added-line report read them. What is selected, run
+      and deferred stays as it is.
+  - file: scripts/checks/misc/coverage_baseline.py
+    action: Modify
+    purpose: >-
+      measure_and_check records an error when a child leaves no report or an unreadable one. Today both pass in silence. This
+      is stricter in both tiers. The floor, the baseline file and the child's command stay as they are.
+  - file: scripts/checks/misc/_manifest.py
+    action: Modify
+    purpose: The comment above validate_diff_coverage's entry says why it runs in the fast tier only. The entry itself is unchanged.
+  - file: ontheloop/verification_registry/entries/diff-coverage-reports-uncovered-added-line.yaml
+    action: Modify
+    purpose: >-
+      Edited in place: node_id and guard_symbol name test_uncovered_added_line_fails_the_fast_tier and validate_diff_coverage. The
+      claim stands and is stricter, since a line that no test runs is now reported and also fails the run.
+  - file: tests/checks/misc/test_validate_diff_coverage.py
+    action: Modify
+    purpose: >-
+      Rewritten for the new check: real children on a small repository for a gap, a covered file, a gap older than the change, three
+      ways a left-out package shows, two ways it does not excuse, no report, no test file, and the two cases that measure nothing.
+  - file: tests/checks/misc/test_coverage_baseline.py
+    action: Modify
+    purpose: The two tests that expected a run without a readable report to pass now expect an error naming the file.
+  - file: tests/test_coverage_checker/test_coverage_checker_grandfather.py
+    action: Modify
+    purpose: Two tests about the child's command use a stand-in that writes no report, so they now expect that error.
+  - file: tests/checks/misc/test__manifest.py
+    action: Modify
+    purpose: Two docstrings say what the check does now; no assertion changes.
+  - file: tests/checks/deps/test_package_source_root.py
+    action: Modify
+    purpose: The three assertions on the removed tracing and added-line functions move to get_changed_source_files, which now chooses the files.
+  - file: tests/validate/test_scaffold_coverage.py
+    action: Modify
+    purpose: Gains the test that the fast tier's test phase measures after the tests and says whether they failed.
+  - file: tests/validate/conftest.py
+    action: Modify
+    purpose: A fixture keeps every test of this folder that drives main() from measuring the real checkout.
+  - file: tests/validate/test_pytest_diff.py
+    action: Modify
+    purpose: Two comments that name the deleted test file are corrected; no assertion changes.
+  - file: tests/validate/test_pytest_diff_coverage.py
+    action: Delete
+    purpose: Every test in it is about the removed tracing and deferral map.
+bundled_recommendations: [rec-3221, rec-5640, rec-3232]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Measures the files one change touches inside one run; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "Covers: a changed or new .py file under a source root, held to 100 percent or to its entry in ontheloop/checks/coverage_baseline.yaml, by the tests map_source_to_test names for it, as the full tier does; a mapped file with no test file; a run that leaves no readable report. Not covered, left to the full tier and named in the log: a short file whose own tests skip or fail for a package the pull request job leaves out. Not covered in either tier: a file map_source_to_test has no home for, __init__.py and conftest.py."
+  - On the trees of the two changes that reddened main (6d9924108 and a4a458306) the check names the files main named, and no other.
+  - The measurement is timed in the pytest_diff phase, and the non-test half gains only the reading of one file.
+  - The full tier still runs validate_test_coverage on every batch, and no floor, baseline entry, budget, selection rule or CI job changes.
+  - The added-line report, its CLI modes, the tracing of the test run and the deferral map are gone, with the tests about them, as the approved card says. Every test or assertion that goes or changes is listed in weakening_dispositions, and no other.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The three recs' acceptance tests and the ones that bound them, by name.
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/misc/test_validate_diff_coverage.py::test_uncovered_added_line_fails_the_fast_tier
+      tests/checks/misc/test_validate_diff_coverage.py::test_a_gap_older_than_the_change_fails_although_every_added_line_is_covered
+      tests/checks/misc/test_validate_diff_coverage.py::test_a_file_whose_tests_need_a_left_out_package_is_left_to_the_full_tier
+      tests/checks/misc/test_validate_diff_coverage.py::test_a_skip_for_another_reason_does_not_excuse_a_shortfall
+      tests/checks/misc/test_validate_diff_coverage.py::test_a_measurement_that_leaves_no_report_fails
+      tests/validate/test_scaffold_coverage.py::test_the_test_phase_measures_after_the_tests
+      -q
+    expected: exit 0; red before, because main's check never fails and these tests do not exist
+    fix_if: a parameter id names the case that broke; fix the source, never the expected result
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: >-
+      The record diff-coverage-reports-uncovered-added-line, edited in place by this plan, already holds the first test as a standing
+      guard, and the others run again whenever the check or the fast tier's driver changes.
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Replay of the two merges whose coverage reddened main, each on its own tree: the parent commit plus the merge's diff, with this
+      change's check. Both trees are made in a temporary folder and removed.
+    command: |
+      bin/venv-python - <<'PY'
+      import json, os, shutil, subprocess, sys, tempfile
+      from concurrent.futures import ThreadPoolExecutor
+      from pathlib import Path
+      FILES = ("scripts/checks/misc/validate_diff_coverage.py", "scripts/checks/misc/coverage_baseline.py")
+      RUN = "from scripts.checks.misc import validate_diff_coverage as v; v.measure_changed_files(tests_failed=False)"
+      EXPECTED = {
+          "6d9924108": {"scripts/north_star_shortlist.py"},
+          "a4a458306": {"scripts/checks/contracts/_population.py", "scripts/checks/ops_governance/check_source_registry.py"},
+      }
+      git = lambda *a, **k: subprocess.run(["git", *a], check=True, capture_output=True, **k).stdout
+      def short(sha):
+          with tempfile.TemporaryDirectory() as tmp:
+              tree = Path(tmp) / "tree"
+              git("worktree", "add", "-q", "--detach", str(tree), f"{sha}^")
+              try:
+                  git("apply", "--index", input=git("diff", "--binary", f"{sha}^", sha), cwd=tree)
+                  for name in FILES:
+                      shutil.copy(name, tree / name)
+                      git("update-index", "--assume-unchanged", name, cwd=tree)
+                  env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+                  subprocess.run([sys.executable, "-c", RUN], cwd=tree, env=env, check=True, capture_output=True)
+                  found = json.loads((tree / "logs/debug/changed-file-coverage.json").read_text())
+              finally:
+                  git("worktree", "remove", "--force", str(tree))
+          assert found["skipped"] is None and found["files"], found
+          return {line.split(":", 1)[0] for line in found["short"]}
+      with ThreadPoolExecutor(2) as pool:
+          got = dict(zip(EXPECTED, pool.map(short, EXPECTED)))
+      assert got == EXPECTED, got
+      print("REPLAY-OK")
+      PY
+    expected: exit 0, printing REPLAY-OK
+    fix_if: the assertion prints the files each tree was short on; fix measure_changed_files, never the expected sets
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time replay that needs the full git history and minutes; step 1's tests hold the same rules on a small tree.
+  - step: 3
+    phase: pre-deploy
+    action: The suites around the edited files pass whole.
+    command: >-
+      bin/venv-python -m pytest tests/checks/misc tests/validate tests/test_coverage_checker tests/checks/registry
+      tests/checks/deps/test_package_source_root.py -q -n 4
+    expected: exit 0
+    fix_if: an existing test fails that this plan does not name; fix the source, never the test
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole-directory run that includes the tests this plan changes (vp-red-before.yaml rule v); a replay adds no independent evidence.
+test_obligations:
+  - source: scripts/checks/misc/validate_diff_coverage.py
+    behavior: a changed file below its floor fails the fast tier, and one whose own tests need a left-out package is left to the full tier by name
+    verification_step: 1
+    test_selector: tests/checks/misc/test_validate_diff_coverage.py::test_uncovered_added_line_fails_the_fast_tier
+    red_green_expectation: red before (main's check never fails), green after
+  - source: scripts/validate.py
+    behavior: the test phase measures after the tests, and tells the measurement when they failed
+    verification_step: 1
+    test_selector: tests/validate/test_scaffold_coverage.py::test_the_test_phase_measures_after_the_tests
+    red_green_expectation: red before (nothing is called after the tests), green after
+  - source: scripts/checks/_pytest_diff.py
+    behavior: the changed tests still run once, and a file that needs a left-out package is still deferred
+    verification_step: 3
+    test_selector: tests/validate/test_pytest_diff.py::TestRunPytestDiffSingleExecution
+    waiver_reason: Only the tracing is removed; the named tests and test_pytest_diff_reactive.py hold what stays and pass before and after.
+  - source: scripts/checks/misc/coverage_baseline.py
+    behavior: a child that leaves no readable report is an error, not a pass
+    verification_step: 1
+    test_selector: tests/checks/misc/test_validate_diff_coverage.py::test_a_measurement_that_leaves_no_report_fails
+    red_green_expectation: red before (the file passes in silence), green after
+  - source: scripts/checks/misc/_manifest.py
+    behavior: the check stays in the fast tier only
+    verification_step: 3
+    test_selector: tests/checks/misc/test__manifest.py::TestDiffCoveragePreTierOnlyDisposition
+    waiver_reason: Only a comment changes; the named tests already hold the entry and pass before and after.
+  - source: ontheloop/verification_registry/entries/diff-coverage-reports-uncovered-added-line.yaml
+    behavior: the saved check names a test that exists and that fails without the change
+    verification_step: 1
+    test_selector: tests/checks/misc/test_validate_diff_coverage.py::test_uncovered_added_line_fails_the_fast_tier
+    red_green_expectation: red before (the node does not exist on main), green after
+constraints:
+  - "No floor, baseline entry, time limit or selection rule changes, and the full tier's check stays (Decisions 159, 208, 281, 325)."
+  - No CI job, workflow or package set is added or changed.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - >-
+    Operator approval: given by Benjamin 2027-01-02 15:06Z ("yes write the plan") on the decision card "Write the plan to check test
+    coverage before each merge?". The card names main's own check in place of the report, about 25 s more per pull request, the
+    left-out packages, a crashed measurement that fails in both tiers, and no CI job or time limit changed.
+  - >-
+    The acceptances of rec-3221 and rec-3232 were text searches (rec-3232's asked for a Decision). Both are now tests of this plan,
+    which is stricter; rec-5640's is unchanged. rec-3232's question is settled by this plan: the added-line report is retired, since
+    main judges the whole file and the report would have stopped neither of the two merges that reddened main.
+  - >-
+    Measured on main 5a16e8eba. 369 code merges since 2026-12-18: one file after another adds a median of 10 s, mean 25 s, longest
+    243 s. In the test half this breaks no budget; in the non-test half it would break 50. 424 recently changed files with the pull
+    request's packages: 418 at their floor, 6 short only for a left-out package, all 6 at their floor with the full package set.
+  - >-
+    Why a missing report fails: two measurements at once in one checkout overwrite each other's .coverage.json and both pass today.
+    No such case occurred in 202 full runs on main, so the rule reddens nothing known.
+  - >-
+    How a left-out package is told: only a file that is short has its tests run a second time with -rs, and only a name that
+    requirements-fast.txt leaves out and that cannot be imported counts. So a package that is installed never excuses a shortfall.
+  - >-
+    The saved check's claim is unchanged and its new node is stricter, so the record is edited in place (docs/contracts/verification-registry.yaml).
+  - >-
+    Kept and unedited: the graduated records coverage-baseline-gate-tests, coverage-baseline-reports-diagnostics,
+    coverage-child-integration-deselect, coverage-child-sysmon-core, coverage-timeout-process-group,
+    fast-tier-single-execution-common-case, full-tier-sysmon-core and pre-sequence-fixture-is-package-scoped.
+  - >-
+    Size: _pytest_diff.py shrinks from 499 to about 290 SLOC and test_validate_diff_coverage.py from 490 to about 120, so neither needs a relief step.
+  - >-
+    Selection (selection_budget on 5a16e8eba): 326 modules, predicted test half 312-1192 s against 1110 s, a predicted breach. Declared
+    and not split: validate.py alone selects it, and a whole fast tier on the prototype took 963 s in the test half and 249 s in the other, on a busy 4-core container.
+  - >-
+    red_overlap 2027-01-02: blocked by rec-8157 on age only, nothing shared. Deferral: its failure is repaired on main by 45ca3e49b
+    (PR 4326) and only its closure is open.
+  - >-
+    rec-4453 (the deferral map misses tests that skip at run time) loses its subject with the map; the coordinator closes it after the merge.
+gate_rounds: []
+weakening_dispositions:
+  - {candidate: "[assertion-changed] tests/checks/deps/test_package_source_root.py::test_every_declared_root_is_seen_live", disposition: refactor, cite: "tests/checks/deps/test_package_source_root.py::test_every_declared_root_is_seen_live"}
+  - {candidate: "[assertion-changed] tests/test_coverage_checker/test_coverage_checker_grandfather.py::TestCheckPerFileCoverageDirectoryTarget::test_runs_pytest_against_directory_target", disposition: planned-change, cite: "test_obligations[3]"}
+  - {candidate: "[assertion-changed] tests/test_coverage_checker/test_coverage_checker_grandfather.py::TestPerFileCoverageDottedModuleForm::test_cov_argument_is_dotted_not_slash", disposition: planned-change, cite: "test_obligations[3]"}
+  - {candidate: "[test-file-deleted] tests/validate/test_pytest_diff_coverage.py::*", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/deps/test_package_source_root.py::test_a_changed_package_module_is_traced_for_coverage", disposition: refactor, cite: "tests/checks/deps/test_package_source_root.py::test_a_changed_package_module_is_measured_for_coverage"}
+  - {candidate: "[test-removed] tests/checks/deps/test_package_source_root.py::test_an_undeclared_list_stops_the_diff_run_by_name", disposition: refactor, cite: "tests/checks/deps/test_package_source_root.py::test_an_undeclared_list_stops_the_measurement_by_name"}
+  - {candidate: "[test-removed] tests/checks/deps/test_package_source_root.py::test_changed_and_new_package_lines_reach_diff_coverage", disposition: refactor, cite: "tests/checks/deps/test_package_source_root.py::test_a_changed_and_a_new_package_module_are_measured_for_coverage"}
+  - {candidate: "[test-removed] tests/checks/misc/test_coverage_baseline.py::TestMeasureAndCheck::test_malformed_coverage_json_yields_none", disposition: planned-change, cite: "test_obligations[3]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_coverage_baseline.py::TestMeasureAndCheck::test_missing_coverage_json_yields_none_no_error", disposition: planned-change, cite: "test_obligations[3]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestAbsentSelectionManifestSkip::test_absent_manifest_declares_skipped_not_pass", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestAddedLineNumbersByFile::test_added_lines_recorded_at_correct_new_line_numbers", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestAddedLineNumbersByFile::test_non_python_file_excluded", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestClassCResidualLandsInUncovered::test_integration_only_covered_line_lands_uncovered_not_deferred", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestClassifyFileDiscriminator::test_added_covered_line_not_reported_uncovered", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestClassifyFileDiscriminator::test_added_uncovered_line_reported_uncovered", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestClassifyFileDiscriminator::test_non_executable_line_excluded_from_classification", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestCliModes::test_replay_history_mode_runs_without_error", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestCliModes::test_replay_history_recommends_forward_arm", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestCliModes::test_report_only_flag_never_appends_to_failed", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestCurrentDiffReportIntegration::test_deferred_ratio_above_half_prints_finding", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestCurrentDiffReportIntegration::test_file_absent_from_the_artifact_reaches_the_report_as_uncovered", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestCurrentDiffReportIntegration::test_file_with_empty_added_line_set_is_skipped", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestCurrentDiffReportIntegration::test_mixed_classification_prints_ratio_and_finding", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestCurrentDiffReportIntegration::test_zero_added_lines_is_vacuous", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestDerivedDeferredClasses::test_class_a_affected_set_capped_or_deferred", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestDerivedDeferredClasses::test_class_b_heavy_dependency_exclusion", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestDerivedDeferredClasses::test_class_d_never_a_selection_candidate_unmapped_source", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestDirectoryCoveringTestNotFalselyDeferred::test_directory_result_with_one_selected_member_is_not_deferred", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestExpandCoveringTests::test_directory_expands_to_every_test_module_inside", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestExpandCoveringTests::test_directory_with_no_test_modules_expands_to_empty", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestExpandCoveringTests::test_none_expands_to_empty", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestExpandCoveringTests::test_single_file_expands_to_itself", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestExpandCoveringTestsNeitherFileNorDir::test_nonexistent_extensionless_path_expands_to_empty", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestFileAbsentFromTheCoverageArtifact::test_absent_entry_classifies_every_added_line_uncovered", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestFindCoverageFileEntryFuzzyMatch::test_fuzzy_suffix_match_when_exact_key_absent", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestFindCoverageFileEntryFuzzyMatch::test_no_match_returns_none", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestLoadJsonDecodeError::test_invalid_json_returns_none", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestNeverAppendsToFailed::test_ok_state_with_real_uncovered_line_never_fails", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestNoUsableArtifactSkip::test_every_declared_no_artifact_state_skips_including_the_traced_no_data_one", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestNonZeroReturncodeLegs::test_tracked_leg_nonzero_returncode_returns_empty", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestNonZeroReturncodeLegs::test_untracked_leg_nonzero_returncode_returns_empty", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestReplayHistoryPerCommitLoop::test_commit_with_unresolvable_diff_is_skipped", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestReplayHistoryPerCommitLoop::test_touched_files_tallied_mapped_and_unmapped", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestUntrackedNewFilesLeg::test_tracked_and_untracked_legs_union_without_clobbering", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/checks/misc/test_validate_diff_coverage.py::TestUntrackedNewFilesLeg::test_untracked_new_file_every_line_is_added", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestChangedSourceFileDerivation::test_a_diff_with_no_source_python_files_derives_an_empty_scope", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestChangedSourceFileDerivation::test_only_added_or_modified_src_and_scripts_python_files_are_traced", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestCoverageFlagConstruction::test_changed_sources_write_the_config_and_return_scoped_flags", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestCoverageFlagConstruction::test_degraded_derivation_forces_the_declared_skip_state", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestCoverageFlagConstruction::test_flags_point_at_the_generated_config_never_at_whole_source_trees", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestCoverageFlagConstruction::test_scope_config_write_failure_is_a_loud_skip_not_a_raise", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestCoverageFlagConstruction::test_stale_artifact_unlink_failure_is_a_loud_skip_not_a_raise", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestCoverageFlagConstruction::test_stale_coverage_artifact_is_discarded_before_every_primary_run", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestCoverageFlagConstruction::test_zero_changed_source_files_produces_no_coverage_flags", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestCoverageScopeConfigContent::test_absent_pyproject_still_renders_a_usable_scope_config", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestCoverageScopeConfigContent::test_include_names_exactly_the_changed_sources_as_absolute_paths", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestCoverageScopeConfigContent::test_pyproject_run_and_report_options_are_carried_over", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestCoverageScopeConfigContent::test_source_key_is_dropped_so_include_is_not_ignored", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestCoverageScopeConfigContent::test_sysmon_core_is_selected", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestDeferralMapStateClassification::test_all_files_deferred_writes_that_state", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestDeferralMapStateClassification::test_clean_pass_writes_ok_state", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestDeferralMapStateClassification::test_empty_affected_set_writes_that_state", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestDeferralMapStateClassification::test_genuine_single_invocation_failure_still_writes_ok_state", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestDeferralMapStateClassification::test_reactive_fallback_writes_two_invocation_failure_state", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestPrimaryInvocationCarriesCoverageFlags::test_primary_invocation_has_explicit_cov_fail_under_zero", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestPrimaryInvocationCarriesCoverageFlags::test_reactive_survivor_rerun_carries_no_cov_flags", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestPrimaryInvocationCarriesCoverageFlags::test_untraceable_diff_leaves_the_primary_invocation_untraced", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestTracedRunWithoutAnArtifact::test_traced_run_that_wrote_an_artifact_records_ok", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestTracedRunWithoutAnArtifact::test_traced_run_that_wrote_no_artifact_records_a_declared_skip_state", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestTracedRunWithoutAnArtifact::test_untraced_run_over_an_empty_domain_stays_ok", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestTracedScopeUnionsBothDiffDerivations::test_a_failed_tip_probe_reports_the_derivation_as_degraded", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestTracedScopeUnionsBothDiffDerivations::test_a_file_only_the_tip_derivation_sees_is_still_traced", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestTracedScopeUnionsBothDiffDerivations::test_tip_probe_uses_the_same_base_validate_diff_coverage_classifies_against", disposition: planned-change, cite: "acceptance_criteria[4]"}
+  - {candidate: "[test-removed] tests/validate/test_pytest_diff_coverage.py::TestWriteDeferralMapLoudSkip::test_oserror_on_write_prints_loud_skip_never_raises", disposition: planned-change, cite: "acceptance_criteria[4]"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Rewrite tests/checks/misc/test_validate_diff_coverage.py and the two tests in test_coverage_baseline.py; see them fail.
+  - Write measure_changed_files, missing_package and the new validate_diff_coverage; then the two errors in coverage_baseline.py.
+  - Call the measurement in validate.py's test phase, remove the tracing and the deferral map, delete tests/validate/test_pytest_diff_coverage.py and adapt the other tests in scope.
+  - Edit the saved check's record and the manifest comment.
+  - Check the weakening candidates against weakening_dispositions; another candidate is a plan defect, so stop and report it.
+  - Break step -- try to get a changed file with an uncovered line past the check, by a skip, an import error, a crashed child, a renamed file and a package name in an unrelated skip reason.
+  - Execute Verification Plan -- run each step; loop until pass
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says
+  - "Report: what was implemented, verification results, and the pytest_diff phase time of the PR's own pr-validate run"
+rollback: Revert the merge; coverage is then enforced after the merge only, as today.
