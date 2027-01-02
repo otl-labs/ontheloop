@@ -42,6 +42,16 @@ def _psi() -> float:
         return -1.0
 
 
+def _child_cpu() -> float:
+    use = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return use.ru_utime + use.ru_stime
+
+
+def _net() -> float:
+    rows = [line.split() for line in open("/proc/net/dev", encoding="ascii") if ":" in line and "lo:" not in line]
+    return sum(int(r[1]) + int(r[9]) for r in rows) / 1024
+
+
 class Step:
     def __init__(self, name: str) -> None:
         self.name = name
@@ -67,7 +77,7 @@ def install() -> None:
     real_init = subprocess.Popen.__init__
 
     def init(self: Any, *a: Any, **k: Any) -> None:
-        self._probe_t = time.monotonic()
+        self._probe_t, self._probe_c, self._probe_n = time.monotonic(), _child_cpu(), _net()
         real_init(self, *a, **k)
 
     def communicate(self: Any, *a: Any, **k: Any) -> Any:
@@ -75,7 +85,11 @@ def install() -> None:
         wall = time.monotonic() - self._probe_t
         if wall >= 0.25:
             with _LOCK:
-                _ROWS.append((_STEP[0], self._probe_t, wall, 0.0, str(self.args)[:170]))
+                _ROWS.append((_STEP[0], _net() - self._probe_n, wall, _child_cpu() - self._probe_c, str(self.args)[:170]))
+                text = str(result[0] or "")
+                if "slowest" in text and _STEP[0].startswith(("validate_verification", "experiment")):
+                    for line in text[text.index("slowest") :].splitlines()[1:7]:
+                        print(f"PROBE slowest {_STEP[0]} {line[:170]}")
         return result
 
     real_comm = subprocess.Popen.communicate
@@ -84,8 +98,8 @@ def install() -> None:
 
 
 def _flush(title: str) -> None:
-    for step, _t, wall, _c, args in _ROWS:
-        print(f"PROBE child [{title}] {step} {wall:.2f} {args}")
+    for step, net, wall, cpu, args in _ROWS:
+        print(f"PROBE child [{title}] {step} wall={wall:.2f} cpu={cpu:.2f} net_kb={net:.0f} {args}")
     _ROWS.clear()
 
 
@@ -93,16 +107,11 @@ def _cold() -> None:
     subprocess.run(["sudo", "-n", "sh", "-c", "sync; echo 3 > /proc/sys/vm/drop_caches"], check=False)
 
 
-def _dirty(folder: str) -> None:
-    for n in range(6000):
-        with open(f"{folder}/f{n}", "wb") as fh:
-            fh.write(os.urandom(200_000))
-
-
 def experiments() -> None:
     from scripts.checks.verification.validate_verification_registry import validate_verification_registry as check
 
     _flush("natural")
+    os.environ["PYTEST_ADDOPTS"] = "--durations=6"
     subprocess.run(
         ["sh", "-c", "lscpu | grep 'Model name'; lsblk -o NAME,SIZE,ROTA,TYPE,MOUNTPOINT,SCHED; df -h / /tmp /dev/shm"]
     )
@@ -130,6 +139,3 @@ def experiments() -> None:
     go("warm-disk", None)
     go("warm-shm", "/dev/shm")
     go("cold-disk", None, _cold)
-    go("cold-shm", "/dev/shm", _cold)
-    with tempfile.TemporaryDirectory() as folder:
-        go("dirty-disk", None, lambda: _dirty(folder))
