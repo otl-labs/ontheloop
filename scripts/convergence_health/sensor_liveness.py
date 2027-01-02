@@ -50,7 +50,7 @@ from typing import Any, Callable, Optional, cast
 
 import yaml
 
-from scripts import repo_identity
+from scripts import github_repository
 from scripts.convergence_health.approvals import _make_github_caller
 from scripts.convergence_health.code_drift import _assert_full_history
 from scripts.convergence_health.record import _parse_utc
@@ -526,7 +526,7 @@ def detect_stale_loops(
     token = os.environ.get("GH_TOKEN", "") or os.environ.get("GITHUB_TOKEN", "")
     caller = gh_caller or _make_github_caller(token)
     runner = git_runner or _default_git_runner
-    owner, repo = repo_identity.resolve(owner, repo)
+    owner, repo = github_repository.resolve(owner, repo)
     api_base = f"https://api.github.com/repos/{owner}/{repo}"
     states = _query_workflow_states(caller, api_base)
 
@@ -596,7 +596,7 @@ def stale_peers_for_probe(
     token = os.environ.get("GH_TOKEN", "") or os.environ.get("GITHUB_TOKEN", "")
     caller = gh_caller or _make_github_caller(token)
     runner = git_runner or _default_git_runner
-    owner, repo = repo_identity.resolve(owner, repo)
+    owner, repo = github_repository.resolve(owner, repo)
     api_base = f"https://api.github.com/repos/{owner}/{repo}"
 
     if leg == "cadence":

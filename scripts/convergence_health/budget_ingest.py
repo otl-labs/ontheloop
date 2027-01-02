@@ -75,7 +75,7 @@ import zipfile
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional, cast
 
-from scripts import repo_identity
+from scripts import github_repository
 from scripts.checks._budget_recs import _find_open_budget_breach_rec, breach_acceptance
 from scripts.convergence_health import non_test_growth
 from scripts.convergence_health.approvals import _make_github_caller
@@ -224,7 +224,7 @@ def collect_budget_episodes(
     caller = gh_caller or _make_github_caller(token)
     fetcher = artifact_fetcher or _make_artifact_fetcher(token)
 
-    owner, repo = repo_identity.resolve(owner, repo)
+    owner, repo = github_repository.resolve(owner, repo)
     url = f"https://api.github.com/repos/{owner}/{repo}/actions/artifacts?name={ARTIFACT_NAME}&per_page={per_page}"
     data = caller(url)
     if not data:

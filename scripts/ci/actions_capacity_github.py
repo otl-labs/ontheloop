@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
-from scripts import repo_identity
+from scripts import github_repository
 
 API = "https://api.github.com"
 HEALTH_WORKFLOW = "convergence-health.yml"
@@ -175,7 +175,7 @@ def previous_table(
     repo: Optional[str] = None,
 ) -> Optional[dict[str, Any]]:
     """The newest readable reading among the workflow's last PREVIOUS_RUNS completed main runs, else None (never fatal)."""
-    owner, repo = repo_identity.resolve(owner, repo)
+    owner, repo = github_repository.resolve(owner, repo)
     full = f"{owner}/{repo}"
     spent = 0
 
@@ -264,7 +264,7 @@ def fetch_runs_and_jobs(
     jobs (every attempt). coverage is the end of the newest hour read in full (since when none was). A completed run
     created before evaluate_from that finished before it (less LEAD_IN_MARGIN) is kept but its jobs are not read; a
     completed run whose cache entry has the same run_attempt and updated_at reuses the cached jobs with no call."""
-    owner, repo = repo_identity.resolve(owner, repo)
+    owner, repo = github_repository.resolve(owner, repo)
     base = f"{API}/repos/{owner}/{repo}/actions"
     cursor = _hour_floor(since)
     end = _hour_floor(now)

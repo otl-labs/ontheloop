@@ -12,12 +12,12 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
-from scripts import repo_identity
 from scripts.roadmap import approved_text_github as gh
 from scripts.roadmap import approved_text_provenance as prov
 from scripts.roadmap import approved_words
 from tests.fixtures import merge_step_repos as fx
 
+REPOSITORY = "fixture-owner/fixture-repo"
 HERE = Path(__file__).parent / "fixtures" / "approved_text_github"
 
 
@@ -53,6 +53,11 @@ def approvals_for(*, state: str = "approved", environment: str = "approved-text"
     body[0]["state"] = state
     body[0]["environments"][0]["name"] = environment
     return body
+
+
+@pytest.fixture(autouse=True)
+def _actions_names_the_repository(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", REPOSITORY)
 
 
 class Api:
@@ -195,7 +200,7 @@ def test_lookup_queries_the_approval_workflow_runs_and_stops_at_the_first_match(
     runs += [approval_run(SLUG, DIGEST, main_sha, 9000 + i, conclusion="failure") for i in range(299)]
     verdict, double = _lookup(runs, root, monkeypatch=monkeypatch)
     expected = (
-        f"{gh.API}/repos/{repo_identity.full_name()}/actions/workflows/approved-text-approval.yml/runs"
+        f"{gh.API}/repos/{REPOSITORY}/actions/workflows/approved-text-approval.yml/runs"
         "?event=workflow_dispatch&branch=main&per_page=100&page=1"
     )
     assert verdict.kind == prov.APPROVED and "run 9900" in verdict.detail
@@ -231,6 +236,28 @@ def test_repo_argument_overrides_the_repository_identity(repo, monkeypatch):
     root, main_sha, _ = repo
     _, double = _lookup([], root, monkeypatch=monkeypatch, repo_name="other-owner/other-repo")
     assert "/repos/other-owner/other-repo/actions/workflows/" in double.run_list_calls()[0]
+
+
+def test_resolve_passes_the_callers_repository_to_both_lookups(tmp_path, monkeypatch):
+    asked: list[str | None] = []
+    sidecar = approved_words.parse_sidecar(fx.sidecar_text(SLUG, [BLOCK]))
+
+    def grandfathered(slug, sidecar, root, look, translate=None):
+        look(slug, DIGEST)
+        return prov.Verdict(prov.GRANDFATHERED, "")
+
+    monkeypatch.setattr(gh, "lookup", lambda *a, **_: asked.append(a[4]) or prov.Verdict(prov.MISSING, ""))
+    monkeypatch.setattr(prov, "provenance", grandfathered)
+    args = (SLUG, sidecar, tmp_path, False, prov.Deadline(30))
+    gh.resolve(*args, informational=True, repo="other-owner/other-repo", event_name="pull_request")
+    assert asked == ["other-owner/other-repo"] * 2
+
+
+def test_without_a_repository_name_the_lookup_reads_unverified_and_asks_nothing(repo, monkeypatch):
+    root, main_sha, _ = repo
+    monkeypatch.delenv("GITHUB_REPOSITORY")
+    verdict, double = _lookup([approval_run(SLUG, DIGEST, main_sha)], root, monkeypatch=monkeypatch)
+    assert verdict.kind == prov.UNVERIFIED and "GITHUB_REPOSITORY" in verdict.detail and double.calls == []
 
 
 @pytest.mark.parametrize(
@@ -367,6 +394,14 @@ class TestCli:
         argv = ["wake", "--slug", SLUG, "--sha", "b" * 40, "--digest", DIGEST, "--run-id", "55"]
         assert gh.main(argv) == 1
         assert capsys.readouterr().out.strip() == "wake: ERROR HTTP 500 from x"
+
+    def test_without_a_repository_name_a_command_reports_an_error(self, monkeypatch, capsys):
+        monkeypatch.delenv("GITHUB_REPOSITORY")
+        monkeypatch.setattr(gh, "http_get", Api([]))
+        assert gh.main(["approvals", "--run-id", "7"]) == 2
+        assert gh.main(["wake", "--slug", SLUG, "--sha", "b" * 40, "--digest", DIGEST, "--run-id", "55"]) == 1
+        lines = capsys.readouterr().out.splitlines()
+        assert [line.split(" the ")[0] for line in lines] == ["approvals: ERROR", "wake: ERROR"]
 
 
 class _Response:

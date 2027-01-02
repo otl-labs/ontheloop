@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
-from scripts import repo_identity
+from scripts import github_repository
 from scripts.ci.waiting_apply import unfinished_run_url
 from scripts.convergence_health.record import _parse_utc
 
@@ -86,9 +86,11 @@ def find_stuck_gated_approvals(
     """Return terraform-apply-sandbox runs whose gated-apply job is `waiting` beyond threshold.
 
     gh_caller is injected for testability. When None, reads GH_TOKEN / GITHUB_TOKEN env vars;
-    if neither is set, returns [] without error (graceful degradation).
+    if neither is set, returns [] without error (graceful degradation). RepositoryUnknown propagates.
     """
-    owner, repo = repo_identity.resolve(owner, repo)
+    # The four lookups here stay outside their try blocks on purpose. An unnamed repository is no failed read: caught here
+    # it would answer [] with no call made, so assert_converged, which counts failed calls, would report converged.
+    owner, repo = github_repository.resolve(owner, repo)
     import os  # noqa: PLC0415
 
     if now is None:
@@ -117,12 +119,13 @@ def find_unfinished_apply(
     repo: Optional[str] = None,
 ) -> str:
     """URL of a terraform-apply-sandbox run on main that waits or works, else "" -- also on any error, so a merged
-    change nobody can apply ages as an unapplied one. Listed unfiltered: GitHub's filtered listings can lag (rec-5909).
+    change nobody can apply ages as an unapplied one. RepositoryUnknown propagates.
+    Listed unfiltered: GitHub's filtered listings can lag (rec-5909).
     """
     import json  # noqa: PLC0415
     import os  # noqa: PLC0415
 
-    owner, repo = repo_identity.resolve(owner, repo)
+    owner, repo = github_repository.resolve(owner, repo)
     caller = gh_caller or _make_github_caller(os.environ.get("GH_TOKEN", "") or os.environ.get("GITHUB_TOKEN", ""))
     workflow = f"https://api.github.com/repos/{owner}/{repo}/actions/workflows/terraform-apply-sandbox.yml"
     try:
@@ -143,9 +146,9 @@ def find_reconcile_runs_since(
     stale-rec escalation below does not double-file. gh_caller is injected for testability, same
     pattern as find_stuck_gated_approvals / diagnose_stuck_approvals. Returns [] on any error, a
     None caller result, or a missing GH_TOKEN/GITHUB_TOKEN -- graceful degradation, since this
-    signal only ever SUPPRESSES a file action, it never itself triggers escalation.
+    signal only ever SUPPRESSES a file action, it never itself triggers escalation. RepositoryUnknown propagates.
     """
-    owner, repo = repo_identity.resolve(owner, repo)
+    owner, repo = github_repository.resolve(owner, repo)
     import os  # noqa: PLC0415
 
     token = os.environ.get("GH_TOKEN", "") or os.environ.get("GITHUB_TOKEN", "")
@@ -200,9 +203,9 @@ def diagnose_stuck_approvals(
 
     Read-only diagnostic entrypoint: exercises the real-data parse path without requiring a live
     waiting run. At threshold_hours=0 every run object is parsed and returned. Returns [] on any
-    error or when the caller yields None. Never escalates or writes.
+    error or when the caller yields None. RepositoryUnknown propagates. Never escalates or writes.
     """
-    owner, repo = repo_identity.resolve(owner, repo)
+    owner, repo = github_repository.resolve(owner, repo)
     import os  # noqa: PLC0415
 
     if now is None:

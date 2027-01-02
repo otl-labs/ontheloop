@@ -18,8 +18,7 @@ from scripts.ci import reconcile_target
 from scripts.ops.drain_glue_orphan._github import (
     _APPLY_SANDBOX_DISPATCH_FILE,
     _RECONCILE_DISPATCH_FILE,
-    _REPO_NAME,
-    _REPO_OWNER,
+    _target_repository,
     assert_log_matches_job,
     assert_plan_step_ran,
     converge_guard_review_facts,
@@ -174,8 +173,7 @@ def remove_gate(
         next_action={
             "tool": "mcp__github__actions_run_trigger",
             "method": "run_workflow",
-            "owner": _REPO_OWNER,
-            "repo": _REPO_NAME,
+            **_target_repository(),
             "workflow_id": _RECONCILE_DISPATCH_FILE,
             "ref": "main",
         },
@@ -253,8 +251,7 @@ def converge_gate(
         next_action={
             "tool": "mcp__github__actions_run_trigger",
             "method": "run_workflow",
-            "owner": _REPO_OWNER,
-            "repo": _REPO_NAME,
+            **_target_repository(),
             "workflow_id": _APPLY_SANDBOX_DISPATCH_FILE,
             "ref": "main",
             "inputs": {"acknowledge_red_commit": ack_sha},

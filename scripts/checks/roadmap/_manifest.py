@@ -110,6 +110,8 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/contract_rules.py",
             "scripts/roadmap/**",
             "scripts/repo_identity.py",
+            "scripts/github_repository.py",
+            "scripts/settings/**",
             "scripts/checks/roadmap/**",
             *COMMON_GLOBS,
             *REGISTRY_GLOBS,

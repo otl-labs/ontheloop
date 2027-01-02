@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
 import pytest
 import yaml
 
-from scripts import repo_identity
+from scripts import github_repository
 from src.data.handlers import github_app_token as gat
 from src.data.handlers import workflow_dispatcher_handler as wdh
 
@@ -237,7 +237,7 @@ def test_real_register_has_the_three_rows() -> None:
         if "schedule" in ((lambda d: d.get("on", d.get(True)) or {})(yaml.safe_load(p.read_text(encoding="utf-8"))) or {})
     }
     assert {r["workflow"] for r in register["schedules"].values()} == scheduled
-    assert register["repository"] == repo_identity.full_name()
+    assert register["repository"] == github_repository.full_name()
 
 
 def _write(tmp_path: Path, mutate: Any) -> Path:

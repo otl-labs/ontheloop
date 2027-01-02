@@ -274,11 +274,11 @@ def run_tick(
 def _github_context() -> tuple[Callable[[str], Any], str]:
     import os  # noqa: PLC0415
 
-    from scripts import repo_identity  # noqa: PLC0415
+    from scripts import github_repository  # noqa: PLC0415
     from scripts.convergence_health.approvals import _make_github_caller  # noqa: PLC0415
 
     token = os.environ.get("GH_TOKEN", "") or os.environ.get("GITHUB_TOKEN", "")
-    return _make_github_caller(token), f"https://api.github.com/repos/{repo_identity.full_name()}"
+    return _make_github_caller(token), f"https://api.github.com/repos/{github_repository.full_name()}"
 
 
 def tick(profile: Optional[str] = None) -> dict[str, str]:

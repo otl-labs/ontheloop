@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
-from scripts import repo_identity
+from scripts import github_repository
 from scripts.ci import actions_capacity_github as gh
 from scripts.ci.actions_capacity_contract import Contract, JobRef, load_contract
 
@@ -420,7 +420,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     now = datetime.now(timezone.utc).replace(microsecond=0)
     token = os.environ.get("GH_TOKEN", "") or os.environ.get("GITHUB_TOKEN", "")
-    owner, repo = repo_identity.owner_and_name()
+    owner, repo = github_repository.owner_and_name()
     run_id = os.environ.get("GITHUB_RUN_ID", "")
     caller = gh.JsonCaller(token)
     budget = gh.Budget(contract.window.request_budget_per_tick, contract.window.time_budget_seconds)

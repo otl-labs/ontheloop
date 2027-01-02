@@ -2,10 +2,12 @@
 
 import json
 import urllib.error
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+from ontheloop.paths import use_project
 from scripts.checks.misc.validate_ghas_probe import (
     ProbeAuthError,
     ProbeTransportError,
@@ -19,6 +21,7 @@ from scripts.checks.misc.validate_ghas_probe import (
     validate_ghas_probe,
 )
 from scripts.checks.misc.validate_ghas_probe import _run_cli as _ghas_run_cli
+from tests.fixtures.project_root import make_fixture_project
 
 
 class TestValidateGhasProbe:
@@ -268,6 +271,18 @@ class TestDefaultRepoSlug:
         """CI sets GITHUB_REPOSITORY; the default is only the local fallback."""
         with patch.dict("os.environ", {"GITHUB_REPOSITORY": "someone/elsewhere"}):
             assert _repo() == "someone/elsewhere"
+
+
+def test_a_project_without_a_repository_name_skips_the_check_and_fails_the_runner(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
+    monkeypatch.setenv("GHAS_PROBE_TOKEN", "tok")
+    with use_project(make_fixture_project(tmp_path)):
+        failed: list[str] = []
+        validate_ghas_probe(failed)
+        assert failed == [] and "ports.change_surface.github.repository" in capsys.readouterr().out
+        assert _ghas_run_cli() != 0
 
 
 class TestProbeErrorBranches:

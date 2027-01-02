@@ -21,7 +21,7 @@ from typing import Any
 
 import yaml
 
-from scripts.repo_identity import full_name
+from scripts.repo_identity import RepositoryUnknown, full_name
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_FILE = "ci-rca.yml"
@@ -370,7 +370,7 @@ def main(argv: list[str] | None = None, gh: Gh = gh_api) -> int:
             self_result=args.self_result,
             dry_run=args.dry_run,
         )
-    except GhError as exc:
+    except (GhError, RepositoryUnknown) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     for line in lines:
