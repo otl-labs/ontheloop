@@ -87,6 +87,8 @@ def test_a_record_that_names_a_changed_file_runs_in_the_fast_tier(repo: Path) ->
         ("cat ./docs/router.yaml; exit 1", "none", "docs/router.yaml"),
         ("exit 1", "docs/router.yaml", "docs/router.yaml"),
         ("echo HEAD:docs/router.yaml; exit 1", "none", "docs/router.yaml"),
+        ("echo --config=docs/router.yaml; exit 1", "none", "docs/router.yaml"),
+        ("echo docs/router.yaml:12; exit 1", "none", "docs/router.yaml"),
         ("echo 'from pkg.mod import X'; exit 1", "none", "pkg/mod.py"),
         ("echo pkg.mod.X; exit 1", "none", "pkg/mod.py"),
         ("echo 'import pkg'; echo pkg.sub; exit 1", "none", "pkg/sub/__init__.py"),
@@ -123,6 +125,15 @@ def test_a_record_that_passes_when_run_alone_is_named_load_sensitive(repo: Path,
     _write(repo, "docs/router.yaml", "changed\n")
     assert _run(repo) == []
     assert "load-sensitive (failed in the pool, passed alone): flaky" in capsys.readouterr().out
+
+
+def test_a_committed_rename_runs_records_naming_either_name(repo: Path) -> None:
+    _record(repo, "old-name", "test -f docs/router.yaml")
+    _record(repo, "new-name", "test ! -e docs/moved.yaml")
+    _commit(repo)
+    _git(repo, "mv", "docs/router.yaml", "docs/moved.yaml")
+    _git(repo, "commit", "-q", "-m", "rename")
+    assert sorted(f.split()[2] for f in _run(repo)) == ["new-name", "old-name"]
 
 
 def test_a_record_already_red_on_the_base_does_not_fail_the_change(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -220,6 +231,21 @@ def test_an_unreadable_diff_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert "git diff failed" in _run(make_fixture_project(tmp_path))[0]
 
 
+def test_no_resolvable_base_fails(repo: Path) -> None:
+    _record(repo, "router-cap", _CAP)
+    _commit(repo)
+    _write(repo, "docs/router.yaml", "a\nb\nc\n")
+    _git(repo, "commit", "-q", "-a", "-m", "change")
+    _git(repo, "update-ref", "-d", "refs/remotes/origin/main")
+    assert "git gave no base" in _run(repo)[0]
+
+
+def test_a_base_that_git_cannot_diff_against_fails(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _commit(repo)
+    monkeypatch.setattr(changed_files._common, "status_diff_base", lambda root=None: "no-such-ref")
+    assert "git diff failed" in _run(repo)[0]
+
+
 def test_an_unreadable_base_excuses_nothing(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _record(repo, "router-cap", _CAP)
     _commit(repo)
@@ -231,8 +257,7 @@ def test_an_unreadable_base_excuses_nothing(repo: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(changed_files, "git_worktree", refuse)
     assert "router-cap" in _run(repo)[0]
     monkeypatch.setattr(changed_files._common, "status_diff_base", lambda root=None: None)
-    _git(repo, "update-ref", "-d", "refs/remotes/origin/main")
-    assert "router-cap" in _run(repo)[0]
+    assert changed_files._on_base(repo, {"router-cap"}) == (set(), set())
 
 
 def test_a_missing_known_red_list_fails(repo: Path) -> None:

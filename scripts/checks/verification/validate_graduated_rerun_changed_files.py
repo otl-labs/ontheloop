@@ -60,8 +60,13 @@ def _spellings(path: str) -> set[str]:
 
 
 def _changed_paths(root: Path) -> set[str] | None:
-    """Added, edited, deleted and untracked paths, read with -z so that no name comes back quoted. None when git fails."""
-    base = _common.status_diff_base(root) or "HEAD"
+    """Added, edited, deleted and untracked paths, read with -z so that no name comes back quoted.
+
+    None when git fails or gives no base: a diff against HEAD would miss what is committed and pass quietly.
+    """
+    base = _common.status_diff_base(root)
+    if base is None:
+        return None
     names: set[str] = set()
     for command in (
         ["git", "diff", "--name-only", "--no-renames", "-z", base],
@@ -123,7 +128,7 @@ def validate_graduated_rerun_changed_files(failed: list[str], root: Path | None 
     print(f"=== {_LABEL} ===")
     changed = _changed_paths(tree)
     if changed is None:
-        failed.append(f"{_LABEL}: git diff failed, so the change cannot be read")
+        failed.append(f"{_LABEL}: git diff failed or git gave no base, so the change cannot be read")
         registry.examined(0, unit="graduated_records")
         return
     listed, problem = rerun._load_known_red(tree)
