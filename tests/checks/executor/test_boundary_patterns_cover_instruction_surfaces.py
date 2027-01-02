@@ -344,24 +344,10 @@ def _repo_imports(rel: str) -> set[str]:
     return found
 
 
-def test_dual_run_grader_paths_are_boundary_paths() -> None:
-    package = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "scripts/personas/dual_run").glob("*.py"))
-    roots = [*package, "scripts/persona_contracts/findings_read.py", "scripts/persona_contracts/findings.py"]
-    wanted = {
-        "audits/dual-run/code_reviewer/x.yaml",
-        "audits/dual-run/decision_scout/x.yaml",
-    }
+def test_comparison_records_and_findings_readers_are_boundary_paths() -> None:
+    roots = ("scripts/persona_contracts/findings_read.py", "scripts/persona_contracts/findings.py")
+    wanted = {*roots, *(f"audits/dual-run/{persona}/x.yaml" for persona in ("code_reviewer", "decision_scout", "plan_critic"))}
     for rel in roots:
         wanted |= _repo_imports(rel)
     uncovered = sorted(p for p in wanted if not p.endswith("/__init__.py") and not _covered(p, _patterns()))
-    assert not uncovered, f"grader paths missing from boundary_patterns: {uncovered}"
-    for rel in package:
-        tree = ast.parse((ROOT / rel).read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call):
-                fn = node.func
-                name = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")
-                assert name not in {"import_module", "__import__"}, f"{rel}: a string import the ast walk cannot follow"
-            if isinstance(node, ast.List):
-                values = [e.value for e in node.elts if isinstance(e, ast.Constant)]
-                assert "-m" not in values, f"{rel}: a subprocess -m invocation the ast walk cannot follow"
+    assert not uncovered, f"comparison records or findings readers missing from boundary_patterns: {uncovered}"

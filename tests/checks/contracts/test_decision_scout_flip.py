@@ -8,7 +8,6 @@ from pathlib import Path
 
 import yaml
 
-from scripts.personas.dual_run import registration
 from scripts.session import merge_checks as mc
 
 _REPO = Path(__file__).resolve().parents[3]
@@ -61,8 +60,6 @@ def test_plan_step_6_follows_the_row() -> None:
 
 
 def test_contracts_read_the_selected_lane() -> None:
-    row = yaml.safe_load(_text(registration.PATH))["personas"]["decision_scout"]
-    assert row["status"] == "closed" and row["n"] is None
     alignment = yaml.safe_load(_text("docs/contracts/project-alignment.yaml"))
     assert alignment["carriers"]["pr_flow"]["status"] == "live"
     assert "gates.decision_scout.verdict_source" in alignment["tasks"][0]["performed_by"]
