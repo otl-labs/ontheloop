@@ -9,7 +9,7 @@ Usage:
     bin/venv-python -m scripts.test_coverage_checker --check-tests
     bin/venv-python -m scripts.test_coverage_checker --check-coverage
     bin/venv-python -m scripts.test_coverage_checker --check-tests --check-coverage
-    bin/venv-python -m scripts.test_coverage_checker --check-tests --files src/common/config.py
+    bin/venv-python -m scripts.test_coverage_checker --check-tests --files src/common/neon_api.py
 """
 
 import argparse
@@ -100,7 +100,7 @@ def _grandfathered_source_to_test(source_path: Path) -> Path | None:
     """Pre-inversion (Decision 104 colocation) mapping -- verbatim body, preserved as the
     grandfather oracle every _RETIRING_GRANDFATHER_HOMES entry still resolves through.
 
-    src/**/*.py           -> tests/test_{module}.py  (e.g. src/common/config.py -> tests/test_config.py)
+    src/**/*.py           -> tests/test_{module}.py  (e.g. src/common/neon_api.py -> tests/test_neon_api.py)
     scripts/*.py          -> tests/test_{name}.py     (e.g. scripts/validate.py -> tests/test_validate.py)
     scripts/checks/**/*.py -> tests/test_validate.py  (every extracted check's tests live there,
                               colocated with the pre-decomposition monolith's test file -- Decision 104).
@@ -267,7 +267,7 @@ def _mirror_source_to_test(source_path: Path) -> Path | None:
     Drops the leading root segment, keeps the remaining directory sub-path, and
     names the test test_<stem>.py in that mirrored directory -- e.g.
     scripts/checks/hygiene/validate_prose_allowlist.py ->
-    tests/checks/hygiene/test_validate_prose_allowlist.py; src/common/config.py -> tests/common/test_config.py.
+    tests/checks/hygiene/test_validate_prose_allowlist.py; src/common/neon_api.py -> tests/common/test_neon_api.py.
     A root script (no sub-path, e.g. scripts/validate.py) mirrors to tests/test_validate.py --
     identical to the flat rule, so retiring a root-script home is a no-op unless the source is
     a declared concern-split monolith. A declared concern-split monolith
@@ -336,7 +336,7 @@ def map_source_to_test(source_path: Path, *, planned: frozenset[Path] = frozense
        sub-path, name the file test_<stem>.py (or, for a declared concern-split monolith, the
        test PACKAGE DIRECTORY <mirror-subpath>/<stem>/). Examples: scripts/checks/hygiene/
        validate_prose_allowlist.py -> tests/checks/hygiene/test_validate_prose_allowlist.py;
-       src/common/config.py -> tests/common/test_config.py; scripts/sync/ops.py (concern-split)
+       src/common/neon_api.py -> tests/common/test_neon_api.py; scripts/sync/ops.py (concern-split)
        -> tests/sync/ops/.
 
     WHY drop-root is safe/chosen: it matches established repo precedent (tests/checks/,

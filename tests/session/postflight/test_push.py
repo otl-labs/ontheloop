@@ -69,7 +69,7 @@ class TestCIPollingTimeout:
         data = json.loads(captured.out)
         assert data["status"] == "ci_timeout"
 
-    def test_clears_checkpoint_on_successful_merge(self, capsys: pytest.CaptureFixture) -> None:
+    def test_merges_when_every_check_passes(self, capsys: pytest.CaptureFixture) -> None:
         # gh pr view --json statusCheckRollup: status=COMPLETED, conclusion=SUCCESS means passed
         sr_data = json.dumps(
             {
@@ -101,12 +101,11 @@ class TestCIPollingTimeout:
             patch("scripts.postflight._common._run", side_effect=mock_run),
             patch("session_postflight.time.sleep", return_value=None),
             patch("session_postflight.time.time", return_value=0),
-            patch("scripts.postflight._common.clear_checkpoint") as mock_clear,
         ):
             rc = _postflight.run_push()
 
         assert rc == 0
-        mock_clear.assert_called_once()
+        assert json.loads(capsys.readouterr().out)["status"] == "merged"
 
     def test_does_not_merge_when_a_check_fails(self, capsys: pytest.CaptureFixture) -> None:
         """Reproduces the original bug: pre-commit passes but CI fails — no merge."""
@@ -141,7 +140,6 @@ class TestCIPollingTimeout:
             patch("scripts.postflight._common._run", side_effect=mock_run),
             patch("session_postflight.time.sleep", return_value=None),
             patch("session_postflight.time.time", return_value=0),
-            patch("scripts.postflight._common.clear_checkpoint") as mock_clear,
         ):
             rc = _postflight.run_push()
 
@@ -150,7 +148,6 @@ class TestCIPollingTimeout:
         assert rc == 1
         assert data["status"] == "ci_failed"
         assert "CI" in data["error_summary"]
-        mock_clear.assert_called_once()  # checkpoint cleared on failure too
 
     def test_keeps_polling_while_checks_pending(self, capsys: pytest.CaptureFixture) -> None:
         """Keeps polling when some checks are still pending, stops when all pass."""
@@ -193,7 +190,6 @@ class TestCIPollingTimeout:
             patch("scripts.postflight._common._run", side_effect=mock_run),
             patch("session_postflight.time.sleep", return_value=None),
             patch("session_postflight.time.time", return_value=0),
-            patch("scripts.postflight._common.clear_checkpoint"),
         ):
             rc = _postflight.run_push()
 
