@@ -36,7 +36,8 @@ def stub_env(tmp_path: Path) -> dict[str, str]:
     aws = tmp_path / "bin/aws"
     aws.parent.mkdir(exist_ok=True)
     tfvars = f'account_id = "{ACCOUNT}"\nplatform_dev_external_id = "{PRIVATE}"'
-    aws.write_text(f"#!/bin/bash\ncat <<'EOF'\n{tfvars}\nEOF\n", encoding="utf-8")
+    log = tmp_path / "aws.log"
+    aws.write_text(f"#!/bin/bash\necho \"$*\" >> '{log}'\ncat <<'EOF'\n{tfvars}\nEOF\n", encoding="utf-8")
     aws.chmod(0o755)
     return {**os.environ, "PATH": f"{aws.parent}{os.pathsep}{os.environ['PATH']}"}
 

@@ -279,12 +279,22 @@ def test_no_workflow_files_a_starved_review_and_no_record_says_one_does(record: 
     assert "file-reconcile-starved-rec" not in (ROOT / record).read_text(encoding="utf-8")
 
 
-def test_the_operations_contract_names_the_job_that_reads_the_variables() -> None:
+def test_the_operations_contract_says_what_each_job_reads_the_variables_for(tmp_path: Path) -> None:
     contract = _contract("terraform-cc-web-operations.yaml")
     posture = contract["operator_only_break_glass"]["apply_posture"]
     jobs = _workflow(SANDBOX)["jobs"]
     assert "scripts/ci/trusted_plan_env.sh" in posture and "scripts/ci/trusted_plan_env.sh" in json.dumps(jobs["preview"])
-    assert "gated-apply reads no tfvars" in posture and "tfvars" not in json.dumps(jobs["gated-apply"])
+    gated = json.dumps(jobs["gated-apply"])
+    assert "gated-apply gives terraform no tfvars" in posture and "tfvars" not in gated and "trusted_plan_env" not in gated
+    assert "Each job also reads that parameter once for the redaction check of the approval page it builds" in posture
+    assert f"gated-apply as {ROLE}: `scripts/ci/trusted_plan_env.sh --scrub-only` gives the check" in posture
+    for job, step, mode in (("preview", "page", "show"), ("gated-apply", "same_page", "check")):
+        assert f"scripts/ci/approval_page.py {mode} " in _step(jobs[job], step)["run"]
+    assert show(tmp_path, MIXED).returncode == 0
+    (read,) = (tmp_path / "aws.log").read_text(encoding="utf-8").splitlines()
+    assert read.startswith("ssm get-parameter --name /secret/agent-platform-terraform-personal-tfvars ")
+    script = (ROOT / "scripts/ci/show_plan_names.sh").read_text(encoding="utf-8")
+    assert re.findall(r'trusted_plan_env\.sh" (\S+)', script) == ["--scrub-only"]
     contract.pop("amendment_log")
     assert "guard-BLOCK" not in json.dumps(contract), "the guard's verdict stops no apply"
 
