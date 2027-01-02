@@ -249,7 +249,7 @@ def test_decomposition_hints_resolve_to_one_parent(items):
         "T4.15": {"PLAN-persona-implement-agent"},
         "T4.28": {"PLAN-code-reviewer-add-dual-run", "PLAN-code-reviewer-flip", "PLAN-code-reviewer-remove"},
         "T4.29": {"PLAN-plan-critic-add-dual-run", "PLAN-plan-critic-flip", "PLAN-plan-critic-remove"},
-        "T4.30": {"PLAN-decision-scout-add-dual-run", "PLAN-decision-scout-flip"},
+        "T4.30": {"PLAN-decision-scout-add-dual-run", "PLAN-decision-scout-flip", "PLAN-dual-run-remove"},
         "T4.31": {"PLAN-persona-plan-agent"},
         "T4.32": {
             "PLAN-llm-client-litellm-transport",
