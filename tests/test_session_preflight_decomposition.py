@@ -53,7 +53,6 @@ from scripts.preflight import (
     env_git,
     priority_queue,
     recs_cache,
-    session_history,
     telemetry_health,
 )
 from scripts.preflight.recs_signals_source import RecsSignalInputs
@@ -96,8 +95,6 @@ FROZEN_REPORT_KEYS = frozenset(
         "s3_log_bucket_set",
         "terraform_pending",
         "convergence_health",
-        "last_session",
-        "session_history",
         "open_recommendations",
         "aging_recommendations",
         "non_automatable_recommendations",
@@ -119,7 +116,6 @@ FROZEN_REPORT_KEYS = frozenset(
         "ci_rca_back_validation",
         "dedup_effectiveness_gauge",
         "dedup_effectiveness_escalation",
-        "telemetry_health",
         "recent_main_commits",
         "friction_patterns",
         "recommendation_sync",
@@ -150,7 +146,7 @@ FROZEN_REPORT_KEYS = frozenset(
         "repository_sections",
     }
 )
-assert len(FROZEN_REPORT_KEYS) == 57, "frozen report key list itself drifted -- fix the constant, not the assertion"
+assert len(FROZEN_REPORT_KEYS) == 54, "frozen report key list itself drifted -- fix the constant, not the assertion"
 
 # Frozen export list: every public function + every test-referenced private symbol from the
 # pre-refactor module (facade-resident + all 9 domain modules + _common + the back-compat
@@ -307,11 +303,6 @@ def _base_stub_specs() -> list[tuple[object, str, object]]:
         (priority_queue, "read_priority_queue", []),
         (correlation, "correlate_ci_rca_with_main", {"unresolved": [], "likely_resolved": []}),
         (
-            session_history,
-            "read_session_history",
-            {"status": "ok", "window_days": 2, "recent_sessions": ["stub-session"], "last_session": "stub-session"},
-        ),
-        (
             context_docs,
             "read_context_files",
             {
@@ -388,7 +379,7 @@ class TestReportSchemaFreeze:
     def test_report_key_set_matches_frozen_keys(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
         _, report, _ = _run_stubbed_main(tmp_path, capsys)
         assert set(report.keys()) == FROZEN_REPORT_KEYS
-        assert len(report.keys()) == 57
+        assert len(report.keys()) == 54
 
 
 class TestFacadeCompleteness:
@@ -460,7 +451,7 @@ class TestMockInterceptionThroughFacade:
         assert report["forward_fix_recursion_alert"] == {"marker": "alerts-intercept"}
         assert report["priority_queue"] == [{"marker": "priority-queue-intercept"}]
         assert report["ci_rca_likely_resolved_recs"] == [{"marker": "correlation-intercept"}]
-        assert report["context"] == {"marker": "context-docs-intercept", "recent_sessions": ["stub-session"]}
+        assert report["context"] == {"marker": "context-docs-intercept"}
         assert report["dependabot_stranded_prs"] == {"marker": "dependabot-intercept"}
 
 
