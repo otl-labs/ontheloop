@@ -68,6 +68,7 @@ it and goes on.
 from __future__ import annotations
 
 import ast
+import functools
 import re
 import subprocess
 import sys
@@ -155,6 +156,7 @@ def _hops(node: ast.AST, tainted: dict[str, int]) -> int | None:
     return None
 
 
+@functools.lru_cache(maxsize=4096)
 def root_sites(text: str) -> tuple[list[int], list[int]]:
     """(lines of each outermost counted root, lines of each one-hop sibling read) for one module's source."""
     tree = ast.parse(text)

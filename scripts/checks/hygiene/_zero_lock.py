@@ -134,6 +134,11 @@ class _Lock:
         base_total, head_total = _Counts([], []), _Counts([], [])
         for rel in sorted(base_set | head_set):
             sides = {}
+            if base_total.roots and base_total.gated:
+                for side, held in (("base", base_set), ("head", head_set)):
+                    if rel in held:
+                        self.read(rel, side)
+                continue
             if rel in base_set:
                 sides["base"] = self.count(rel, "base")
             if rel in head_set:
