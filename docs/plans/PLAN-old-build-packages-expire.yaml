@@ -27,7 +27,7 @@ scope:
   action: Modify
   purpose: New commit_key(sha, name) beside _pr_key, returning lambda-packages/commit/<sha>/<name>; every per-commit zip,
     inputs.json and superseded-by.json read and write goes through it. The flat publish keys and the pr/ keys stay. Docstrings
-    follow.
+    and the four messages that print the old key follow.
 - file: scripts/build_lambda_deploy.py
   action: Modify
   purpose: _artifact_s3_key returns the same lambda-packages/commit/<sha>/<name> key; docstrings follow.
@@ -46,7 +46,7 @@ scope:
   action: Modify
   purpose: 'Two lifecycle rules on the data bucket, commit-package-expiry and pull-request-package-expiry, in the shape of
     dispatch-plan-expiry: current copies expire after 30 days, noncurrent ones after 1, uploads abort after 1. lambda-packages-noncurrent-reclaim
-    (rec-4729) is not edited; the two comments that say rec-7720 owns this expiry follow.'
+    (rec-4729) is not edited; every comment that says rec-7720 owns this expiry follows (one on main today).'
 - file: .github/actions/build-ducklake-artifacts/action.yml
   action: Modify
   purpose: The input description and two log lines name the new folder. Words only.
@@ -60,8 +60,9 @@ scope:
 - file: tests/checks/iam_tf/test_ducklake_maintenance_tf_invariants.py
   action: Modify
   purpose: '_HANDOFF_RULES gains the two rules, each pinned exactly. The fixture rule text is built from that table for every
-    row, and the drift case changes to 31 days, because 30 is now a right value for two rows. Near its 500-line cap: the prototype''s
-    net change is one line; if main has grown at build time, move the handoff-rule cases to a module of their own first.'
+    row, and the drift case changes to 31 days, because 30 is now a right value for two rows. Near its 500-line cap: the prototype
+    went from 490 to 491; count again at build time, and if the change would pass 500, move the handoff-rule cases to a module
+    of their own first.'
 - file: tests/checks/iam_tf/test_telemetry_production_catalog_infra.py
   action: Modify
   purpose: prefix_problems allows exactly two named nestings, the two copy folders inside lambda-packages; any other nesting
@@ -108,9 +109,10 @@ acceptance_criteria:
 - 'Covers: s3_key values and prefix locals written as literals in terraform/personal, and the keys commit_key, _artifact_s3_key
   and _pr_key return. Not covered: a copy written by hand outside these folders, and the old folders, which VP 7 clears.'
 - The restore rehearsal stops before it creates anything when the deployed commit's copy is gone, and says what to do (VP
-  2).
+  2 the refusal, VP 3 the order).
 - After the apply the first deploy stores its copies in the new folder (VP 6), and after the operator's own step no copy is
-  left in the old layout, with the deletion undoable for 30 days (VP 7).
+  left in the old layout, neither in a commit folder nor in the local folder that a break-glass deploy writes, with the deletion
+  undoable for 30 days (VP 7).
 verification_plan:
 - step: 1
   phase: pre-deploy
@@ -161,7 +163,8 @@ verification_plan:
   command: gh api -X GET repos/otl-labs/ontheloop/actions/workflows/terraform-apply-sandbox.yml/runs -f branch=main -f event=push
     -f per_page=3 --jq '.workflow_runs[] | "\(.head_sha) \(.conclusion) \(.html_url)"'
   expected: The merge commit's run concluded success, and its plan reads 0 to add, 1 to change, 0 to destroy, naming only
-    aws_s3_bucket_lifecycle_configuration.data_lake.
+    aws_s3_bucket_lifecycle_configuration.data_lake. The command gives the run; the plan is read in that run's Terraform plan
+    and apply step logs.
   fix_if: 'any other address in the plan: the operator does not approve, and the build reports it'
   hermetic: false
   graduation: not-applicable
@@ -170,7 +173,9 @@ verification_plan:
   after_merge_due_days: 3
 - step: 6
   phase: post-deploy
-  action: The first deploy after the merge stores its copies in the new folder.
+  action: 'The first deploy after the merge stores its copies in the new folder. The job id: list the newest successful deploy-ducklake-lambdas
+    run on main whose commit holds this merge (gh api repos/otl-labs/ontheloop/actions/runs/<run id>/jobs) and take its deploy-maintenance
+    job, which must not be skipped.'
   command: 'gh api repos/otl-labs/ontheloop/actions/jobs/__DEPLOY_MAINTENANCE_JOB_ID__/logs | grep -cE ''upload: .* to s3://[^
     ]*/lambda-packages/commit/[0-9a-f]{40}/'''
   expected: 10, one line for each package, and the run's maintenance smoke job succeeded
@@ -195,7 +200,8 @@ verification_plan:
     python3 -I - "$B" "$DELETE" 2>> "$L" <<'PY' || { echo CLEAR_FAILED; exit 1; }
     import json, re, subprocess, sys
     bucket, delete = sys.argv[1], sys.argv[2] == "yes"
-    OLD = re.compile(r"lambda-packages/[0-9a-f]{40}/[^/]+")
+    OLD = re.compile(r"lambda-packages/(?:[0-9a-f]{40}|local)/[^/]+")
+    KEPT = re.compile(r"lambda-packages/(?:[^/]*|(?:commit|pr)/.+)")
 
     def aws(*args, **ask):
         done = subprocess.run(["aws", "s3api", *args, "--output", "json", "--cli-input-json", json.dumps(ask)],
@@ -203,11 +209,18 @@ verification_plan:
         return json.loads(done.stdout or b"{}")
 
     def old_copies():
-        found, ask = [], {"Bucket": bucket, "Prefix": "lambda-packages/", "MaxKeys": 1000}
+        found, unknown, ask = [], set(), {"Bucket": bucket, "Prefix": "lambda-packages/", "MaxKeys": 1000}
         while True:
             page = aws("list-objects-v2", "--no-paginate", **ask)
-            found += [(i["Key"], i["Size"]) for i in page.get("Contents", []) if OLD.fullmatch(i["Key"])]
+            for item in page.get("Contents", []):
+                if OLD.fullmatch(item["Key"]):
+                    found.append((item["Key"], item["Size"]))
+                elif not KEPT.fullmatch(item["Key"]):
+                    unknown.add(item["Key"].split("/")[1])
             if not page.get("IsTruncated"):
+                if unknown:
+                    print("UNKNOWN_FOLDERS", *sorted(unknown)[:5])
+                    sys.exit("a folder that is neither old, commit nor pr")
                 return found
             ask["ContinuationToken"] = page["NextContinuationToken"]
 
@@ -233,10 +246,10 @@ verification_plan:
     PY
     [ "$DELETE" = yes ] && echo CLEAR_OK || echo COUNT_OK )
   expected: 'First run: PRODUCTION_OK, LATEST_DEPLOY_IN_NEW_FOLDER, an OLD_COPIES line, COUNT_OK. Second run: the same, then
-    a DELETED line with left=0, then CLEAR_OK.'
+    a DELETED line with left=0, then CLEAR_OK. OLD_COPIES counts commit folders and the local folder of break-glass deploys.'
   fix_if: 'CLEAR_FAILED: the operator reads /tmp/clear-packages.err; nothing was deleted unless a DELETED line printed, and
     a second run finishes a partial one. A failure before LATEST_DEPLOY_IN_NEW_FOLDER: VP 6 has not happened yet, so wait
-    for it.'
+    for it. UNKNOWN_FOLDERS: nothing was deleted; a folder exists that this plan does not know, so stop and report its name.'
   hermetic: false
   graduation: not-applicable
   after_merge: true
@@ -294,7 +307,7 @@ weakening_dispositions:
   cite: acceptance_criteria[0]
 - candidate: '[assertion-changed] tests/checks/iam_tf/test_telemetry_production_catalog_infra.py::prefix_problems'
   disposition: planned-change
-  cite: acceptance_criteria[0]
+  cite: acceptance_criteria[1]
 constraints:
 - No rescue agents or workaround loops (Decision 55).
 - rec-4729's rule and its test assertions are not edited.
@@ -313,15 +326,16 @@ context:
   Serves NS.3 (spend as a budget).'
 - 'Who reads the copies (read on main e59cb7c5b with PR 3909 merged, and PR 4324''s head): the merge-time comparison reads
   pr/, and a missing copy fails closed with a fresh pull request run as the remedy; the rehearsal reads the deployed commit''s
-  maintenance zip; publish_canary_layers reads its own run''s copy; fetch_reviewed has no caller once PR 4324 is on main.
-  Functions are installed from the zip built in the job.'
+  maintenance zip; publish_canary_layers reads its own run''s copy; fetch_reviewed has no caller at PR 4324''s open head (on
+  main the action still calls it, and it keeps working). Functions are installed from the zip built in the job.'
 - 'Why a folder move: a lifecycle filter is a key prefix, and a 40-character commit folder shares first letters with the flat
   keys.'
 - AWS's lifecycle conflict page says the shorter of two overlapping expirations is honored. It does not show two noncurrent
   rules on one object; if the longer one won, copies would stay 30 days more, which is the safe side.
 - Deletes on this versioned bucket leave markers, so rec-4729's rule keeps the cleared copies for 30 days.
 - 'Tested prototype: /mnt/project-files/aws-bill/rec-7720-prototype.diff (project folder), on PR 3909''s head merged with
-  main. VP 7''s block was run against a stand-in for the AWS command only.'
+  main. VP 7''s block was run against a stand-in for the AWS command only: count, delete, second run, a local folder, an unknown
+  folder and a missing new copy.'
 - rec-5033 (promotion from test to production) is not built; whatever a promotion may ship again must live outside these folders.
   That line goes on rec-5033 when this merges.
 - 'Graduated shards whose test files this plan edits, all kept and unedited: aws-profile-literals-use-resolver-units, build-lambda-content-addressed-key-test,
@@ -347,6 +361,74 @@ gate_rounds:
   verdict: NO_FLAGS
   gate_run_id: https://github.com/otl-labs/ontheloop/runs/165187018370
   scout_input_fingerprint: v1:f04925f6a6ae9328c0ce7a2447c48a58722c7f9a761d516f8bbc9a7bcac929db
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 1
+  nits: 9
+  category_consistency: []
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/165193471648
+  findings:
+  - id: 5d:verification_plan[step=7]
+    severity: blocking
+    origin: judgement
+    anchor: verification_plan[step=7]
+    subject: the block now also counts and clears the local folder, and stops on any folder it does not know
+    disposition: fixed
+  - id: 5d:scope[scripts/ci/ducklake_artifacts.py]
+    severity: nit
+    origin: judgement
+    anchor: scope[scripts/ci/ducklake_artifacts.py]
+    subject: the row names the four messages
+    disposition: fixed
+  - id: 5d:scope[terraform/personal/main.tf]
+    severity: nit
+    origin: mechanical
+    anchor: scope[terraform/personal/main.tf]
+    subject: the row no longer says two comments
+    disposition: fixed
+  - id: 5d:verification_plan[step=6]
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[step=6]
+    subject: the action says how the job id is found
+    disposition: fixed
+  - id: 5d:verification_plan[step=5]
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[step=5]
+    subject: the expected result says where the plan is read
+    disposition: fixed
+  - id: 5d:context[fetch_reviewed-caller-claim]
+    severity: nit
+    origin: judgement
+    anchor: context
+    subject: the claim is tied to PR 4324's open head and says what main does
+    disposition: fixed
+  - id: 12c-1:acceptance_criteria[2]
+    severity: nit
+    origin: mechanical
+    anchor: acceptance_criteria[2]
+    subject: the criterion names VP 2 and VP 3
+    disposition: fixed
+  - id: 5d:weakening_dispositions[prefix_problems]
+    severity: nit
+    origin: mechanical
+    anchor: weakening_dispositions[1]
+    subject: it cites acceptance_criteria[1]
+    disposition: fixed
+  - id: 12n:scope[tests/checks/iam_tf/test_ducklake_maintenance_tf_invariants.py]
+    severity: nit
+    origin: judgement
+    anchor: scope[tests/checks/iam_tf/test_ducklake_maintenance_tf_invariants.py]
+    subject: the row gives both measured counts and says to count again
+    disposition: fixed
+  - id: 12b:affected_artifacts
+    severity: nit
+    origin: judgement
+    anchor: affected_artifacts
+    subject: 'nothing to change: the plan deploys no artifact of its own'
+    disposition: build-note
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
