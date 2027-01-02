@@ -24,7 +24,7 @@ else
   echo BUCKET_UNREADABLE
   exit 1
 fi
-install_terraform && init_root && plan_root "$WORK/head.bin" -lock=false || exit 1
+read_sit_id && install_terraform && init_root && plan_root "$WORK/head.bin" -lock=false || exit 1
 python3 -I "$REPO/scripts/organization_sittings/filter_check.py" "$REPO/tests/fixtures/organization_security_filter_events.json" "$WORK/head.bin.json" \
   2>> "$SITTING_LOG" || echo FILTER_CHECK_FAILED
 echo "HEAD $(git -C "$REPO" rev-parse HEAD)"

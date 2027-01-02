@@ -9,6 +9,12 @@ variable "organization_id" {
   type        = string
 }
 
+variable "sit_account_id" {
+  description = "Id of the SIT account while it is a member; the sitting scripts read it live, and empty means not a member."
+  type        = string
+  default     = ""
+}
+
 variable "alerts_email" {
   description = "Company alerts address; read from the tfvars SecureString the CloudShell blocks fetch."
   type        = string
