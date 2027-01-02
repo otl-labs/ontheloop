@@ -28,7 +28,7 @@ scope:
     action: Modify
     purpose: >-
       One 30-second wait, in the apply that first adds it, between OrganizationAdmin's changed grant and the trusted access that
-      needs it. It never runs again, so later plans do not show it.
+      needs it; the trail waits for the trusted access, and so for the grant too. It never runs again, so later plans do not show it.
   - file: terraform/organization/policies/organization_admin.json.tftpl
     action: Modify
     purpose: >-
@@ -37,7 +37,9 @@ scope:
       TfvarsWrite, whose place at the end an existing red case needs. It gets no right to turn trusted access off, to stop or delete a trail, or to delete log files.
   - file: terraform/organization/sittings/apply.sh
     action: Modify
-    purpose: Reads back whether the trail is an organization trail.
+    purpose: >-
+      Reads back whether the trail is an organization trail (TRAIL_FOR_ORGANIZATION) and whether CloudTrail's service-linked
+      role exists (TRAIL_ROLE present, absent or unreadable).
   - file: terraform/organization/sittings/sit_log_probe.sh
     action: Create
     purpose: >-
@@ -59,7 +61,7 @@ scope:
       "root features dependency dropped" names the full depends_on line, because the file now holds two.
   - file: tests/checks/iam_tf/_organization_sittings.py
     action: Modify
-    purpose: The stub account world knows the two new scripts and counts filter- calls as reads.
+    purpose: The stub account world knows the two new scripts and counts the one call filter-log-events as the read it is; no other verb changes class.
   - file: tests/checks/iam_tf/test_organization_sittings.py
     action: Modify
     purpose: What the two new scripts ask for and print, and apply.sh's new line. The shared wrong-account nodes run both scripts through the stub's lists.
@@ -100,7 +102,7 @@ verification_plan:
     phase: pre-deploy
     action: >-
       The new grants are exact and every red case of the new file turns red; the probe asks only to start logging; the
-      check reads SIT's files and the refused call and prints no number; apply.sh reads the trail's kind back.
+      check reads SIT's files and the refused call and prints no number; apply.sh carries the two read-back lines.
     command: >-
       bin/venv-python -m pytest
       tests/checks/iam_tf/test_organization_trail.py::test_the_admin_role_may_turn_it_on_and_never_off
@@ -143,7 +145,8 @@ verification_plan:
     fix_if: A check names a changed file; fix that file. An unrelated red is checked against main first.
     hermetic: false
     graduation: waive
-    graduation_waiver_reason: A whole fast-tier run; PR CI runs it.
+    graduation_waiver_reason: >-
+      A whole fast-tier run; a graduated check may not invoke scripts.validate (recursion), and PR CI runs this tier on every PR.
   - step: 5
     phase: pre-deploy
     action: >-
@@ -186,12 +189,14 @@ verification_plan:
     expected: >-
       ADMIN_CHAIN_OK; ACCOUNT_OK; VP 5's COUNT and PLAN_DIGEST lines; Apply complete! with 1 added, 9 changed, 0
       destroyed; APPLY_OK; AFTER PLAN_EXIT 0; SIT_PARENT sit; ORG_ACCOUNTS 2; TRAIL_LOGGING True; TRAIL_FOR_ORGANIZATION
-      True; ALARMS 5; MERGE_SHA M.
+      True; TRAIL_ROLE present; ALARMS 5; MERGE_SHA M.
     fix_if: >-
       TREE_MISMATCH, TFVARS_VERSION_CHANGED or APPLY_SKIPPED: nothing was applied; run VP 5's block at M and post this one
       again with its lines. APPLY_FAILED: the trail still logs the management account as before; the operator reports the error
       class from /tmp/org-sitting.err, then the same pair of blocks runs once more at M, which covers a grant that had not
-      settled. Twice: stop and report, never -target or a console edit.
+      settled. Twice: stop and report, never -target or a console edit. TRAIL_ROLE absent: CloudTrail did
+      not make its role, so no member is logged; stop and report. The fix is a pull request that declares the role in trail.tf,
+      never a role made by hand; this account's own logging is unharmed. TRAIL_ROLE unreadable: report the class.
     hermetic: false
     graduation: not-applicable
     after_merge: true
@@ -214,7 +219,7 @@ verification_plan:
       ADMIN_CHAIN_OK; ACCOUNT_OK; SIT_LOGGING True; PROBE_AT with a time; CHANGE_REFUSED with the error's name; M. No account
       number prints.
     fix_if: >-
-      SIT_LOGGING empty: the trail has not reached SIT yet; wait five minutes and paste again, and after a third time stop and
+      SIT_LOGGING empty: with VP 6's TRAIL_ROLE present, the trail has not reached SIT yet; wait five minutes and paste again, and after a third time stop and
       report. CHANGE_ALLOWED: nothing was changed, but SIT can act on the trail; stop and report, and rec-5029 stays blocked.
       CHANGE_REFUSED with no name, or one that is not a refusal (throttling, a missing trail): report it; it is no proof.
     hermetic: false
@@ -238,7 +243,8 @@ verification_plan:
       ADMIN_CHAIN_OK; ACCOUNT_OK; SIT_MEMBERS 1; TRAIL_FOR_ORGANIZATION True; DELIVERY_ERRORS None None; SIT_FILES 1 or more;
       SIT_PROBE_LOGGED 1 or more; M.
     fix_if: >-
-      SIT_FILES 0 or SIT_PROBE_LOGGED 0: wait 15 minutes and paste again, since CloudTrail delivers late at times; still 0, or
+      SIT_FILES or SIT_PROBE_LOGGED with nothing after it: the read was refused, which says nothing of the log; report the class
+      from /tmp/org-sitting.err. Either at 0: wait 15 minutes and paste again, since CloudTrail delivers late at times; still 0, or
       DELIVERY_ERRORS names one: stop and report, and read the bucket's rule for the Organization's prefix first.
     hermetic: false
     graduation: not-applicable
@@ -268,7 +274,9 @@ test_obligations:
     test_selector: tests/checks/iam_tf/test_organization_trail.py::test_the_admin_role_may_turn_it_on_and_never_off
     red_green_expectation: red before (absent), green after
   - source: terraform/organization/sittings/apply.sh
-    behavior: After the apply it prints whether the trail is an organization trail.
+    behavior: >-
+      After the apply it prints whether the trail is an organization trail and whether CloudTrail's role exists. The node reads
+      the script's text, since the stub world has no Terraform; VP 6 is the live proof.
     verification_step: 2
     test_selector: tests/checks/iam_tf/test_organization_sittings.py::test_apply_reads_back_whether_the_trail_covers_the_organization
     red_green_expectation: red before (absent), green after
@@ -298,10 +306,13 @@ context:
     The grants, exact: OrgTrustedAccessIam and OrgServiceLinkedRole keep their one action each and their StringEquals list
     (organizations:ServicePrincipal, iam:AWSServiceName) gains cloudtrail.amazonaws.com, so another service, a missing key or a
     wildcard value is refused; OrgTrailRoleRead is iam:GetRole on role/aws-service-role/cloudtrail.amazonaws.com/AWSServiceRoleForCloudTrail;
-    OrgLogRead is logs:FilterLogEvents and logs:StartQuery on log-group:agent-platform-org-security-cloudtrail:*; LogsRead gains
-    logs:GetQueryResults, which takes no resource. Measured in the prototype: 6,993 characters against the test's limit of under 7,000;
+    OrgLogRead is logs:FilterLogEvents and logs:StartQuery on log-group:agent-platform-org-security-cloudtrail*, which
+    matches the group's ARN with and without AWS's :* ending; LogsRead gains
+    logs:GetQueryResults, which takes no resource. Measured in the prototype: 6,992 characters against the test's limit of under 7,000;
     a longer text is shortened, the limit never raised.
-  - "Prototype, whole code half with tests, on main e59cb7c5b: /mnt/project-files/sit-account-log/PROTOTYPE.diff. 285 organization tests, ruff, terraform fmt and terraform validate pass. Not run: a live plan, any AWS call. Blind advice: ADVICE.md beside it."
+    The new node refuses any granted action, wildcards included, that matches turning trusted access off, registering a delegated
+    administrator, deleting a service-linked role, stopping or deleting a trail, or deleting a log group, stream or retention.
+  - "Prototype, whole code half with tests, on main e59cb7c5b: /mnt/project-files/sit-account-log/PROTOTYPE.diff. 288 organization tests, ruff, terraform fmt and terraform validate pass. Not run: a live plan, any AWS call. Blind advice: ADVICE.md beside it."
   - "V3 resolution: VP 5's operator-run pre-merge plan at the PR head substitutes for pre-merge post-deploy evidence; behavioural acceptance is VP 6 to VP 8, recorded in comments on the merged PR and cited by the proof rows."
   - "Read in provider v5.100.0's source: is_organization_trail is not ForceNew and goes through UpdateTrail. The log-stream grant here already ends in a wildcard, as an organization trail's stream names need."
   - >-
@@ -310,12 +321,12 @@ context:
     the management account and deletes it from every member (API_UpdateTrail); SCPs do not affect a service-linked role
     (Organizations guide, orgs_manage_policies_scps). The guide says creating an organization trail makes the service-linked role;
     it does not say so of an update, so VP 6 decides that one.
-  - "UNPROVEN until its step: the plan's exact shape (VP 5); UpdateTrail making the service-linked role with these grants (VP 6); the name of the error SIT gets (VP 7)."
+  - "UNPROVEN until its step: the plan's exact shape (VP 5); UpdateTrail making the service-linked role with these grants (VP 6's TRAIL_ROLE line); the name of the error SIT gets (VP 7)."
   - "The baseline policy on SIT names no StartLogging, so VP 7's refusal is CloudTrail's own protection, not ours. The policy does not bind the service-linked role, so CloudTrail can still make the trail's shadow in SIT."
-  - "sit_log_probe.sh is no new act outside Terraform in the folder's list: it makes and changes nothing, whichever answer AWS gives. So CLAUDE.md, whose list changes only by approved wording, stays as it is."
+  - "sit_log_probe.sh is no new act outside Terraform in the folder's list: it makes and changes nothing, whichever answer AWS gives. So CLAUDE.md, whose list changes only by approved wording, stays as it is. The message that carries VP 7 tells the operator in plain words that the block makes one call AWS must refuse."
   - "The five alarms now also fire on SIT's events. They are narrowed before SIT's CI starts to apply (rec-5027, rec-5028), and must still alarm when the account field is missing."
   - "rec-5029 waits for VP 8. rec-5059 is the later half: PROD's detectors move to this trail and PROD's own trail retires with PROD's joining (rec-5065)."
-  - "Overlap: PLAN-organization-cost-view (unbuilt) edits management_admin.tf's header and builds after this one; its expected plan lines do not change, since the wait runs once. PLAN-sit-joins-new-organization's pastes are pinned to its own merge commit, so this plan's edit of apply.sh does not reach them."
+  - "Overlap: PLAN-organization-cost-view (unbuilt) edits management_admin.tf's header and builds after this one; once this plan's VP 6 has applied, its expected plan lines are unchanged, since the wait runs once. PLAN-sit-joins-new-organization's pastes are pinned to its own merge commit, so this plan's edit of apply.sh does not reach them."
   - "Kept and unedited graduated records: organization-baseline and organization-sittings-account-check; the second one's node now also runs the two new scripts."
   - "red_overlap 2027-01-02: blocked by rec-8157 past its repair time, shared files none. Deferred: its cause is fixed on main by PR 4326 (45ca3e49b), the rec is only not closed yet, and the operator's standing rule lets other work go on beside a red that is owned."
   - "Approvals at build start: none for the build session. VP 5 to VP 8 are the operator's own CloudShell pastes."
@@ -344,6 +355,23 @@ gate_rounds:
       - {id: "5d:weakening_dispositions", severity: nit, origin: judgement, anchor: "weakening_dispositions", subject: "the scan lists no candidate for the prototype; an execution step says what to do if one appears", disposition: fixed}
       - {id: "5d:verification_plan[7]", severity: nit, origin: judgement, anchor: "verification_plan[7]", subject: "Outside tool: four of the five are in AWS's documentation, now cited in context; the service-linked role on an update stays unproven until VP 6", disposition: fixed}
       - {id: "7:context", severity: nit, origin: judgement, anchor: "context", subject: "the scout's Serves line is in context", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 9
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/165184091036
+    findings:
+      - {id: "5d:verification_plan[step=6].expected", severity: blocking, origin: judgement, anchor: "verification_plan[step=6].expected", subject: "apply.sh prints TRAIL_ROLE through the new read grant; VP 6 expects present and says what absent means", disposition: fixed}
+      - {id: "5c:scope[3]", severity: nit, origin: judgement, anchor: "scope[3]", subject: "the new node refuses wildcard forms of every turn-off and delete verb, with three red cases", disposition: fixed}
+      - {id: "5d:verification_plan[step=2]", severity: nit, origin: judgement, anchor: "verification_plan[step=2]", subject: "the plan says the apply.sh node reads text and VP 6 is the live proof", disposition: fixed}
+      - {id: "5d:verification_plan[step=8]", severity: nit, origin: judgement, anchor: "verification_plan[step=8]", subject: "Outside tool: AWS's page does not settle the ARN ending, so the grant matches both forms; VP 8 tells a refused read from an empty log", disposition: fixed}
+      - {id: "5d:scope[2]", severity: nit, origin: judgement, anchor: "scope[2]", subject: "the trail already depends on the Organization resource, which waits; the scope row now says so", disposition: fixed}
+      - {id: "5d:context[12]", severity: nit, origin: judgement, anchor: "context[12]", subject: "the sentence holds once VP 6 has applied, and says so", disposition: fixed}
+      - {id: "12o:verification_plan[step=4]", severity: nit, origin: judgement, anchor: "verification_plan[step=4]", subject: "the waiver names the recursion refusal", disposition: fixed}
+      - {id: "12c-1:scope[11]", severity: nit, origin: judgement, anchor: "scope[11]", subject: "only filter-log-events counts as a read, not a prefix", disposition: fixed}
+      - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "leave closes_criteria empty and claim no criterion", disposition: build-note}
+      - {id: "6:scope[5]", severity: nit, origin: judgement, anchor: "scope[5]", subject: "the operator is told of the refused call in the message that carries VP 7", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -358,7 +386,7 @@ execution_steps:
   - "Graduate VP 1 as organization-trail-covers-members. Run scripts.checks.verification.validate_weakening_candidates: it lists none for the prototype; a candidate that appears is recorded in this plan's weakening_dispositions in the same PR, citing the test obligation that carries it. Post: VP 4 passes."
   - "Commit; push; PR; CI green, terraform-validate included, and the code_reviewer check's PROCEED on the final head; the operator's GitHub review where CODEOWNERS asks for it. Then wait."
   - "When the thread 'Build moving SIT to the new Organization' says its VP 14 printed OLD_WAY absent, post VP 5 to the operator with the full head sha. Record the returned lines on the PR. A new head re-runs VP 5."
-  - "Merge with scripts.session.merge_pr, with no Resolves trailer (the plan is proof-gated). In the same sitting post VP 6 with M and VP 5's three values, then VP 7, then about 15 minutes later VP 8. Record each in a PR comment naming M, names and counts only."
+  - "Merge with scripts.session.merge_pr, with no Resolves trailer (the plan is proof-gated). In the same sitting post VP 6 with M and VP 5's three values, then VP 7 with its one refused call named in plain words, then about 15 minutes later VP 8. Record each in a PR comment naming M, names and counts only."
   - "The proof PR (docs/plans/proof/, one row per after-merge step) with Resolves: rec-7975. Then update rec-5029 (its trail row is met), rec-5027 and rec-5028 (narrow the five alarms before SIT's CI applies) and rec-5059 (the trail it moves PROD's detectors to is live), and tell the threads that own rec-7918 and SIT's move that the root is free."
   - "Execute Verification Plan: run each step; loop until pass; on an unrecoverable V3 failure stop and RCA (Decision 55)."
   - "Report: what was implemented, each step's lines and the merge SHA."
