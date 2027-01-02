@@ -2,10 +2,10 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
-## Decision 342: The empty verifier harness is retired; a repository-wide check is a registered check, a graduated record or a scheduled probe (amends Decisions 60 and 178) (Decided)
+## Decision 343: The empty verifier harness is retired; a repository-wide check is a registered check, a graduated record or a scheduled probe (amends Decisions 60 and 178) (Decided)
 
 ```yaml
-number: 342
+number: 343
 status: Decided
 decided_date: "2027-01-02"
 kind:
@@ -25,7 +25,7 @@ significance:
 
 **Status:** Decided
 **Date:** 2027-01-02
-**Warehouse ID:** dec-342 (per Decision 84 backfill)
+**Warehouse ID:** dec-343 (per Decision 84 backfill)
 
 **Problem:** scripts/verifiers/ runs repository-wide verifiers, and has held none since Decision 178 clause 5 emptied
 it on 2026-08-27 and kept it for later ones. None came: the one that was planned became a scheduled probe (T3.2).
@@ -56,7 +56,7 @@ folder that does not exist).
 that nothing imports the harness; cl.3 to cl.5 -- advisory.
 
 ```yaml reversal-conditions
-decision: 342
+decision: 343
 review_by: 2027-07-02
 on_trigger: "re-decide via /plan"
 conditions:
@@ -12637,7 +12637,7 @@ reviewed, and recorded here, and the guard's retirement is disclosed rather than
 
 > **Update (2026-11-02):** Where "platform" or "product" here names a side of On The Loop, read it through the read_as rows of docs/contracts/glossary.yaml (Decision 240); no clause changes.
 
-> **Amended by Decision 342 (2027-01-02):** Clause 5's second half ends: no later verifier joins the harness, so it is retired with the three checks that serve it alone. A new repository-wide check goes where Decision 342 clause 3 says.
+> **Amended by Decision 343 (2027-01-02):** Clause 5's second half ends: no later verifier joins the harness, so it is retired with the three checks that serve it alone. A new repository-wide check goes where Decision 343 clause 3 says.
 
 ---
 
@@ -18162,7 +18162,7 @@ Migrate the surface to two named tiers:
 
 > **2026-05 migration update:** The self-hosted EC2 runner substrate referenced in the Substrate field and migration Steps 3-5 was retired 2026-05-28 (CD.21); CI now runs on GitHub-hosted runners (`ubuntu-latest`) with OIDC. The two-tier validation model and both named tiers are unchanged; the substrate switch is transparent to the validation contract. See Decision 73.
 
-> **Amended by Decision 342 (2027-01-02):** The presubmit tier runs no V3 verifiers any more, and the `--coverage` advisory is retired with the verifier harness it reported on. Both tiers are otherwise unchanged.
+> **Amended by Decision 343 (2027-01-02):** The presubmit tier runs no V3 verifiers any more, and the `--coverage` advisory is retired with the verifier harness it reported on. Both tiers are otherwise unchanged.
 
 ---
 

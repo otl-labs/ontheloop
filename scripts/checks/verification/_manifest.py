@@ -12,7 +12,7 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_verification_harness",
         module="scripts.checks.verification.validate_verification_harness",
-        # tier-demotion-approved: dec-342 retired with the verifier harness (Decision 342 cl.2)
+        # tier-demotion-approved: dec-343 retired with the verifier harness (Decision 343 cl.2)
     ),
     Entry(
         name="validate_hermeticity_flags",
@@ -58,12 +58,12 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_verifier_hermeticity",
         module="scripts.checks.verification.validate_verifier_hermeticity",
-        # tier-demotion-approved: dec-342 retired with the verifier harness (Decision 342 cl.2)
+        # tier-demotion-approved: dec-343 retired with the verifier harness (Decision 343 cl.2)
     ),
     Entry(
         name="validate_verifier_same_pr_guard",
         module="scripts.checks.verification.validate_verifier_same_pr_guard",
-        # tier-demotion-approved: dec-342 retired with the verifier harness (Decision 342 cl.2)
+        # tier-demotion-approved: dec-343 retired with the verifier harness (Decision 343 cl.2)
     ),
     Entry(
         name="validate_verification_registry",
