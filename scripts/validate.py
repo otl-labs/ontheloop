@@ -345,7 +345,9 @@ def main() -> None:
                     print("mypy: type errors found in changed files (informational - not blocking). Fix progressively.")
 
         def _scaffold_pytest_diff() -> None:
-            with suite_temp_root():
+            from scripts.checks.misc.validate_diff_coverage import measuring_changed_files  # noqa: PLC0415
+
+            with measuring_changed_files(failed), suite_temp_root():
                 run_pytest_diff(changed_tests, failed)
 
         scaffold_fns = {
