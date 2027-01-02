@@ -15,7 +15,7 @@ phase: >-
 closes_criteria: []
 amends: []
 introduces: []
-cites: [dec:100, dec:181, dec:235, dec:237, dec:252, dec:256, dec:283, dec:290]
+cites: [dec:100, dec:181, dec:223, dec:235, dec:237, dec:252, dec:256, dec:282, dec:283, dec:290]
 scope:
   - file: terraform/organization/cost_view.tf
     action: Create
@@ -40,11 +40,11 @@ scope:
   - file: tests/checks/iam_tf/test_organization_cost_view.py
     action: Create
     purpose: rec-7918's acceptance node, the role's way in, OrganizationAdmin's added grant, the exact list of the root's IAM resources and the alerts, each with red cases.
-  - file: tests/checks/iam_tf/test_organization_admin_grant.py
+  - file: tests/checks/iam_tf/_organization_admin_grant.py
     action: Modify
     purpose: >-
-      The operator group holds exactly two named policies where the test said one; a third stays red. The operator
-      approved this change on 2026-12-31. No net line is added (the file is at 496 of 500 SLOC).
+      group_problems, which test_organization_admin_grant.py runs, expects the operator group to hold exactly two named
+      policies where it said one; a third stays red. The operator approved this change on 2026-12-31. No net line is added.
   - file: docs/DECISIONS.md
     action: Modify
     purpose: A dated Update on Decision 252 (approved wording).
@@ -57,7 +57,7 @@ scope:
 bundled_recommendations: [rec-7918]
 followon_recs: [rec-7933]
 infrastructure_dependencies:
-  - "terraform/organization is admin-only: the operator applies it from AWS CloudShell in the management account (Decision 256 cl.3), one apply at a time and never while rec-7725's pre-merge plan waits for its apply."
+  - "terraform/organization is admin-only: the operator applies it from AWS CloudShell in the management account (Decision 256 cl.3), one apply at a time. VP 7 to VP 9 start only after rec-7725's VP 13 has applied SIT's import: its VP 12 and VP 13 plan from its own merge commit, which lacks this plan's files, so they would plan to delete what VP 9 creates."
   - "Live adds: 8 creates, 0 changes, 0 deletes, 0 USD a month (console, ready-made dashboards, an alert-only budget and anomaly detection carry no charge). VP 6's block makes a few Cost Explorer calls at 0.01 USD each."
 acceptance_criteria:
   - "The cost role's only policy is an exact list of reads, it admits only user org-admin-operator with MFA, and the operator group gains nothing but the switch to it (VP 1, VP 2)."
@@ -103,7 +103,7 @@ verification_plan:
     phase: pre-deploy
     action: The organization test files whole. Terraform's own formatting and validation are CI's (terraform-validate), so no step needs the binary here.
     command: >-
-      bin/venv-python -m pytest tests/checks/iam_tf/test_organization_admin_grant.py
+      bin/venv-python -m pytest tests/checks/iam_tf/test_organization_admin_grant.py tests/checks/iam_tf/test_cloudtrail_write_grant_scoped.py
       tests/checks/iam_tf/test_organization_baseline.py tests/checks/iam_tf/test_organization_alarms.py
       tests/checks/iam_tf/test_organization_sittings.py tests/checks/iam_tf/test_organization_cost_view.py -q
     expected: exit 0, every test passes. On the PR, CI's terraform-validate job is green for the root.
@@ -145,7 +145,8 @@ verification_plan:
       the plan PR; the build only reads them there, and in the usual order they are older than the build. The block reads
       AWS's own Cost Explorer (Decision 100): AWS's Cost and Usage Report could carry past months only after a new report, a
       delivery grant and a support case answered before SIT moves. The window is the current month and the 13 before it, all
-      that Cost Explorer holds (https://docs.aws.amazon.com/cost-management/latest/userguide/ce-what-is.html). It writes four files to a dated folder of the private
+      that Cost Explorer holds (https://docs.aws.amazon.com/cost-management/latest/userguide/ce-what-is.html), asked for in
+      two halves, since no AWS page says whether one request may span more than 12 months. It writes four files to a dated folder of the private
       data-lake bucket and prints counts, the first month with spend and whether the last full month is final, never a figure or an account
       number.
     command: |
@@ -159,7 +160,7 @@ verification_plan:
       import datetime, json, subprocess, sys
       today = datetime.datetime.now(datetime.timezone.utc).date()
       back = today.year * 12 + today.month - 1 - 13
-      start = f"{back // 12}-{back % 12 + 1:02d}-01"
+      start, half = (f"{m // 12}-{m % 12 + 1:02d}-01" for m in (back, back + 7))
       last = (today.replace(day=1) - datetime.timedelta(days=1)).strftime("%Y-%m")
       VIEWS = {
           "monthly-account-service": ("MONTHLY", ["LINKED_ACCOUNT", "SERVICE"]),
@@ -168,25 +169,28 @@ verification_plan:
           "daily-account-service": ("DAILY", ["LINKED_ACCOUNT", "SERVICE"]),
       }
       for name, (grain, groups) in VIEWS.items():
-          ask = {"TimePeriod": {"Start": start, "End": today.isoformat()}, "Granularity": grain,
+          ask = {"Granularity": grain,
                  "Metrics": ["UnblendedCost", "AmortizedCost", "UsageQuantity"],
                  "GroupBy": [{"Type": "DIMENSION", "Key": k} for k in groups]}
           pages, rows, first, final = [], 0, "", "no"
-          while True:
-              out = subprocess.run(["aws", "ce", "get-cost-and-usage", "--region", "us-east-1", "--output", "json",
-                                    "--cli-input-json", json.dumps(ask)], check=True, stdout=subprocess.PIPE).stdout
-              page = json.loads(out)
-              pages.append(page)
-              for period in page["ResultsByTime"]:
-                  rows += len(period["Groups"])
-                  day = period["TimePeriod"]["Start"]
-                  if period["Groups"] and not first:
-                      first = day[:7]
-                  if day[:7] == last and not period["Estimated"]:
-                      final = "yes"
-              if not page.get("NextPageToken"):
-                  break
-              ask["NextPageToken"] = page["NextPageToken"]
+          for begin, end in ((start, half), (half, today.isoformat())):
+              ask["TimePeriod"] = {"Start": begin, "End": end}
+              ask.pop("NextPageToken", None)
+              while True:
+                  out = subprocess.run(["aws", "ce", "get-cost-and-usage", "--region", "us-east-1", "--output", "json",
+                                        "--cli-input-json", json.dumps(ask)], check=True, stdout=subprocess.PIPE).stdout
+                  page = json.loads(out)
+                  pages.append(page)
+                  for period in page["ResultsByTime"]:
+                      rows += len(period["Groups"])
+                      day = period["TimePeriod"]["Start"]
+                      if period["Groups"] and not first:
+                          first = day[:7]
+                      if day[:7] == last and not period["Estimated"]:
+                          final = "yes"
+                  if not page.get("NextPageToken"):
+                      break
+                  ask["NextPageToken"] = page["NextPageToken"]
           if not rows:
               sys.exit(f"{name}: no rows")
           with open(f"{sys.argv[1]}/{name}.json", "w", encoding="utf-8") as handle:
@@ -213,8 +217,8 @@ verification_plan:
   - step: 7
     phase: pre-deploy
     action: >-
-      OPERATOR STEP, once, in the MANAGEMENT account, signed in as root with MFA, after CI is green, the code_reviewer
-      PROCEED and the operator's GitHub review on the head. First paste this read-only block: go on only after ROOT_OK and ACCOUNT_OK
+      OPERATOR STEP, once, in the MANAGEMENT account, signed in as root with MFA, after rec-7725's VP 13 printed APPLY_OK, CI is green, and the
+      code_reviewer PROCEED and the operator's GitHub review are on the head. First paste this read-only block: go on only after ROOT_OK and ACCOUNT_OK
       (BUDGET_LINES 0 is right the first time). Then in the console: Account page, turn on "IAM user and role
       access to Billing information"; open Cost Explorer once; in Cost Anomaly Detection delete the subscription and
       monitor AWS made by default, if listed (AWS allows one service monitor per account and VP 9 creates ours; the block asks from the project region, as VP 9's
@@ -254,8 +258,8 @@ verification_plan:
       CLONE_FAILED; exit 1; }; echo 'Runs terraform -chdir=terraform/organization plan -lock=false; go on only after caller-arn check:
       ADMIN_CHAIN_OK'; bash "$D/repo/terraform/organization/sittings/preplan.sh" )
     expected: >-
-      caller-arn check: ADMIN_CHAIN_OK; ACCOUNT_OK; ROOT_MFA 1; ROOT_KEYS 0; BUCKET_OWNED; TF_VERSION; TFVARS_VERSION;
-      ROOT_TREE; exactly these COUNT lines: 1 create aws_budgets_budget, 1 create aws_ce_anomaly_monitor, 1 create
+      caller-arn check: ADMIN_CHAIN_OK; ACCOUNT_OK; ROOT_MFA 1; ROOT_KEYS 0; ORG_ACCOUNTS 2; ORG_CREATED; BUCKET_OWNED; SIT_MEMBERS 1; TF_VERSION;
+      TFVARS_VERSION; ROOT_TREE; exactly these COUNT lines: 1 create aws_budgets_budget, 1 create aws_ce_anomaly_monitor, 1 create
       aws_ce_anomaly_subscription, 1 create aws_iam_group_policy, 1 create aws_iam_role, 2 create aws_iam_role_policy, 1 create
       terraform_data; no IMPORT_CHANGE, update or delete; PLAN_DIGEST; PLAN_EXIT 2; FILTERS OK; HEAD equal to the PR
       head. The operator sends the printed lines; the build posts them on the PR.
@@ -281,7 +285,7 @@ verification_plan:
       FETCH_HEAD; } || { echo CLONE_FAILED; exit 1; }; bash "$D/repo/terraform/organization/sittings/apply.sh" $A )
     expected: >-
       caller-arn check: ADMIN_CHAIN_OK; ACCOUNT_OK; VP 8's COUNT and PLAN_DIGEST lines; Apply complete! with 8 added, 0
-      changed, 0 destroyed; APPLY_OK; AFTER PLAN_EXIT 0; TRAIL_LOGGING True; ALARMS 5; MERGE_SHA M.
+      changed, 0 destroyed; APPLY_OK; AFTER PLAN_EXIT 0; SIT_PARENT sit; TRAIL_LOGGING True; ALARMS 5; MERGE_SHA M.
     fix_if: >-
       TREE_MISMATCH, TFVARS_VERSION_CHANGED or APPLY_SKIPPED: nothing was applied; re-run VP 8's block at M and re-post this
       one with its lines. APPLY_FAILED: the operator stops and says which call was refused and why, never a value. A limit error on
@@ -351,7 +355,7 @@ test_obligations:
     verification_step: 2
     test_selector: tests/checks/iam_tf/test_organization_cost_view.py::test_real_tree
     red_green_expectation: red before (no variable), green after
-  - source: tests/checks/iam_tf/test_organization_admin_grant.py
+  - source: tests/checks/iam_tf/_organization_admin_grant.py
     behavior: group_problems expects the two named group policies, and a third one is still a problem.
     verification_step: 3
     test_selector: tests/checks/iam_tf/test_organization_admin_grant.py
@@ -370,12 +374,12 @@ constraints:
   - "The Decision text changes by exactly the sidecar's block with one {{DATE}}; the build never edits the sidecar."
 context:
   - "Operator sign-off: 'Write the plan', 2026-12-31 12:34Z, on a card listing the four permission and test changes. Stopgap until On The Loop's own dashboard (T2.51). Part of T2.57: consolidated billing is Decision 252 cl.2's."
-  - "Prototype: the whole code half, built and tested on 2026-12-31 (every test under tests/checks/iam_tf passed, terraform validate succeeded): /mnt/project-files/cost-view/PROTOTYPE.diff, for the build to start from; notes in HANDOFF.md beside it."
+  - "Prototype: the whole code half, built on 2026-12-31 and re-tested on 2027-01-02 on main with rec-7725's build (every test under tests/checks/iam_tf passed): /mnt/project-files/cost-view/PROTOTYPE.diff, for the build to start from; notes in HANDOFF.md beside it."
   - "Checked in AWS's documentation on 2026-12-31: a management account sees a member's costs from its join day; opening Cost Explorer makes a default service monitor, limit one per account; IAM access to billing is a root switch; an account that changes Organization can lose its earlier history."
   - "UNPROVEN until VP 8 to VP 10, since no session can read the management account: that the four Sids are all the provider needs, that a real sign-in reaches the billing APIs from the project region (VP 7; endpoints measured, VP 9), and that the read list opens every page in VP 10."
   - "The 30-second wait resource: the apply runs as the role that gains the grant, and a new inline policy takes some seconds to reach a live session. The lock file does not change."
-  - "Order with rec-7725 (PLAN-sit-joins-new-organization, merged c7a99998, unbuilt): either may build first; the second merges main and re-runs its pre-merge plan and wording check, and their applies never overlap. SIT's move waits for VP 6's EXPORT_OK. If it builds first, group_problems lives in tests/checks/iam_tf/_organization_admin_grant.py, and this plan's owner amends the scope row before the build."
-  - "Sizes: test_organization_admin_grant.py is NEAR_CAP (execution_steps[1]). docs/DECISIONS.md is shared with unbuilt plans; the second to build merges by hand."
+  - "Order with rec-7725 (PLAN-sit-joins-new-organization): its build merged first (PR 4203, 2831512f), moved group_problems to tests/checks/iam_tf/_organization_admin_grant.py and made the folder's CLAUDE.md the list of acts outside Terraform, which grows there or in a later Decision 252 Update; this plan's Update is one. SIT's move waits for VP 6's EXPORT_OK, and VP 7 to VP 9 wait for rec-7725's VP 13 (infrastructure_dependencies)."
+  - "Sizes: no scope file nears its cap but the inventory (its scope row). docs/DECISIONS.md is shared with unbuilt plans; the second to build merges by hand."
   - "Graduated shards whose test files this plan edits or extends, kept and unedited: organization-sittings-account-check, organization-baseline."
   - "Decided with notice: no alarm on a switch to the cost role (it reads only); the budget line is typed in the console in the root sitting; the export is a pasted block, because sittings/ scripts run only in the management account and it runs before the build reaches main; VP 7 and VP 10 run the folder's account check, then a few inline one-off reads."
   - "Approvals at build start: none for the build session. It runs no secret read, admin credential or terraform command; VP 6 to VP 10 are the operator's own sittings."
@@ -383,11 +387,11 @@ context:
   - "Later: rec-7933 retires production's hand-made alerts a month after rec-5065; rec-5065 repeats VP 6's block just before production joins. Red overlap: clear, no reds (2026-12-31)."
   - "Residual: the saved history sits in the data-lake bucket, which is closed to the public but readable by the CI and agent roles that already read all of it; accepted: amounts by service, no personal data."
   - >-
-    Decision-scout rounds 5 and 6 NO_FLAGS; rounds 1 to 4 FLAGS_FOUND, no BLOCK, folded: 252 (the export leaves sittings/; the Update records role,
+    Decision-scout rounds 5 and 6 NO_FLAGS; rounds 1 to 4 and 7 FLAGS_FOUND, no BLOCK, folded: 252 (the export leaves sittings/; the Update records role,
     grant, export check, budget-line exception and rollback; VP 7 checks the account first; VP 9 stops on a refused verb;
-    management_admin.tf's header corrected; the folder's CLAUDE.md, at its byte cap, is left to rec-7725's rewrite of its
-    set-up steps), 100 (why a pasted block), 181 (ModifyBudget also deletes a budget). CITE 100, 181, 235, 237, 252, 256, 283, 290.
-    Decisions triaged: 280 of 280. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.9 2/5 -- It gives the operator, as arbiter of
+    management_admin.tf's header corrected; the folder's CLAUDE.md, at its byte cap,
+    stays unedited), 100 (why a pasted block: VP 6; round 7's one flag), 181 (ModifyBudget also deletes a budget). CITE 100, 181, 223, 235, 237, 252, 256, 282, 283, 290.
+    Decisions triaged: 288 of 288. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.9 2/5 -- It gives the operator, as arbiter of
     acceptable cost, one place to read spend; it adds no approval gate, so the link is indirect.
 item_outcomes:
   pipeline: false
@@ -488,27 +492,50 @@ gate_rounds:
       - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "Nothing to do: the phase line says why no criterion closes", disposition: build-note}
       - {id: "5c:verification_plan[step=6]", severity: nit, origin: judgement, anchor: "verification_plan[step=6]", subject: "Nothing to do at build: AccessDenied in VP 6 is a named stop that the planning thread handles", disposition: build-note}
       - {id: "12o:verification_plan[step=5]", severity: nit, origin: judgement, anchor: "verification_plan[step=5]", subject: "Nothing to do: VP 5 is met by main's covering run (Decision 325 cl.5)", disposition: build-note}
+  - {gate: decision-scout, round: 7, verdict: FLAGS_FOUND, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165160574814", scout_input_fingerprint: "v1:7e2176232f194f210472fcc3dde99c7691fb6b3c6356d1824fd14660f3452d29"}  # pragma: allowlist secret
+  - {gate: wording-check, round: 3, verdict: PASS, digest: c7680dc1de5d9d1eafde6bca779cef6ad5ecceb9405dceb3a784838a7caeaa43, base: c1c8be245371801d1abab0ef93b63bdcaf1e0f95, selection: complete}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 6
+    verdict: PROCEED
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/165174523781
+    category_consistency: []
+    findings:
+      - {id: "5c:verification_plan[step=2]", severity: nit, origin: judgement, anchor: "verification_plan[step=2]", subject: "Keep the prototype's admin_grant_problems: it adds OrganizationAdmin's two rendered policies and compares the sum with 10,240", disposition: build-note}
+      - {id: "5d:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "ce:Get*, ce:List* and ce:Describe* are literal entries of the exact list, as in the prototype; the red cases add a wildcard outside them. Say so in the test's docstring", disposition: build-note}
+      - {id: "12n:scope[9].purpose", severity: nit, origin: mechanical, anchor: "scope[9].purpose", subject: "Keep the new amendment_log summary at 160 characters or fewer, so that one compaction is enough; re-measure with wc -c (cap 49,152 bytes)", disposition: build-note}
+      - {id: "5d:verification_plan[step=6]", severity: nit, origin: judgement, anchor: "verification_plan[step=6]", subject: "Outside tool: not run, no session can read Cost Explorer; AWS's user guide and API best practices both say 13 months of history and the current month, which is the block's window", disposition: build-note}
+      - {id: "10:verification_plan[step=6]", severity: nit, origin: judgement, anchor: "verification_plan[step=6]", subject: "Nothing to do at build: AccessDenied in VP 6 is a named stop that the planning thread handles", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
   - Only the plan-cited decision sections
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
-  - "Start condition: this plan merged with its approved wording, and no other apply of terraform/organization is between its pre-merge plan and its read-back."
+  - "Start condition: this plan merged with its approved wording, and no other apply of terraform/organization is between its pre-merge plan and its read-back. The build may finish before SIT moves; only VP 7 to VP 10 wait for it."
 execution_steps:
-  - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan. Check whether rec-7725's build has merged (context, Order)."
-  - "Measure test_organization_admin_grant.py with plan_obligations (496 of 500 SLOC on 2026-12-31; this plan adds no net line): at 500, first move group_problems and its red cases to test_organization_cost_view.py. Then tests first: the prototype's tests/ half, seen red on main's root. Post: VP 1 to VP 3 fail on the absent files and the group's second policy."
-  - "cost_view.tf, the three templates and the variable from the prototype, read line by line against the scope rows. Record the group assertion in weakening_dispositions as planned-change, citing acceptance_criteria[0]. Post: VP 1 to VP 3 pass."
+  - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan. Confirm that rec-7725's build is on main (context, Order)."
+  - "Tests first: the prototype's tests/ half, seen red on main's root. Post: VP 1 to VP 3 fail on the absent files and the group's second policy."
+  - "cost_view.tf, the three templates and the variable from the prototype, read line by line against the scope rows. Record the group assertion in weakening_dispositions as planned-change, citing acceptance_criteria[0] and test_obligations[6]. Post: VP 1 to VP 3 pass."
   - "The sidecar's block with the build day as {{DATE}}; the inventory rows with one compaction; the graduated record ontheloop/verification_registry/entries/organization-cost-reader.yaml (allowed outside scope by the graduated_registry_shard sanction); the decisions index through its own generator. Post: VP 4 passes."
   - "Commit; push; PR; CI green and the code_reviewer check's PROCEED on the final head; the operator's GitHub review (CODEOWNERS)."
-  - "Read VP 6's lines on the plan PR; if they are absent, ask the planning thread. Post VP 7 to the operator with the account and user to sign in as, then VP 8. Record the returned lines on the PR. A new head re-runs VP 8."
+  - "Read VP 6's lines on the plan PR; if they are absent, ask the planning thread. Once rec-7725's thread has recorded its VP 13, post VP 7 to the operator with the account and user to sign in as, then VP 8. Record the returned lines on the PR. A new head re-runs VP 8."
   - "Merge with scripts.session.merge_pr, with no Resolves trailer (the plan is proof-gated); in the same sitting post VP 9 with M and VP 8's three values, then VP 10. Record each in a PR comment naming M."
   - "The proof PR (docs/plans/proof/, one row per after-merge step) with Resolves: rec-7918. Tell rec-7725's thread that the management account is free for its next sitting."
   - "Execute Verification Plan: run each step; loop until pass; on an unrecoverable V3 failure stop and RCA (Decision 55)."
   - "Report: what was implemented, VP 5 as expected until main's covering run ends, VP 6 to VP 10's lines and the merge SHA."
 rollback: >-
   Before the merge nothing exists but the root switch, which the operator may turn off again, and the saved history, which
-  stays. After the apply, the operator deletes the role, the two inline policies (the operator group's switch policy and
-  OrganizationAdmin's cost policy), the budget and the alert in the console as root, the way
-  Decision 252's Update records, since OrganizationAdmin may delete only the budget, and a revert PR removes the text; no other
-  resource depends on them.
+  stays. After the apply, OrganizationAdmin may delete only the budget (Decision 252's Update), so Terraform cannot undo this
+  itself; one sitting in the management account does, with a revert PR open and reviewed. (1) As root, in the console, the
+  operator deletes the cost role, the operator group's switch policy, the budget, the anomaly subscription and monitor, and
+  last OrganizationAdmin's cost policy. (2) As OrganizationAdmin the operator pastes a block the agent prepares at the
+  revert PR's head: the folder's account check, setup_names, install_terraform and init_root, then terraform
+  -chdir="$ROOT" state rm of those of this plan's eight addresses that state list still shows
+  (aws_iam_role_policy.cost_view_admin, terraform_data.cost_view_grant_settles, aws_iam_role.cost_reader,
+  aws_iam_role_policy.cost_reader, aws_iam_group_policy.assume_cost_reader, aws_budgets_budget.monthly,
+  aws_ce_anomaly_monitor.services, aws_ce_anomaly_subscription.daily). Without it every later plan of this root fails with
+  access denied: a plan reads each resource in the state, and the deleted cost policy held the only grant to read the
+  role, the budget and the alert. (3) preplan.sh at the same head shows no COUNT line and PLAN_EXIT 0; then the revert merges, with
+  no apply. The tfvars parameter's budget line may stay: an undeclared value is only a warning. Nobody plans this root from
+  main between (1) and the merge. No other resource depends on these.

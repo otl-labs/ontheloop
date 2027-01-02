@@ -23,7 +23,7 @@ from typing import Any
 
 import yaml
 
-from scripts.paths import ProjectRootNotFound
+from ontheloop.paths import ProjectRootNotFound
 from scripts.settings import SettingsError
 from scripts.settings import load as load_settings
 from scripts.settings.schema import load_schema
@@ -76,7 +76,8 @@ def _mapping(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _deferred(tier: dict[str, Any]) -> bool:
+def is_deferred(tier: dict[str, Any]) -> bool:
+    """Whether a tier role is not committed yet."""
     return str(tier.get("state", "")).startswith("Deferred")
 
 
@@ -117,14 +118,17 @@ def join(contract: dict[str, Any], choices: dict[str, Any]) -> dict[str, Any]:
         if choice is None:
             filled.append(tier)
             continue
-        if not isinstance(choice, dict) or set(choice) - _CHOICE_KEYS or not all(isinstance(v, str) for v in choice.values()):
-            raise TierSelectionError(f"tier selection refused: {CHOICES}.model.{role} takes text for {sorted(_CHOICE_KEYS)}")
+        fields = ", ".join(sorted(_CHOICE_KEYS))
+        if stray := sorted(map(str, set(_mapping(choice)) - _CHOICE_KEYS)):
+            raise TierSelectionError(f"tier selection refused: {CHOICES}.model.{role} names {stray}; its fields are {fields}")
+        if not isinstance(choice, dict) or not all(isinstance(v, str) for v in choice.values()):
+            raise TierSelectionError(f"tier selection refused: {CHOICES}.model.{role} takes text for {fields}")
         shape = choice.get("billing_shape")
         if shape not in shapes:
             raise TierSelectionError(
                 f"tier selection refused: {CHOICES}.model.{role}.billing_shape {shape!r} is not in {shapes}"
             )
-        assertion = "not_applicable" if _deferred(tier) else _ASSERTIONS.get(str(shape))
+        assertion = "not_applicable" if is_deferred(tier) else _ASSERTIONS.get(str(shape))
         filled.append({**tier, "billing_shape": shape, "cold_start_assertion": assertion})
         named = {"default_model": choice["model"]} if "model" in choice else {}
         row = {"provider": choice.get("provider"), "models": list(named.values()), **named}
@@ -160,7 +164,7 @@ def _models_row(tier: dict[str, Any], inference_provider: dict[str, Any]) -> tup
 
 def _prefix(persona: str, role: str, inference_provider: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], str]:
     tier = _tier_row(role, inference_provider)
-    if tier is None or _deferred(tier):
+    if tier is None or is_deferred(tier):
         raise _refuse(persona, role, "tier_not_committed", "no committed tier_model.tiers row carries this role")
     name, row = _models_row(tier, inference_provider)
     models = row.get("models")
@@ -176,7 +180,8 @@ def _prefix(persona: str, role: str, inference_provider: dict[str, Any]) -> tupl
     return tier, row, default.split("/", 1)[0]
 
 
-def _persona_names(inference_provider: dict[str, Any]) -> list[str]:
+def persona_names(inference_provider: dict[str, Any]) -> list[str]:
+    """The personas a joined document serves."""
     block = _mapping(_mapping(inference_provider.get("model_id_formats")).get("litellm_persona_selection"))
     names = block.get("personas")
     return list(names) if isinstance(names, list) else []
@@ -184,12 +189,14 @@ def _persona_names(inference_provider: dict[str, Any]) -> list[str]:
 
 def first_role(persona: str, inference_provider: dict[str, Any]) -> str:
     """The role a persona's first route uses: litellm_persona_selection.first_role, else primary."""
-    if persona not in _persona_names(inference_provider):
-        raise _refuse(persona, "first", "unknown_persona", f"known personas are {_persona_names(inference_provider)}")
+    if persona not in persona_names(inference_provider):
+        raise _refuse(persona, "first", "unknown_persona", f"known personas are {persona_names(inference_provider)}")
     block = _mapping(_mapping(inference_provider.get("model_id_formats")).get("litellm_persona_selection"))
     named = block.get("first_role", {})
     if not isinstance(named, dict):
         raise _refuse(persona, "first", "malformed_map", "litellm_persona_selection.first_role must be a mapping")
+    if stray := sorted(str(key) for key in named if key not in persona_names(inference_provider)):
+        raise _refuse(persona, "first", "unknown_persona_key", f"first_role names {stray}, no persona the lane serves")
     role = named.get(persona, _ROLES[0])
     if role not in _ROLES:
         raise _refuse(persona, "first", "unknown_role", f"first_role {role!r} is not one of {list(_ROLES)}")
@@ -311,10 +318,29 @@ def capability_class_findings(
     models: list[Any] = raw_models if isinstance(raw_models, list) else []
     selection = _mapping(_mapping(inference_provider.get("model_id_formats")).get("litellm_persona_selection"))
     vocabulary = _mapping(selection.get("vocabulary"))
-    found += _member_findings(members, classes, [*registry_personas, *_persona_names(inference_provider)])
+    found += _member_findings(members, classes, [*registry_personas, *persona_names(inference_provider)])
     for name, entry in classes.items():
         found += _class_findings(name, entry, values, models, vocabulary)
     return found + _rule_a_findings(members, values)
+
+
+def _assertion(persona: str, role: str, tier: dict[str, Any]) -> str:
+    """The role's cold-start assertion, refused unless its billing shape gives it (Decision 173 clause 4)."""
+    billing, assertion = tier.get("billing_shape"), tier.get("cold_start_assertion")
+    if billing == "local":
+        raise _refuse(persona, role, "local_billing_shape", "no tier role may carry billing_shape local")
+    expected = _ASSERTIONS.get(str(billing))
+    if expected is None:
+        detail = f"billing_shape {billing!r} has no cold-start assertion; the shapes that have one are {sorted(_ASSERTIONS)}"
+        raise _refuse(persona, role, "clause4 billing_shape", detail)
+    if assertion != expected:
+        raise _refuse(
+            persona,
+            role,
+            "clause4 cold_start_assertion",
+            f"billing_shape {billing!r} requires {expected!r}, found {assertion!r}",
+        )
+    return expected
 
 
 def resolve(
@@ -330,7 +356,7 @@ def resolve(
     if role not in _ROLES:
         raise _refuse(persona, role, "unknown_role", f"known roles are {list(_ROLES)}")
     model_formats = _mapping(inference_provider.get("model_id_formats"))
-    personas = _persona_names(inference_provider)
+    personas = persona_names(inference_provider)
     if any(not isinstance(n, str) for n in personas):
         raise _refuse(persona, role, "capability_class", "litellm_persona_selection.personas holds a non-string element")
     if persona not in personas:
@@ -370,17 +396,7 @@ def resolve(
         raise _refuse(
             persona, role, "2(d) primary_billing_shape", f"primary billing_shape is {billing!r}, not metered_marginal"
         )
-    assertion = tier.get("cold_start_assertion")
-    if billing == "local":
-        raise _refuse(persona, role, "local_billing_shape", "no tier role may carry billing_shape local")
-    expected = _ASSERTIONS.get(str(billing))
-    if assertion != expected:
-        raise _refuse(
-            persona,
-            role,
-            "clause4 cold_start_assertion",
-            f"billing_shape {billing!r} requires {expected!r}, found {assertion!r}",
-        )
+    assertion = _assertion(persona, role, tier)
 
     selection_block = _mapping(model_formats.get("litellm_persona_selection"))
     vocabulary = _mapping(selection_block.get("vocabulary"))
@@ -408,7 +424,7 @@ def resolve(
         thinking=settings["thinking"],
         effort=settings["effort"],
         billing_shape=str(billing),
-        cold_start_assertion=str(assertion),
+        cold_start_assertion=assertion,
         env_name=declared,
     )
 
@@ -420,7 +436,7 @@ def resolve_all(
     capability: Capability | None = None,
     credential_holder: str = "on_the_loop",
 ) -> list[Selection]:
-    personas = _persona_names(inference_provider)
+    personas = persona_names(inference_provider)
     roles = _ROLES[:1] if credential_holder == "end_user" else _ROLES
     return [
         resolve(
@@ -436,7 +452,8 @@ def resolve_all(
     ]
 
 
-def _load_one(path: Path) -> dict[str, Any]:
+def load_one(path: Path) -> dict[str, Any]:
+    """One YAML file as a mapping, or a TierSelectionError that names it."""
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
@@ -449,7 +466,7 @@ def _load_one(path: Path) -> dict[str, Any]:
 def load(root: Path | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     """The provider contract joined with the project's choices, and the settings registry."""
     base = root if root is not None else _ROOT
-    contract, registry = _load_one(base / _INFERENCE_PROVIDER), _load_one(base / _PROJECT_CONFIGURATION)
+    contract, registry = load_one(base / _INFERENCE_PROVIDER), load_one(base / _PROJECT_CONFIGURATION)
     if holds_choices(contract):
         raise TierSelectionError(f"{_INFERENCE_PROVIDER} names providers or personas; they are project settings, {CHOICES}")
     try:

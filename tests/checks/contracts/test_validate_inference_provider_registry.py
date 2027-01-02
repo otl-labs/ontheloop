@@ -7,6 +7,8 @@ and a malformed-YAML red path.
 
 from __future__ import annotations
 
+import ast
+import inspect
 import shutil
 from pathlib import Path
 
@@ -14,6 +16,7 @@ import pytest
 import yaml
 
 from scripts.checks import registry
+from scripts.checks.contracts import validate_inference_provider_registry as check_module
 from scripts.checks.contracts.validate_inference_provider_registry import (
     UNRESOLVED_MEMBERS,
     validate_inference_provider_registry,
@@ -181,7 +184,7 @@ class TestPassLineOutput:
 
 _REAL_CONTRACTS = Path(__file__).resolve().parents[3] / "docs" / "contracts"
 _PROJECT_CONFIG_NAME = "project-configuration.yaml"
-_FILES = "scripts/paths/files.yaml"
+_FILES = "packages/ontheloop-py/src/ontheloop/paths/files.yaml"
 _SETTINGS = "ontheloop/project.yaml"
 
 
@@ -244,6 +247,21 @@ class TestTierSelectionLeg:
         failed: list[str] = []
         validate_inference_provider_registry(failed, contracts_dir=contracts)
         assert any("ports.run_persona.litellm.personas names 'nobody', which is no persona id" in f for f in failed)
+
+    def test_the_tier_leg_judges_the_contracts_dir_it_was_given(self, tmp_path: Path) -> None:
+        contracts = _copy_real_contracts(tmp_path)
+        other = shutil.copytree(contracts, tmp_path / "docs" / "other")
+        doc = yaml.safe_load((other / _CONTRACT_NAME).read_text(encoding="utf-8"))
+        doc["tier_model"]["tiers"] = []
+        (other / _CONTRACT_NAME).write_text(yaml.safe_dump(doc), encoding="utf-8")
+        assert _run(contracts) == []
+        (finding,) = _run(other)
+        assert str(other) in finding and "is not a project's docs/contracts" in finding
+
+    def test_uses_public_loader(self) -> None:
+        tree = ast.parse(inspect.getsource(check_module))
+        used = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute) and ast.unparse(n.value) == "tier_selection"}
+        assert "load_one" in used and not {name for name in used if name.startswith("_")}
 
     def test_a_tree_with_no_project_file_is_refused_by_the_tier_leg(self, tmp_path: Path) -> None:
         contracts = _copy_real_contracts(tmp_path)

@@ -69,7 +69,6 @@ FROZEN_EXPORTS = frozenset(
         "_run",
         "_current_branch",
         "find_plan_file",
-        "clear_checkpoint",
         # housekeeping
         "_load_max_age_days",
         "prune_telemetry_logs",

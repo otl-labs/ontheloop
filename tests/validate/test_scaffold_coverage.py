@@ -2,13 +2,15 @@
 PR1 decomposition sibling of test_scaffold_gates.py (Decision 128 decompose-by-default: that
 module sat at 456 SLOC against the 500 budget). Holds TestRunCoverageCheck,
 TestVerifierCoverageArgv, TestRunDependencyChecks and TestRunCoverageCheckSysPathInjection --
-orchestrator residue (rec-2709 Wave 1)."""
+orchestrator residue (rec-2709 Wave 1) -- and the test phase's coverage measurement."""
 
 import sys
 from unittest.mock import patch
 
 import pytest
 
+from scripts.checks import registry
+from scripts.checks.misc import validate_diff_coverage
 from tests.fixtures.subprocess_stubs import _mock_completed
 from tests.fixtures.validate_module import _validate
 
@@ -178,3 +180,31 @@ class TestRunCoverageCheckSysPathInjection:
         finally:
             if not already_present and root_str in sys.path:
                 sys.path.remove(root_str)
+
+
+@pytest.mark.parametrize("red", [False, True])
+def test_the_test_phase_measures_after_the_tests(monkeypatch: pytest.MonkeyPatch, pre_sequence_stub, red: bool) -> None:
+    """The changed files are measured inside the pytest_diff phase, and told when the selected tests failed."""
+    calls: list[object] = []
+
+    def _tests(selected: list[str], failed: list[str]) -> None:
+        calls.append("tests")
+        failed.extend(["Tests (pytest)"] if red else [])
+
+    monkeypatch.setattr(sys, "argv", ["validate", "--pre"])
+    monkeypatch.setenv("_VALIDATE_DEPTH", "0")
+    monkeypatch.setenv("CI", "true")
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    steps = pre_sequence_stub(scaffolds=("pytest_diff",))
+    monkeypatch.setattr(registry, "pre_sequence", lambda: steps)
+    monkeypatch.setattr(validate_diff_coverage, "measure_changed_files", lambda *, tests_failed: calls.append(tests_failed))
+    with (
+        patch("scripts.checks._common.run", return_value=_mock_completed()),
+        patch("scripts.checks._common.get_changed_files", return_value=[]),
+        patch("scripts.checks._common.get_status_aware_diff", return_value=[]),
+        patch("validate.run_pytest_diff", side_effect=_tests),
+        pytest.raises(SystemExit) as exit_info,
+    ):
+        _validate.main()
+    assert calls == ["tests", red]
+    assert exit_info.value.code == int(red)

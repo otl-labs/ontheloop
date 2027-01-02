@@ -11,6 +11,7 @@ import pytest
 
 from scripts import aws_identity
 from scripts.checks import _common, _range_legs, _repository_steps, _terraform, registry
+from scripts.checks.typing import validate_mypy_changed
 from tests.fixtures.subprocess_stubs import _pre_mock_run
 from tests.fixtures.validate_module import _validate
 
@@ -75,6 +76,24 @@ class TestFullTierSteps:
         monkeypatch.setattr(aws_identity, "probe_credentials", lambda: None)
         assert _run_step(monkeypatch, "ensure_fresh_dq") == ["Data quality runner"]
         assert commands == [[_common.PYTHON, "-m", "scripts.data_quality_runner"]]
+
+
+class TestEarlyReads:
+    @pytest.mark.parametrize("waiting", [True, False])
+    def test_a_waiting_type_check_starts_before_the_first_check(self, monkeypatch: pytest.MonkeyPatch, waiting: bool) -> None:
+        order: list[str] = []
+        monkeypatch.setattr(validate_mypy_changed, "start_early", lambda: order.append("early start"))
+        names = ["lint", "pytest_diff", "validate_ports_contract", "validate_iam_policy_size"]
+        if waiting:
+            names.append("validate_mypy_changed")
+        by_name = {step.name: step for step in registry.pre_sequence()}
+        steps = [by_name[name] for name in names]
+        for step in _repository_steps.with_early_reads(steps):
+            order.append(step.name)
+        expected = list(names)
+        if waiting:
+            expected.insert(expected.index("validate_ports_contract"), "early start")
+        assert order == expected
 
 
 class TestModes:

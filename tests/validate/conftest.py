@@ -1,7 +1,8 @@
-"""Package-scoped, non-autouse factory fixture for tests/validate/ (Decision 131 clause 3).
+"""Two fixtures for tests/validate/: pre_sequence_stub, below, and _no_measurement, at the end.
 
+pre_sequence_stub is a package-scoped, non-autouse factory (Decision 131 clause 3).
 Thin wrapper over tests.fixtures.pre_sequence_stub.select_steps -- a pure function, so sharing
-one instance for the whole package is safe. Non-autouse: nothing here fires unless a test
+one instance for the whole package is safe. Non-autouse: it never fires unless a test
 explicitly requests the ``pre_sequence_stub`` fixture, so editing it does not trip
 affected_tests.py's full-suite forcing (that keys on the root conftest path alone).
 
@@ -20,6 +21,7 @@ from collections.abc import Iterable
 
 import pytest
 
+from scripts.checks.misc import validate_diff_coverage
 from tests.fixtures.pre_sequence_stub import select_steps
 
 
@@ -33,3 +35,9 @@ def pre_sequence_stub():
         return select_steps(checks=tuple(checks), scaffolds=scaffolds, sequence="pre")
 
     return _factory
+
+
+@pytest.fixture(autouse=True)
+def _no_measurement(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test that drives main() never measures this checkout; the measurement has its own tests (tests/checks/misc/)."""
+    monkeypatch.setattr(validate_diff_coverage, "measure_changed_files", lambda **_: None)

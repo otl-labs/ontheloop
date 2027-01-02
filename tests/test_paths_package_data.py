@@ -1,4 +1,4 @@
-"""Acceptance for rec-6813: scripts.paths reads its files and role tables as package data, with no repository checkout."""
+"""Acceptance for rec-6813: ontheloop.paths reads its files and role tables as package data, with no repository checkout."""
 
 from __future__ import annotations
 
@@ -13,21 +13,22 @@ REPO = Path(__file__).resolve().parents[1]
 _PROBE = """
 import sys
 sys.path.insert(0, sys.argv[1])
-import scripts.paths as paths
-from scripts.paths import roots
+import ontheloop.paths as paths
+from ontheloop.paths import roots
 assert roots.__file__.startswith(sys.argv[1]), roots.__file__
 found = paths.current()
 print(found.project_root, found.source, paths.role("plans"), paths.role("widgets"), sep="|")
+assert not [name for name in sys.modules if name.split('.')[0] in ('scripts', 'src')]
 """
 
 
 def _archive(target: Path, *, data: bool) -> Path:
-    """The scripts.paths package alone, as an installer would lay it out; without its YAML when data is False."""
+    """The package alone, as an installer would lay it out; without its YAML when data is False."""
     with zipfile.ZipFile(target, "w") as archive:
-        archive.writestr("scripts/__init__.py", "")
-        for source in sorted((REPO / "scripts/paths").iterdir()):
+        archive.write(REPO / "packages/ontheloop-py/src/ontheloop/__init__.py", "ontheloop/__init__.py")
+        for source in sorted((REPO / "packages/ontheloop-py/src/ontheloop/paths").iterdir()):
             if source.suffix == ".py" or (data and source.suffix == ".yaml"):
-                archive.write(source, f"scripts/paths/{source.name}")
+                archive.write(source, f"ontheloop/paths/{source.name}")
     return target
 
 
@@ -67,7 +68,9 @@ def test_a_package_without_its_tables_fails_loudly(tmp_path: Path) -> None:
 
 
 def test_shipped_tables_name_nothing_of_this_repository_only() -> None:
-    shipped = yaml.safe_load((REPO / "scripts/paths/roles.yaml").read_text(encoding="utf-8"))["roles"]
+    shipped = yaml.safe_load((REPO / "packages/ontheloop-py/src/ontheloop/paths/roles.yaml").read_text(encoding="utf-8"))[
+        "roles"
+    ]
     own = yaml.safe_load((REPO / "ontheloop/paths/roles.yaml").read_text(encoding="utf-8"))["roles"]
     assert shipped and own and not set(shipped) & set(own)
     assert not {name for name, row in own.items() if row["root"] == "release"}
