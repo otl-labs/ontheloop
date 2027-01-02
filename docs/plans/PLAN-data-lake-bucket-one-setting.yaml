@@ -78,8 +78,9 @@ scope:
     Nothing else in the file changes.'
 - file: .github/workflows/ci-rca.yml
   action: Modify
-  purpose: 'The job''s aws-region step names environment: sandbox. Two steps keep their own CONVERGENCE_BUCKET and three their
-    S3_LOG_BUCKET, each now ${{ env.DATA_LAKE_BUCKET }}, because test_workflow_step_inputs.py reads a step''s own env.'
+  purpose: 'The job''s aws-region step names environment: sandbox. One step keeps its own CONVERGENCE_BUCKET, the step that
+    wrote the name inside its script gains one, and three keep their S3_LOG_BUCKET, each now ${{ env.DATA_LAKE_BUCKET }},
+    because test_workflow_step_inputs.py reads a step''s own env.'
 - file: .github/workflows/ci-rca-smoke.yml
   action: Modify
   purpose: 'The job''s aws-region step names environment: sandbox. S3_LOG_BUCKET comes from env.DATA_LAKE_BUCKET.'
@@ -162,8 +163,9 @@ scope:
   - scripts.settings.data_lake_bucket
 - file: scripts/ci/unexpected_drift.py
   action: Modify
-  purpose: 'The seen-drift path takes DATA_LAKE_BUCKET as it stands: the step runs on the hosted python3, and validate_workflow_dependency_install
-    refuses a settings import there.'
+  purpose: 'The seen-drift path takes DATA_LAKE_BUCKET as it stands: the step runs on the hosted python3, while the job''s
+    one install goes into .venv, so scripts.settings cannot be imported there. validate_workflow_dependency_install refuses
+    it too, by interpreter: with the import added it fails naming this step and the ontheloop package (tried 2027-01-02).'
 - file: scripts/convergence_health/record.py
   action: Modify
   purpose: CONVERGENCE_BUCKET goes; the default is the job's bucket.
@@ -227,10 +229,11 @@ scope:
   action: Create
   purpose: 'The check. R1: the setting, account_names.tf and the CI reader agree for every admitted environment. R2: no name
     is written out in a tracked file outside docs/, ontheloop/, terraform/ and tests/, except in the 14 files the check lists
-    with a reason (two of them by path role); a listed file that holds none fails. An environment missing from the setting,
-    one Terraform does not admit, or a key the CI reader refuses each fails under R1. R3: an env block sets DATA_LAKE_BUCKET
-    itself only from a needed job''s output; a step that wants it under another name reads env.DATA_LAKE_BUCKET, which R3
-    does not touch.'
+    with a reason (two of them by path role) and in AGENTS.md and CLAUDE.md files, whose wording the operator approves; a
+    listed file that holds none fails. An environment missing from the setting, one Terraform does not admit, or a key the
+    CI reader refuses each fails under R1. R3: an env block sets DATA_LAKE_BUCKET itself only from a needed job''s output;
+    a step that wants it under another name reads env.DATA_LAKE_BUCKET, which R3 does not touch. It declares the files it
+    read with registry.examined (Decision 170).'
   new_imports:
   - scripts.checks._common
   - scripts.checks.registry
@@ -240,8 +243,8 @@ scope:
   - scripts.settings.read_setting
 - file: scripts/checks/ci_guards/_manifest.py
   action: Modify
-  purpose: 'The check''s Entry, with no pre_globs: it reads the whole tree in under a second, and a repo-wide glob is refused
-    for a new check.'
+  purpose: 'The check''s Entry, with no pre_globs: it runs in both tiers whatever changed, and reads the whole tree in under
+    a second. Repo-wide globs are refused by test_pruned_edges_roster.py::TestPaydownDirection (tried).'
 - file: ontheloop/ci_rca/taxonomy.yaml
   action: Modify
   purpose: The check's category, in this repository's own part of the taxonomy.
@@ -343,7 +346,7 @@ infrastructure_dependencies:
 - No Terraform file, grant or bucket changes. Every job keeps the role it has today and reads the same bucket by the same
   name.
 - 'ontheloop/project.yaml and scripts/settings'' contract are baked into the reviewer image, so the merge starts an image
-  publish: the coordinator tells Agents in GitHub before the merge.'
+  publish: the coordinator tells Agents in GitHub before the merge, and they confirm the publish and move their pin.'
 - scripts/build_lambda_deploy.py is in the deploy gate's watched paths, so the next green full run may redeploy the functions,
   unchanged, through the governed channel.
 acceptance_criteria:
@@ -351,7 +354,8 @@ acceptance_criteria:
   derives.
 - A job gets a bucket name only by naming an environment; an unknown one stops the job, and code with neither an environment
   nor the job's variable raises.
-- No job, script or action falls back to production's name, and no job that runs today works on another bucket than before.
+- No job, script or action in scope falls back to production's name (scripts/ci_rca/evidence still ends at config/config.personal.yaml,
+  which rec-6117 retires), and no job that runs today works on another bucket than before.
 - 'Covers: a bucket name the setting holds, written whole in any tracked or unignored file, comments included, and DATA_LAKE_BUCKET
   set in an env block of a workflow, job or step. Not covered: a name put together at run time; AGENTS.md and CLAUDE.md, whose
   wording the operator approves; terraform/, tests/, docs/ and ontheloop/; the files the check lists, each with its reason.'
@@ -803,7 +807,7 @@ weakening_dispositions:
   cite: tests/test_cost_reconciliation.py::TestLoaders::test_load_config_default_path
 - candidate: '[assertion-changed] tests/test_ci_rca_fallback.py::test_workflow_wiring'
   disposition: planned-change
-  cite: acceptance_criteria[1]
+  cite: acceptance_criteria[2]
 item_outcomes:
   pipeline: false
   not_pipeline_reason: Scripts and workflows that exist already read a bucket's name from a setting; nothing new takes items
@@ -839,12 +843,11 @@ context:
   own map.'
 - 'Fork decided with notice: the value reaches a job through the action that already reads the region, so a job needs no new
   step (Decision 224 cl.5, one shared read step), and not through a repository variable, which a PR could not review.'
-- A deploy job runs the workflow of main with the scripts of an older green commit. Each such job runs aws-region from the
-  workflow's own commit first (validate_project_region R4), and scripts from before this change ignore the variable, so a
-  deploy of an older commit works. deploy-telemetry-content.yml's build and record jobs both use the deployed commit, old
-  or new, so they agree.
-- 'Two scripts read the variable without the setting because they run on the hosted python3 before any install: deploy_gate.py
-  freshness and unexpected_drift.py. The action has already checked the name.'
+- A deploy job runs the workflow of main with the scripts of an older green commit. Where the job runs aws-region from the
+  workflow's own commit (validate_project_region R4), scripts from before this change ignore the variable. deploy-telemetry-content.yml's
+  build and record jobs both run the deployed commit, action and script alike, so old never meets new there.
+- 'Two scripts read the variable without the setting because they run on the hosted python3, which has no install: deploy_gate.py
+  freshness and unexpected_drift.py (its job installs into .venv only). The action has already checked the name.'
 - 'Jobs with no run inside three days of the merge, proven before it by steps 2 and 3 and then by their next natural run:
   reconcile, terraform apply and its PR plan, the mirror seed, the monthly cost report, the content reader''s record. Each
   stops before it writes when the name is missing.'
@@ -934,6 +937,68 @@ gate_rounds:
   verdict: NO_FLAGS
   gate_run_id: https://github.com/otl-labs/ontheloop/runs/165106568404
   scout_input_fingerprint: v1:bbe77d5b69a0ffcdce1ae002f2b5dccf6ea46d67f70eb50487aa66a17fad8d39
+- gate: plan-critique
+  round: 2
+  verdict: REVISE
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/165111789533
+  blocking: 1
+  nits: 8
+  findings:
+  - id: 5d:scope[scripts/ci/unexpected_drift.py].purpose
+    severity: blocking
+    origin: judgement
+    anchor: scope[scripts/ci/unexpected_drift.py].purpose
+    disposition: fixed
+    subject: 'the row gives the reason: the install goes into .venv, the step runs on python3; the guard, tried with the import,
+      fails naming this step'
+  - id: 5d:weakening_dispositions[4].cite
+    severity: nit
+    origin: judgement
+    anchor: weakening_dispositions[4].cite
+    disposition: fixed
+    subject: the cite names acceptance_criteria[2]
+  - id: 11:acceptance_criteria[2]
+    severity: nit
+    origin: judgement
+    anchor: acceptance_criteria[2]
+    disposition: fixed
+    subject: the criterion covers what is in scope and names the one fallback rec-6117 retires
+  - id: 11:acceptance_criteria[3]
+    severity: nit
+    origin: judgement
+    anchor: acceptance_criteria[3]
+    disposition: fixed
+    subject: the check's row names the AGENTS.md and CLAUDE.md exemption the code has
+  - id: 5d:scope[.github/workflows/ci-rca.yml].purpose
+    severity: nit
+    origin: judgement
+    anchor: scope[.github/workflows/ci-rca.yml].purpose
+    disposition: fixed
+    subject: one step keeps the variable, a second gains it in place of the name in its script, and the row says so
+  - id: 5d:scope[scripts/checks/ci_guards/_manifest.py].purpose
+    severity: nit
+    origin: judgement
+    anchor: scope[scripts/checks/ci_guards/_manifest.py].purpose
+    disposition: fixed
+    subject: 'Outside tool: tried; the row names the test that refused a repo-wide glob and the reason the entry has none'
+  - id: 5d:context
+    severity: nit
+    origin: judgement
+    anchor: context
+    disposition: fixed
+    subject: the line says deploy-telemetry-content.yml's two jobs run the deployed commit, action and script alike
+  - id: 5b:scope[scripts/checks/ci_guards/validate_data_lake_bucket_setting.py].purpose
+    severity: nit
+    origin: mechanical
+    anchor: scope[scripts/checks/ci_guards/validate_data_lake_bucket_setting.py].purpose
+    disposition: fixed
+    subject: the row names the registry.examined declaration
+  - id: 12b:infrastructure_dependencies
+    severity: nit
+    origin: judgement
+    anchor: infrastructure_dependencies
+    disposition: fixed
+    subject: the line names who confirms the image publish and moves the pin
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
