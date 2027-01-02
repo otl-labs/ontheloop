@@ -111,7 +111,7 @@ def _disable_reader_and_git_fetch(request: pytest.FixtureRequest):
         stack.enter_context(patch("scripts.sync.ops.warm_sync", return_value=warm_sync_stub))
         stack.enter_context(patch("session_preflight._sync_ops_pull", return_value={}))
         stack.enter_context(patch("session_preflight.fetch_recs_signal_inputs", return_value=recs_inputs_stub))
-        stack.enter_context(patch("session_preflight.platform_roadmap.compute_state_dict", new=live_state_dict))
+        stack.enter_context(patch("scripts.roadmap.platform_roadmap.compute_state_dict", new=live_state_dict))
         if class_name != "TestAdHocLaneDerivations":
             stack.enter_context(patch("scripts.preflight.recs_cache._landed_followon_rec_ids", return_value={}))
         if class_name != "TestCheckMainFreshness":

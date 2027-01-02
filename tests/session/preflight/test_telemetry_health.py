@@ -141,7 +141,7 @@ def _run_main(tmp_path: Path, *, creds: str, telemetry: MagicMock) -> tuple[dict
         patch("scripts.preflight.decision_conditions.print_decision_conditions"),
         patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
         patch("scripts.preflight.ci_rca_signals._check_convergence_sensor_liveness", return_value=None),
-        patch("session_preflight.platform_roadmap.compute_state_dict", new=live_state_dict),
+        patch("scripts.roadmap.platform_roadmap.compute_state_dict", new=live_state_dict),
         patch("builtins.print"),
     ]
     with contextlib.ExitStack() as stack:

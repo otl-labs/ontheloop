@@ -19,14 +19,22 @@ from typing import Any
 REPOSITORY_SECTIONS = "scripts.preflight._repository_sections"
 REPORT_KEY = "repository_sections"
 # The keys that the shipped skills read and that only a repository's own section provides.
-SECTION_KEYS = ("dependabot_stranded_prs",)
+SECTION_KEYS = ("dependabot_stranded_prs", "platform_roadmap")
+
+
+@dataclass(frozen=True)
+class Inputs:
+    """What preflight hands to every section: the caller's choice of detail, and what it has already read."""
+
+    roadmap_detail: str
+    latest_decision_ts: str | None
 
 
 @dataclass(frozen=True)
 class Section:
     name: str
     keys: tuple[str, ...]
-    collect: Callable[[], dict[str, Any]]
+    collect: Callable[[Inputs], dict[str, Any]]
     show: Callable[[dict[str, Any]], None]
 
 
@@ -43,9 +51,9 @@ def _reason(exc: Exception) -> str:
     return f"{type(exc).__name__}: {exc}"
 
 
-def _collect_one(section: Section) -> tuple[Section, dict[str, Any], str | None]:
+def _collect_one(section: Section, inputs: Inputs) -> tuple[Section, dict[str, Any], str | None]:
     try:
-        values = section.collect()
+        values = section.collect(inputs)
         if set(values) != set(section.keys):
             raise ValueError(f"returned the keys {sorted(values)}, not the declared {sorted(section.keys)}")
         return section, values, None
@@ -53,7 +61,7 @@ def _collect_one(section: Section) -> tuple[Section, dict[str, Any], str | None]
         return section, {}, _reason(exc)
 
 
-def collect() -> Collected:
+def collect(inputs: Inputs) -> Collected:
     """Load the repository's sections and run each one. Prints nothing, so it may run beside other work."""
     try:
         if importlib.util.find_spec(REPOSITORY_SECTIONS) is None:
@@ -63,7 +71,7 @@ def collect() -> Collected:
             raise TypeError(f"SECTIONS holds entries that are no Section: {strays}")
     except Exception as exc:  # noqa: BLE001 -- never read as absent: add_to names the reason and preflight exits 1
         return Collected("failed", _reason(exc))
-    return Collected("ok", outcomes=tuple(_collect_one(section) for section in sections))
+    return Collected("ok", outcomes=tuple(_collect_one(section, inputs) for section in sections))
 
 
 def add_to(report: dict[str, Any], collected: Collected) -> bool:

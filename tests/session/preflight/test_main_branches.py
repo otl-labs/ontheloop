@@ -55,7 +55,7 @@ class TestPytestCurrentTestAbsent:
                 # The stub overrides the package autouse fixture's live_state_dict memo, so this
                 # test skips even the one-per-process live compute for behaviour it does not
                 # exercise.
-                patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
+                patch("scripts.roadmap.platform_roadmap.compute_state_dict", return_value={}),
                 patch("builtins.print"),
             ):
                 _preflight.main()
@@ -84,7 +84,7 @@ class TestWrongVenvCriticalBranch:
             # The stub overrides the package autouse fixture's live_state_dict memo, so this
             # test skips even the one-per-process live compute for behaviour it does not
             # exercise.
-            patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
+            patch("scripts.roadmap.platform_roadmap.compute_state_dict", return_value={}),
             patch("builtins.print", side_effect=_capture),
         ):
             exit_code = _preflight.main()
@@ -114,7 +114,7 @@ class TestTerraformPendingTupleUnpack:
             # The stub overrides the package autouse fixture's live_state_dict memo, so this
             # test skips even the one-per-process live compute for behaviour it does not
             # exercise.
-            patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
+            patch("scripts.roadmap.platform_roadmap.compute_state_dict", return_value={}),
             patch("builtins.print"),
         ):
             _preflight.main()
@@ -141,7 +141,7 @@ class TestWarmSyncExceptionWhenCredsOk:
             # The stub overrides the package autouse fixture's live_state_dict memo, so this
             # test skips even the one-per-process live compute for behaviour it does not
             # exercise.
-            patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
+            patch("scripts.roadmap.platform_roadmap.compute_state_dict", return_value={}),
             patch("builtins.print"),
         ):
             exit_code = _preflight.main()
@@ -172,7 +172,7 @@ class TestProvisionalContractsEmpty:
             # The stub overrides the package autouse fixture's live_state_dict memo, so this
             # test skips even the one-per-process live compute for behaviour it does not
             # exercise.
-            patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
+            patch("scripts.roadmap.platform_roadmap.compute_state_dict", return_value={}),
             patch("builtins.print", side_effect=_capture),
         ):
             _preflight.main()
@@ -194,7 +194,7 @@ class TestCiRcaLivenessRenderer:
             patch("scripts.preflight.recs_cache._count_recommendations_reader", return_value=(0, 0, 0, [])),
             patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=liveness_alert),
             patch("scripts.preflight.ci_rca_signals._check_convergence_sensor_liveness", return_value=None),
-            patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
+            patch("scripts.roadmap.platform_roadmap.compute_state_dict", return_value={}),
         ):
             _preflight.main()
 
@@ -222,7 +222,7 @@ class TestRefusedClose:
             patch("scripts.preflight.context_docs.read_context_files", return_value={}),
             patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
             patch("scripts.preflight.ci_rca_signals._check_convergence_sensor_liveness", return_value=None),
-            patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
+            patch("scripts.roadmap.platform_roadmap.compute_state_dict", return_value={}),
             patch("scripts.preflight.ci_rca_gauges._escalate_ci_rca_probe_health", **probe_health) as first,
             patch("scripts.preflight.ci_rca_gauges._escalate_dedup_effectiveness", **dedup) as second,
         ):
