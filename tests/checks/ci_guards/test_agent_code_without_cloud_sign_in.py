@@ -11,7 +11,7 @@ import yaml
 
 _ROOT = Path(__file__).resolve().parents[3]
 _RUNS_TESTS = re.compile(
-    r"(?<![\w.-])(?:pytest|pre-commit)(?![\w.=:/-])|scripts[./]validate(?:\.py)?\b(?!\s+--terraform-only)"
+    r"(?<![\w.-])(?:pytest|pre-commit|pre_commit)(?![\w.=:/-])|scripts[./]validate(?:\.py)?\b(?!\s+--terraform-only)"
 )
 # dedup-probe writes an acceptance command into a probe rec's text and never runs it.
 _NAMES_A_TEST_COMMAND = ["dedup-probe.yml::probe"]
@@ -68,6 +68,7 @@ def test_the_full_runs_are_seen_as_running_the_tests(name: str, job: str) -> Non
         "python -m pytest -q",
         "pytest tests",
         "x && pre-commit run",
+        "python -m pre_commit run",
         ".venv/bin/pytest -q",
         "x=$(pytest -q)",
         "FOO=1 timeout 60 pytest",
@@ -85,6 +86,7 @@ def test_the_live_data_checks_have_a_signed_in_job_of_their_own() -> None:
     workflow = _workflows()["main-canary.yml"]
     job = workflow["jobs"]["live-data-checks"]
     assert _may_mint(workflow, job)
+    assert any(str(s.get("uses", "")).startswith("aws-actions/configure-aws-credentials@") for s in job["steps"])
     assert "scripts.data_quality_runner" in _text(job["steps"])
     assert not [s for s in job["steps"] if "cache" in str(s.get("uses", "")) or s.get("continue-on-error")]
     assert not any("cache" in (s.get("with") or {}) for s in job["steps"])
