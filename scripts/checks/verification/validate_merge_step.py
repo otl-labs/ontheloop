@@ -214,3 +214,4 @@ def validate_merge_step(
     if not errors and not notes.advisory:
         print(f"  PASS: {len(plans)} declared plan(s) examined.")
     registry.examined(len(plans), unit="plans")
+# timing trial, never merged

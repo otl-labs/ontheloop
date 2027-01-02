@@ -288,3 +288,4 @@ def test_unreadable_scripts_root_allowlist_is_reported(tmp_path: Path) -> None:
 
     allowed, globs, error = _load_scripts_root_allowlist(tmp_path / "missing.yaml")
     assert allowed is None and globs == [] and error is not None and "could not read/parse" in error
+# timing trial, never merged

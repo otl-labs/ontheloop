@@ -372,3 +372,4 @@ def report_for_plan(path: str | Path, root: Path | None = None) -> list[str]:
 
 def report_for_draft(path: str | Path, root: Path | None = None) -> list[str]:
     return _report(*_scan_draft(path, root or current().project_root))
+# timing trial, never merged

@@ -230,3 +230,4 @@ class TestLoaderFailures:
         (tmp_path / "docs/contracts/decision-kind.yaml").write_text("values: []\n", encoding="utf-8")
         failed, _ = _run(tmp_path, capsys=capsys)
         assert failed and "no values list" in failed[0]
+# timing trial, never merged

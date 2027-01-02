@@ -355,3 +355,4 @@ def test_workflow_shape() -> None:
 def test_ci_rca_watches_notice_digest() -> None:
     rca = yaml.safe_load((REPO / ".github/workflows/ci-rca.yml").read_text(encoding="utf-8"))
     assert "notice-digest" in rca[True]["workflow_run"]["workflows"]
+# timing trial, never merged

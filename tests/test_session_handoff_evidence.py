@@ -505,3 +505,4 @@ class TestCli:
         # exercises the argparse default path (no --worktree/--sha) without requiring --check-push
         rc = handoff_evidence.main(["--check-push"])
         assert rc in (0, 1)
+# timing trial, never merged

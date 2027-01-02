@@ -575,3 +575,4 @@ def test_git_failures_are_findings(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     failed: list[str] = []
     assert rp.check_repo_paths(root, "origin/main", failed) >= 0
     assert any("failed: boom" in f for f in failed)
+# timing trial, never merged

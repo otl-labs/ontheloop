@@ -67,3 +67,4 @@ def settle(tree: Path, commands: Iterable[str], runner: Runner, timeout: int) ->
         if done.returncode != 0:
             tail = ((done.stderr or "") + (done.stdout or "")).strip()[-_TAIL_CHARS:]
             raise DerivedFileError(f"{command} failed in the scratch tree: {tail}")
+# timing trial, never merged

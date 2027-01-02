@@ -250,3 +250,4 @@ class TestEdgeInputs:
         (tmp_path / "a.txt").write_text("hi", encoding="utf-8")
         read = pfl._worktree_reader(tmp_path)
         assert read("a.txt") == "hi" and read("nope.txt") is None
+# timing trial, never merged

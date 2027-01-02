@@ -159,3 +159,4 @@ class TestMain:
             result = _run("git checkout -b foo origin/main", branch_override="claude/session-branch")
         assert result == 0
         mock_run.assert_not_called()
+# timing trial, never merged

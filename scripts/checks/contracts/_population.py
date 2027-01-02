@@ -599,3 +599,4 @@ class Census:
         partition, never claimed as evidence against a vacuous pass (see the module docstring
         of validate_contract_drift.py for the full disclaimer)."""
         return self.scanned == self.ritual + self.declared + self.grandfathered + self.skipped
+# timing trial, never merged

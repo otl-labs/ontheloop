@@ -140,3 +140,4 @@ def validate_sloc_limits(failed: list[str]) -> None:
         print("All files within SLOC budgets.")
 
     registry.examined(scanned, unit="gated_python_files")
+# timing trial, never merged

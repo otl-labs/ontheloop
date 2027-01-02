@@ -70,3 +70,4 @@ class TestUnreadableBaselineFailsClosed:
     def test_non_json_head_runs_all_files(self, tmp_path, monkeypatch, capsys) -> None:
         escalated, cmd, _out = _run(tmp_path, monkeypatch, _bl({}), "not json", [".secrets.baseline"], capsys)
         assert escalated is True and "--all-files" in cmd
+# timing trial, never merged

@@ -497,3 +497,4 @@ def _load_router_routes(router_path: Path, yaml_module) -> list[dict]:
         return []
     routes = data.get("routes")
     return routes if isinstance(routes, list) else []
+# timing trial, never merged
