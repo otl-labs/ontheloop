@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import yaml
+
 
 def test_implement_skill_documents_executable_ordered_closure() -> None:
     skill = Path(".claude/skills/implement/SKILL.md").read_text(encoding="utf-8")
@@ -27,7 +29,8 @@ def test_implement_skill_documents_executable_ordered_closure() -> None:
 
 def test_planning_and_critique_lock_handoff_semantics() -> None:
     planning = Path(".claude/skills/planning/SKILL.md").read_text(encoding="utf-8")
-    critique = Path(".claude/skills/plan-critique/SKILL.md").read_text(encoding="utf-8")
+    contract = yaml.safe_load(Path("docs/contracts/personas/plan_critic.yaml").read_text(encoding="utf-8"))
+    critique = " ".join(contract["prompt_template"].split())
     assert "handoff_policy" not in planning
     assert "mapped coverage or readiness as authoritative" in critique
     assert "real push/PR outcomes" not in critique

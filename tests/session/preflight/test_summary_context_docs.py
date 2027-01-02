@@ -10,13 +10,13 @@ from __future__ import annotations
 
 import pytest
 
-from scripts.preflight import summary
+from scripts.preflight import endstate_drift
 
 boto3 = pytest.importorskip("boto3")
 
 
 def _render(advisory: dict, capsys: pytest.CaptureFixture) -> str:
-    summary.print_endstate_drift_advisory(advisory)
+    endstate_drift.print_endstate_drift_advisory(advisory)
     return capsys.readouterr().err
 
 
@@ -56,8 +56,8 @@ class TestEndstateAdvisory:
         assert "reason=stamp_ref_new_ids_named" in line
 
     def test_both_fail_open_branches_print_a_skipped_line(self, capsys: pytest.CaptureFixture) -> None:
-        assert summary._ENDSTATE_SKIPPED_REASONS == frozenset({"stamp_absent", "parse_error"})
-        for reason in sorted(summary._ENDSTATE_SKIPPED_REASONS):
+        assert endstate_drift._ENDSTATE_SKIPPED_REASONS == frozenset({"stamp_absent", "parse_error"})
+        for reason in sorted(endstate_drift._ENDSTATE_SKIPPED_REASONS):
             line = _render({"stale": False, "reason": reason}, capsys)
             assert "SKIPPED" in line, (reason, line)
             assert "drift is UNKNOWN, not clean" in line, (reason, line)

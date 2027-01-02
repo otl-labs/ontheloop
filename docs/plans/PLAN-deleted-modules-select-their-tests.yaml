@@ -1,0 +1,213 @@
+schema_version: 7
+slug: deleted-modules-select-their-tests
+intent: >-
+  A pull request that deletes a module passes today while another source file still names the module as data, such as a rule
+  id, and main goes red after the merge. With this change the pull request also runs the tests of each source file that
+  still names it, so the failure shows before the merge (rec-7994).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-deleted-modules-select-their-tests.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category: rec-7994, High). No tier_item is claimed.
+closes_criteria: []
+cites: ["dec:186", "dec:281"]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/deps/affected_channels.py
+    action: Modify
+    purpose: >-
+      New files_naming_deleted(repo_root, entries, roots, source) returns the source files that hold the name of a module this
+      diff deletes as a whole word of a string constant. The names are the stems of the deleted .py files under a source root
+      and outside the test roots that have an inner underscore, less each name that a module or package under a source root
+      still has. The strings come from the parsed source: f-string parts count; docstrings, comments and a file that does not
+      parse do not. No file is read when no name is left. The module docstring names the edge and says the last two edges join after the cap.
+  - file: scripts/checks/deps/affected_tests.py
+    action: Modify
+    purpose: >-
+      _POST_CAP_CHANNELS gains "deleted_name". Its hits are the direct importer tests (_import_closure_channel's first value) and
+      the mirror tests (_mirror_map_channel) of the files files_naming_deleted returns; when it returns none, neither function
+      is called again, because an existing test wraps _import_closure_channel. Provenance for the after-the-cap channels
+      is read from that tuple, in its order, in place of the one hard-coded name. The module docstring names the channel.
+    new_imports: []
+  - file: docs/contracts/fast-tier.yaml
+    action: Modify
+    purpose: >-
+      selection.channels gains three sentences on the channel; amendment_log gains one field_add row (Decision 281 makes this
+      contract the mechanism's home). The row is terse: its summary names this plan and has at most 160 characters. When
+      scripts.checks.contracts.amendment_compact selects a row of this file at build time, the build compacts one with --write --rows 1 (Decision 282 cl.1).
+  - file: tests/checks/deps/affected_tests/test_deleted_module_names.py
+    action: Create
+    purpose: >-
+      rec-7994's acceptance and the guard that lets rec-8005 close, through derive_affected_tests on a small tree: the tests
+      selected with their provenance, each string form, each form that does not count, a module that moved or became a package,
+      and a case at cap 1 where the hits defer no test that ran without them.
+  - file: tests/checks/deps/test_affected_channels.py
+    action: Modify
+    purpose: The coverage home of affected_channels.py. Adds TestFilesNamingDeleted, which calls files_naming_deleted directly.
+bundled_recommendations: [rec-7994, rec-8005]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Chooses which tests one run executes; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "Covers: a deleted .py file under a source root and outside the test roots whose name has an inner underscore, a rename to another name included, when a source .py file holds that name as a whole word of a string, alone or inside a longer string, a dotted name, a path or an f-string's fixed part. Not covered: a one-word name (report, plan), a name that only a docstring, a comment, a test file or a file that is not .py holds, a name built at run time, a name that another module or package still has, a deleted file outside the source roots (a hook), a file that does not parse, and a test that reaches the naming file only through another module."
+  - The deletion that reddened main (e7f157735, PR 4196) selects tests/feedback_loop/test_proposals.py, which its own pull request deferred.
+  - With the channel, the selection is the selection without it plus the channel's hits, whatever the cap.
+  - A pull request that deletes no such module selects what it selects today; CAP, the other channels and their order stay as they are, and a derivation error still takes the loud edited-set fallback.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-7994's acceptance test and the five that bound it, by name.
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/deps/affected_tests/test_deleted_module_names.py::test_a_deleted_module_selects_the_tests_of_files_that_still_name_it
+      tests/checks/deps/affected_tests/test_deleted_module_names.py::test_the_name_counts_as_a_whole_word_of_any_string
+      tests/checks/deps/affected_tests/test_deleted_module_names.py::test_a_longer_word_a_comment_a_docstring_or_an_unreadable_file_does_not_count
+      tests/checks/deps/affected_tests/test_deleted_module_names.py::test_only_a_deleted_source_module_with_an_underscore_in_its_name_counts
+      tests/checks/deps/affected_tests/test_deleted_module_names.py::test_a_module_that_moved_or_became_a_package_does_not_count
+      tests/checks/deps/affected_tests/test_deleted_module_names.py::test_the_hits_defer_no_test_that_ran_without_them
+      -q
+    expected: exit 0; red before, because the channel does not exist
+    fix_if: a parameter id names the form that broke; fix the source, never the expected set
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: deleted-modules-select-their-tests
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Replay of two real merges on their own trees. e7f157735 deleted a check that a friction rule still named; 3894eb016 deleted a
+      module that nothing named. Compares each selection with and without the channel.
+    command: |
+      bin/venv-python - <<'PY'
+      import io, subprocess, tarfile, tempfile
+      from pathlib import Path
+      from unittest.mock import patch
+      from scripts.checks.deps import affected_tests as at
+      git = lambda *a: subprocess.run(["git", *a], capture_output=True, check=True).stdout
+      def added(sha):
+          diff = git("diff", "--name-status", "--no-renames", f"{sha}^", sha).decode()
+          entries = [tuple(line.split("\t")) for line in diff.splitlines()]
+          with tempfile.TemporaryDirectory() as tmp:
+              tarfile.open(fileobj=io.BytesIO(git("archive", sha))).extractall(tmp, filter="data")
+              with patch("scripts.test_coverage_checker.ROOT", Path(tmp)):
+                  after = at.derive_affected_tests(entries, repo_root=Path(tmp))
+                  with patch.object(at, "files_naming_deleted", return_value=[]):
+                      before = at.derive_affected_tests(entries, repo_root=Path(tmp))
+          ran = after["manifest"]["channels"]
+          assert sum(ran.values()) > ran["edited_set"], "the loud fallback ran"
+          assert set(before["selected"]) <= set(after["selected"])
+          return set(after["selected"]) - set(before["selected"])
+      fires, quiet = added("e7f157735"), added("3894eb016")
+      assert "tests/feedback_loop/test_proposals.py" in fires, sorted(fires)
+      assert not quiet, sorted(quiet)
+      print("REPLAY-OK", len(fires))
+      PY
+    expected: exit 0, printing REPLAY-OK and the number of added test modules (29 on the prototype)
+    fix_if: the assertion prints the added modules; fix files_naming_deleted or where the hits join
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time replay that needs the full git history; step 1's tests hold the same rules on a fixed tree.
+  - step: 3
+    phase: pre-deploy
+    action: The selector's existing suites pass whole.
+    command: >-
+      bin/venv-python -m pytest tests/checks/deps/test_affected_channels.py tests/checks/deps/affected_tests
+      tests/checks/deps/test_affected_graph.py tests/checks/deps/test_validate_fast_tier.py
+      tests/checks/registry/test_manifest_contracts.py -q -n 4
+    expected: exit 0
+    fix_if: an existing test fails; fix the source, never the test
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole-directory run that includes the tests this plan changes (vp-red-before.yaml rule v); a replay adds no independent evidence.
+test_obligations:
+  - source: scripts/checks/deps/affected_channels.py
+    behavior: a file that holds the deleted name in a string is named; prose, a longer word, an unreadable file, a one-word name and a name still in use are not
+    verification_step: 3
+    test_selector: tests/checks/deps/test_affected_channels.py::TestFilesNamingDeleted
+    red_green_expectation: red before (files_naming_deleted does not exist), green after
+  - source: scripts/checks/deps/affected_tests.py
+    behavior: the naming files' direct and mirror tests are selected under the channel's own provenance, and they defer no other test
+    verification_step: 1
+    test_selector: tests/checks/deps/affected_tests/test_deleted_module_names.py::test_a_deleted_module_selects_the_tests_of_files_that_still_name_it
+    red_green_expectation: red before (no deleted_name channel), green after; step 1's cap test is also red when the hits are counted in the protected size
+  - source: docs/contracts/fast-tier.yaml
+    behavior: the contract describes the channel the code runs
+    verification_step: 1
+    test_selector: tests/checks/deps/affected_tests/test_deleted_module_names.py::test_a_deleted_module_selects_the_tests_of_files_that_still_name_it
+    waiver_reason: Prose in a descriptive contract; step 1's tests prove the rules it states, and no code reads the sentences.
+constraints:
+  - "Selection only grows (Decision 281 cl.2): no existing pattern, channel, cap, budget or assertion changes, and no existing test is edited."
+  - No CI job or workflow is added or changed.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - >-
+    Operator approval: given by Benjamin 2027-01-02 12:18Z, option "Yes, write the plan" on the decision card "Write the plan to run
+    more tests when code is deleted?". The card names one-word names as left out, no check loosened and no CI job added.
+  - >-
+    Measured with a prototype of this scope on main 2e37f72f8. The 17 merges since 2026-09-02 that deleted a source module were
+    replayed: only e7f157735 fires, through src/common/ducklake_event_read_verbs.py, and the scan takes under 0.5 s. rec-7994
+    holds the wider shapes that were measured and turned down (every test that reads a changed file as data).
+  - >-
+    Why an inner underscore: a one-word name is an ordinary word of up to 140 source files (report, plan, batch), so a
+    deletion of one would select hundreds of tests.
+  - >-
+    rec-8005 is the ci_rca record of e7f157735's red (a duplicate of rec-7993, repaired on main by ed984211e). It is escape-classified,
+    so it closes only on a guard that lands with the fix (Decision 186): this plan's, through
+    pytest:tests/checks/deps/affected_tests/test_deleted_module_names.py::test_a_deleted_module_selects_the_tests_of_files_that_still_name_it.
+    Its own acceptance passes on main today.
+  - >-
+    Prototype: tests/checks/deps and tests/checks/registry pass; affected_channels.py is at 100 percent from its own mirror test.
+    Of 500 SLOC each, affected_tests.py goes from 470 to 479 and affected_channels.py to 293, so neither needs a relief step.
+  - >-
+    Kept and unedited: the graduated records scripts-select-their-tests, role-reads-select-their-tests, conformance-suite-selection-scan,
+    conformance-suite-selection-derive and affected-set-retains-driver-tests-under-synthetic-diff.
+  - >-
+    Selection (selection_budget on 2e37f72f8): breadth_waived, 80 modules, predicted test half 91-346 s; declared here (Decision 208).
+  - >-
+    red_overlap 2027-01-02: rec-8005 is bundled (repairs_this_red). rec-8157 overlaps by one selected test, no file. Deferral: its
+    failure is repaired on main by 45ca3e49b (PR 4326), and this plan edits neither its file nor its test.
+  - >-
+    Decision-scout round 1 (head 8660fe583): FLAGS_FOUND. Decisions triaged: 285 of 285. Roadmap items intersected: 2; CONFLICT: 0;
+    RELATED: 2. CITE 281, 186. Serves: NS.8. contradict:282 WARN (a log over its full-row limit shrinks when a row is added) is folded into the
+    contract's scope row: today the tool selects no row of this file, and validate_contract_drift passes with the prototype's terse row.
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: FLAGS_FOUND
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/165060523421
+    scout_input_fingerprint: v1:eecf7c1cf26e52487d2d5c0e6870c1405a8fc5c2e3d8a124b8923382a8c51655
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/165064575214
+    category_consistency: []
+    findings:
+      - {id: "5d:verification_plan[2]", severity: nit, origin: mechanical, anchor: "verification_plan[2]", subject: "step 2's sum check is a stand-in for the loud fallback; if it ever trips on a quiet diff, read the manifest's own fallback record before changing the source", disposition: build-note}
+      - {id: "5d:scope[scripts/checks/deps/affected_channels.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/affected_channels.py].purpose", subject: "an inner underscore means one left after stripping leading and trailing underscores, so __init__ never counts; add that case to test_only_a_deleted_source_module_with_an_underscore_in_its_name_counts", disposition: build-note}
+      - {id: "5d:scope[scripts/checks/deps/affected_tests.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/deps/affected_tests.py].purpose", subject: "import files_naming_deleted by name into affected_tests.py, like its siblings, because step 2 patches it there", disposition: build-note}
+      - {id: "5d:intent", severity: nit, origin: judgement, anchor: "intent", subject: "read 'the tests of each source file' as its direct importer tests and mirror tests, as the scope row says", disposition: build-note}
+      - {id: "12n:scope[tests/checks/deps/test_affected_channels.py]", severity: nit, origin: judgement, anchor: "scope[tests/checks/deps/test_affected_channels.py]", subject: "the file goes from 393 to 417 of 500 SLOC on the prototype, so it needs no relief step", disposition: build-note}
+      - {id: "12c-1:test_obligations[2]", severity: nit, origin: judgement, anchor: "test_obligations[2]", subject: "run the fast tier after the contract edit: its validate_contract_drift judges the amendment_log row", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Write test_deleted_module_names.py and TestFilesNamingDeleted; see them fail.
+  - Write files_naming_deleted, then the channel in affected_tests.py; see the tests pass with the existing ones unedited.
+  - Add the sentences and the amendment_log row in docs/contracts/fast-tier.yaml.
+  - Break step -- try to delete a module whose name a source file still holds without its tests being selected, a rename and an f-string included.
+  - Execute Verification Plan -- run each step; loop until pass
+  - Graduation walk for step 1 -- write its entry under ontheloop/verification_registry/entries/ as the implement skill says
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says
+  - After the merge, close rec-8005 through scripts.ops_data_portal with the merge commit and the closure artifact named in context, if the merge's own closure job has not
+  - "Report: what was implemented, verification results, and the PR's own pr-validate time against the declared breadth"
+rollback: Revert the merge; a deletion then selects what it selects today.
+implementation_declared: true

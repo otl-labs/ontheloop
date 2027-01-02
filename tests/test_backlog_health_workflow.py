@@ -9,6 +9,8 @@ from typing import Any
 
 import yaml
 
+from scripts.ci.install_python import SETS
+
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW_PATH = ROOT / ".github" / "workflows" / "backlog-health.yml"
 
@@ -66,12 +68,12 @@ def test_probe_job_installs_the_test_runner() -> None:
     jobs = workflow["jobs"]
 
     probe_body = _activate_venv_body(jobs["probe"])
-    assert "requirements-fast.txt" in probe_body
-    assert "requirements.txt" in probe_body
+    assert "install_python.py --venv .venv acceptance" in probe_body
+    assert SETS["acceptance"].files == ("requirements.txt", "requirements-fast.txt")
 
     for job_name in ("census", "escalate"):
         body = _activate_venv_body(jobs[job_name])
-        assert "requirements-fast.txt" not in body, f"{job_name} job must not install the test runner"
+        assert "install_python.py --venv .venv runtime" in body, f"{job_name} job must not install the test runner"
 
 
 def test_only_the_job_that_reads_commits_checks_out_full_history() -> None:

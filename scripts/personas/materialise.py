@@ -204,4 +204,4 @@ def main(argv: list[str]) -> int:
     return 0
 
 
-from scripts.personas import plan_input, review_input, scout_input  # noqa: E402,F401
+from scripts.personas import closing_list_input, plan_input, review_input, scout_input  # noqa: E402,F401

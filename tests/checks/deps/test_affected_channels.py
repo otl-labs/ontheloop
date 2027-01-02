@@ -477,3 +477,41 @@ class TestRunByPathHits:
     )
     def test_what_is_not_covered_is_no_hit(self, tmp_path: Path, status: str, changed: str, text: str) -> None:
         assert self._hits(tmp_path, status, changed, text) == set()
+
+
+class TestFilesNamingDeleted:
+    """A source file that holds a deleted module's name in a string is named; one that only mentions it in prose is not."""
+
+    GONE = ("D", "scripts/ci/old_check.py")
+
+    def _naming(self, tmp_path: Path, files: dict[str, str], *entries: tuple[str, str]) -> list[str]:
+        for name, text in files.items():
+            path = tmp_path / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text + "\n", encoding="utf-8")
+        return ac.files_naming_deleted(tmp_path, entries or (self.GONE,), ("tests",), SOURCE)
+
+    def test_only_the_files_that_hold_the_name_in_a_string_are_named(self, tmp_path: Path) -> None:
+        files = {
+            "scripts/a.py": 'RULE = "gate:old_check"',
+            "scripts/b.py": '"""old_check ran here."""',
+            "scripts/c.py": 'RULE = "my_old_check"',
+            "scripts/d.py": 'RULE = ("old_check"',
+            "scripts/__pycache__/e.py": 'RULE = "old_check"',
+        }
+        assert self._naming(tmp_path, files) == ["scripts/a.py"]
+
+    def test_a_one_word_name_and_a_changed_file_name_nothing(self, tmp_path: Path) -> None:
+        files = {"scripts/a.py": 'RULES = ("report", "old_check")'}
+        assert self._naming(tmp_path, files, ("D", "scripts/ci/report.py"), ("M", self.GONE[1])) == []
+
+    def test_no_source_file_is_looked_for_when_no_name_is_left(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        def refuse(*_: object) -> None:
+            raise AssertionError("the source tree was walked")
+
+        monkeypatch.setattr(Path, "rglob", refuse)
+        assert ac.files_naming_deleted(tmp_path, [("D", "scripts/ci/report.py")], ("tests",), SOURCE) == []
+
+    def test_a_name_that_another_module_still_has_names_nothing(self, tmp_path: Path) -> None:
+        files = {"scripts/a.py": 'RULE = "old_check"', "scripts/new/old_check.py": "X = 1"}
+        assert self._naming(tmp_path, files) == []

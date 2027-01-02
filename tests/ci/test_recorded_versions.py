@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
 
+from scripts.checks.deps.package_install import PACKAGE
 from scripts.ci import recorded_versions as guard
+from scripts.ci.install_python import DEV, RUNTIME
 from scripts.paths import current
 
 LOCAL = "-e packages/ontheloop-py"
@@ -346,3 +349,17 @@ def test_an_install_without_a_hash_check_is_named_once_the_versions_carry_hashes
     assert [gap.startswith("scripts/ci/x.sh: ") for gap in guard.unchecked_installs(root)] == [True] * named
     (root / "requirements.txt").write_text("boto3==1.2.3\npyyaml==6.0.5\n", encoding="utf-8")
     assert guard.unchecked_installs(root) == []
+
+
+def test_every_live_install_checks_a_recorded_hash() -> None:
+    root = current().project_root
+    assert guard.unchecked_installs(root) == []
+    assert guard.unrecorded_installs(root)[1] > 50
+    recorded = set()
+    for name in (RUNTIME, DEV):
+        entries = (root / name).read_text(encoding="utf-8").replace("\\\n", " ").splitlines()
+        packages = [entry for entry in entries if entry[:1].isalnum()]
+        assert len(packages) > 50 and [entry for entry in packages if "--hash=sha256:" not in entry] == []
+        recorded |= {entry.split()[0] for entry in packages}
+    build = tomllib.loads((root / PACKAGE / "pyproject.toml").read_text(encoding="utf-8"))["build-system"]["requires"]
+    assert {"uv", "pip"} <= {entry.split("==")[0] for entry in recorded} and set(build) <= recorded

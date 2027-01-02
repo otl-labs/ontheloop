@@ -12,12 +12,13 @@ contract:
   status: active
   description: >-
     The relevance verdicts of an open recommendation, the signals that give them, which close by themselves and which
-    are only proposed, and the basis every close names.
+    are only proposed, and the basis every close names, with the rules of the weekly closing lists.
   subject: recommendation-relevance
   evaluator:
     check: validate_rec_relevance_contract
 
 amendment_log:
+  - {date: "2027-01-01", semantic_break: false, change_class: field_add, summary: "PLAN-closing-list-reviewer (Decision 339): closing_lists, closing_list_kept_off and closing_list_answers hold the weekly lists of outdated recs. No verdict changed."}
   - {date: "2026-12-30", semantic_break: false, change_class: field_add, summary: "PLAN-writer-checks-close-record: the writer checks the closing record; caller_supplied names what it cannot verify."}
   - {date: "2026-12-29", semantic_break: false, change_class: correction, summary: "PLAN-closing-rule-shared-module: a comment names the gate's module."}
   - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "PLAN-rule-contracts-no-own-rows (rec-6770): work ids and dated history leave the values for comments; no rule changes."}
@@ -192,6 +193,74 @@ signal_definitions:
     type: semantic
     signal: >-
       Open rec on same file with title Jaccard >= 0.7 => duplicate (close_proposed).
+# Closing lists: the weekly file of outdated recs the closing_list_reviewer persona judges. Read by scripts/closing_list/ and
+# by validate_closing_list, which holds a list to these three keys.
+closing_lists:
+  list_path: "docs/plans/closing-lists/<date>.yaml, one new file per pull request, which changes nothing else; a list on main never changes."
+  limits: {max_recs: 20, max_text_chars: 12000}  # the 20 is Decision 339 cl.2's
+  open_status: open
+
+  shape:
+    top_level: [schema_version, date, recs]
+    schema_version: 1
+    row: [id, claim, priority, title, file, context, acceptance]
+    # title, file, context and acceptance are the stored fields, unchanged, so a later read can compare them.
+    other: "Required for claim replaced or duplicate, else absent: {id, status, priority, title, context, acceptance} of the rec that covers this one. The priorities, words and values below bind it as they bind a row. It is on no row of the same list, and for a duplicate it is open."
+    claims:
+      # closes_as is what an approved close writes on the rec; both words are the portal's own (Decision 103's relevance).
+      done: {means: Everything the rec asks for is on main., closes_as: {status: closed, verdict: satisfied}}
+      replaced: {means: A later rec or change took over what it asks for., closes_as: {status: superseded, verdict: superseded}}
+      duplicate: {means: Another rec asks for the same., closes_as: {status: superseded, verdict: duplicate}}
+      no_subject: {means: What it is about no longer exists., closes_as: {status: closed, verdict: stale_target}}
+
+  # make: python -m scripts.closing_list make --date <date> --rec <id>=<claim>[:<other id>] ...
+  # ready: python -m scripts.closing_list ready --list <file> --change <its change id> --approval <the approving review's address>
+  procedure:
+    - "Once a week, or when the operator asks, the coordinator starts one agent by hand to make a list; no schedule starts it (Decision 302)."
+    - "The agent picks recs that look finished, replaced, duplicate or without a subject, leaves out any about security, and runs make, which reads each rec and refuses one that may not stand on a list."
+    - "It opens a pull request holding the list alone. The reviewer's check shows an answer per rec; the operator approves the pull request, which approves closing the recs it answers close, and no others. A check that failed closes none."
+    - "After the merge the agent runs ready: it takes the answers from the reviewer's own check, refuses when that check failed, reads each rec again, leaves out one that changed since, and prints a close command or a stays-open line for every listed rec."
+    - "The agent runs the close commands and reports how many recs closed and each rec whose close was refused, so every listed rec ends closed or open with a reason."
+    - "A rec answered needs_new_test stays open, and the agent adds the missing part to its context."
+
+# A rec's text on a list is public for good, so a rec of any other priority, or whose title, context, file, acceptance or
+# tags matches one of these patterns, stays off. The words are a second net: the person or agent who makes the list judges
+# first. Decision 339 delegates this key and closing_list_answers; this one changes only with the operator's approval
+# (approval-routing.yaml).
+closing_list_kept_off:
+  any_priority_but: [Low, Medium]
+  security_words: '(?i)\b(security|vulnerab\w*|exploit\w*|attack\w*|credential\w*|secrets?|passwords?|exfiltrat\w*|privilege\w*|injection|bypass\w*|leak\w*|CVE-\d+)\b'
+  tags: [awaiting-proof, paused]
+  sensitive_values: Any value the read_masked profile of src/sensitive_values masks.
+  # What that profile leaves out of public-identity.yaml confidential.classes. A value in another form matches none.
+  private_values:
+    email address: '[\w.+-]+@[\w-]+(\.[\w-]+)+'
+    phone number: '(?<![\w.])\+\d[\d ()-]{7,}\d'
+    network address: '(?<![\w.])(\d{1,3}\.){3}\d{1,3}(?![\w.])'
+    trust token: '(?i)\b(external|principal)[ _-]?(id|ref)\b["'']?\s*[:=]\s*["'']?[\w+=,.@:/-]{4,}'
+    private host: '(?i)\b[\w-]+\.(execute-api|lambda-url|rds|elb|elasticache)\.[\w.-]*(amazonaws\.com|on\.aws)\b|\b[\w.-]+\.(neon\.tech|cloudfront\.net|internal)\b'
+
+closing_list_answers:
+  values:
+    close: Every part is met or gone, code found the evidence for each, and the reviewer says close.
+    needs_new_test: A part is missing and the rec's own test would pass without it.
+    stays_open: Anything else, a rec the reviewer did not judge included.
+  evidence:
+    # A quote counts when code finds it on the named line of main, or up to this many lines away.
+    line_slack: 3
+    min_quote_chars: 12
+    not_evidence: A comment, a docstring, or a file under one of history.
+  history: [docs/plans/, docs/DECISIONS, docs/decisions, audits/]
+  gone:
+    # A part is gone only when main no longer names it: every file that still does needs the reviewer's explanation.
+    max_terms: 12
+    min_term_chars: 5
+    common_after_files: 40
+  # scripts/closing_list/answers.py
+  rule: >-
+    Code works the answer out from the reviewer's parts; the reviewer's own answer can only keep a rec open. Whether the rec's
+    test passes is never a reason to close.
+
 constraints:
   - "Decision 84: no new Class A columns added to ops_recommendations."
   - >-
