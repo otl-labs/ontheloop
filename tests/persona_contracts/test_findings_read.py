@@ -8,11 +8,12 @@ import functools
 import hashlib
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from scripts.persona_contracts import ROOT, findings_read
+from scripts.persona_contracts import findings_read
 from scripts.personas import findings_record, run_listing
 from src.common.ducklake_reader_client import ReaderBusyError, ResponseTooLargeError
 from src.telemetry.identity import _assemble_ulid, decode_time_prefix
@@ -21,6 +22,7 @@ from tests.personas.telemetry_send_fakes import github_runs
 APP = 55
 HEAD = "d" * 40
 OTHER = "e" * 40
+ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "scripts" / "persona_contracts" / "findings_read.py"
 
 

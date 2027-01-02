@@ -17,20 +17,21 @@ from typing import Any
 
 import yaml
 
+from ontheloop.paths import contract_rel
 from scripts.checks._source_roots import PYPROJECT_REL, SourceRoot, SourceRootsError, module_stem, require_source_roots
 from scripts.checks.verification import directory_moves
 from scripts.checks.verification import validate_weakening_candidates as weakening
-from scripts.personas import git_contents, materialise, reference_hits, route, snapshot
+from scripts.personas import execute, git_contents, materialise, persona_index, reference_hits, route, snapshot
 from scripts.personas.materialise import Unusable
 from scripts.session import merge_checks
 
 REVIEW_CONTEXT = Path("prepared") / "review-context.json"
 CONTRACT = "docs/contracts/personas/code_reviewer.yaml"
-PROJECT_CONTEXT = "docs/PROJECT_CONTEXT.md"
-ARCHIVE = "docs/DECISIONS_ARCHIVE.md"
+PROJECT_CONTEXT = persona_index.rel("project_context")
+ARCHIVE = persona_index.rel("decisions_archive")
 EXEMPTIONS_HEADER = "## Code Review Exemptions"
-SCOPE_BOUNDARY = "docs/contracts/implement-scope-boundary.yaml"
-DEPLOY_PATHS = "docs/contracts/deploy-paths.yaml"
+SCOPE_BOUNDARY = contract_rel("implement-scope-boundary.yaml")
+DEPLOY_PATHS = contract_rel("deploy-paths.yaml")
 TESTS_GUIDANCE = "tests/AGENTS.md"
 GUIDANCE_SECTIONS = ("## Test-count coupling",)
 PATH_TOKEN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*\.[A-Za-z0-9]+")
@@ -136,7 +137,7 @@ def _plan(root: Path, plan_paths: list[str], head_ref: str) -> tuple[str | None,
         return plan_paths[0], text or ""
     slug = head_ref[len("agent/") :] if head_ref.startswith("agent/") else ""
     if slug and SLUG.fullmatch(slug):
-        rel = f"docs/plans/PLAN-{slug}.yaml"
+        rel = f"{route.PLANS}PLAN-{slug}.yaml"
         text, _ = _read(root, rel)
         if text is not None:
             return rel, text
@@ -239,7 +240,7 @@ def _scope_files(root: Path, entries: list[dict[str, str]], files: list[dict[str
     for rel in referenced[:MAX_REFERENCED]:
         seen.add(rel)
         blocks.append(_file_block(root, rel))
-    configs = [Path("pyproject.toml")] + sorted(Path(p.name) for p in root.glob("requirements*.txt"))
+    configs = [Path(PYPROJECT_REL)] + sorted(Path(p.name) for p in root.glob("requirements*.txt"))
     configs += sorted(Path(".github/workflows") / p.name for p in (root / ".github" / "workflows").glob("*"))
     for cfg in configs:
         rel = cfg.as_posix()
@@ -368,7 +369,7 @@ def _dispositions(base: Path) -> str:
 
 
 def build(root: Path, ctx: dict[str, Any]) -> dict[str, Any]:
-    base = ctx.get("base_root") or materialise.execute.ROOT
+    base = execute.trusted_root(ctx.get("base_root"))
     resolution = ctx["resolution"]
     review = _load_context()
     files = [f for f in review["files"] if f["status"] != route.MOVED_UNCHANGED]

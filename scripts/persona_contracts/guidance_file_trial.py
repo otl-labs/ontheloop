@@ -22,6 +22,7 @@ from typing import Any
 
 import yaml
 
+from ontheloop.paths import current
 from scripts.persona_contracts import guidance_file_evidence as evidence
 from scripts.personas import execute, guidance
 from src.persona_backends.events import canonical_json, input_sha256
@@ -135,7 +136,8 @@ def add(root: Path, persona: str, cases: list[dict[str, Any]], case_id: str, arm
     return f"{case_id} {arm} guidance: {row['grade']} recorded"
 
 
-def main(argv: list[str] | None = None, root: Path = execute.ROOT) -> int:
+def main(argv: list[str] | None = None, root: Path | None = None) -> int:
+    root = root if root is not None else current().project_root
     parser = argparse.ArgumentParser(prog="guidance_file_trial")
     parser.add_argument("command", choices=["register", "inputs", "add"])
     parser.add_argument("run", nargs="?", type=Path)

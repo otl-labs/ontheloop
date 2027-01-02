@@ -12,6 +12,8 @@ import yaml
 from scripts.personas import execute, post_verdict, route
 from scripts.session import merge_checks as mc
 
+ROOT = Path(__file__).resolve().parents[1]
+
 REQ = ["pr-validate", "terraform-validate"]
 
 
@@ -232,14 +234,9 @@ def test_no_persona_is_restricted_to_ready_heads() -> None:
 
     for klass in sorted(set(mc.PERSONA_CLASSES.values())):
         assert route._persona_set(klass) == {p for p, c in mc.PERSONA_CLASSES.items() if c == klass}
-    assert route.route([{"filename": "docs/plans/PLAN-x.yaml", "status": "added"}], False, True, "o/r", "h", "b", "t") == [
-        "decision_scout",
-        "plan_critic",
-    ]
-    assert route.route([{"filename": "docs/plans/PLAN-x.yaml", "status": "added"}], False, False, "o/r", "h", "b", "t") == [
-        "decision_scout",
-        "plan_critic",
-    ]
+    files = [{"filename": "docs/plans/PLAN-x.yaml", "status": "added"}]
+    for draft in (True, False):
+        assert route.route(files, False, draft, "o/r", "h", "b", "t", ROOT) == ["decision_scout", "plan_critic"]
 
 
 _CODE = "persona-verdict/code_reviewer"

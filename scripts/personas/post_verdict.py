@@ -217,7 +217,7 @@ def outcome_of(root: Path, route_id: str, result: Any) -> tuple[str, str | None,
         return "host_failure", "schema_invalid", None, None
     if failed:
         return "persona_failure", _failure_id(out.get("failure")), None, out
-    restricted = findings.restrict_result(route_id, out)
+    restricted = findings.restrict_result(route_id, out, root)
     if restricted is None:
         return "host_failure", "schema_invalid", None, None
     return "verdict", None, restricted, out
@@ -489,8 +489,9 @@ def main(argv: list[str]) -> int:
     """Work out what to post, with GH_TOKEN reads only, and leave it for the posting step."""
     try:
         repo, read_token = os.environ["GITHUB_REPOSITORY"], os.environ.get("GH_TOKEN")
-        verdict_inputs.work_out(execute.ROOT, repo, read_token)
-        doc = to_post(execute.ROOT, Path.cwd(), repo, read_token)
+        root = execute.trusted_root()
+        verdict_inputs.work_out(root, repo, read_token)
+        doc = to_post(root, Path.cwd(), repo, read_token)
         verdict_poster.TO_POST.write_text(json.dumps(doc), encoding="utf-8")
     except Exception as exc:  # noqa: BLE001 - reported by class only
         print(f"PERSONA-VERDICT FAIL {type(exc).__name__}", flush=True)

@@ -21,9 +21,9 @@ from typing import Any
 
 import yaml
 
+from ontheloop.paths import contract_schema
 from src.turn_capture.host_run import parse_persona_host_run
 
-_ROOT = Path(__file__).resolve().parents[3]
 _IMAGE_REF = re.compile(r"^(?:[a-z0-9][a-z0-9./_-]*@)?sha256:[0-9a-f]{64}$")
 _PERSONA = re.compile(r"^[a-z][a-z0-9_]*$")
 _KEY_ROW_PREFIX = "ports.run_persona.litellm.api_key"
@@ -64,15 +64,13 @@ def _read_content(events_dir: str) -> tuple[str | None, str]:
         os.close(fd)
 
 
-def _load(relative: str) -> dict[str, Any]:
-    data = yaml.safe_load((_ROOT / relative).read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
-        raise ValueError(f"{relative} is not a YAML mapping")
-    return data
-
-
 def _key_variables() -> set[str]:
-    rows = _load("docs/contracts/project-configuration.yaml").get("settings") or []
+    """The key variables the shipped registry names, so that no project can have another host variable forwarded."""
+    source = contract_schema("project-configuration.yaml")
+    data = yaml.safe_load(source.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{source} is not a YAML mapping")
+    rows = data.get("settings") or []
     return {r["variable"] for r in rows if str(r.get("id", "")).startswith(_KEY_ROW_PREFIX) and r.get("variable")}
 
 

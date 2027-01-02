@@ -22,7 +22,14 @@ _CONTRACT_REL = contract_rel("plan-obligations.yaml")
 _ACCEPTANCE_MODULE = "scripts.roadmap.plan_lint.acceptance"
 _ACCEPTANCE_TIMEOUT_S = 60
 _DATA_ONLY_ROWS = frozenset(
-    {"size_headroom", "registry_shard_disposition", "premerge_walk_shard", "class_d_amendment_entry", "frozen_companions"}
+    {
+        "size_headroom",
+        "registry_shard_disposition",
+        "premerge_walk_shard",
+        "class_d_amendment_entry",
+        "frozen_companions",
+        "unbuilt_same_file",
+    }
 )
 
 
@@ -41,6 +48,7 @@ class Ctx:
     report: bool
     extra_advisory: list[str] = field(default_factory=list)
     data_only: bool = False
+    main_root: Path | None = None
 
 
 def _acceptance_lines(ctx: Ctx, module: str = _ACCEPTANCE_MODULE) -> list[str]:
@@ -108,7 +116,7 @@ def derive(
         if error or frozen_error:
             result.gating.append(str(error or frozen_error))
             return result
-        ctx = Ctx(plan, _scope_rows(plan), root, frozen, report, data_only=data_only)
+        ctx = Ctx(plan, _scope_rows(plan), root, frozen, report, data_only=data_only, main_root=rules_root)
         for missing in sorted(set(rows) - set(_DISPATCH)):
             result.gating.append(f"derived_findings row {missing!r} has no derivation in scripts/roadmap/plan_lint")
         for orphan in sorted(set(_DISPATCH) - set(rows)):

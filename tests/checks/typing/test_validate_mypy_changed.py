@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import threading
 from pathlib import Path
 
 import pytest
 
+from ontheloop.paths import use_project
 from scripts.checks import registry
 from scripts.checks.contracts import release_table
 from scripts.checks.typing import _manifest, mypy_baseline
@@ -307,6 +309,27 @@ def test_the_check_collects_the_run_that_was_started_early(project: Path, monkey
     answer.set()
     assert _run() == ["a note from the early run"]
     assert calls == [["scripts/core.py", "scripts/user.py"]]
+
+
+def test_the_early_run_reads_the_callers_project_root(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    read_in: list[Path] = []
+
+    def mypy_here(failed: list[str], only: list[str] | None = None, tree: Path | None = None) -> str:
+        read_in.append(tree or check._common.ROOT)
+        return "Success: no issues found in 1 source file\n"
+
+    monkeypatch.setattr(mypy_baseline, "mypy_stdout", mypy_here)
+    _write(project, _LATE)
+    check.start_early()
+    assert _run() == []
+    assert read_in == [project]
+    # A run read in another project is not collected, even when it read files of the same names.
+    other = project.parent / f"{project.name}-other"
+    shutil.copytree(project, other)
+    check.start_early()
+    with use_project(other):
+        assert _run() == []
+    assert sorted(read_in[1:]) == sorted([project, other])
 
 
 def test_an_early_run_that_read_other_files_is_not_used(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
