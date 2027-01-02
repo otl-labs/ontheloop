@@ -1,7 +1,7 @@
-# The management account's admin lane (rec-5026, Decision 256 cl.3): a console-only IAM user that can
-# only assume role OrganizationAdmin (MFA required), through group membership. The operator's step-4 root seed creates the
-# entities from the same templates; the blocks below adopt them. The user's password and MFA device
-# are set by the operator in the console and never declared, so no secret reaches state (Decision 237).
+# The management account's admin lane (rec-5026, Decision 256 cl.3): a console-only IAM user that can only assume role
+# OrganizationAdmin and cost_view.tf's read-only cost role (MFA required for both), through group membership. The operator's
+# step-4 root seed creates the entities from the same templates; the blocks below adopt them. The user's password and MFA
+# device are set by the operator in the console and never declared, so no secret reaches state (Decision 237).
 # No access key, login profile or virtual MFA device resource exists, and none may be added.
 #
 # A missing template fails closed: the policies become a single Deny of everything, and the trust a

@@ -31,3 +31,14 @@ variable "sit_account_email" {
     error_message = "sit_account_email must be lowercase: a case mismatch with AWS's stored value would plan a replace."
   }
 }
+
+variable "monthly_budget_usd" {
+  description = "Monthly budget in US dollars for every account together; read from the tfvars SecureString, never committed."
+  type        = number
+  sensitive   = true
+
+  validation {
+    condition     = var.monthly_budget_usd > 0
+    error_message = "monthly_budget_usd must be above zero."
+  }
+}

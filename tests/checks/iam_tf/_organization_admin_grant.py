@@ -114,10 +114,10 @@ def group_problems(files: dict[str, str]) -> list[str]:
     resources = [(t, n, name) for n, text in files.items() if n.endswith(".tf") for _, t, name in _resources(text)]
     if any(rtype == "aws_iam_user_policy" for rtype, _, _ in resources):
         problems.append("the root declares an aws_iam_user_policy (banned in every root; the grant goes through the group)")
-    group_policies = [name for rtype, _, name in resources if rtype == "aws_iam_group_policy"]
+    held = sorted(name for rtype, _, name in resources if rtype == "aws_iam_group_policy")
     policy = _resource_body(admin, "aws_iam_group_policy", "assume_organization_admin") or ""
-    if group_policies != ["assume_organization_admin"] or _attr(policy, "name") != '"AssumeOrganizationAdmin"':
-        problems.append("the group does not hold exactly the one AssumeOrganizationAdmin policy")
+    if held != ["assume_cost_reader", "assume_organization_admin"] or _attr(policy, "name") != '"AssumeOrganizationAdmin"':
+        problems.append("the group does not hold exactly its two assume-role policies")
     if _attr(policy, "group") != "aws_iam_group.org_admin_operators.name":
         problems.append("the group policy is not on group agent-platform-org-admin-operators")
     group = _resource_body(admin, "aws_iam_group", "org_admin_operators") or ""
