@@ -215,6 +215,11 @@ class TestMainDiagnoseMode:
 
 
 class TestMainDucklakeDrift:
+    @pytest.fixture(autouse=True)
+    def _no_column_sensor(self):
+        with patch("scripts.convergence_health.__main__.detect_column_drift", return_value={"action": "none"}):
+            yield
+
     def test_happy_path_returns_zero(self) -> None:
         with patch(
             "scripts.convergence_health.__main__.detect_ducklake_code_drift",
@@ -545,3 +550,14 @@ class TestAssertProbeRoutes:
         with patch("scripts.convergence_health.assert_probes.main_assert_no_drift", return_value=0) as probe:
             assert _dispatch(argv) == 0
         probe.assert_called_once_with(channel)
+
+
+def test_column_drift_failure_is_red_and_both_column_flags_route(capsys: pytest.CaptureFixture[str]) -> None:
+    from scripts.convergence_health import __main__ as entry
+
+    with patch.object(entry, "detect_column_drift", side_effect=RuntimeError("read refused")):
+        assert entry._dispatch(["--column-drift"]) == 1
+    assert "column_drift failed: RuntimeError: read refused" in capsys.readouterr().out
+    with patch("scripts.convergence_health.assert_probes.main_assert_columns_match", return_value=2) as probe:
+        assert entry._dispatch(["--assert-columns-match"]) == 2
+    probe.assert_called_once_with()

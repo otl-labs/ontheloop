@@ -27,7 +27,7 @@ NON_ROW_WRITING: dict[str, dict[str, str]] = {
         "begin_blobs": "issues claim-check upload grants; writes no row (the row arrives through append_telemetry)",
     },
     "src/lambdas/ducklake_telemetry_reader/handler.py": dict.fromkeys(
-        ("attach_check", "describe", "named_read"), "read or probe: the telemetry reader holds no write grant"
+        ("attach_check", "describe", "live_columns", "named_read"), "read or probe: the telemetry reader holds no write grant"
     ),
     "src/lambdas/ducklake_telemetry_content_reader/handler.py": dict.fromkeys(
         ("describe", "named_read"), "read: the telemetry content reader holds no write grant"
@@ -35,7 +35,7 @@ NON_ROW_WRITING: dict[str, dict[str, str]] = {
     "src/lambdas/ducklake_reader/handler.py": dict.fromkeys(
         (
             "attach_check read_current partition_prune_check write_probe read_ops_current "
-            "read_ops_history named_read dq_check connect_probe reset_warm_connection describe"
+            "read_ops_history named_read dq_check live_columns connect_probe reset_warm_connection describe"
         ).split(),
         "read or probe: the reader holds no write grant",
     ),

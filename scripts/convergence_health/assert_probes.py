@@ -1,4 +1,5 @@
-"""Read-only acceptance probes for the self-closing convergence sensors (`--assert-converged`, `--assert-no-drift`).
+"""Read-only acceptance probes for the self-closing convergence sensors (`--assert-converged`, `--assert-no-drift`,
+`--assert-columns-match`).
 
 Exit 0 when the sensor's close leg would close, 1 while it would stay open, 2 when any read fails (UNMEASURABLE).
 Never escalates, files or writes.
@@ -17,6 +18,7 @@ from scripts.convergence_health.approvals import (
 )
 from scripts.convergence_health.assess import assess_health
 from scripts.convergence_health.code_drift import ducklake_stale_functions, prod_stale_functions
+from scripts.convergence_health.column_drift import measure
 from scripts.convergence_health.escalate import over_threshold
 from scripts.convergence_health.record import read_convergence_record
 
@@ -142,4 +144,20 @@ def main_assert_no_drift(
         print(f"[convergence_health] assert_no_drift STALE ({channel}): {sorted(stale)}")
         return 1
     print(f"[convergence_health] assert_no_drift OK ({channel})")
+    return 0
+
+
+def main_assert_columns_match(profile: Optional[str] = None) -> int:
+    """`--assert-columns-match` acceptance probe: 0 when both catalogs were read and no finding is left, 1 naming the
+    findings, 2 when any read fails or a reader does not serve the action yet. Read-only."""
+    try:
+        findings = measure(profile=profile).findings
+    except Exception as exc:  # noqa: BLE001
+        print(f"{_UNMEASURABLE}: {type(exc).__name__}: {exc}")
+        return 2
+    for line in findings:
+        print(f"[convergence_health] assert_columns_match DRIFT {line}")
+    if findings:
+        return 1
+    print("[convergence_health] assert_columns_match OK")
     return 0
