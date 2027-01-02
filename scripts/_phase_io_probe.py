@@ -58,12 +58,16 @@ class Step:
 
     def __enter__(self) -> Step:
         _STEP[0] = self.name
+        if self.name == "validate_verification_registry":
+            os.environ["PYTEST_ADDOPTS"] = "--durations=6"
         self.t, self.d, self.p, self.m = time.monotonic(), _disk(), _psi(), _mem()
         self.cpu = sum(resource.getrusage(w).ru_utime + resource.getrusage(w).ru_stime for w in (-1, 0))
         return self
 
     def __exit__(self, *_exc: Any) -> None:
         wall, d = time.monotonic() - self.t, _disk()
+        if self.name == "validate_verification_registry":
+            os.environ.pop("PYTEST_ADDOPTS", None)
         cpu = sum(resource.getrusage(w).ru_utime + resource.getrusage(w).ru_stime for w in (-1, 0)) - self.cpu
         if wall >= 0.3:
             delta = " ".join(f"{k}={d[k] - self.d[k]:.0f}" for k in d)
