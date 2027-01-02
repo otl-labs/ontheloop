@@ -17,7 +17,7 @@ from scripts.settings.current_homes import load_current_homes
 leg = importlib.import_module("scripts.checks.hygiene._config_role_reads")
 host = importlib.import_module("scripts.checks.hygiene.validate_file_location_roots")
 _REPO = Path(__file__).resolve().parents[3]
-ROLES_PATH = "scripts/paths/roles.yaml"
+ROLES_PATH = "packages/ontheloop-py/src/ontheloop/paths/roles.yaml"
 CLS_PATH = "docs/contracts/release-classification.yaml"
 CLS = """directories:
   scripts/: repository_only

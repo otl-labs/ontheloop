@@ -18,8 +18,8 @@ from scripts.personas import persona_index
 
 _REPO = Path(__file__).resolve().parents[3]
 _CONTRACT = "docs/contracts/project-configuration.yaml"
-_FILES = "scripts/paths/files.yaml"
-_TABLES = ("scripts/paths/roles.yaml", "ontheloop/paths/roles.yaml")
+_FILES = "packages/ontheloop-py/src/ontheloop/paths/files.yaml"
+_TABLES = ("packages/ontheloop-py/src/ontheloop/paths/roles.yaml", "ontheloop/paths/roles.yaml")
 _COPIED = (
     _CONTRACT,
     "ontheloop/settings/current_homes.yaml",
@@ -133,7 +133,7 @@ def test_settings_rule_never_reads_local_root(root: Path, capsys: pytest.Capture
     [
         (_CONTRACT, {"files": {"project_file": "x.yaml"}}, f"files must equal {_FILES} files"),
         (_CONTRACT, {"files": None}, f"files must equal {_FILES} files"),
-        (_FILES, {"extra": 1}, f"{_FILES} must hold exactly the key files"),
+        (_FILES, {"extra": 1}, f"{_FILES} must hold exactly the keys files and contracts"),
     ],
 )
 def test_contract_files_copy_must_equal_the_table(

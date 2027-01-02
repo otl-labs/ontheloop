@@ -126,7 +126,7 @@ def test_notice_digest_imports_only_yaml() -> None:
         "import scripts.ci.notice_digest\n"
         "new = {m.split('.')[0] for m in set(sys.modules) - before}\n"
         "std = set(sys.stdlib_module_names)\n"
-        "extra = sorted(m for m in new if m not in std and m not in {'scripts', 'yaml', 'cython_runtime'}"
+        "extra = sorted(m for m in new if m not in std and m not in {'scripts', 'ontheloop', 'yaml', 'cython_runtime'}"
         " and not m.startswith('_cython'))\n"
         "print(extra)\n"
     )
