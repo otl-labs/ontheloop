@@ -1,0 +1,205 @@
+schema_version: 7
+slug: persona-host-reads-through-resolver
+intent: >-
+  The code that picks a model for each run and the code that starts the reviewers' container find their files through the path resolver
+  (rec-5961, third child of rec-5951). Today two modules take the repository's root from their own place on disk, and a third writes out
+  the path of the image pin. Afterwards shipped contracts come from contract_schema, the choices of a call that names no root come from
+  the checkout that ships the code, and the pin's path comes from the shipped role table. What is read, and every answer, stay the same.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-persona-host-reads-through-resolver.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-5961 (ws-release-prep), a slice of T4.40 c20, which rec-5962 closes as the last child
+  of rec-5951. No exit criterion closes here.
+closes_criteria: []
+cites: [dec:292, dec:296, dec:301, dec:322, dec:333, dec:343]
+amends: []
+introduces: []
+scope:
+  - file: scripts/llm/tier_selection.py
+    action: Modify
+    purpose: >-
+      _ROOT goes. _INFERENCE_PROVIDER and _PROJECT_CONFIGURATION keep their names and values and come from contract_rel. With a root, load and
+      load_capability read everything there, as today. With none, load takes both contracts from contract_schema, and one private helper,
+      _settings(root), serves both functions: load_settings on root or else release_root(), under that tree's own schema. load_one keeps its name
+      and takes a Traversable too (rec-7986's build made it public).
+    new_imports: [ontheloop.paths]
+  - file: src/persona_hosts/local_container/adapter.py
+    action: Modify
+    purpose: >-
+      _ROOT and _load go. _key_variables parses contract_schema("project-configuration.yaml"), so the list of host variables that the container
+      may get comes from the shipped registry and no project can add one. A file that is no mapping still raises ValueError, which names the file.
+    new_imports: [ontheloop.paths]
+  - file: src/persona_hosts/image_pin.py
+    action: Modify
+    purpose: >-
+      PIN_PATH keeps its name and its value and comes from the persona_image row of shipped_roles(), so none of its importers changes. Nothing else
+      changes; load_pin still joins it onto the root its caller trusts.
+    new_imports: [ontheloop.paths.roles]
+  - file: tests/persona_hosts/test_adapter_reads_through_resolver.py
+    action: Create
+    purpose: >-
+      test_settings_registry_read_from_release_root (the rec's acceptance) plants a shipped checkout and a project with different key rows and
+      gets the shipped one. test_the_models_come_from_the_shipped_checkout_and_never_from_the_active_project does it for load and
+      load_capability. test_the_pin_path_is_the_shipped_persona_image_role. test_the_three_modules_hold_no_root_and_no_path_of_their_own asks the
+      two checks' own counters.
+    new_imports: []
+  - file: tests/persona_hosts/local_container/test_adapter.py
+    action: Modify
+    purpose: >-
+      test_non_mapping_contract_file_raises plants the bad file behind contract_schema instead of _ROOT. Its assertion is the same.
+  - file: tests/llm/test_tier_selection_settings.py
+    action: Modify
+    purpose: >-
+      test_the_image_layout_reads_its_own_settings_file puts the layout's own package folder on sys.path beside the layout, as
+      scripts/run_persona.py does in the image. Its assertion is the same.
+bundled_recommendations: [rec-5961]
+followon_recs: [rec-8272]
+infrastructure_dependencies: []
+acceptance_criteria:
+  - tier_selection, the container adapter and image_pin hold no root of their own location and no repository path of their own, by the counters of validate_file_location_roots and validate_project_configuration.
+  - The host variables that the container may get come from the shipped registry, whatever project is active.
+  - load and load_capability with no root answer from the shipped checkout, whatever project is active and from any working folder; with a root they answer from that root.
+  - The reviewers' image finds its own contracts and settings, with no change to its file list.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The new reads, the image's own layout and the key smoke from a folder outside every project.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/persona_hosts/test_adapter_reads_through_resolver.py::test_settings_registry_read_from_release_root
+      tests/persona_hosts/test_adapter_reads_through_resolver.py::test_the_models_come_from_the_shipped_checkout_and_never_from_the_active_project
+      tests/persona_hosts/test_adapter_reads_through_resolver.py::test_the_pin_path_is_the_shipped_persona_image_role
+      tests/persona_hosts/test_adapter_reads_through_resolver.py::test_the_three_modules_hold_no_root_and_no_path_of_their_own
+      tests/persona_hosts/local_container/test_adapter.py::test_non_mapping_contract_file_raises
+      tests/llm/test_tier_selection_settings.py::test_the_image_layout_reads_its_own_settings_file
+      tests/llm/test_tier_selection_settings.py::test_the_key_smoke_reads_its_own_checkout_from_any_folder
+    expected: exit 0; red before (the first file does not exist).
+    fix_if: a read follows the active project or the working folder; correct the module, never the test
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: persona-host-reads-through-resolver
+  - step: 2
+    phase: pre-deploy
+    action: The suites of the three modules and of their callers.
+    command: >-
+      bin/venv-python -m pytest -q -n 4 tests/persona_hosts tests/llm tests/test_llm_tier_selection.py tests/test_llm_litellm_transport.py
+      tests/test_llm_litellm_cold_start.py tests/test_smoke_test_inference_credentials.py tests/ci/test_persona_image_pin.py
+      tests/ci/test_deploy_gate.py tests/personas/test_keyed_run.py
+      tests/checks/contracts/test_validate_inference_provider_registry.py
+      tests/checks/ci_guards/test_validate_persona_image_digest.py tests/checks/ci_guards/test_validate_persona_github_agnosticism.py
+    expected: exit 0. A node that needs Docker skips without it; the pull request's conformance step runs those.
+    fix_if: a test fails; fix inside the scope, and report a fix outside it as a plan defect
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Whole suites that the fast and the full tier already run.
+  - step: 3
+    phase: pre-deploy
+    action: The registered checks that judge roots, literals, roles, the image's file list, import contracts and package installs in workflows.
+    command: |-
+      bin/venv-python - <<'EOF'
+      from scripts.checks import registry
+
+      failed = []
+      for name in (
+          "validate_file_location_roots", "validate_project_configuration", "validate_persona_image_digest",
+          "validate_persona_github_agnosticism", "validate_workflow_dependency_install", "validate_import_contracts",
+          "validate_release_import_boundary", "validate_pre_glob_closure", "validate_inference_provider_registry", "validate_ports_contract",
+      ):
+          registry.resolve(name)(failed)
+      assert not failed, failed
+      EOF
+    expected: exit 0. It passes before the build too.
+    fix_if: a check fails; correct the module, never the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Registered checks that every full tier runs.
+test_obligations:
+  - source: scripts/llm/tier_selection.py
+    behavior: "with no root the contracts and the choices come from the shipped checkout, whatever project is active"
+    verification_step: 1
+    test_selector: tests/persona_hosts/test_adapter_reads_through_resolver.py::test_the_models_come_from_the_shipped_checkout_and_never_from_the_active_project
+    red_green_expectation: "red before (load reads beside its own file, not the planted checkout), green after"
+  - source: src/persona_hosts/local_container/adapter.py
+    behavior: "the host variables the container may get come from the shipped registry"
+    verification_step: 1
+    test_selector: tests/persona_hosts/test_adapter_reads_through_resolver.py::test_settings_registry_read_from_release_root
+    red_green_expectation: "red before (the adapter reads beside its own file), green after"
+  - source: src/persona_hosts/image_pin.py
+    behavior: "the pin's path is the shipped role's, and the module writes none out"
+    verification_step: 1
+    test_selector: tests/persona_hosts/test_adapter_reads_through_resolver.py::test_the_three_modules_hold_no_root_and_no_path_of_their_own
+    red_green_expectation: "red before (two roots and the contract paths count), green after"
+constraints:
+  - The pin's digest and source_commit are never edited by the build. The publish channel rebuilds the image after the merge, and the pin pull request is its own, which the operator merges (Decision 296 cl.4, cl.6).
+  - config/persona_image.yaml, docker/persona/, .importlinter and scripts/ci/persona_image_pin.py stay as they are.
+  - scripts/run_persona.py keeps its own root, which puts the image's folders on sys.path before anything can be imported; it stays a counted one.
+  - No check is loosened and no exception list grows.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "This replaces PLAN-persona-host-onto-resolver of 2026-12-04 (PR 2763), which is not built: the resolver is now the ontheloop package (PR 4204), which the image already copies and import-linter already allows, so its changes to the Dockerfile, the image's file list, .importlinter and the check manifest fall away, and with them the operator gate on .importlinter. The dual-run package it edits is gone (PR 4353)."
+  - "Decision-scout verdict: NO_FLAGS (round 1, 2027-01-02). CITE 292, 296, 301, 322, 333, 343; no contradiction; roadmap RELATED: T4.32, T4.23. Serves: NS.1 3/5 -- the shipped contracts and role tables come from the package, as an adopter will have them."
+  - "Measured on a617411cd with the checks' own counters, over the three files: 2 roots before, none after, and no path of their own after."
+  - "No root means the shipped checkout, as on main: two tests hold it on purpose (test_the_key_smoke_reads_its_own_checkout_from_any_folder, test_the_parameter_name_comes_from_the_project_in_use), and a pull request's own copy must never pick the model that judges it (Decision 333 cl.4). release_root's docstring sends the checkout code runs on to current(); src/common/ops_verbs_transport.py is the precedent for this read. A blind consult on 2027-01-02 preferred the active project as the end state and took this as the interim: it would change the first test, which needs the operator, and the image would first have to pin its project. rec-8272 holds that end state."
+  - "An installed release has no shipped checkout, so there the call without a root raises ReleaseFilesNotInstalled, which names the cause. Nothing installs the release yet, and the contracts have the same limit until they are package data (Decision 292 cl.7)."
+  - "PIN_PATH is computed at import from package data, as rec-5960's plan does for its names; every workflow step that reaches it installs the package, which validate_workflow_dependency_install holds (step 3). scripts/ci/persona_image_pin.py imports the name unchanged, so no file in scope needs a CODEOWNERS review."
+  - "The change alters one file the reviewers' image copies, scripts/llm/tier_selection.py. rec-7986's build altered it too: one image update after both is enough, as Agents in GitHub agreed on 2027-01-02. rec-8154 removes choices_in from the same file: it builds after this and before that update. Until then the pinned image runs the copy it was built with."
+  - "Build order: rec-5960, this, rec-5962; rec-7986, whose load_one this builds on, is on main (PR 4425). It shares no file with rec-5960's or rec-5962's plan."
+  - "Graduated shards whose tests this plan edits without renaming them, all kept as they are: capability-classes-through-settings-loader, clone-class-override-is-visible, persona-image-twin-adapter, persona-verdict-fallback-run-units, tier-selection-review-fixes."
+  - "Coverage homes: tests/test_llm_tier_selection.py kept and tests/persona_hosts/test_image_pin.py kept; they read a given root, which does not change, and the new file covers the reads without one."
+  - "Breadth declared: selection_budget 2027-01-02 reads breadth_waived (test half 87 to 330 s). Report a breach to the coordinator."
+  - "red_overlap 2027-01-02: blocked by rec-8157 (slo_breached, no shared file). Deferral: its fix is on main (PR 4326) and only the closure is open, with Agents in GitHub. The build runs it again."
+  - "Lambda packaging (Decision 79): compute_affected_artifacts(scope) is empty; src/lambdas/data-pipeline/manifest.yaml excludes src/persona_hosts, so nothing is built or deployed."
+  - "Prototype: /mnt/project-files/resolver-migrations/rec-5961/PROTOTYPE.diff (outside the repository; made on a617411cd). Every step passes on it."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:86dff830db237d409af9fc639666a5eb48b63150c5c0fc3773563e814bdb04fb", gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165218295183"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 4
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165222825356"
+    findings:
+      - id: "5d:context[6]"
+        severity: nit
+        origin: judgement
+        anchor: "context[6]"
+        subject: "The verdict jobs install no package: run.py puts main's packages/ontheloop-py/src on sys.path before a verb is imported. Only jobs that start a module with -m are held by the install check."
+        disposition: build-note
+      - id: "12c-1:test_obligations[2]"
+        severity: nit
+        origin: judgement
+        anchor: "test_obligations[2]"
+        subject: "Both halves are proven in step 1: test_the_pin_path_is_the_shipped_persona_image_role holds the path, the named test holds that the module writes none out."
+        disposition: build-note
+      - id: "11:acceptance_criteria[0]"
+        severity: nit
+        origin: judgement
+        anchor: "acceptance_criteria[0]"
+        subject: "Read the criterion as: by validate_file_location_roots' counters, with validate_project_configuration's own legs green."
+        disposition: build-note
+      - id: "5d:verification_plan[3].expected"
+        severity: nit
+        origin: judgement
+        anchor: "verification_plan[3].expected"
+        subject: "Run step 3 once on main before the first edit. If one of the ten is red there, report it; it is not this build's regression."
+        disposition: build-note
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - rec-5960's build is on main, or the coordinator has said that this one may go first
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Write tests/persona_hosts/test_adapter_reads_through_resolver.py and change the two existing tests. Step 1's first, second and fourth tests must fail."
+  - "image_pin.py and adapter.py."
+  - "tier_selection.py."
+  - "The graduation shard ontheloop/verification_registry/entries/persona-host-reads-through-resolver.yaml, in the form of its neighbours."
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - 'Report: what was implemented, verification results, and that the image needs one update'
+rollback: Revert the build commit. Nothing stored changes, and the pinned image is untouched by either.
