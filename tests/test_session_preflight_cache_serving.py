@@ -340,8 +340,7 @@ class TestVerbEquivalence:
 
 
 class TestPhaseBAbsenceOfReaderCalls:
-    """main() issues the two bounded recs reads (Decision 215), one creds-gated telemetry gauge call and one
-    sessions_window call; Phase B adds ZERO."""
+    """main() issues the two bounded recs reads (Decision 215) and no telemetry read; Phase B adds ZERO."""
 
     def test_main_phase_b_makes_no_reader_calls(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         verb_calls: dict[str, int] = {}
@@ -401,8 +400,6 @@ class TestPhaseBAbsenceOfReaderCalls:
         assert verb_calls == {
             "open_recs_tally": 1,
             "preflight_signal_rows": 1,
-            "telemetry_health_count": 1,
-            "sessions_window": 1,
         }, verb_calls
 
 
