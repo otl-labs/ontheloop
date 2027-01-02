@@ -11,8 +11,10 @@ from typing import Any
 
 import pytest
 
+from ontheloop.paths import use_project
 from scripts.personas import app_token, oidc_assume, override, post_verdict, resolve_pr
 from src.data.handlers import github_app_token
+from tests.fixtures.project_root import make_fixture_project
 from tests.personas import posting
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -175,7 +177,8 @@ def test_a_bad_row_fails_before_any_network_call(
     wired: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], row: str
 ) -> None:
     monkeypatch.setattr(override, "app_id", APP_ID_READER)
-    cfg = tmp_path / "root/docs/contracts"
+    main = make_fixture_project(tmp_path)
+    cfg = main / "docs/contracts"
     cfg.mkdir(parents=True)
     if row == "null":
         (cfg / "project-configuration.yaml").write_text(
@@ -183,12 +186,12 @@ def test_a_bad_row_fails_before_any_network_call(
         )
     elif row == "missing":
         (cfg / "project-configuration.yaml").write_text("settings: []\n")
-    monkeypatch.setattr(override, "ROOT", tmp_path / "root")
     work = _prepare(tmp_path / "w", {BLOCK: BLOCK_OUT})
     monkeypatch.chdir(work)
     monkeypatch.setenv("GH_TOKEN", GH_TOKEN)
     _event(work, monkeypatch)
-    assert posting.run_steps() == 1 and not (work / "to-post.json").exists()
+    with use_project(main):
+        assert posting.run_steps() == 1 and not (work / "to-post.json").exists()
     assert "PERSONA-VERDICT FAIL Refused" in capsys.readouterr().out and FakeApi.instances == []
 
 

@@ -15,7 +15,8 @@ import string
 import sys
 from pathlib import Path
 
-from scripts.persona_contracts.schema import ROOT, PersonaContract, PersonaIndex, load_contract, load_index
+from ontheloop.paths import current
+from scripts.persona_contracts.schema import PersonaContract, PersonaIndex, load_contract, load_index
 
 _ESCAPED_DOLLAR = re.compile(r"\$\$")
 
@@ -55,7 +56,8 @@ def _contract_for(root: Path, row_contract: str) -> PersonaContract:
     return load_contract(root / row_contract)
 
 
-def check(root: Path = ROOT) -> list[str]:
+def check(root: Path | None = None) -> list[str]:
+    root = root if root is not None else current().project_root
     index = load_index(root)
     stale: list[str] = []
     for row in index.personas:
@@ -72,7 +74,8 @@ def check(root: Path = ROOT) -> list[str]:
     return stale
 
 
-def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
+def main(argv: list[str] | None = None, root: Path | None = None) -> int:
+    root = root if root is not None else current().project_root
     parser = argparse.ArgumentParser(prog="python -m scripts.persona_contracts.render")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--check", action="store_true")

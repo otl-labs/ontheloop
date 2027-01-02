@@ -21,10 +21,9 @@ from typing import Any, Mapping, Sequence
 import yaml
 
 from scripts.persona_contracts import guidance_eval
-from scripts.personas import execute, guidance
+from scripts.personas import execute, guidance, persona_index
 
 RECORDS_HOME = "tests/fixtures/persona_verdict/guidance_eval/<persona>.records.yaml"
-THIS_PLAN = "docs/plans/PLAN-canary-guidance-live-runs.yaml"
 BASELINE = guidance_eval.BASELINE
 _FILE_KEYS = {"written_by", "records", "discarded"}
 _RECORD_KEYS = {
@@ -217,7 +216,7 @@ def _owed_bound(root: Path, persona: str, manifest: guidance_eval.Manifest, writ
     base_owed = _base_owed(base_manifest)
     if base_owed is not None and base_owed != owed:
         out.append("rerun_owed differs from the marker already on main (no change, no stacking)")
-    if owed["plan"] == THIS_PLAN or owed["plan"] == f"docs/plans/PLAN-{written_by}.yaml":
+    if owed["plan"] == f"{persona_index.rel('plans')}PLAN-{written_by}.yaml":
         out.append("rerun_owed names the plan that wrote the records as its authority")
     if plan_text is None:
         return out + ["rerun_owed plan is absent at the merge-base"]

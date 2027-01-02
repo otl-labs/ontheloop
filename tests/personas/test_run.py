@@ -54,6 +54,11 @@ ALLOWED = {
 }
 
 
+@pytest.fixture
+def checkout_project() -> None:
+    """No project is named here, in place of the folder's own fixture: these tests prove that run.main names it."""
+
+
 @pytest.fixture(autouse=True)
 def _undo_project_root_pin(monkeypatch: pytest.MonkeyPatch) -> None:
     # setenv then delenv: a bare delenv of an absent key records nothing, so main()'s pin would leak to later tests.
@@ -298,7 +303,7 @@ def test_trusted_plan_reviewer_imports_with_the_prepare_job_installs() -> None:
         encoding="utf-8",
         errors="replace",
         check=False,
-        env={k: v for k, v in os.environ.items() if k != "GITHUB_WORKSPACE"},
+        env={k: v for k, v in os.environ.items() if k != "GITHUB_WORKSPACE"} | {PIN_ENV: str(ROOT)},
     )
     assert done.returncode == 0, done.stderr[-600:]
     assert done.stdout.strip() == "scripts.personas.terraform_review.builder"

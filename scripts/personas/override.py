@@ -18,10 +18,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from ontheloop.paths import contract_rel
 from scripts.personas import execute, resolve_pr, shown_text
 from scripts.session import merge_checks
-
-ROOT = Path(__file__).resolve().parents[2]
 
 RECORD_PREFIX = "<!-- persona-verdict-record v1 "
 RECORD_RE = re.compile(r"^<!-- persona-verdict-record v1 (\{.*\}) -->$")
@@ -95,7 +94,7 @@ def _fixture_extract(out: Any) -> tuple[str, list[str]]:
 
 
 def _fixture_ids() -> list[str]:
-    return execute.fixture_personas(ROOT)
+    return execute.fixture_personas(execute.trusted_root())
 
 
 EXTRACTORS: dict[str, Extractor] = {"plan_critic": _fixture_extract}
@@ -141,10 +140,10 @@ def _get(path: str, token: str | None) -> Any:
         raise Refused(f"API error: {str(exc)[:120]}") from exc
 
 
-def app_id() -> int:
-    """The gates.verdict_app.app_id row of the checked-out main; a null, absent or unreadable row refuses."""
+def app_id(root: Path | None = None) -> int:
+    """The gates.verdict_app.app_id row of root (default: the checked-out main); a null, absent or unreadable row refuses."""
     try:
-        text = (ROOT / "docs" / "contracts" / "project-configuration.yaml").read_text(encoding="utf-8")
+        text = (execute.trusted_root(root) / contract_rel("project-configuration.yaml")).read_text(encoding="utf-8")
     except OSError as exc:
         raise Refused("no verdict App is set") from exc
     value = merge_checks.verdict_app_id(text)

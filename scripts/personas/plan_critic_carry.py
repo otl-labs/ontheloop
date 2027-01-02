@@ -17,8 +17,8 @@ from typing import Any
 
 import yaml
 
-from scripts.paths import role_rel
-from scripts.personas import critique_coupling, override, rescout, resolve_pr, route
+from ontheloop.paths import role_rel
+from scripts.personas import critique_coupling, execute, override, rescout, resolve_pr, route
 from scripts.session import merge_checks
 
 CARRIED = "PROCEED"
@@ -41,7 +41,9 @@ def keys(inputs: dict[str, dict[str, str | None]], main_root: Path) -> dict[str,
     from scripts.personas import plan_input  # noqa: PLC0415 - plan_input imports route, which imports this module
 
     scout = rescout.fingerprints(inputs, main_root, [])
-    image = yaml.safe_load((main_root / role_rel("persona_image")).read_text(encoding="utf-8"))["digest"]
+    image = yaml.safe_load((main_root / role_rel("persona_image", execute.trusted_project())).read_text(encoding="utf-8"))[
+        "digest"
+    ]
     out: dict[str, str] = {}
     for path, item in inputs.items():
         plan = route.parse_plan(item["plan"])

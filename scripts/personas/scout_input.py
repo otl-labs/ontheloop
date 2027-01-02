@@ -14,18 +14,19 @@ from typing import Any
 
 import yaml
 
+from ontheloop.paths import contract_rel
 from scripts.north_star_models import load_north_star
 from scripts.north_star_shortlist import MISSION, shortlist
-from scripts.personas import materialise, route, snapshot
+from scripts.personas import execute, materialise, persona_index, route, snapshot
 from scripts.personas.materialise import Unusable
 from scripts.personas.rescout import SLUG_RE
 from scripts.roadmap import approved_words, plan_fingerprint, scope_projection
 
 CONTRACT = "docs/contracts/personas/decision_scout.yaml"
-NORTH_STAR = "docs/contracts/north-star.yaml"
-INDEX = "docs/decisions-index.json"
-DECISIONS = "docs/DECISIONS.md"
-ROADMAP = "docs/ROADMAP-PLATFORM.yaml"
+NORTH_STAR = contract_rel("north-star.yaml")
+INDEX = persona_index.rel("decisions_index")
+DECISIONS = persona_index.rel("decisions")
+ROADMAP = persona_index.rel("roadmap")
 SCOPE_KEYS = ("file", "action", "purpose")
 _PLAN_PREFIX = "PlanDocument."
 _VISIBLE_CLASSES = ("hashed", "derived")
@@ -108,7 +109,7 @@ def _sidecar(root: Path, slug: str) -> str:
 
 
 def build(root: Path, ctx: dict[str, Any]) -> dict[str, Any]:
-    base = ctx.get("base_root") or materialise.execute.ROOT
+    base = execute.trusted_root(ctx.get("base_root"))
     plan_text = materialise.shared_fields(root, ctx["resolution"], list(ctx.get("plan_paths") or []))["plan"]
     if not plan_text.strip():
         raise Unusable("input_incomplete", "the change carries no plan to judge")

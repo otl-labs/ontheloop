@@ -4,7 +4,7 @@ Data only: no network call, no token, and nothing under the snapshot is imported
 files are read as bytes through snapshot.read_bytes. Names no registered persona id or contract path. A later add plan
 registers its persona's own fields in PROVIDERS; a builder that does not ship is loaded from the module the project's registry
 binds its persona to (execute.load_bound), never imported here. Guidance slots a route's contract declares are filled by
-guidance.fill at base_root, the trusted main checkout (default execute.ROOT, resolved at call time), never the head
+guidance.fill at base_root, the trusted main checkout (default execute.trusted_root(), resolved at call time), never the head
 snapshot. A fixture route's notes may carry one "GUIDANCE-CASE: <name>" line naming a case committed on main; the head
 selects the case and never supplies a value. Stdlib only.
 """
@@ -121,7 +121,7 @@ def build_input(
     *,
     base_root: Path | None = None,
 ) -> dict[str, Any]:
-    base = base_root if base_root is not None else execute.ROOT
+    base = execute.trusted_root(base_root)
     fields = shared_fields(root, resolution, plan_paths)
     is_fixture = route_id in execute.fixture_personas(base)
     provider = _provider(base, route_id)
@@ -176,7 +176,7 @@ def materialise(
             size = len(text.encode("utf-8"))
             if size > egress_launcher.MAX_REQUEST - REQUEST_HEADROOM:
                 raise Unusable("input_unusable", f"the input is {size} bytes, over the launcher request cap less headroom")
-            if "head" in tree_names(base_root if base_root is not None else execute.ROOT, route_id):
+            if "head" in tree_names(execute.trusted_root(base_root), route_id):
                 pack_head(root, out)
             (out / f"input-{route_id}.json").write_text(text, encoding="utf-8")
             print(f"PERSONA-VERDICT input {route_id} bytes={size}")
@@ -199,7 +199,7 @@ def main(argv: list[str]) -> int:
         routes_doc["plan_paths"],
         usable,
         routes_doc.get("fixture_paths", []),
-        base_root=execute.ROOT,
+        base_root=execute.trusted_root(),
     )
     return 0
 
