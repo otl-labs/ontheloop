@@ -50,13 +50,14 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
+from ontheloop.paths import contract_rel, current
+from ontheloop.paths.roles import FORMER_TABLE
+from ontheloop.paths.roots import FILES_REL
 from scripts.checks import registry
 from scripts.checks.contracts._current_homes import CurrentHome, check_homes, read_homes
 from scripts.checks.contracts._path_roles import check_path_roles
 from scripts.checks.contracts.validate_ports_contract import _dec_numbers, _resolves, _roadmap_criteria
 from scripts.decisions.ids import GRAMMAR_CONTRACT, BadDecisionId, IdGrammarError, load_id_grammar, parse_decision_id
-from scripts.paths import contract_rel, current
-from scripts.paths.roots import FILES_REL
 from scripts.personas import persona_index
 from scripts.session import merge_checks
 from scripts.settings.schema import parse_text, schema_from_contract, validate_document, value_matches
@@ -482,10 +483,16 @@ def _check_settings_file(body: ProjectConfigurationBody, root: Path) -> list[str
     return out
 
 
+_OLD_FILES = str(PurePosixPath(FORMER_TABLE).with_name("files.yaml"))
+
+
 def _files_table(base: Path) -> Any:
     table = yaml.safe_load((base / FILES_REL).read_text(encoding="utf-8"))
-    if not isinstance(table, dict) or set(table) != {"files"}:
-        raise ValueError(f"{FILES_REL} must hold exactly the key files")
+    if not isinstance(table, dict) or set(table) != {"files", "contracts"}:
+        raise ValueError(f"{FILES_REL} must hold exactly the keys files and contracts")
+    old = base / _OLD_FILES
+    if old.is_file() and yaml.safe_load(old.read_text(encoding="utf-8")) != {"files": table["files"]}:
+        raise ValueError(f"{_OLD_FILES}, the old copy that rec-7812 deletes, must equal {FILES_REL} files")
     return table["files"]
 
 

@@ -272,10 +272,12 @@ def test_package_imports_stdlib_yaml_and_paths_only(tmp_path: Path) -> None:
             for name in names:
                 top = name.split(".")[0]
                 if top == "scripts":
-                    assert name.startswith(("scripts.paths", "scripts.settings")), (path.name, name)
+                    assert name.startswith("scripts.settings"), (path.name, name)
+                elif top == "ontheloop":
+                    assert name.startswith("ontheloop.paths"), (path.name, name)
                 else:
                     assert top in sys.stdlib_module_names or top in allowed_third_party, (path.name, name)
-    env = {"PYTHONPATH": str(REPO), "PATH": "/usr/bin:/bin"}
+    env = {"PYTHONPATH": f"{REPO}:{REPO / 'packages/ontheloop-py/src'}", "PATH": "/usr/bin:/bin"}
     result = subprocess.run(
         [sys.executable, "-c", "import scripts.settings"], cwd=tmp_path, env=env, capture_output=True, text=True, check=False
     )

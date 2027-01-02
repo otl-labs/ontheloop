@@ -178,7 +178,7 @@ class TestValidateCiRcaTaxonomy:
         tables = tmp_path / "tables"
         tables.mkdir()
         for name in ("files.yaml", "roles.yaml"):
-            text = (ROOT / "scripts/paths" / name).read_text(encoding="utf-8")
+            text = (ROOT / "packages/ontheloop-py/src/ontheloop/paths" / name).read_text(encoding="utf-8")
             (tables / name).write_text(text.replace("config/ci_rca/taxonomy.yaml", "elsewhere/t.yaml"), encoding="utf-8")
         paths = resolve(make_fixture_project(tmp_path), env={}, release_root=tmp_path / "release", tables=tables)
         monkeypatch.setattr("scripts.paths.roles.current", lambda: paths)
