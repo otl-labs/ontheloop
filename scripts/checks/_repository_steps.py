@@ -7,6 +7,11 @@ called, so `--terraform-only` needs nothing beyond pyyaml and pydantic.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterator, Sequence
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from scripts.checks import registry
 
 
 def _terraform_checks(failed: list[str]) -> None:
@@ -28,6 +33,17 @@ def enable_range_legs() -> None:
     from scripts.checks import _range_legs, validation_result  # noqa: PLC0415
 
     validation_result.enable_range_legs(_range_legs.wrap)
+
+
+def with_early_reads(steps: Sequence[registry.Step]) -> Iterator[registry.Step]:
+    """The steps in order. Before the first check it starts the type check's read, if that check is among them."""
+    first_check = next((step for step in steps if step.kind == "check"), None)
+    for step in steps:
+        if step is first_check and any(waiting.name == "validate_mypy_changed" for waiting in steps):
+            from scripts.checks.typing import validate_mypy_changed  # noqa: PLC0415
+
+            validate_mypy_changed.start_early()
+        yield step
 
 
 def add_modes(parser: argparse.ArgumentParser) -> None:

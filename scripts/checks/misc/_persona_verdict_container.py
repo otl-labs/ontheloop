@@ -99,7 +99,7 @@ def role_hosts(root: Path, data: dict[str, Any]) -> tuple[dict[str, str], list[s
     hosts: dict[str, str] = {}
     out: list[str] = []
     for tier in tiers:
-        if not isinstance(tier, dict) or str(tier.get("state", "")).startswith("Deferred"):
+        if not isinstance(tier, dict) or tier_selection.is_deferred(tier):
             continue
         name = str(tier.get("selection_ref", "")).rsplit(".", 1)[-1]
         default = str((models.get(name) or {}).get("default_model", ""))

@@ -73,6 +73,12 @@ def test_unlisted_variables_refused() -> None:
         run_argv(REF, "p", "/i", "/e", key_variable=KEY, base_url_variable="HTTP_PROXY")
 
 
+def test_a_refused_base_url_variable_names_the_key_rows() -> None:
+    with pytest.raises(ValueError, match="the _API_BASE twin of a variable the run_persona api_key rows name") as got:
+        run_argv(REF, "p", "/i", "/e", key_variable=KEY, base_url_variable="HTTP_PROXY")
+    assert "default_model" not in str(got.value)
+
+
 def test_base_url_variables_cover_every_committed_role() -> None:
     contract, _ = tier_selection.load()
     rows = contract["model_id_formats"]["litellm_tier_models"].values()

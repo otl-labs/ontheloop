@@ -53,7 +53,7 @@ def test_the_work_tree_may_not_hold_them_in_the_contract(tmp_path: Path) -> None
     [
         (lambda c: c.update(model=["x"]), "ports.run_persona.litellm.model: must be a mapping"),
         (lambda c: c["model"].update(spare={"provider": "x"}), r"model names \['spare'\], not a tier role"),
-        (lambda c: c["model"]["primary"].update(note="x"), "model.primary takes text for"),
+        (lambda c: c["model"]["primary"].update(note="x"), r"model.primary names \['note'\]; its fields are billing_shape,"),
         (lambda c: c["model"]["primary"].update(model=3), "model.primary takes text for"),
         (lambda c: c["model"]["warm_fetched_escape_hatch"].pop("billing_shape"), "escape_hatch.billing_shape None is not in"),
         (lambda c: c["model"]["primary"].update(billing_shape="free"), "primary.billing_shape 'free' is not in"),
@@ -74,6 +74,14 @@ def test_a_choice_that_does_not_fit_is_refused_by_name(
         ts.load(root)
     with pytest.raises(keyed_run.Refusal, match="provider"):
         keyed_run.role_provider(root, "primary")
+
+
+def test_an_unknown_key_in_a_choice_is_named() -> None:
+    contract, choices = _parts()
+    choices["model"]["primary"].update(note="why this model", model=3)
+    with pytest.raises(ts.TierSelectionError, match=r"names \['note'\]; its fields are billing_shape, model, provider") as got:
+        ts.join(contract, choices)
+    assert "text" not in str(got.value)
 
 
 @pytest.mark.parametrize(
@@ -97,14 +105,47 @@ def test_a_role_left_open_or_misbilled_is_refused(
         ts.resolve("plan_critic", role, inference_provider=provider, project_configuration=config)
 
 
-def test_the_assertion_follows_the_billing_shape_and_a_deferred_role_has_none() -> None:
-    joined, _ = ts.load(ROOT)
-    got = {t["role"]: t["cold_start_assertion"] for t in joined["tier_model"]["tiers"]}
-    assert got == {
+def test_a_billing_shape_with_no_assertion_is_refused(tmp_path: Path) -> None:
+    root = cap.contracts_copy(tmp_path)
+    path = root / ts._INFERENCE_PROVIDER
+    contract = yaml.safe_load(path.read_text(encoding="utf-8"))
+    contract["tier_model"]["billing_shape_vocabulary"].append("prepaid")
+    path.write_text(yaml.safe_dump(contract), encoding="utf-8")
+    _, choices = _parts()
+    choices["model"]["warm_fetched_escape_hatch"]["billing_shape"] = "prepaid"
+    provider_choices.set_choices(root, choices)
+    provider, config = ts.load(root)
+    with pytest.raises(ts.TierSelectionError, match="'prepaid' has no cold-start assertion"):
+        ts.resolve("plan_critic", "warm_fetched_escape_hatch", inference_provider=provider, project_configuration=config)
+
+
+def _assert_the_rule(tiers: list[dict[str, Any]]) -> None:
+    """Decision 173 clause 4, written out here so that the resolver's own table is not what it is compared with."""
+    by_shape = {"metered_marginal": "credential_liveness", "fixed_non_rollover_allowance": "remaining_allowance"}
+    for tier in tiers:
+        deferred = tier["state"].startswith("Deferred")
+        assert tier["cold_start_assertion"] == ("not_applicable" if deferred else by_shape[tier["billing_shape"]]), tier
+    got = {tier["role"]: tier["cold_start_assertion"] for tier in tiers}
+    today = {
         "primary": "credential_liveness",
         "warm_fetched_escape_hatch": "remaining_allowance",
         "aggregator": "not_applicable",
     }
+    assert got.items() >= today.items()
+
+
+def test_every_tier_gets_the_assertion_its_billing_shape_and_state_give() -> None:
+    contract, choices = _parts()
+    _assert_the_rule(ts.join(contract, choices)["tier_model"]["tiers"])
+    contract["tier_model"]["tiers"].append({"role": "spare", "selection_ref": "x.tier_4", "state": "Committed"})
+    choices["model"]["spare"] = {"provider": "x", "model": "x/y", "billing_shape": "fixed_non_rollover_allowance"}
+    tiers = ts.join(contract, choices)["tier_model"]["tiers"]
+    _assert_the_rule(tiers)
+    tiers[-1]["cold_start_assertion"] = "credential_liveness"
+    with pytest.raises(AssertionError):
+        _assert_the_rule(tiers)
+    with pytest.raises(AssertionError):
+        _assert_the_rule(tiers[1:-1])
 
 
 def test_a_project_that_names_no_persona_serves_none(tmp_path: Path) -> None:
