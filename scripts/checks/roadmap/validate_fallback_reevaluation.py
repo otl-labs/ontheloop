@@ -36,8 +36,8 @@ The closes_criteria leg needs no such matcher: its item ids are already discrete
 on ':', index 0 -- Decision 136: existence is validate_platform_roadmap check (iii)'s job, not
 re-validated here), so exact set membership suffices.
 
-THREE MECHANICS THIS PRIMITIVE DOES NOT SHARE with the validate_graduation_completeness /
-validate_verifier_same_pr_guard `_added_plan_paths` precedent, all load-bearing:
+THREE MECHANICS THIS PRIMITIVE DOES NOT SHARE with the validate_graduation_completeness
+`_added_plan_paths` precedent, all load-bearing:
   (a) this module takes NO `root` argument and hard-keys on module-level `_common.ROOT` (Decision
       104 discipline: shared primitives referenced via the qualified `_common.<name>` form).
   (b) net-new derivation is `_common.get_status_aware_diff()`'s "A" entries, which diffs against

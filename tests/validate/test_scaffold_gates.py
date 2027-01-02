@@ -1,4 +1,4 @@
-"""run_coverage_check() / ensure_fresh_dq_results() / whole-repo SLOC scan coverage tests --
+"""ensure_fresh_dq_results() / whole-repo SLOC scan coverage tests --
 orchestrator residue (rec-2709 Wave 1)."""
 
 import os
@@ -16,10 +16,9 @@ from scripts.checks.sloc.sloc_limits import _update_sloc_budgets, validate_sloc_
 from tests.fixtures.subprocess_stubs import _mock_completed
 from tests.fixtures.validate_module import _validate
 
-# run_coverage_check/get_changed_files/ROOT are reachable on the "validate" module object as retained
+# get_changed_files/ROOT are reachable on the "validate" module object as retained
 # _common/_scaffolding re-exports.
 ensure_fresh_dq_results = _data_quality.ensure_fresh_dq_results
-run_coverage_check = _validate.run_coverage_check
 get_changed_files = _validate.get_changed_files
 ROOT = _validate.ROOT
 

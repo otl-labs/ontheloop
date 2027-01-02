@@ -5,14 +5,8 @@ Runs `iam:SimulatePrincipalPolicy` for every (verb, target ARN, expected decisio
 required_context_keys) triple in the fixture, diffs the live decision against the expected one,
 prints a per-triple table, and exits non-zero on any mismatch.
 
-WHY IT LIVES IN scripts/ci/ AND NOT scripts/verifiers/ (B2):
-  - validate_verifier_hermeticity AST-scans scripts/verifiers/*.py and its `classes and all(...)`
-    exemption is unreachable for a class-less module, so ANY `import boto3` there (module-level or
-    nested) reds the PR.
-  - A Verifier class would enrol this in run_all_verifiers(), executing a live-AWS call from CI --
-    the exact opposite of the intent.
-  - scripts/ci/ is the established home for admin/CI operational runners (reconcile_target.py,
-    ducklake_artifacts.py, plan_digest.py, review_verdict.py).
+WHY IT LIVES IN scripts/ci/: the established home for admin/CI operational runners (reconcile_target.py,
+ducklake_artifacts.py, plan_digest.py, review_verdict.py).
 
 WHY IT IS NOT A validate.py CHECK: it asserts LIVE state. Between merge and the human-gated
 bootstrap apply the code legitimately declares verbs the live policy lacks, so wiring this into

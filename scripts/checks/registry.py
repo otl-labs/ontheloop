@@ -302,7 +302,7 @@ _FULL_TIER_SKELETON: tuple[tuple[str, str | None], ...] = (
 )
 
 _PRE_TIER_LEADING_SCAFFOLDS: tuple[str, ...] = ("lint", "precommit_changed", "mypy_diff", "pytest_diff")
-_PRE_TIER_TRAILING_SCAFFOLDS: tuple[str, ...] = ("verifier_coverage_report", "budget_assertion")
+_PRE_TIER_TRAILING_SCAFFOLDS: tuple[str, ...] = ("budget_assertion",)
 
 # Names the MECHANISM (the check-fleet tier-demotion gate), never the protected set -- so this is
 # not a roster. Closes the self-reference hole Decision 187's design named as its sharpest
@@ -472,7 +472,7 @@ def full_sequence() -> list[Step]:
     """The full (default, no-flag) tier, in the exact order main() runs them.
 
     Spans the whole main() default-scope body: ensure_fresh_dq_results,
-    validate_verification_harness, run_python_checks, the terraform block,
+    run_python_checks, the terraform block,
     run_dependency_checks + validate_requirements, and the all-files precommit run.
     """
     by_domain = _entries_by_domain()

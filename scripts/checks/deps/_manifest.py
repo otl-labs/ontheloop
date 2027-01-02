@@ -81,8 +81,8 @@ ENTRIES: tuple[Entry, ...] = (
         module="scripts.checks.deps.validate_presubmit_tool_pin_escalation",
         pre=True,
         # This check imports scripts.checks._scaffolding in full, so it inherits _scaffolding's
-        # OWN transitive closure (_pytest_diff/_terraform pull in scripts.llm/
-        # scripts.verifiers/etc.) -- identical to validate_hermeticity_flags's Entry
+        # OWN transitive closure (_pytest_diff/_terraform pull in
+        # scripts.llm/etc.) -- identical to validate_hermeticity_flags's Entry
         # (scripts/checks/verification/_manifest.py), the only other check importing the same
         # module. docs/contracts/presubmit-tool-pin-escalation.yaml is the runtime YAML read, not
         # an import, but is still a gate-relevant input (validate_check_manifests precedent: its
@@ -118,7 +118,6 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/rec_episode.py",
             "scripts/s3_log_store.py",
             "scripts/sync/ops.py",
-            "role:verifiers/**",
             "src/common/**",
             "docs/contracts/presubmit-tool-pin-escalation.yaml",
             "scripts/decisions/ids.py",

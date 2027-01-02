@@ -53,7 +53,6 @@ from scripts.checks._budget_assertion import BudgetRun, assert_budget  # noqa: E
 from scripts.checks._common import PYTHON, get_changed_files, get_status_aware_diff, invoke_step, run  # noqa: F401,E402
 from scripts.checks._scaffolding import (  # noqa: F401,E402
     _build_unit_test_cmd,
-    run_coverage_check,
     run_dependency_checks,
     run_lint_checks,
     run_precommit_checks,
@@ -194,14 +193,6 @@ def main() -> None:
         action="store_true",
         help="Run --pre in the current interpreter instead of the CI-shaped environment; the result does not predict PR CI.",
     )
-    parser.add_argument(
-        "--verifier-coverage",
-        "--coverage",
-        dest="verifier_coverage",
-        action="store_true",
-        help="Report scope files lacking verifier coverage (advisory; exits 0 unconditionally). "
-        "--coverage is a deprecated alias for --verifier-coverage.",
-    )
     if repository := _repository_steps():
         repository.add_modes(parser)
     parser.add_argument(
@@ -233,7 +224,7 @@ def main() -> None:
 
     repository_mode = repository.selected_mode(args) if repository else None
     full_started_at: str | None = None
-    if not any((args.pre, args.verifier_coverage, repository_mode, args.update_sloc_budgets)):
+    if not any((args.pre, repository_mode, args.update_sloc_budgets)):
         full_started_at = validation_result.utc_now()
         validation_result.clear()
 
@@ -253,13 +244,6 @@ def main() -> None:
             sys.exit(1)
 
     failed: list[str] = []
-
-    # --verifier-coverage: advisory verifier-coverage report, then exit 0 (--coverage: deprecated alias)
-    if args.verifier_coverage:
-        if "--coverage" in sys.argv:
-            print("[DEPRECATED] --coverage is a deprecated alias; use --verifier-coverage instead.")
-        run_coverage_check()
-        sys.exit(0)
 
     # --update-sloc-budgets: regenerate the SLOC budget registry and exit
     if args.update_sloc_budgets:
@@ -371,7 +355,6 @@ def main() -> None:
             "precommit_changed": _scaffold_precommit_changed,
             "mypy_diff": _scaffold_mypy_diff,
             "pytest_diff": _scaffold_pytest_diff,
-            "verifier_coverage_report": lambda: run_coverage_check(changed),
             "budget_assertion": lambda: assert_budget(budget_run),
         }
 

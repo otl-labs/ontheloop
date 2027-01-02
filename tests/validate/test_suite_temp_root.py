@@ -50,7 +50,7 @@ def test_the_fast_tiers_test_run_has_the_suites_root(
             patch("scripts.checks.deps.affected_tests.emit_manifest"),
             patch("validate.run_lint_checks", side_effect=_note(seen, "before")),
             patch("validate.run_pytest_diff", side_effect=_note(seen, "tests")),
-            patch("validate.run_coverage_check", side_effect=_note(seen, "after")),
+            patch("validate.assert_budget", side_effect=_note(seen, "after")),
         ):
             stack.enter_context(context)
         with pytest.raises(SystemExit) as exc_info:

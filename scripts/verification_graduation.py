@@ -6,9 +6,6 @@ admission gate against a REAL git worktree -- never a simulated revert (Decision
 
 - Kernel entries (VF-06 c2): revert leg checks out origin/main in a temp worktree (the check
   is self-contained per its check_spec).
-- Brand-new verifiers (VF-06 c3): the verifier does not exist on origin/main, so the revert
-  leg checks out HEAD in a temp worktree and reverts only the covered changed files to their
-  origin/main content, then runs the verifier subprocess there.
 
 Import-pure: no filesystem or network access at import time. Worktree/materialize/revert
 failures raise ``GraduationError`` (fail-loud) -- there is no silent "none graduated" path for
@@ -17,18 +14,14 @@ an error; an empty candidate set is the only legitimate case for recording nothi
 
 from __future__ import annotations
 
-import ast
-import json
 import re
 import subprocess
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from scripts.checks._scaffolding import _excluded_and_absent, _excluded_heavy_import_names
-from scripts.checks._source_roots import tree_env
 from scripts.checks.verification import _graduation_git
 from scripts.checks.verification._graduation_git import (  # noqa: F401 -- re-exported for existing importers
     GraduationError,
@@ -37,7 +30,6 @@ from scripts.checks.verification._graduation_git import (  # noqa: F401 -- re-ex
 )
 from scripts.checks.verification._graduation_git import run_git as _run_git
 from scripts.checks.verification._role_at_ref import role_rel_at_ref
-from scripts.checks.verification.validate_verifier_hermeticity import _verifier_is_non_hermetic
 from scripts.contract_rules import parse_yaml
 from scripts.paths import current, role_rel
 from scripts.verification_checks import (
@@ -488,131 +480,3 @@ def run_differential(
         return DifferentialOutcome(admitted=False, reason="not admitted -- revert did not produce FAIL (tautological)")
     resolved = _run_git(["rev-parse", "--verify", "-q", f"{base_ref}^{{commit}}"], root).stdout.strip() or base_ref
     return DifferentialOutcome(admitted=True, reason=f"admitted -- fails on {resolved}, passes on HEAD")
-
-
-# ---------------------------------------------------------------------------
-# Brand-new verifier differential (VF-06 c3)
-# ---------------------------------------------------------------------------
-
-
-@dataclass
-class VerifierDifferentialOutcome:
-    admitted: bool
-    skipped: bool
-    reason: str
-
-
-def _module_name_for(verifier_file: str) -> str:
-    rel = verifier_file[:-3] if verifier_file.endswith(".py") else verifier_file
-    return rel.replace("\\", "/").replace("/", ".")
-
-
-def _run_verifier_subprocess(module_name: str, class_name: str, cwd: Path) -> str:
-    """Run the verifier in a fresh subprocess (loads the code at ``cwd``, not this process's cache)."""
-    cmd = [sys.executable, "-m", "scripts.verification_graduation", "--run-verifier", module_name, class_name]
-    result = subprocess.run(cmd, cwd=str(cwd), env=tree_env(cwd), capture_output=True, text=True, encoding="utf-8")
-    if result.returncode not in (0, 1):
-        raise GraduationError(
-            f"verifier subprocess crashed (rc={result.returncode}) for {module_name}.{class_name}: "
-            f"{result.stderr.strip()[:500]}"
-        )
-    lines = [ln for ln in result.stdout.strip().splitlines() if ln.strip()]
-    if not lines:
-        raise GraduationError(f"verifier subprocess produced no output for {module_name}.{class_name}: {result.stderr[:300]}")
-    try:
-        payload = json.loads(lines[-1])
-    except json.JSONDecodeError as exc:
-        raise GraduationError(f"could not parse verifier subprocess output for {module_name}.{class_name}: {exc}") from exc
-    status = payload.get("status")
-    if not status:
-        raise GraduationError(f"verifier subprocess output missing 'status' for {module_name}.{class_name}: {payload}")
-    return status
-
-
-def run_verifier_differential(
-    verifier_file: str,
-    class_name: str,
-    covered_changed: list[str],
-    repo_root: Path | None = None,
-) -> VerifierDifferentialOutcome:
-    """Brand-new-verifier differential (VF-06 c3, same-PR guard exception (b) backstop).
-
-    HERMETIC: HEAD/live must PASS; a HEAD worktree with ``covered_changed`` reverted to
-    origin/main content must FAIL. A verifier that still passes with its covered change
-    reverted is tautological and rejected.
-
-    NON_HERMETIC_BY_CONSTRUCTION: cannot yield a reliable fail-on-revert -- returns an
-    advisory skip (does not block; documented residue distinct from c2's strict refusal).
-    """
-    root = _root(repo_root)
-    abs_path = root / verifier_file
-    try:
-        source = abs_path.read_text(encoding="utf-8")
-        tree = ast.parse(source, filename=str(abs_path))
-    except (FileNotFoundError, SyntaxError) as exc:
-        raise GraduationError(f"cannot parse verifier file {verifier_file!r}: {exc}") from exc
-
-    class_node = next((n for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and n.name == class_name), None)
-    if class_node is None:
-        raise GraduationError(f"class {class_name!r} not found in {verifier_file!r}")
-
-    if _verifier_is_non_hermetic(class_node):
-        return VerifierDifferentialOutcome(
-            admitted=False,
-            skipped=True,
-            reason=(
-                "advisory SKIP -- NON_HERMETIC_BY_CONSTRUCTION new verifier cannot yield a "
-                "reliable fail-on-revert differential"
-            ),
-        )
-
-    module_name = _module_name_for(verifier_file)
-
-    live_status = _run_verifier_subprocess(module_name, class_name, root)
-    if live_status != "PASS":
-        return VerifierDifferentialOutcome(
-            admitted=False, skipped=False, reason=f"not admitted -- verifier status={live_status} at HEAD (expected PASS)"
-        )
-
-    with git_worktree("HEAD", repo_root=root) as wt_root:
-        if covered_changed:
-            checkout = _run_git(["checkout", "origin/main", "--", *covered_changed], wt_root)
-            if checkout.returncode != 0:
-                raise GraduationError(f"could not revert covered files in worktree: {checkout.stderr.strip()}")
-        revert_status = _run_verifier_subprocess(module_name, class_name, wt_root)
-
-    if revert_status == "PASS":
-        return VerifierDifferentialOutcome(
-            admitted=False, skipped=False, reason="not admitted -- verifier passes even with its covered change reverted"
-        )
-    if revert_status == "FAIL":
-        return VerifierDifferentialOutcome(
-            admitted=True, skipped=False, reason="admitted -- fails when covered change reverted, passes at HEAD"
-        )
-    raise GraduationError(
-        f"non-deterministic verifier differential status on revert: {revert_status!r} (expected PASS or FAIL)"
-    )
-
-
-# ---------------------------------------------------------------------------
-# Subprocess entry point (invoked as `python -m scripts.verification_graduation --run-verifier ...`)
-# ---------------------------------------------------------------------------
-
-
-def _run_verifier_entry(module_name: str, class_name: str) -> None:
-    import asyncio
-    import importlib
-
-    module = importlib.import_module(module_name)
-    cls = getattr(module, class_name)
-    instance = cls()
-    result = asyncio.run(instance.run())
-    print(json.dumps({"status": result.status.value, "message": result.message}))
-
-
-if __name__ == "__main__":
-    if len(sys.argv) >= 4 and sys.argv[1] == "--run-verifier":
-        _run_verifier_entry(sys.argv[2], sys.argv[3])
-    else:
-        print("usage: python -m scripts.verification_graduation --run-verifier <module> <class>", file=sys.stderr)
-        sys.exit(2)

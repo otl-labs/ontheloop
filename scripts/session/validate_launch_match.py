@@ -25,8 +25,6 @@ from scripts.session.protected_action_shell import _normalise_tokens, interprete
 EXEMPT = (
     "--pre",
     "--terraform-only",
-    "--verifier-coverage",
-    "--coverage",
     "--update-sloc-budgets",
     "-h",
     "--help",

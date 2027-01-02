@@ -339,8 +339,8 @@ def map_source_to_test(source_path: Path, *, planned: frozenset[Path] = frozense
        src/common/neon_api.py -> tests/common/test_neon_api.py; scripts/sync/ops.py (concern-split)
        -> tests/sync/ops/.
 
-    WHY drop-root is safe/chosen: it matches established repo precedent (tests/checks/,
-    tests/test_verifiers/) and standard pytest tree-mirroring, and is collision-free for the
+    WHY drop-root is safe/chosen: it matches established repo precedent (tests/checks/)
+    and standard pytest tree-mirroring, and is collision-free for the
     fixed 23-home roster because no scripts/<x>/ vs src/<x>/ subdirectory-name overlap exists.
     KNOWN BOUNDARY: a future scripts/<x>/ vs src/<x>/ collision would need a preserve-root
     exception for that pair -- out of scope now, flagged for the map's maintainer.
