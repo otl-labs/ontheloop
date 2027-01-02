@@ -323,6 +323,12 @@ ENTRIES: tuple[Entry, ...] = (
         full_segment="full_after_lint",
     ),
     Entry(
+        name="validate_graduated_rerun_changed_files",
+        module="scripts.checks.verification.validate_graduated_rerun_changed_files",
+        pre=True,
+        full_segment=None,
+    ),
+    Entry(
         name="validate_graduated_rerun_plan_readers",
         module="scripts.checks.verification.validate_graduated_rerun_plan_readers",
         pre=True,
