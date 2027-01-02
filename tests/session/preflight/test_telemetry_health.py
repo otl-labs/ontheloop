@@ -129,19 +129,19 @@ def _run_main(tmp_path: Path, *, creds: str, telemetry: MagicMock) -> tuple[dict
         patch("scripts.preflight.env_git.get_git_status", return_value=("agent/test", False, [])),
         patch("scripts.preflight.env_git.check_main_freshness", return_value=freshness),
         patch("scripts.preflight.env_git._get_recent_main_commits", return_value=[]),
-        patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+        patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
         patch("scripts.preflight.aws_infra.check_credentials", return_value=creds),
         patch("scripts.preflight.aws_infra._handle_credentials_startup", return_value=creds),
-        patch("scripts.preflight.context_docs.print_data_quality_health"),
+        patch("scripts.preflight.data_quality.print_data_quality_health"),
         patch("scripts.preflight.context_docs.read_context_files", return_value=_CONTEXT),
-        patch("scripts.preflight.context_docs.check_data_quality_coverage", return_value={}),
-        patch("scripts.preflight.context_docs._check_endstate_drift", return_value={}),
+        patch("scripts.preflight.data_quality.check_data_quality_coverage", return_value={}),
+        patch("scripts.preflight.endstate_drift._check_endstate_drift", return_value={}),
         patch("scripts.preflight.context_docs._scan_provisional_contracts", return_value=[]),
         patch("scripts.preflight.decision_conditions.preflight_bucket", return_value={}),
         patch("scripts.preflight.decision_conditions.print_decision_conditions"),
         patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
         patch("scripts.preflight.ci_rca_signals._check_convergence_sensor_liveness", return_value=None),
-        patch("session_preflight.platform_roadmap.compute_state_dict", new=live_state_dict),
+        patch("scripts.roadmap.platform_roadmap.compute_state_dict", new=live_state_dict),
         patch("builtins.print"),
     ]
     with contextlib.ExitStack() as stack:
@@ -167,7 +167,7 @@ def test_health_flag_prints_the_telemetry_gauge(capsys: pytest.CaptureFixture) -
     gauge = {"status": "pass", "catalog": _CATALOG, "tables": dict.fromkeys(TABLES, 1)}
     with (
         patch.object(th, "check_telemetry_health", return_value=gauge),
-        patch("scripts.preflight.context_docs.print_data_quality_health"),
+        patch("scripts.preflight.data_quality.print_data_quality_health"),
         patch.object(sys, "argv", ["preflight", "--health"]),
         pytest.raises(SystemExit) as exit_info,
     ):

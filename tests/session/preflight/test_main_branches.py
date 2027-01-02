@@ -46,7 +46,7 @@ class TestPytestCurrentTestAbsent:
             with (
                 patch("scripts.preflight.env_git.check_venv", return_value=True),
                 patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", False, [])),
-                patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+                patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
                 patch("scripts.preflight.aws_infra.check_credentials", return_value="unavailable"),
                 patch("scripts.preflight.recs_cache._count_recommendations_reader", return_value=(0, 0, 0, [])),
                 patch("scripts.preflight.context_docs.read_context_files", return_value={}),
@@ -55,7 +55,7 @@ class TestPytestCurrentTestAbsent:
                 # The stub overrides the package autouse fixture's live_state_dict memo, so this
                 # test skips even the one-per-process live compute for behaviour it does not
                 # exercise.
-                patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
+                patch("scripts.roadmap.platform_roadmap.compute_state_dict", return_value={}),
                 patch("builtins.print"),
             ):
                 _preflight.main()
@@ -75,7 +75,7 @@ class TestWrongVenvCriticalBranch:
             patch("scripts.preflight.env_git.check_venv", return_value=False),
             patch("scripts.preflight.env_git._print_activate_hint") as mock_hint,
             patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="unavailable"),
             patch("scripts.preflight.recs_cache._count_recommendations_reader", return_value=(0, 0, 0, [])),
             patch("scripts.preflight.context_docs.read_context_files", return_value={}),
@@ -84,7 +84,7 @@ class TestWrongVenvCriticalBranch:
             # The stub overrides the package autouse fixture's live_state_dict memo, so this
             # test skips even the one-per-process live compute for behaviour it does not
             # exercise.
-            patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
+            patch("scripts.roadmap.platform_roadmap.compute_state_dict", return_value={}),
             patch("builtins.print", side_effect=_capture),
         ):
             exit_code = _preflight.main()
@@ -103,7 +103,7 @@ class TestTerraformPendingTupleUnpack:
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", False, [])),
             patch(
-                "scripts.preflight.aws_infra.check_terraform_pending",
+                "scripts.preflight.convergence.check_terraform_pending",
                 return_value=(True, convergence_health),
             ),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="unavailable"),
@@ -114,7 +114,7 @@ class TestTerraformPendingTupleUnpack:
             # The stub overrides the package autouse fixture's live_state_dict memo, so this
             # test skips even the one-per-process live compute for behaviour it does not
             # exercise.
-            patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
+            patch("scripts.roadmap.platform_roadmap.compute_state_dict", return_value={}),
             patch("builtins.print"),
         ):
             _preflight.main()
@@ -131,7 +131,7 @@ class TestWarmSyncExceptionWhenCredsOk:
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
             patch("scripts.preflight.recs_cache._count_recommendations_reader", return_value=(0, 0, 0, [])),
             patch("scripts.preflight.context_docs.read_context_files", return_value={}),
@@ -141,7 +141,7 @@ class TestWarmSyncExceptionWhenCredsOk:
             # The stub overrides the package autouse fixture's live_state_dict memo, so this
             # test skips even the one-per-process live compute for behaviour it does not
             # exercise.
-            patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
+            patch("scripts.roadmap.platform_roadmap.compute_state_dict", return_value={}),
             patch("builtins.print"),
         ):
             exit_code = _preflight.main()
@@ -162,7 +162,7 @@ class TestProvisionalContractsEmpty:
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="unavailable"),
             patch("scripts.preflight.recs_cache._count_recommendations_reader", return_value=(0, 0, 0, [])),
             patch("scripts.preflight.context_docs.read_context_files", return_value={}),
@@ -172,7 +172,7 @@ class TestProvisionalContractsEmpty:
             # The stub overrides the package autouse fixture's live_state_dict memo, so this
             # test skips even the one-per-process live compute for behaviour it does not
             # exercise.
-            patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
+            patch("scripts.roadmap.platform_roadmap.compute_state_dict", return_value={}),
             patch("builtins.print", side_effect=_capture),
         ):
             _preflight.main()
@@ -188,13 +188,13 @@ class TestCiRcaLivenessRenderer:
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="unavailable"),
             patch("scripts.preflight.context_docs.read_context_files", return_value={}),
             patch("scripts.preflight.recs_cache._count_recommendations_reader", return_value=(0, 0, 0, [])),
             patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=liveness_alert),
             patch("scripts.preflight.ci_rca_signals._check_convergence_sensor_liveness", return_value=None),
-            patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
+            patch("scripts.roadmap.platform_roadmap.compute_state_dict", return_value={}),
         ):
             _preflight.main()
 
@@ -216,13 +216,13 @@ class TestRefusedClose:
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="unavailable"),
             patch("scripts.preflight.recs_cache._count_recommendations_reader", return_value=(0, 0, 0, [])),
             patch("scripts.preflight.context_docs.read_context_files", return_value={}),
             patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
             patch("scripts.preflight.ci_rca_signals._check_convergence_sensor_liveness", return_value=None),
-            patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
+            patch("scripts.roadmap.platform_roadmap.compute_state_dict", return_value={}),
             patch("scripts.preflight.ci_rca_gauges._escalate_ci_rca_probe_health", **probe_health) as first,
             patch("scripts.preflight.ci_rca_gauges._escalate_dedup_effectiveness", **dedup) as second,
         ):

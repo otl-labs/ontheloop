@@ -1,0 +1,236 @@
+schema_version: 7
+implementation_declared: true
+slug: telemetry-readers-ship
+intent: >-
+  A release holds the readers that its own findings lookup calls. findings_read.py ships and imports the transcript reader when it reads
+  what a reviewer stored; that reader, its helpers and the usage reader they share stay behind today, so the lookup would fail on import
+  in an adopter's copy, although the contracts that describe it and the Lambda that answers it ship (rec-8187, split of rec-6718).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-telemetry-readers-ship.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8187 (ws-release-prep), split from rec-6718. No tier_item is targeted and no exit
+  criterion closes.
+closes_criteria: []
+cites: [dec:210, dec:235, dec:239, dec:282, dec:292, dec:327]
+amends: []
+introduces: []
+scope:
+  - file: config/release/classification_rows.yaml
+    action: Modify
+    purpose: >-
+      Four core_engine rows, in the list's order: scripts/telemetry_reads/ under directories, and scripts/telemetry_content.py,
+      scripts/telemetry_usage.py and scripts/telemetry_verify/merged_commits.py under files.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: >-
+      One terse amendment_log row, first in the log, that names the plan. validate_release_classification asks for such a row whenever the
+      rows file changes. No rule and no other line changes.
+  - file: scripts/telemetry_verify/merged_commits.py
+    action: Create
+    purpose: >-
+      The Commit class and git_commits, moved from session_presence.py with their two separators and no change in what they return. They
+      are all that telemetry_usage.py takes from that module, which stays with the scheduled monitor.
+  - file: scripts/telemetry_verify/session_presence.py
+    action: Modify
+    purpose: >-
+      Imports the two names from the new file, so that its callers and tests find them where they look. The docstring's line on what it
+      imports is corrected.
+    new_imports: [scripts.telemetry_verify.merged_commits]
+  - file: scripts/telemetry_usage.py
+    action: Modify
+    purpose: Imports the new file in place of session_presence.py, in its three uses. Nothing else changes.
+    new_imports: [scripts.telemetry_verify.merged_commits]
+  - file: tests/release/test_telemetry_checks_ship.py
+    action: Modify
+    purpose: >-
+      The rec's acceptance test, and merged_commits in the list of the package's modules that ship. The one that loads the capture check
+      shares its interpreter helper with the new test. No assertion goes or gets weaker.
+  - file: tests/telemetry_verify/test_merged_commits.py
+    action: Create
+    purpose: The moved reader at its new home, on a throwaway repository with a merge.
+bundled_recommendations: [rec-8187]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Rows of the release table change and one function moves; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - scripts/telemetry_content.py, scripts/telemetry_usage.py, scripts/telemetry_reads/ and scripts/telemetry_verify/merged_commits.py are core_engine; session_presence.py and the other modules of the monitor stay repository_only.
+  - No edge of the release boundary's list names one of the readers, as the importer or as the imported module, while findings_read.py still imports the transcript reader.
+  - The one edge that goes is the transcript reader's, from findings_read.py; no edge is new.
+  - A fresh interpreter that imports scripts.telemetry_content loads no module of scripts/telemetry_verify/ that stays here.
+  - git_commits returns what it did, and session_presence.Commit and session_presence.git_commits are still there.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The rec's acceptance on the live tree, the list of the package's modules, and the moved reader.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/release/test_telemetry_checks_ship.py::test_the_transcript_and_usage_readers_ship
+      tests/release/test_telemetry_checks_ship.py::test_the_check_ships
+      tests/release/test_telemetry_checks_ship.py::test_the_monitor_stays
+      tests/release/test_telemetry_checks_ship.py::test_the_two_lists_name_every_module_of_the_package
+      tests/telemetry_verify/test_merged_commits.py::test_first_parent_commits_come_newest_first_in_utc
+      tests/telemetry_verify/test_merged_commits.py::test_since_leaves_out_older_commits
+      tests/telemetry_verify/test_merged_commits.py::test_a_ref_that_does_not_exist_raises
+    expected: exit 0; red before (the acceptance test and the new test file do not exist).
+    fix_if: an edge is listed or a monitor module is loaded; free that import, never change the check or the lists of what stays
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: telemetry-readers-ship
+  - step: 2
+    phase: pre-deploy
+    action: Against the merge base, only the one edge went and none is new. Run it on the committed build, after a fetch of origin/main.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import subprocess
+
+      from scripts.checks import _common
+      from scripts.checks.contracts import release_import_boundary as boundary
+
+      base = subprocess.run(["git", "merge-base", "HEAD", "origin/main"], capture_output=True, check=True, text=True).stdout.strip()
+      now, before = boundary.read_side(_common.ROOT).edges, boundary._base_side(_common.ROOT, base).edges
+      assert not now - before, now - before
+      assert before - now == {("scripts.persona_contracts.findings_read", "scripts.telemetry_content")}, before - now
+      print("only the transcript reader's edge is gone")
+      print(len(before), "edges before,", len(now), "now")
+      EOF
+    expected: exit 0 and the first line printed; red before (no edge has gone).
+    fix_if: an edge is new or another one went; correct the rows or the imports, never the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A claim about this branch's own diff; step 1 and the registered boundary check hold the result afterwards.
+  - step: 3
+    phase: pre-deploy
+    action: The suites of the readers, of the package they import from and of the release table, and the checks that judge the table, the log, a shipping module's paths and its imports.
+    command: |-
+      set -e
+      bin/venv-python -m pytest -q -n 4 tests/telemetry_verify tests/telemetry_reads tests/test_telemetry_usage.py tests/test_telemetry_content.py tests/feedback_loop tests/test_session_session_trailer.py tests/release/test_telemetry_checks_ship.py tests/release/test_shipped_contract_form.py tests/release/test_shipped_modules_load_without_a_project.py tests/checks/contracts/test_release_import_boundary.py tests/checks/contracts/test_validate_release_classification.py tests/checks/contracts/test_release_classification_headroom.py --deselect tests/telemetry_verify/test_real_transcript_checks.py::test_real_trees_report_counts_and_alarm_on_no_alarm_class_finding
+      bin/venv-python - <<'EOF'
+      from scripts.checks import registry
+
+      failed = []
+      for name in ("validate_release_classification", "validate_release_import_boundary", "validate_project_configuration", "validate_file_location_roots", "validate_tier_b_membership", "validate_contract_drift", "validate_decision_id_patterns", "validate_shipped_decision_citations", "validate_import_contracts", "validate_vendor_sdk_boundary", "validate_sloc_limits"):
+          registry.resolve(name)(failed)
+      assert not failed, failed
+      EOF
+    expected: every command exits 0. Apart from the new test it passes before the build too, because it holds what must stay true.
+    fix_if: a check or a test fails; correct the rows, the log row or the move, never the assertion or the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Suites and checks that every full tier already runs.
+test_obligations:
+  - source: config/release/classification_rows.yaml
+    behavior: no edge of the release boundary has either end in a reader, and loading the transcript reader loads nothing of the monitor
+    verification_step: 1
+    test_selector: tests/release/test_telemetry_checks_ship.py::test_the_transcript_and_usage_readers_ship
+    red_green_expectation: red before (one edge into the transcript reader, and it loads session_presence.py), green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: the amendment log names the plan and stays within its limits
+    verification_step: 3
+    test_selector: tests/checks/contracts/test_validate_release_classification.py
+    waiver_reason: One terse log row that changes no behaviour. validate_release_classification in the same step fails when the rows file changes without it.
+  - source: scripts/telemetry_verify/merged_commits.py
+    behavior: first-parent commits come newest first in UTC, since leaves out older ones, and a ref that does not exist raises
+    verification_step: 1
+    test_selector: tests/telemetry_verify/test_merged_commits.py::test_first_parent_commits_come_newest_first_in_utc
+    red_green_expectation: red before (no such module), green after
+  - source: scripts/telemetry_verify/session_presence.py
+    behavior: the arrival check still reads merged commits through its own names
+    verification_step: 3
+    test_selector: tests/telemetry_verify/test_session_presence.py::test_git_commits_reads_first_parent_history
+    waiver_reason: A pure move whose names stay importable here; this existing test passes before and after and is not edited.
+  - source: scripts/telemetry_usage.py
+    behavior: the usage reader imports merged_commits, not the monitor's module
+    verification_step: 1
+    test_selector: tests/release/test_telemetry_checks_ship.py::test_the_transcript_and_usage_readers_ship
+    red_green_expectation: red before (session_presence.py is loaded with the transcript reader), green after
+constraints:
+  - Nothing is loosened (Decision 235). The boundary check, its counts and the allowed imports in tests/telemetry_verify/test_package_boundary.py stay as they are.
+  - findings_read.py, scripts/closing_list/ and the transcript reader's own code are not edited.
+  - release-classification.yaml gets one terse amendment row (Decisions 282 and 327); no rule, pin or budget changes.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "The edge: scripts.persona_contracts.findings_read imports scripts.telemetry_content inside three functions; the boundary check counts an import inside a function. On 2e37f72f8 it is one of 47; 46 are left. The build measures again; no step holds a count."
+  - "Why the readers ship and findings_read.py doesn't leave: since PR 4291 the shipped scripts/closing_list/make.py imports findings_read.py, so a row that kept it here would end one edge and add another. Its contract, telemetry_persona_findings.yaml, ships and names it."
+  - "Why three places: telemetry_content.py imports telemetry_reads/ and telemetry_usage.py, and telemetry_reads/ imports telemetry_usage.py. Besides session_presence.py they import only code that ships."
+  - "Why the moved pair sits in scripts/telemetry_verify/: test_package_boundary.py keeps a list of what that package may import, and session_presence.py importing it from scripts/telemetry_reads/ fails there. The list is not widened."
+  - "Nothing new is readable. The readers ask the Lambda of Decision 239, which returns masked text only, to a caller that AWS permissions let in; no grant, verb or default changes."
+  - "How they ship: as modules that shipped code imports, like the nine checks of rec-8070 and the fact index of rec-8075. Decision 320 clause 3 declares the edges of a check, contract, skill, command or hook, and these are none of those."
+  - "Left as it is: findings_read.DEFAULT_REPO names this repository when GITHUB_REPOSITORY is unset, and telemetry_reads/persona_listing.py uses it. Agents in GitHub's project has been told."
+  - "tests/telemetry_verify/test_real_transcript_checks.py reads the transcripts of the machine it runs on and fails on main too where a tool result is a list (rec-6824), so step 3 leaves out its one test. CI has no transcripts."
+  - "The full tier wants every line of a changed file covered from its own test file; test_merged_commits.py covers the new one whole."
+  - "Kept as they are: tests/test_telemetry_usage.py kept, because its existing tests of the plans command reach the changed lines, and the graduated shards that name a file in scope (telemetry-checks-ship, the telemetry-usage and arrival shards). Each names a test that is not renamed, moved or removed."
+  - "Same files, open: PR 4204 (rec-7811) and PR 4311 (telemetry-alarm-stop) edit both classification files. Whichever merges later takes main in and keeps every row. The unbuilt plans agent-role-state-fence, ci-rca-taxonomy-split, optional-contracts-by-role and path-resolver-into-package edit one or both too; dual-run-repository-only is replaced by rec-8048."
+  - "selection_budget 2027-01-02: breadth_waived, 72 test files of 1806, because tests read the release table."
+  - "Prototype: /mnt/project-files/project-config/rec-8187/PROTOTYPE.diff (outside the repository; made on 2e37f72f8). Steps 1 to 3 pass on it. On main's code, with its tests put in, three cases of test_telemetry_checks_ship.py fail: the new test, merged_commits among those that ship, and the list of every module."
+  - "red_overlap 2027-01-02: blocked by rec-8005, rec-8157 and rec-8166 (slo_breached, no shared file). Deferral: each fix is on main (PRs 4215, 4326 and 4334) and only the closure is open; rec-8005 is CI Reform's and the other two are Agents in GitHub's. The build runs it again."
+  - "Nothing deploys: no changed path is in a Lambda manifest."
+  - "Decision scout (GitHub, 2027-01-02): NO_FLAGS. CITE list: dec:235, dec:239, dec:282, dec:292, dec:327. Decision 210 is cited by the plan, not the scout: these are readers, so no write rule is touched. Decisions triaged: 285 of 285. Serves: NS.7 (score 3)."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165045308608", scout_input_fingerprint: "v1:66e4f4507f02b9e2a4c2eb186201da92e4fde2ef7492f3c822848178f936d117"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165051417531"
+    findings:
+      - id: "12c-1:test_obligations[4]"
+        severity: nit
+        origin: judgement
+        anchor: "test_obligations[4]"
+        subject: "The behaviour names the import switch that the selector asserts; tests/test_telemetry_usage.py in step 3 holds the plans command."
+        disposition: applied-wording
+      - id: "12c:verification_plan[2]"
+        severity: nit
+        origin: mechanical
+        anchor: "verification_plan[2]"
+        subject: "Run validate_test_coverage on the committed build. It passes over scripts/telemetry_verify/, so measure merged_commits.py with pytest --cov on its own test file: 100%."
+        disposition: build-note
+      - id: "6:cites"
+        severity: nit
+        origin: judgement
+        anchor: "cites"
+        subject: "The scout line in context says why Decision 210 is cited."
+        disposition: applied-wording
+      - id: "10:context[13]"
+        severity: nit
+        origin: judgement
+        anchor: "context[13]"
+        subject: "Run red_overlap at the start of the build and report its verdict line; if rows conflict with PR 4204 or PR 4311, take main in and keep every row."
+        disposition: build-note
+      - id: "12c:verification_plan[0]"
+        severity: nit
+        origin: mechanical
+        anchor: "verification_plan[0]"
+        subject: "Neither test file patches _common.ROOT; both read it as it is."
+        disposition: build-note
+      - id: "5b:plan_obligations"
+        severity: nit
+        origin: mechanical
+        anchor: "plan_obligations"
+        subject: "Run plan_obligations on the build head and report any unbuilt_same_file or coverage_home row that it names."
+        disposition: build-note
+    category_consistency: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Before editing: list the edges on the base (release_import_boundary --list). One names scripts.telemetry_content, from findings_read.py. A new importer of a reader is no reason to stop; a reader that now imports another module that stays is a plan defect."
+  - "merged_commits.py first, then the two importers. git_commits keeps its signature; the one helper it used, _utc, stays in session_presence.py, and the new file turns the stamp to UTC itself."
+  - "The tests: merged_commits joins SHIPPED, READERS names the three, and test_the_transcript_and_usage_readers_ship asserts that findings_read.py still imports the transcript reader, that no edge has either end in a reader, and that a fresh interpreter with scripts.telemetry_content holds merged_commits and nothing of the package outside SHIPPED."
+  - The four rows and the amendment row.
+  - "The graduation shard ontheloop/verification_registry/entries/telemetry-readers-ship.yaml: check_id and plan_slug telemetry-readers-ship, primitive_slot test_selector, guard_target config/release/classification_rows.yaml, graduated_at the build's date, graduated_by implement-agent, check_spec node_id the acceptance test."
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-8187; read it back as closed. rec-6718 stays open for the other imports.
+  - 'Report: what was implemented, verification results, and the counts step 2 prints'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.

@@ -176,4 +176,23 @@ ENTRIES: tuple[Entry, ...] = (
         pre_globs=("scripts/**", *PACKAGE_GLOBS, "src/common/**", "src/row_rules/**", "src/turn_capture/markers.py"),
         full_segment="full_after_lint",
     ),
+    Entry(
+        name="validate_closing_list",
+        module="scripts.checks.ops_governance.validate_closing_list",
+        pre=True,
+        pre_globs=(
+            "role:plans/closing-lists/**",
+            "docs/contracts/recommendation-relevance.yaml",
+            "scripts/closing_list/**",
+            "scripts/session/merge_checks.py",
+            "scripts/ci/push_scope.py",
+            "scripts/ops_portal/__init__.py",
+            "scripts/ops_portal/trailer_closure_gate.py",
+            "src/sensitive_values/**",
+            "scripts/checks/ops_governance/**",
+            *COMMON_GLOBS,
+            *REGISTRY_GLOBS,
+        ),
+        full_segment="full_after_lint",
+    ),
 )

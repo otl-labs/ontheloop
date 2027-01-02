@@ -387,5 +387,5 @@ def test_every_dispatch_gate_step_passes_token_and_root():
                 assert pythonpath is not None, (rel, st["name"])
                 assert norm(pythonpath) == norm(root.group(1)), (rel, st["name"])
                 if setup and "bin/venv-python" not in run:
-                    assert re.search(r"pip install .*pyyaml.* -c \S*requirements\.txt", run), (rel, st["name"])
+                    assert re.search(r"scripts/ci/install_python\.py\"? light && ", run), (rel, st["name"])
     assert seen >= len(GATE_WORKFLOWS)

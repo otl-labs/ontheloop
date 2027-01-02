@@ -29,7 +29,7 @@ The preflight cache is `ontheloop/.local/logs/.preflight-report.json`.
 
 | Input | Source | Load method |
 |---|---|---|
-| CI-RCA recs | preflight cache (`ci_rca_unresolved_recs`, `ci_rca_likely_resolved_recs`, alerts) | Read preflight cache; null list = UNAVAILABLE hard block |
+| CI-RCA recs | preflight cache (`ci_rca_unresolved_recs`, `ci_rca_likely_resolved_recs`, alerts) | Null list or missing = UNAVAILABLE hard block, unless not provided (command Step 2) |
 | Eligible / in_progress items | preflight cache (`platform_roadmap.next_eligible`, `in_progress`, `strategic_pending`) | Read preflight cache |
 | Blocked-on-CD annotations | preflight cache (`platform_roadmap.blocked_on_cd`) | Read preflight cache |
 | Gate evaluations | preflight cache (`platform_roadmap.gate_evaluations`) | Read preflight cache |
@@ -43,7 +43,7 @@ The preflight cache is `ontheloop/.local/logs/.preflight-report.json`.
 
 **Read-from-preflight-cache constraint (otl-088 egress budget; otl-084 closed boundary):** `/orient` reads the preflight cache -- it must NOT trigger a warehouse reader fan-out. Never call a DuckLake reader verb; the one exception is the Inputs pause and blocker read. Only preflight refreshes the cache.
 
-**Full-projection requirement:** `/orient` requires the full preflight projection (`--roadmap-detail full`). If `platform_roadmap.gate_evaluations` is absent from the report, re-run preflight with `--roadmap-detail full` before proceeding (orient command Step 1).
+**Full-projection requirement (`--roadmap-detail full`):** if `platform_roadmap.gate_evaluations` is absent though provided, re-run preflight with it before proceeding (orient command Step 1).
 
 ### In_progress entry fields
 
@@ -152,7 +152,7 @@ Render as a table: practice -> preflight signal -> PASS/WATCH/GAP.
 | Terraform pending | `terraform_pending` | PASS if false or absent; WATCH if true |
 | Dependency backlog | `dependabot_stranded_prs` | PASS if `stranded` and `quota_saturated` both empty; WATCH if all `stranded` < 14d; GAP if any >= 14d or `quota_saturated` non-empty |
 
-If a signal is absent from the preflight cache, mark it UNKNOWN rather than inferring a verdict. Do not issue any read to resolve UNKNOWN.
+Skip a row whose signal is not provided (command Step 2). When absent, `ci_rca_unresolved_recs` is UNAVAILABLE and any other signal here UNKNOWN: infer no verdict, and issue no read.
 
 ### 5. Ranked What-to-Work-On
 

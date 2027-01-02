@@ -27,7 +27,7 @@ import duckdb
 import pytest
 
 from scripts.paths import use_project
-from scripts.preflight import _common, aws_infra, ci_rca_signals, env_git
+from scripts.preflight import _common, aws_infra, ci_rca_section, ci_rca_signals, convergence, env_git
 from scripts.roadmap import platform_roadmap
 from src.common.ducklake_scd2_schema import NAMED_READS
 from tests.fixtures import duckdb_connect
@@ -258,7 +258,7 @@ class TestVerbEquivalence:
         con = _con()
         _load_recs(con, rows)
         verb_rows = _run_verb(con, "ci_rca_open", "recs")
-        derived = _preflight._derive_ci_rca_open(rows)
+        derived = ci_rca_signals._derive_ci_rca_open(rows)
         assert len(verb_rows) == 5  # LIMIT 5 fires (6 open ci_rca recs in the fixture)
         assert [r["id"] for r in derived] == [r["id"] for r in verb_rows]
         # Both projections must carry the `file` field (Decision 84 I-3 divergence guard).
@@ -274,7 +274,7 @@ class TestVerbEquivalence:
         con = _con()
         _load_recs(con, rows)
         verb_rows = _run_verb(con, "ci_rca_since", "recs", [since])
-        derived = _preflight._derive_ci_rca_since(rows, since)
+        derived = ci_rca_signals._derive_ci_rca_since(rows, since)
         assert sorted(r["id"] for r in derived) == sorted(r["id"] for r in verb_rows)
 
     def test_forward_fix_recursion_equivalence_same_file_window(self) -> None:
@@ -285,7 +285,7 @@ class TestVerbEquivalence:
         con = _con()
         _load_recs(con, rows)
         verb_rows = _run_verb(con, "forward_fix_recursion", "recs", [since])
-        derived = _preflight._derive_forward_fix_recursion(rows, since)
+        derived = ci_rca_section._derive_forward_fix_recursion(rows, since)
         assert {r["file"]: r["cnt"] for r in derived} == {r["file"]: r["cnt"] for r in verb_rows}
         assert {r["file"] for r in derived} == {"fwd.py"}  # two.py (2) excluded; the -5d ci_rca excluded
 
@@ -387,7 +387,7 @@ class TestPhaseBAbsenceOfReaderCalls:
                 patch.object(env_git, "check_venv", return_value=True),
                 patch.object(env_git, "get_git_status", return_value=("agent/test", False, [])),
                 patch.object(env_git, "check_main_freshness", return_value=freshness),
-                patch.object(aws_infra, "check_terraform_pending", return_value=False),
+                patch.object(convergence, "check_terraform_pending", return_value=(False, None)),
                 patch.object(aws_infra, "check_credentials", return_value="ok"),
                 patch.object(env_git, "_get_recent_main_commits", return_value=[]),
                 patch.object(ci_rca_signals, "_check_ci_rca_liveness", return_value=None),
