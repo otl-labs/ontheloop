@@ -241,4 +241,3 @@ def test_the_contracts_folder_comes_from_the_table_and_no_other_name_does() -> N
         assert module.CONTRACTS_REL == "docs/contracts"
         with pytest.raises(AttributeError, match="no attribute 'CONTRACT_DIR'"):
             module.CONTRACT_DIR
-# timing trial, never merged

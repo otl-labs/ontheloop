@@ -328,4 +328,3 @@ def test_fast_forward_pull_makes_no_commit(repo: Path, tmp_path: Path) -> None:
 def test_without_the_reader_a_command_that_names_a_verb_is_refused(repo: Path) -> None:
     for command, code in (("git add -A\ngit commit -m x", 2), ("git status", 0), ("ls push", 0)):
         assert _run(_shell(command, repo, "Monitor"), repo, branch=None, degraded=True).returncode == code, command
-# timing trial, never merged

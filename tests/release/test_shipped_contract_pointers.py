@@ -123,4 +123,3 @@ def test_a_pending_list_that_cannot_be_read_excuses_nothing(listed: object, proj
 
 def test_a_table_without_the_list_excuses_nothing(project: Project) -> None:
     assert _found({"x": "ours.yaml"}, project, "c.yaml") == ["a.x names a contract that does not ship (ours.yaml)"]
-# timing trial, never merged

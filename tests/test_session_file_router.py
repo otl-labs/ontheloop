@@ -64,4 +64,3 @@ def test_real_router_finds_platform_roadmap(capsys: pytest.CaptureFixture[str]) 
     assert file_router.main(["roadmap"]) == 0
     out = capsys.readouterr().out
     assert "platform-roadmap: docs/ROADMAP-PLATFORM.yaml" in out and "route(s)" in out
-# timing trial, never merged

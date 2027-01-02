@@ -131,4 +131,3 @@ def build(root: Path, ctx: dict[str, Any]) -> dict[str, Any]:
 
 
 materialise.PROVIDERS["decision_scout"] = build
-# timing trial, never merged

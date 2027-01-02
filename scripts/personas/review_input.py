@@ -399,4 +399,3 @@ def build(root: Path, ctx: dict[str, Any]) -> dict[str, Any]:
 
 
 materialise.PROVIDERS["code_reviewer"] = build
-# timing trial, never merged

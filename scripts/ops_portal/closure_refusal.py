@@ -129,4 +129,3 @@ def report_transport_error(
         reason = f"acceptance verdict {shown} does not resolve for this rec's current acceptance"
     tail = f"re-run {run_url}" if run_url.startswith("https://") else "re-run the recover command"
     print(f"rec-autoclose: no hand close for {rec_id}: {reason}; {tail} so the gate decides again")
-# timing trial, never merged

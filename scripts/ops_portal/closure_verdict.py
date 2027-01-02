@@ -107,4 +107,3 @@ def cli_close_basis(
         _suffix(resolution, f"closure_verdict={closure_verdict}; approval_ref={approval_ref}"),
         {"acceptance_verdict": attested_record_for(rec_id, approval_ref, closure_verdict)},
     )
-# timing trial, never merged

@@ -379,4 +379,3 @@ def validate_glossary(failed: list[str], root: Path | None = None) -> None:
             f"and {scanned} added governed lines use glossary names."
         )
     registry.examined(items + files + scanned, unit="glossary_items_and_lines")
-# timing trial, never merged

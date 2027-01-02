@@ -145,4 +145,3 @@ def load_north_star(path: Path | None = None) -> NorthStarDocument:
     except OSError as exc:
         raise ValueError(f"{target}: {exc}") from exc
     return parse_north_star(text, str(target))
-# timing trial, never merged

@@ -488,4 +488,3 @@ def test_an_unresolvable_implementation_merge_refuses_the_row(tmp_path, monkeypa
     monkeypatch.setattr(proof_evidence, "merge_committed_at", lambda root, sha: None)
     monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
     assert any("has no commit time" in line for line in _run(repo, [pr.PROOF]))
-# timing trial, never merged

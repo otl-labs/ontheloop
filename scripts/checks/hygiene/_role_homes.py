@@ -152,4 +152,3 @@ def check_role_homes(root: Path, failed: list[str]) -> None:
     for found in shipped.roles.values():
         if shipped.roots[found.root] != "release_root" and found.name not in held:
             failed.append(f"{_LABEL}: no shipping module names {found.name}; move its row from {ROLES_REL} to {own_rel}")
-# timing trial, never merged

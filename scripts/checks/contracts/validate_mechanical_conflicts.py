@@ -116,4 +116,3 @@ def validate_mechanical_conflicts(failed: list[str], *, repo_root: Path | None =
         failed.append(f"mechanical conflicts: {problem}")
     if not problems:
         print(f"  PASS: {count} table entries resolve; git-ops.yaml points at the contract and the command.")
-# timing trial, never merged

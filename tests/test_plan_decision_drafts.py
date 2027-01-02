@@ -415,4 +415,3 @@ class TestSizeFindingsDegradeQuietly:
         activate(tmp_path)
         assert pdd._resolves_at_head("k.yaml", "a.b") is False
         assert pdd._resolves_at_head("absent.yaml", "a") is False
-# timing trial, never merged

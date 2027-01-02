@@ -281,4 +281,3 @@ def coverage_line(basename: str, body: Iterable[str], asserted: Iterable[str], i
         return "[" + ", ".join(sorted(keys)) + "]"
 
     return f"Coverage: {basename} asserted={fmt(a)} instructed={fmt(i)} neither={fmt(body_set - a - i)}"
-# timing trial, never merged

@@ -299,4 +299,3 @@ def test_every_listed_section_of_the_live_map_resolves() -> None:
         lines = (ROOT / rel).read_text(encoding="utf-8").splitlines()
         for entry in entries:
             assert ar.section_span(lines, entry), (rel, entry)
-# timing trial, never merged

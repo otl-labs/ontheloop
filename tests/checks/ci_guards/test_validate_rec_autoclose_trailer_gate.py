@@ -308,4 +308,3 @@ class TestJunitJobAssertions:
         from scripts.checks.ci_guards.validate_rec_autoclose_trailer_gate import _verdict_consuming_jobs
 
         assert _verdict_consuming_jobs("jobs: not-a-dict\n") is None
-# timing trial, never merged

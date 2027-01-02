@@ -350,4 +350,3 @@ def closure_refusal(
     if refusal is None:
         return None
     return ClosureRefusal(f"closure record refused: {refusal} -- record={record!r}. See {CONTRACT_REF}.")
-# timing trial, never merged

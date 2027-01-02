@@ -136,4 +136,3 @@ class TestNoFirstPartyImports:
             for a in (n.names if isinstance(n, ast.Import) else [None])
         }
         assert not roots & {"scripts", "src", "tests"}
-# timing trial, never merged

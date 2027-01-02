@@ -201,4 +201,3 @@ def test_a_manifest_that_does_not_ship_names_a_project_role(tmp_path: Path) -> N
 
 def test_a_role_pattern_in_a_shipping_manifest_keeps_the_shipped_row(tmp_path: Path) -> None:
     assert _run(tmp_path, {"scripts/ship.py": "X = 1\n", _MANIFEST: _entry("role:plans/**")}) == []
-# timing trial, never merged

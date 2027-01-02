@@ -322,4 +322,3 @@ def validate_placement(failed: list[str], router_path: Path | None = None) -> No
         )
     else:
         print(f"  PASS: {examined} config/ and ontheloop/ path(s), each tracked or git-ignored.")
-# timing trial, never merged

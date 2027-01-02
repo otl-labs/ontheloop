@@ -81,4 +81,3 @@ def test_aws_adapter_without_an_sdk_family_row_names_aws(ref: str) -> None:
 def test_an_edit_to_either_cloud_input_selects_the_ports_check(path: str) -> None:
     entry = next(e for e in _manifest.ENTRIES if e.name == "validate_ports_contract")
     assert path in (entry.pre_globs or ())
-# timing trial, never merged

@@ -20,24 +20,6 @@ import subprocess
 REAP_TIMEOUT_SECONDS = 5.0
 
 
-def kill_group(popen: subprocess.Popen) -> None:
-    """SIGKILL ``popen``'s whole process group without waiting, for a caller whose other thread does the reaping."""
-    try:
-        if popen.returncode is not None:
-            pgid = popen.pid
-        else:
-            try:
-                pgid = os.getpgid(popen.pid)
-            except ProcessLookupError:
-                pgid = popen.pid
-        if pgid == os.getpgrp():
-            os.kill(popen.pid, signal.SIGKILL)
-        else:
-            os.killpg(pgid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-
-
 def kill_and_reap(popen: subprocess.Popen) -> tuple[str, str]:
     """SIGKILL ``popen``'s whole process group and reap it with a BOUNDED wait.
 
@@ -59,7 +41,20 @@ def kill_and_reap(popen: subprocess.Popen) -> tuple[str, str]:
     kernel reaps a SIGKILLed process promptly and the descendant holding the pipe cannot block a
     wait on a different process. No zombie and no open file descriptor survive the call.
     """
-    kill_group(popen)
+    try:
+        if popen.returncode is not None:
+            pgid = popen.pid
+        else:
+            try:
+                pgid = os.getpgid(popen.pid)
+            except ProcessLookupError:
+                pgid = popen.pid
+        if pgid == os.getpgrp():
+            os.kill(popen.pid, signal.SIGKILL)
+        else:
+            os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
     try:
         return popen.communicate(timeout=REAP_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:

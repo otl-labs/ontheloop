@@ -496,4 +496,3 @@ def close_recs_from_trailer(
                 print(f"rec-autoclose: WARN could not stamp fixed_by_sha on {rec_id}: {exc}", file=sys.stderr)
 
     return exit_code
-# timing trial, never merged

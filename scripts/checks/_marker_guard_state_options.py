@@ -192,4 +192,3 @@ def kind_failure(number: int, body: str, root: Path) -> bool:
             "cite a direction entry"
         )
     return refused
-# timing trial, never merged

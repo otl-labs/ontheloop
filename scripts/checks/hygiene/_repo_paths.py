@@ -502,4 +502,3 @@ def census_lines(root: Path) -> list[str]:
     gated = sum(1 for _m, s, ex in sites if s.gated and not ex)
     free = sum(1 for _m, s, ex in sites if s.gated and ex)
     return [*lines, f"repository paths gated={gated} excused={free}"]
-# timing trial, never merged

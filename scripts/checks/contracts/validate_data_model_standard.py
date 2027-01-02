@@ -133,4 +133,3 @@ def validate_data_model_standard(
     if standard_changed:
         judged += _check_standard_contract(failed, target_dir / "data-modeling-standard.yaml")
     registry.examined(judged, unit="entries")
-# timing trial, never merged

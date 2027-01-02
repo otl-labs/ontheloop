@@ -381,4 +381,3 @@ def test_the_id_grammar_is_read_once_per_run(root: Path, monkeypatch: pytest.Mon
     failed: list[str] = []
     validate_ports_contract(failed, root=root)
     assert (failed, opened) == ([], [ids.GRAMMAR_CONTRACT])
-# timing trial, never merged

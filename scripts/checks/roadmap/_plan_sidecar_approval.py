@@ -78,4 +78,3 @@ def approval_findings(
     if prov.is_failure(verdict, mode):
         return [f"{message}; {_remedy(slug, root)}"], []
     return [], [f"{verdict.kind} (advisory): {message}"]
-# timing trial, never merged

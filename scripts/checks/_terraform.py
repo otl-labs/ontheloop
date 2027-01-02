@@ -239,4 +239,3 @@ def run_terraform_checks(failed: list[str]) -> None:
         print("WARNING: Terraform changes pending in terraform/personal. Run `terraform apply` before merge.")
     elif result.returncode not in (0, 2):
         print("Terraform plan skipped or failed (credentials unavailable) -- non-blocking.")
-# timing trial, never merged

@@ -285,4 +285,3 @@ def role_rel(name: str, paths: ProjectPaths | None = None) -> str:
 def role_table(paths: ProjectPaths | None = None) -> Mapping[str, Role]:
     active = paths if paths is not None else current()
     return load_roles(active.tables, active.instance_root).roles
-# timing trial, never merged

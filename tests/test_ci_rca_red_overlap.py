@@ -379,4 +379,3 @@ class TestPolicySource:
 
     def test_shipped_contract_value_is_a_positive_int(self) -> None:
         assert ro._load_slo_hours(paths.contract("red-main-recovery.yaml")) == 4
-# timing trial, never merged

@@ -406,4 +406,3 @@ class AcceptanceVerdictRefused(ValueError):
 class AwaitingProofRefused(AcceptanceVerdictRefused):
     """The STORED row still owes a post-merge proof, so no record of any kind may close it. Writes nothing. A held close is
     a monitor's to report, never to retry around."""
-# timing trial, never merged

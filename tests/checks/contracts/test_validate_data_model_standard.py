@@ -331,4 +331,3 @@ class TestExaminedDeclaration:
         assert decl is not None
         assert decl.kind == "examined"
         assert decl.count == len(live["tables"]) + 4 > 4
-# timing trial, never merged

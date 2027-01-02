@@ -526,4 +526,3 @@ class TestRefusals:
         monkeypatch.setattr(rr, "_git", failing)
         code, out = run(repo, monkeypatch, capsys)
         assert code == 2 and "RESOLVE STOP commit" in out
-# timing trial, never merged

@@ -14,8 +14,6 @@ import contextlib
 import json
 import os
 import re
-import sys
-import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -59,32 +57,6 @@ def _change_is_readable() -> bool:
     )
 
 
-def _trial(sources: list) -> None:
-    from scripts.checks.misc import coverage_baseline as cb
-
-    def once(label: str, files: list) -> dict:
-        start = time.monotonic()
-        pcts, errors = cb.measure_and_check(
-            files,
-            root=_common.ROOT,
-            map_source_to_test=checker.map_source_to_test,
-            is_empty_dir=checker._is_empty_directory_target,
-            subprocess_module=checker.subprocess,
-        )
-        print(f"TRIAL {label}: {len(pcts)} files in {time.monotonic() - start:.1f} s, errors {errors}", flush=True)
-        return pcts
-
-    print(f"TRIAL cpus {os.cpu_count()}", flush=True)
-    grouped = once("four at once, shared homes grouped", sources)
-    cb._ONE_EACH = True
-    shared = [f for f in sources if str(checker.map_source_to_test(f) or "").endswith("tests/validate")]
-    same = once("same test folder at the same time", shared)
-    cb._CHILDREN_AT_ONCE = 1
-    serial = once("one at a time", sources)
-    print(f"TRIAL differences four/one: { {k: (v, serial[k]) for k, v in grouped.items() if v != serial[k]} }", flush=True)
-    print(f"TRIAL differences same-folder/one: { {k: (v, serial[k]) for k, v in same.items() if v != serial[k]} }", flush=True)
-
-
 def measure_changed_files(*, tests_failed: bool) -> None:
     """Measure every changed source file with its own tests and write RESULT_REL; the check judges it."""
     path = _common.ROOT / RESULT_REL
@@ -92,7 +64,7 @@ def measure_changed_files(*, tests_failed: bool) -> None:
     result: dict = {"skipped": None, "files": 0, "short": [], "left_to_full_tier": {}}
     if os.environ.get("_COVERAGE_SUBPROCESS") == "1":
         result["skipped"] = NESTED
-    elif tests_failed and not sys.stdout:
+    elif tests_failed:
         result["skipped"] = TESTS_FAILED
     elif not _change_is_readable():
         result["short"].append(UNREADABLE)
@@ -104,8 +76,7 @@ def measure_changed_files(*, tests_failed: bool) -> None:
             found, message = checker.check_test_file_exists(source)
             if not found:
                 result["short"].append(f"{source.relative_to(_common.ROOT).as_posix()}: {message}")
-        _trial(sources)
-        for shortfall in []:
+        for shortfall in checker.check_per_file_coverage(sources) if sources else []:
             source_file = shortfall.split(":", 1)[0]
             home = checker.map_source_to_test(_common.ROOT / source_file)
             package = missing_package(home) if home else None
@@ -120,9 +91,9 @@ def measure_changed_files(*, tests_failed: bool) -> None:
 @contextlib.contextmanager
 def measuring_changed_files(failed: list[str]) -> Iterator[None]:
     """Measure once the block, which runs the selected tests, has ended; a failure it added to `failed` is told."""
-    measure_changed_files(tests_failed=False)
-    sys.exit("timing trial over")
+    before = len(failed)
     yield
+    measure_changed_files(tests_failed=len(failed) > before)
 
 
 def _take_result(path: Path) -> dict | None:
