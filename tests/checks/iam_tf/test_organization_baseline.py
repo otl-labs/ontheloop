@@ -84,8 +84,8 @@ def organization_problems(texts: dict[str, str]) -> list[str]:
         problems.append("feature_set is not ALL")
     if _attr(org, "enabled_policy_types") != '["SERVICE_CONTROL_POLICY"]':
         problems.append("SERVICE_CONTROL_POLICY is not the enabled policy type")
-    if _attr(org, "aws_service_access_principals") != '["iam.amazonaws.com"]':
-        problems.append("aws_service_access_principals is not exactly iam.amazonaws.com")
+    if _attr(org, "aws_service_access_principals") != '["cloudtrail.amazonaws.com", "iam.amazonaws.com"]':
+        problems.append("aws_service_access_principals is not exactly cloudtrail and iam")
     for ou in ("prod", "sit"):
         if f'name      = "{ou}"' not in _body(texts, "aws_organizations_organizational_unit", ou):
             problems.append(f"OU {ou} is not declared with name {ou}")
@@ -362,7 +362,10 @@ _REDS: dict[str, tuple[Callable[[dict[str, str]], list[str]], Callable[[dict[str
         organization_problems,
         lambda t: {**t, "organization.tf": t["organization.tf"].replace('"ALL"', '"CONSOLIDATED_BILLING"')},
     ),
-    "root features dependency dropped": (organization_problems, _drop("depends_on", "organization.tf")),
+    "root features dependency dropped": (
+        organization_problems,
+        _drop("depends_on = [aws_organizations_organization.this]", "organization.tf"),
+    ),
     "ou prevent_destroy dropped": (organization_problems, _drop("prevent_destroy = true", "organization.tf")),
     "generated name": (
         hygiene_problems,

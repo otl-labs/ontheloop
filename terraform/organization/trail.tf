@@ -1,7 +1,8 @@
-# The management account's own trail, detector and alerts (rec-5026, Decision 202 as read per account).
+# The Organization's trail, detector and alerts, in the management account (rec-5026, rec-7975; Decision 202 as read per account).
 #
-# Not an organisation trail: one multi-region trail homed in var.aws_region with global service events,
-# delivering to its own bucket and one CloudWatch Logs group. Five metric filters and alarms, all to
+# One multi-region organization trail homed in var.aws_region with global service events: it records this account and every
+# member from the day it joins, and no member can stop or change it. It delivers to its own bucket and one CloudWatch Logs
+# group. The patterns name no account, so a member's events alarm too. Five metric filters and alarms, all to
 # one SNS topic with an e-mail subscription. Alerts are never filtered by actor except where the filter
 # is about one identity. Every pattern is a plain string literal with no interpolation (an unknown
 # value would make step 5's live read unknown, and an account id would never match the fixture), at
@@ -32,7 +33,7 @@ locals {
     "agent-platform-org-security-detector-tamper"    = "DetectorTamper"
   }
 
-  org_security_alarm_triage = "Read who changed what: CloudWatch Logs Insights on log group agent-platform-org-security-cloudtrail -- fields eventTime, userIdentity.arn, eventName, requestParameters.roleName, errorCode, errorMessage, eventID | sort eventTime desc | limit 50."
+  org_security_alarm_triage = "Read who changed what: CloudWatch Logs Insights on log group agent-platform-org-security-cloudtrail -- fields eventTime, recipientAccountId, userIdentity.arn, eventName, requestParameters.roleName, errorCode, errorMessage, eventID | sort eventTime desc | limit 50."
 
   org_security_logs_policy_json = jsonencode({
     Version = "2012-10-17"
@@ -128,6 +129,19 @@ resource "aws_s3_bucket_policy" "org_security_trail" {
         }
       },
       {
+        Sid       = "OrgSecurityTrailOrganizationWrite"
+        Effect    = "Allow"
+        Principal = { Service = "cloudtrail.amazonaws.com" }
+        Action    = "s3:PutObject"
+        Resource  = "${aws_s3_bucket.org_security_trail.arn}/AWSLogs/${aws_organizations_organization.this.id}/*"
+        Condition = {
+          StringEquals = {
+            "s3:x-amz-acl"  = "bucket-owner-full-control"
+            "aws:SourceArn" = local.org_security_trail_arn
+          }
+        }
+      },
+      {
         Sid       = "OrgSecurityTrailWrite"
         Effect    = "Allow"
         Principal = { Service = "cloudtrail.amazonaws.com" }
@@ -196,6 +210,7 @@ resource "aws_iam_role_policy" "org_security_trail_logs" {
 resource "aws_cloudtrail" "org_security" {
   name                          = "agent-platform-org-security-trail"
   s3_bucket_name                = aws_s3_bucket.org_security_trail.id
+  is_organization_trail         = true
   is_multi_region_trail         = true
   include_global_service_events = true
   enable_log_file_validation    = true
@@ -209,6 +224,7 @@ resource "aws_cloudtrail" "org_security" {
   }
 
   depends_on = [
+    aws_organizations_organization.this,
     aws_s3_bucket_policy.org_security_trail,
     aws_iam_role_policy.org_security_trail_logs,
   ]
@@ -286,7 +302,7 @@ resource "aws_cloudwatch_metric_alarm" "org_security_policy_change" {
 
 resource "aws_cloudwatch_metric_alarm" "org_security_root_activity" {
   alarm_name          = "agent-platform-org-security-root-activity"
-  alarm_description   = "Root user activity in the management account outside AWS service events. ${local.org_security_alarm_triage}"
+  alarm_description   = "Root user activity in the management account or a member, outside AWS service events. ${local.org_security_alarm_triage}"
   namespace           = "OrgSecurity"
   metric_name         = aws_cloudwatch_log_metric_filter.org_security["agent-platform-org-security-root-activity"].metric_transformation[0].name
   statistic           = "Sum"

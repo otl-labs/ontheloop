@@ -169,7 +169,7 @@ def grant_problems(files: dict[str, str]) -> list[str]:
     if _actions(enable) != ["organizations:EnableAWSServiceAccess"] or "organizations:ServicePrincipal" not in json.dumps(
         enable.get("Condition")
     ):
-        problems.append("EnableAWSServiceAccess does not sit alone under its iam.amazonaws.com condition")
+        problems.append("EnableAWSServiceAccess does not sit alone under its service condition")
     if any("organizations:EnableAWSServiceAccess" in _actions(s) for s in stmts if s["Sid"] != "OrgTrustedAccessIam"):
         problems.append("EnableAWSServiceAccess sits outside its own Sid")
     ssm = by_sid.get("TfvarsRead", {})
@@ -216,7 +216,9 @@ def sid_set_problems(files: dict[str, str]) -> list[str]:
             "cloudtrail:GetInsightSelectors",
             "cloudtrail:ListTags",
         },
-        "LogsRead": {"logs:DescribeLogGroups", "logs:DescribeMetricFilters", "logs:TestMetricFilter"},
+        "LogsRead": {"logs:DescribeLogGroups", "logs:DescribeMetricFilters", "logs:TestMetricFilter", "logs:GetQueryResults"},
+        "OrgLogRead": {"logs:FilterLogEvents", "logs:StartQuery"},
+        "OrgTrailRoleRead": {"iam:GetRole"},
         "AlarmRead": {"cloudwatch:DescribeAlarms", "cloudwatch:GetMetricStatistics"},
         "TopicSubscriptionRead": {"sns:ListTopics", "sns:GetSubscriptionAttributes"},
         "StateObjects": {"s3:GetObject", "s3:PutObject", "s3:DeleteObject"},

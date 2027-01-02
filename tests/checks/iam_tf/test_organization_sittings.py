@@ -397,3 +397,53 @@ def test_tfvars_write_refuses_a_doubtful_value(typed: tuple[str, str], tmp_path:
 def test_tfvars_write_refuses_a_name_the_root_does_not_take(name: str, tmp_path: Path) -> None:
     result = run_sitting("tfvars_write.sh", World(args=(name,)), tmp_path)
     assert result.code != 0 and result.calls == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "code", "line"),
+    [
+        ("An error occurred (AccessDeniedException) when calling", "254", "CHANGE_REFUSED AccessDeniedException"),
+        (
+            "An error occurred (AccessDeniedException) when calling the operation: denied (scp)",
+            "254",
+            "CHANGE_REFUSED AccessDeniedException",
+        ),
+        ("Unable to locate credentials (NoCredentials)", "253", "CHANGE_REFUSED \n"),
+        ("", "0", "CHANGE_ALLOWED"),
+    ],
+)
+def test_probe_asks_only_to_start_the_log(answer: str, code: str, line: str, tmp_path: Path) -> None:
+    world = _sit(("*get-trail-status*", "True", "0"), ("*start-logging*", answer, code), master=MANAGEMENT)
+    result = run_sitting("sit_log_probe.sh", world, tmp_path)
+    assert "SIT_LOGGING True" in result.out and line in result.out and MANAGEMENT not in result.out
+    assert (result.code == 0) is (code != "0")
+    assert [c.split()[1] for c in result.writes] == ["start-logging"]
+
+
+def test_log_check_reads_sits_files_and_the_refused_call(tmp_path: Path) -> None:
+    replies = (
+        ("*list-accounts*", SIT, "0"),
+        ("*Organization.Id*", "o-x", "0"),
+        (f"*list-objects-v2*AWSLogs/o-x/{SIT}/CloudTrail/*/2027/01/06/*", "2", "0"),
+        ("*filter-log-events*StartLogging*", "1", "0"),
+    )
+    result = run_sitting("org_log_check.sh", World(replies=replies), tmp_path)
+    assert result.code == 0 and "SIT_FILES 2" in result.out and "SIT_PROBE_LOGGED 1" in result.out
+    assert SIT not in result.out and result.writes == []
+    assert [c for c in result.calls if "filter-log-events" in c and "--output json" in c]
+
+
+@pytest.mark.parametrize("when", ["", "2027-13-99T99:99:99Z", "__PROBE_AT__"])
+def test_log_check_refuses_a_time_that_is_not_one(when: str, tmp_path: Path) -> None:
+    result = run_sitting("org_log_check.sh", World(args=(when,)), tmp_path)
+    assert result.code != 0 and "BLOCK_NOT_FILLED" in result.out and result.calls == []
+
+
+def test_apply_reads_back_whether_the_trail_covers_the_organization() -> None:
+    text = (SITTINGS / "apply.sh").read_text(encoding="utf-8")
+    after = text[text.index("apply -input=false") :]
+    kind = "aws cloudtrail get-trail --name agent-platform-org-security-trail --query Trail.IsOrganizationTrail --output text"
+    assert f'echo "TRAIL_FOR_ORGANIZATION $({kind})"' in after
+    assert "ROLE=$(aws iam get-role --role-name AWSServiceRoleForCloudTrail --query Role.RoleName --output text 2>&1)" in after
+    for answer in ("AWSServiceRoleForCloudTrail) echo present", "*NoSuchEntity*) echo absent", "*) echo unreadable"):
+        assert answer in after

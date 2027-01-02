@@ -30,6 +30,10 @@ plan_root "$WORK/after.bin" -lock=false | sed 's/^/AFTER /'
   echo "SIT_PARENT $([ -z "$SIT_ID" ] && echo none || { [ "$PARENT" = "$SIT" ] && echo sit || echo other; })"
   echo "ORG_ACCOUNTS $(aws organizations list-accounts --query 'length(Accounts)' --output text)"
   echo "TRAIL_LOGGING $(aws cloudtrail get-trail-status --name agent-platform-org-security-trail --query IsLogging --output text)"
+  echo "TRAIL_FOR_ORGANIZATION $(aws cloudtrail get-trail --name agent-platform-org-security-trail --query Trail.IsOrganizationTrail --output text)"
+  # CloudTrail's own role puts the trail in each member; without it only this account is logged.
+  ROLE=$(aws iam get-role --role-name AWSServiceRoleForCloudTrail --query Role.RoleName --output text 2>&1)
+  echo "TRAIL_ROLE $(case "$ROLE" in AWSServiceRoleForCloudTrail) echo present ;; *NoSuchEntity*) echo absent ;; *) echo unreadable ;; esac)"
   echo "ALARMS $(aws cloudwatch describe-alarms --alarm-name-prefix agent-platform-org-security- --query 'length(MetricAlarms)' --output text)"
 } 2>> "$SITTING_LOG"
 echo "MERGE_SHA $(git -C "$REPO" rev-parse HEAD)"

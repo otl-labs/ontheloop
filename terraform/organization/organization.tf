@@ -8,7 +8,9 @@ import {
 resource "aws_organizations_organization" "this" {
   feature_set                   = "ALL"
   enabled_policy_types          = ["SERVICE_CONTROL_POLICY"]
-  aws_service_access_principals = ["iam.amazonaws.com"]
+  aws_service_access_principals = ["cloudtrail.amazonaws.com", "iam.amazonaws.com"]
+
+  depends_on = [terraform_data.organization_admin_grant_settles]
 
   lifecycle {
     prevent_destroy = true

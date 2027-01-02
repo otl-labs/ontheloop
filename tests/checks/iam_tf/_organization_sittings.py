@@ -17,6 +17,7 @@ ENTRY_SCRIPTS = {
     "preplan.sh": "role",
     "apply.sh": "role",
     "alarm_proof.sh": "role",
+    "org_log_check.sh": "role",
     "sit_invite.sh": "role",
     "detach_policy.sh": "role",
     "tfvars_write.sh": "role",
@@ -25,18 +26,20 @@ ENTRY_SCRIPTS = {
 MEMBER_SCRIPTS = {
     "sit_way_in.sh": "OrganizationAccountAccessRole",
     "sit_check.sh": "AccountAdmin",
+    "sit_log_probe.sh": "AccountAdmin",
     "sit_accept.sh": "AccountAdmin",
     "sit_close_old_way.sh": "AccountAdmin",
 }
 FIRST_SCRIPTS = {"sit_release.sh": "OrganizationAdmin"}
 ARGS = {
     "apply.sh": ["digest", "tree", "1"],
+    "org_log_check.sh": ["2027-01-06T15:00:00Z"],
     "sit_invite.sh": ["send"],
     "detach_policy.sh": ["baseline", "sit"],
     "tfvars_write.sh": ["alerts_email"],
     "sit_release.sh": ["out"],
 }
-READ_VERBS = ("get-", "list-", "describe-", "head-", "wait")
+READ_VERBS = ("get-", "list-", "describe-", "head-", "filter-log-events", "wait")
 
 _STUB = r"""#!/usr/bin/env bash
 printf '%s\n' "$*" >> "$STUB_LOG"

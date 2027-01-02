@@ -97,3 +97,12 @@ resource "aws_iam_role_policy" "organization_admin_ops" {
   role   = aws_iam_role.organization_admin.name
   policy = try(templatefile("${path.module}/policies/organization_admin.json.tftpl", local.organization_admin_template_vars), local.deny_all_policy_json)
 }
+
+# IAM needs a moment before a changed grant counts; the trail and the trusted access below it need the new verbs in the same apply.
+resource "terraform_data" "organization_admin_grant_settles" {
+  input = aws_iam_role_policy.organization_admin_ops.id
+
+  provisioner "local-exec" {
+    command = "sleep 30"
+  }
+}
