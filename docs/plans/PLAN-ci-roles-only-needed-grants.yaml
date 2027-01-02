@@ -37,10 +37,10 @@ scope:
       check ci-branch-state-fence is kept as it is.
   - file: tests/checks/iam_tf/test_ci_pr_role_has_no_writer_invoke.py
     action: Create
-    purpose: No Allow of the pull request role reaches a DuckLake function; red cases for each way of putting one back.
+    purpose: No Allow of the pull request role holds any Lambda action, on any function, or any parameter action; red cases for each way of putting one back.
   - file: docs/contracts/terraform-personal-cd.yaml
     action: Modify
-    purpose: capability_split no longer lists a DuckLake invoke for github_ci_pr; one terse amendment_log row.
+    purpose: capability_split no longer lists a DuckLake invoke for github_ci_pr; one terse amendment_log row (date, semantic_break, change_class, summary of at most 160 characters).
 bundled_recommendations: [rec-8189, rec-4205, rec-7477]
 infrastructure_dependencies:
   - >-
@@ -161,11 +161,11 @@ verification_plan:
       R=<step 5 run id>; A=repos/otl-labs/ontheloop/actions; T=$(gh api "$A/runs/$R" --jq .updated_at); F() { gh api
       "$A/workflows/$1/runs?branch=main&status=completed&created=>$T&per_page=100" --jq '.workflow_runs | last | select(.conclusion ==
       "success") | .id'; }; S=$(F persona-telemetry-send.yml) && test -n "$S" && J=$(gh api "$A/runs/$S/jobs" --jq
-      '.jobs[0].id') && gh api "$A/jobs/$J/logs" | grep -qE 'Z fence=pass$' && D=$(F terraform-drift.yml) && test -n "$D" &&
+      '.jobs[0].id') && gh api "$A/jobs/$J/logs" | grep -E 'Z fence=(pass|unprobed)$' && D=$(F terraform-drift.yml) && test -n "$D" &&
       echo "JOBS_OK send=$S drift=$D"
-    expected: JOBS_OK with both run ids. persona-telemetry-send printed fence=pass at 2027-01-02 12:25Z, before the change.
+    expected: The fence line and JOBS_OK with both run ids. fence=pass is the expected value (printed at 2027-01-02 12:25Z, before the change); fence=unprobed means no stored object to probe, so read the next hour's run as well.
     fix_if: >-
-      No completed run yet - wait for the next hour. A failed run, or a fence value other than pass - report it to the plan
+      No completed run yet - wait for the next hour. A failed run, or any other fence value - report it to the plan
       owner at once with the run id; the remedy is a revert of the merge or a forward plan, never a wider grant made by hand.
     hermetic: false
     graduation: not-applicable
@@ -179,7 +179,7 @@ test_obligations:
     test_selector: tests/checks/iam_tf/test_validate_ci_branch_state_fence.py::test_branch_role_reads_only_the_objects_its_jobs_read
     red_green_expectation: red before (the grant names the whole bucket), green after
   - source: terraform/personal/oidc_ci_roles.tf
-    behavior: the pull request role holds no DuckLake invoke
+    behavior: the pull request role holds no Lambda action on any function
     verification_step: 1
     test_selector: tests/checks/iam_tf/test_ci_pr_role_has_no_writer_invoke.py::test_pr_role_has_no_ducklake_invoke_grant
     red_green_expectation: red before (two statements), green after
@@ -213,7 +213,7 @@ constraints:
 context:
   - "Operator direction, 2027-01-02 12:39Z: CI can't read anything it doesn't need. Operator approval, 15:10Z, 'write the plan with your recommendation', on a card that listed each removal: the bucket read and counters grant, the pull request role's writer grant, and its reader grant (cmsg_01DE2cGfmCsT1URMgE9SxkYhVXyQen1kBmy5DSiVCjMb4L). Any added permission goes back to them."
   - "Live read 2027-01-02 (iam:GetRolePolicy, session user): each role has one inline policy equal to the HCL and no attached policy."
-  - "Readers under main's role, read on 495cd636d: convergence/personal (terraform-drift, reconcile, deploy workflows, ci-rca), deploy-records (the deploy workflows, deploy-gate, convergence-health), cost-invoices (cost-reconciliation), tf-provider-mirror (terraform-drift, ci.yml terraform-validate on main), ci-rca-evidence/*.json (scripts/ci_rca/evidence.py head_object). Before editing, grep the workflows that name the role and the scripts they run once more for a new reader."
+  - "Readers under main's role, read on 495cd636d: convergence/personal (terraform-drift, reconcile, deploy workflows, ci-rca), deploy-records (the deploy workflows, deploy-gate, convergence-health), cost-invoices (cost-reconciliation), tf-provider-mirror (terraform-drift, ci.yml terraform-validate on main), ci-rca-evidence/*.json (head_object in scripts/ops_portal/ci_rca_runtime.py and ci_rca_schema.py). Before editing, grep the workflows that name the role and the scripts they run once more for a new reader."
   - "Jobs under the pull request role use S3 alone: ci.yml terraform-validate (provider mirror), terraform-apply-sandbox.yml ducklake-artifacts (build inputs, package upload) and advisory-status (convergence record)."
   - "The counters grant has no workflow caller; the one script that writes that table is run by hand under another identity."
   - "Kept on main's role, each with a live caller: S3List, both S3 writes, the /agent-platform/* parameter reads, the Claude token read, the DuckLake, telemetry and smoke invokes, and the CloudWatch and SNS reads."
@@ -241,15 +241,28 @@ gate_rounds:
       - {id: "12c-1:test_obligations", severity: nit, origin: judgement, anchor: "test_obligations", subject: "two rows added, and a standing test for the DynamoDB grant", disposition: fixed}
       - {id: "5c:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "the not-covered clause names ListBucket and GetBucketLocation", disposition: applied-wording}
       - {id: "7:context", severity: nit, origin: judgement, anchor: "context", subject: "the scout's Serves line is in context", disposition: applied-wording}
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/165122821164
+    findings:
+      - {id: "5d:acceptance_criteria[2]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[2]", subject: "scope[3], execution step 1 and the obligation now say any Lambda action on any function, as the criterion does", disposition: fixed}
+      - {id: "5d:verification_plan[step=7].expected", severity: nit, origin: judgement, anchor: "verification_plan[step=7].expected", subject: "Outside tool: not tried, since the answer exists only after the apply; step 7 reads it on the first hourly run and names the revert", disposition: build-note}
+      - {id: "5d:verification_plan[step=7].command", severity: nit, origin: judgement, anchor: "verification_plan[step=7].command", subject: "the step accepts fence=unprobed and prints the line", disposition: fixed}
+      - {id: "5b:phase", severity: nit, origin: judgement, anchor: "phase", subject: "the pre-implementation checklist names the command that shows the release", disposition: applied-wording}
+      - {id: "5d:context[2]", severity: nit, origin: judgement, anchor: "context[2]", subject: "the head_object callers are named at their real paths", disposition: applied-wording}
+      - {id: "5d:scope[4].purpose", severity: nit, origin: judgement, anchor: "scope[4].purpose", subject: "the terse row's keys and its 160-character limit are stated", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
   - only the plan-cited decision sections
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
-  - PR 4183, PR 4324 and PR 3909 are merged and applied, and rec-4205 is released from the replaced plan
+  - PR 4183, PR 4324 and PR 3909 are merged and applied, and rec-4205 is released from the replaced plan (git grep -n rec-4205 docs/plans/PLAN-*.yaml shows no other plan that bundles it)
 execution_steps:
-  - "Tests first: tests/checks/iam_tf/test_ci_pr_role_has_no_writer_invoke.py (through the scripts.checks.iam_tf parsers; a lambda action in any letter case, a wildcard action or a second policy on the role is named) and the read-list tests; see the live-tree nodes fail. One of them asserts that main's role holds no DynamoDB action."
+  - "Tests first: tests/checks/iam_tf/test_ci_pr_role_has_no_writer_invoke.py (through the scripts.checks.iam_tf parsers; an Allow of any lambda action on any function, in any letter case, a wildcard action or a second policy on the role is named) and the read-list tests; see the live-tree nodes fail. One of them asserts that main's role holds no DynamoDB action."
   - "scripts/checks/iam_tf/validate_ci_branch_state_fence.py -- READ_PATTERNS beside WRITE_PATTERNS, read_problems() beside write_problems(), both in the entry point, docstring and heading."
   - "terraform/personal/oidc_ci_roles.tf -- main's role: S3Read becomes S3ReadJobInputs with the five resources, DynamoDBCounters goes, and the fence comment that names S3Read follows. Pull request role: the two DuckLakeInvokeCI statements, source_policy_documents and its comment go; description reads 'GitHub Actions CI (PR context via OIDC): convergence record read, catalog client and package artifacts'. The main role's statements of the same names stay."
   - "docs/contracts/terraform-personal-cd.yaml -- capability_split drops ', DuckLake invoke'; one amendment_log row."
