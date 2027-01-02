@@ -16,6 +16,13 @@ RESOLUTION = {"change_id": "o/r#7", "head_sha": "a" * 40}
 CRITIC, SCOUT = critique_coupling.CRITIC, critique_coupling.SCOUT
 
 
+@pytest.fixture(autouse=True)
+def _live_tree_reads_in_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The in-session lane is the rollback path; the live row reads actions, so only the live root is pinned to it."""
+    real = critique_coupling._lane
+    monkeypatch.setattr(critique_coupling, "_lane", lambda root: critique_coupling.IN_SESSION if root == ROOT else real(root))
+
+
 def _plan_text(rows: list[dict[str, Any]] | None, schema_version: int = 6) -> str:
     plan = yaml.safe_load((ROOT / "docs/plans/PLAN-plan-critic-add.yaml").read_text(encoding="utf-8"))
     plan["schema_version"] = schema_version

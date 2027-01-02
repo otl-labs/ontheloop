@@ -17,6 +17,8 @@ GIT_OPS = "docs/contracts/git-ops.yaml"
 FILES = {
     "docs/decisions-index.json": "[]\n",
     "config/ops_verbs/field_semantics.yaml": "a: 1\n",
+    "config/release/tier_b_decisions.yaml": "a: 1\n",
+    "scripts/checks/decisions/tier_b_membership.py": "",
     ".claude/hooks/hooks.json": "{}\n",
     ".claude/coordinator/coordinator.yaml": "a: 1\n",
     ".claude/coordinator/coordinator-harness-claude-projects.yaml": "a: 1\n",

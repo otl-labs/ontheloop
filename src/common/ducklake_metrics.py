@@ -1,7 +1,8 @@
-"""DuckLake CloudWatch metric emission (EC9; split from ducklake_runtime).
+"""DuckLake CloudWatch metric emission and log lines (EC9; split from ducklake_runtime).
 
-Owner concern: best-effort CloudWatch metric emission for the write path. No dependency on
-ducklake_scd2_schema or any other DuckLake module -- this is a pure AWS-emission leaf.
+Owner concern: best-effort CloudWatch metric emission for the write path, the invocation line, and the timings of a
+new catalog connection's steps. No dependency on ducklake_scd2_schema or any other DuckLake module -- this is a pure
+AWS-emission leaf.
 """
 
 from __future__ import annotations
@@ -9,12 +10,18 @@ from __future__ import annotations
 import json
 import os
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, Callable
 
 # CloudWatch metric namespace for OCC-retry + commit-latency emission (EC9).
 CLOUDWATCH_NAMESPACE = "DuckLakeWriter"
 INVOCATION_NAMESPACE = "DuckLakeInvocation"
 HANDLED_FAILURES = "HandledFailures"
+
+_connect_steps: ContextVar[list[dict[str, Any]] | None] = ContextVar("ducklake_connect_steps", default=None)
+_process_connects = 0
 
 
 def emit_metric(
@@ -114,3 +121,66 @@ def log_invocation(
         line["response_bytes"] = response_bytes
     add_handled_failure(line, status)
     print(json.dumps(line, separators=(",", ":")))
+
+
+def _usage() -> tuple[float, float, int, int]:
+    import resource  # noqa: PLC0415 -- POSIX only, and only a recorded connect needs it
+
+    used = resource.getrusage(resource.RUSAGE_SELF)
+    return time.perf_counter(), used.ru_utime + used.ru_stime, used.ru_majflt, used.ru_inblock
+
+
+@contextmanager
+def connect_step(name: str) -> Iterator[None]:
+    """Time one step of a catalog connect; does nothing outside record_connect, so scripts and churn threads pay nothing.
+
+    Wall time well above CPU time is waiting. `disk_kb` (ru_inblock, 512-byte blocks) and `major_faults` say whether the
+    step read files from storage while it waited. A step that raises is still recorded.
+    """
+    steps = _connect_steps.get()
+    if steps is None:
+        yield
+        return
+    start = _usage()
+    try:
+        yield
+    finally:
+        wall, cpu, faults, blocks = (now - then for now, then in zip(_usage(), start, strict=True))
+        steps.append(
+            {
+                "step": name,
+                "ms": round(wall * 1000),
+                "cpu_ms": round(cpu * 1000),
+                "disk_kb": round(blocks / 2),
+                "major_faults": round(faults),
+            }
+        )
+
+
+@contextmanager
+def record_connect(slot: str) -> Iterator[None]:
+    """Record every connect_step inside the block and print them as one compact JSON line, also when the connect raises.
+
+    `process_connects` counts this process's earlier connects: 0 is a new copy's first. Fixed step names and integers
+    only: never a parameter value, host, login or error message.
+    """
+    global _process_connects
+    steps: list[dict[str, Any]] = []
+    token = _connect_steps.set(steps)
+    start, ok = time.perf_counter(), False
+    try:
+        yield
+        ok = True
+    finally:
+        _connect_steps.reset(token)
+        line = {
+            "event": "ducklake_connect",
+            "function": os.environ.get("AWS_LAMBDA_FUNCTION_NAME") or "unknown",
+            "slot": slot,
+            "ok": ok,
+            "process_connects": _process_connects,
+            "total_ms": round((time.perf_counter() - start) * 1000),
+            "steps": steps,
+        }
+        _process_connects += 1
+        print(json.dumps(line, separators=(",", ":")), flush=True)

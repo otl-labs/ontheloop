@@ -8,6 +8,7 @@ number lives in scripts/checks/deps/selection_budget.py.
 from __future__ import annotations
 
 import os
+import re
 import sys
 import time
 from dataclasses import dataclass, field
@@ -19,6 +20,15 @@ from scripts.checks.deps import module_cost_table, runner_speed, selection_budge
 # Bound, never restated: the fast tier's FLOOR total (the two budgets' sum) and the derived forced-run ceiling.
 _FAST_TIER_BUDGET_SECONDS = selection_budget.FLOOR_TOTAL_SECONDS
 _FORCED_FULL_SUITE_CEILING_SECONDS = selection_budget.CEILING_SECONDS
+
+# Above this many times slower than usual, the machine alone can push an ordinary change past the non-test budget.
+_SLOW_MACHINE = 1.2
+_WHOLE_NUMBER = re.compile(r"[1-9][0-9]*")
+_REPOSITORY = re.compile(r"[\w.-]+/[\w.-]+", re.ASCII)
+_FIX_THE_COMPONENT = (
+    "Fix the named component, or re-derive the budget by amendment against the recorded static_s series -- never by a "
+    "bypass flag."
+)
 
 
 @dataclass
@@ -42,6 +52,37 @@ def _mirror_budget_notice_to_summary(title: str, message: str) -> None:
     if summary_path := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(summary_path, "a", encoding="utf-8") as f:
             f.write(f"\n## {title}\n\n{message}\n")
+
+
+def _next_step(reading: dict | None, non_test_s: float) -> str:
+    """What to do about a non-test breach: one re-run when the machine alone explains it, else fix the checks.
+
+    The verdict is already final and the budget is the same on every attempt; a later attempt is never told to re-run. A
+    run that GitHub's three variables do not name whole gets the plain sentence, never a command with a gap in it.
+    """
+    slowness = runner_speed.slowness(reading)
+    repository = os.environ.get("GITHUB_REPOSITORY", "")
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
+    if not (_REPOSITORY.fullmatch(repository) and _WHOLE_NUMBER.fullmatch(run_id) and _WHOLE_NUMBER.fullmatch(attempt)):
+        return _FIX_THE_COMPONENT
+    if slowness is None or slowness <= _SLOW_MACHINE:
+        return _FIX_THE_COMPONENT
+    usual_s = non_test_s / slowness
+    if usual_s > selection_budget.NON_TEST_BUDGET_SECONDS:
+        return _FIX_THE_COMPONENT
+    slow = (
+        f"SLOW MACHINE: this runner was {slowness:.2f} times slower than usual; at usual speed this half takes about "
+        f"{usual_s:.0f}s. "
+    )
+    if attempt != "1":
+        return f"{slow}This is already attempt {attempt}, so do not re-run it again. {_FIX_THE_COMPONENT}"
+    return (
+        f"{slow}Change nothing and re-run the failed job once, when the whole run has finished: "
+        f"gh api -X POST repos/{repository}/actions/runs/{run_id}/rerun-failed-jobs\n"
+        "The re-run gets another machine and the same budget. The machine explains a pass then, so it is not a flaky "
+        "check. If it fails here again, fix the checks."
+    )
 
 
 def _record_budget_outcome(
@@ -85,7 +126,7 @@ def _record_budget_outcome(
             diff_manifest=run.diff_manifest,
             phase_times=run.phase_times,
         )
-        record.update(extra_keys, runner_speed=runner_speed.measure())
+        record.update(extra_keys)
         run.manifest["budget"] = record
         write_manifest(run.manifest)
     except Exception as exc:  # noqa: BLE001 -- Decision 55: never alters the budget verdict
@@ -156,6 +197,7 @@ def assert_budget(run: BudgetRun) -> None:
         cost_s=cost_s,
         cost_table_status=cost_table_read.status,
     )
+    extra_keys["runner_speed"] = runner_speed.measure()
     predicted_low, predicted_high = selection_budget.predict_ci_elapsed(n_selected, cost_s=cost_s)
     print(
         f"\nSelection breadth: {n_selected} test module(s) selected; test-execution allowance "
@@ -194,8 +236,7 @@ def assert_budget(run: BudgetRun) -> None:
             f"{selection_budget.PRECOMMIT_ESCALATION_ALLOWANCE_SECONDS:.0f}s allowance already applied. "
             f"Dominant non-test phase: {selection_budget.dominant_non_test_phase(run.phase_times) or 'unknown'}.\n"
             "This half is UNWAIVABLE: no bypass, forced-scope, breadth or fallback path reaches it. "
-            "Fix the named component, or re-derive the budget by amendment against the recorded "
-            "static_s series -- never by a bypass flag.",
+            f"{_next_step(extra_keys['runner_speed'], non_test_s)}",
         )
         _record_budget_outcome(run, verdict, elapsed, dominant_phase, extra_keys)
         sys.exit(1)

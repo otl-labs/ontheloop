@@ -20,6 +20,7 @@ _PINNED = {
         "loop_result": 2073299904,
         "source_sha256": "92c694bef412eb60b9981fd56e50a1a1e776f166f1ce1b13cad9dad0c90cd671",  # pragma: allowlist secret
         "samples": 5,
+        "usual_parse_ms": 8.8,
     },
 }
 
@@ -123,3 +124,11 @@ class TestMeasure:
         runner_speed.measure()
 
         assert set(opened) <= {"/proc/cpuinfo"}
+
+
+def test_slowness_is_the_fastest_parse_sample_over_the_usual_one() -> None:
+    assert runner_speed.USUAL_PARSE_MS == _PINNED[runner_speed.VERSION]["usual_parse_ms"]
+    reading = {"version": runner_speed.VERSION, "loop_ms": [1.0], "parse_ms": [99.0, 11.0, 12.0]}
+    assert runner_speed.slowness(reading) == pytest.approx(1.25)
+    assert runner_speed.slowness({**reading, "version": runner_speed.VERSION + 1}) is None
+    assert runner_speed.slowness(None) is None

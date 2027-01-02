@@ -322,7 +322,7 @@ RED = [
     ),
     _red(
         "override-sixth-input",
-        "five string inputs",
+        "six string inputs",
         lambda d: _on(d[3])["workflow_dispatch"]["inputs"].update({"extra": {"type": "string"}}),
     ),
     _red("override-extra-trigger", "not exactly workflow_dispatch", lambda d: _on(d[3]).update({"push": {}})),

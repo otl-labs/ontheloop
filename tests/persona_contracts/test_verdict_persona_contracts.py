@@ -58,10 +58,10 @@ def _marker(step_id: str) -> str:
 
 
 def _skill_step_ids(persona: str) -> dict[str, str]:
-    """Step id -> the bracketed marker its template must carry; the code-review skill applies the template and has no steps."""
+    """Step id -> the bracketed marker its template must carry; only the scout skill restates its steps."""
     lines = (ROOT / PERSONAS[persona][2]).read_text(encoding="utf-8").splitlines()
     ids: dict[str, str] = {}
-    if persona in ("decision_scout", "plan_critic"):
+    if persona == "decision_scout":
         for line in lines:
             m = _SKILL_ID.match(line)
             if m:

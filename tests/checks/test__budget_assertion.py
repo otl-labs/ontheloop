@@ -112,3 +112,84 @@ def test_a_readable_cost_table_prices_the_run_and_a_failed_write_changes_nothing
     code, _ = _run(monkeypatch, test=_BASE - 1)
     out = capsys.readouterr().out
     assert code == 0 and "exceeds the recorded envelope" in out and "budget-block write failed -- loud skip" in out
+
+
+_RERUN = "gh api -X POST repos/acme/app/actions/runs/77/rerun-failed-jobs"
+
+
+@pytest.mark.parametrize(
+    ("parse_ms", "non_test", "attempt", "said", "unsaid"),
+    [
+        (11.0, 300.0, "1", [_RERUN, "1.25 times slower", "about 240s", "not a flaky check"], ["Fix the named component"]),
+        (11.0, 300.0, "2", ["already attempt 2", "Fix the named component"], [_RERUN]),
+        (11.0, 300.0, None, ["Fix the named component"], [_RERUN, "SLOW MACHINE"]),
+        (11.0, 340.0, "1", ["Fix the named component"], [_RERUN, "SLOW MACHINE"]),
+        (10.56, 300.0, "1", ["Fix the named component"], [_RERUN, "SLOW MACHINE"]),
+        (None, 300.0, "1", ["Fix the named component"], [_RERUN, "SLOW MACHINE"]),
+        (8.8, 300.0, "2", ["Fix the named component"], ["do not re-run", "SLOW MACHINE"]),
+    ],
+    ids=[
+        "slow-first-attempt",
+        "slow-second-attempt",
+        "not-on-github",
+        "too-slow-anywhere",
+        "at-the-line",
+        "no-reading",
+        "usual-second-attempt",
+    ],
+)
+def test_only_a_slow_machines_first_failure_asks_for_one_re_run(
+    parse_ms: float | None,
+    non_test: float,
+    attempt: str | None,
+    said: list[str],
+    unsaid: list[str],
+    recs: dict[str, MagicMock],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    reading = None if parse_ms is None else {"version": runner_speed.VERSION, "parse_ms": [parse_ms + 4, parse_ms]}
+    monkeypatch.setattr(runner_speed, "measure", lambda: reading)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "acme/app")
+    monkeypatch.setenv("GITHUB_RUN_ID", "77")
+    monkeypatch.delenv("GITHUB_RUN_ATTEMPT", raising=False)
+    if attempt is not None:
+        monkeypatch.setenv("GITHUB_RUN_ATTEMPT", attempt)
+
+    code, run = _run(monkeypatch, static=non_test)
+
+    budget = run.manifest["budget"]
+    assert (code, budget["outcome"], budget["limit_s"]) == (1, "non_test_breach", selection_budget.NON_TEST_BUDGET_SECONDS)
+    assert budget["runner_speed"] == reading
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert [text for text in said if text not in summary] == []
+    assert [text for text in unsaid if text in summary] == []
+
+
+@pytest.mark.parametrize("name", ["GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"])
+@pytest.mark.parametrize("value", [None, "", "x y"])
+def test_a_run_github_does_not_name_whole_never_gets_a_re_run_command(
+    name: str, value: str | None, recs: dict[str, MagicMock], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(runner_speed, "measure", lambda: {"version": runner_speed.VERSION, "parse_ms": [11.0]})
+    monkeypatch.setenv("GITHUB_REPOSITORY", "acme/app")
+    monkeypatch.setenv("GITHUB_RUN_ID", "77")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    if value is None:
+        monkeypatch.delenv(name)
+    else:
+        monkeypatch.setenv(name, value)
+
+    assert _run(monkeypatch, static=300.0)[0] == 1
+
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "Fix the named component" in summary and "gh api" not in summary and "SLOW MACHINE" not in summary
+
+
+def test_a_slow_machine_changes_nothing_for_a_run_inside_the_budget(
+    recs: dict[str, MagicMock], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(runner_speed, "measure", lambda: {"version": runner_speed.VERSION, "parse_ms": [20.0]})
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    assert _run(monkeypatch, static=selection_budget.NON_TEST_BUDGET_SECONDS)[0] == 0
+    assert "SLOW MACHINE" not in capsys.readouterr().out

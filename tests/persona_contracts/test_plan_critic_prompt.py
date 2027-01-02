@@ -39,9 +39,7 @@ def test_prompt_requires_a_self_consistency_pass() -> None:
     for case_token in ("field_semantics", "staging_disabled"):
         assert case_token not in span, case_token
     assert contract["contract_version"] >= 8
-    item = next(line for line in SKILL.read_text(encoding="utf-8").splitlines() if line.startswith("5d."))
-    for pointer in ("[step 5d]", "docs/contracts/personas/plan_critic.yaml", "origin/main"):
-        assert pointer in item, pointer
+    assert "git show origin/main:docs/contracts/personas/plan_critic.yaml" in SKILL.read_text(encoding="utf-8")
 
 
 def test_weakening_sentence_scoped_to_planned_change() -> None:
@@ -55,17 +53,16 @@ def test_weakening_sentence_scoped_to_planned_change() -> None:
 
 
 def test_prompt_does_not_require_handoff_policy() -> None:
-    """rec-7800: no push needs a local full run, so neither critic lane asks a plan to promise one."""
+    """rec-7800: no push needs a local full run, so the prompt both critic lanes apply asks no plan to promise one."""
     contract = _contract()
     assert contract["contract_version"] >= 9
-    lanes = {"prompt": contract["prompt_template"], "skill": SKILL.read_text(encoding="utf-8").replace("`", "")}
-    for lane, raw in lanes.items():
-        text = _norm(raw)
-        assert "blocking handoff policy" not in text, lane
-        assert "CI-only handoff" not in text, lane
-        assert "a plan without a handoff_policy or a full-tier step is no finding" in text, lane
-        assert "invents a third validation tier, treats mapped coverage or readiness as authoritative" in text, lane
-        assert "counts a red, unfinished or unread full run on main as a pass" in text, lane
+    text = _norm(contract["prompt_template"])
+    for raw in (text, _norm(SKILL.read_text(encoding="utf-8"))):
+        assert "blocking handoff policy" not in raw
+        assert "CI-only handoff" not in raw
+    assert "a plan without a handoff_policy or a full-tier step is no finding" in text
+    assert "invents a third validation tier, treats mapped coverage or readiness as authoritative" in text
+    assert "counts a red, unfinished or unread full run on main as a pass" in text
 
 
 def test_an_untraced_outside_tool_claim_never_blocks() -> None:
@@ -88,4 +85,3 @@ def test_an_untraced_outside_tool_claim_never_blocks() -> None:
         assert phrase in rule, phrase
     template = _norm(_contract()["prompt_template"])
     assert "step 5c and step 12p findings stay blocking, save an outside-tool nit (step 5d)" in template
-    assert "5c and 12p stay blocking, bar 5d's tool nits" in _norm(SKILL.read_text(encoding="utf-8"))
