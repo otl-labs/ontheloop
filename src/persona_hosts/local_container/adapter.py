@@ -107,7 +107,7 @@ def run_argv(
     if key_variable is not None and key_variable not in _key_variables():
         raise ValueError(f"{key_variable!r} is not a variable the run_persona api_key rows name")
     if base_url_variable is not None and base_url_variable not in _base_url_variables():
-        raise ValueError(f"{base_url_variable!r} is not <PREFIX>_API_BASE for a litellm tier default_model")
+        raise ValueError(f"{base_url_variable!r} is not the _API_BASE twin of a variable the run_persona api_key rows name")
     argv = [
         docker, "run", "--rm", "--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL",
         "--security-opt", "no-new-privileges", "--user", "10001:10001", "--network", network,

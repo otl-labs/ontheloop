@@ -133,7 +133,7 @@ def test_t4_32_c1_names_credential_leg_and_served_model(items):
     wake = ("WAKE", "value-free", "idempotent", "(head SHA, persona)", "rec-3335", "wake_signals", "never polls")
     assert not _missing(bracket, credential + model + wake), _missing(bracket, credential + model + wake)
     text = yaml.safe_dump(items["T4.32"], sort_keys=False, width=1_000_000)
-    assert not MODEL_ID.search(text), "a model id belongs only in docs/contracts/inference-provider.yaml (Decision 173)"
+    assert not MODEL_ID.search(text), "a model id belongs in the project settings file, never in the roadmap (Decision 333)"
 
 
 def test_t4_32_c2_names_image_channel_ruling(items):
