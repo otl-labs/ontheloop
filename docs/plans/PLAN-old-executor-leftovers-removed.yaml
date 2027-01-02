@@ -1,0 +1,474 @@
+schema_version: 7
+slug: old-executor-leftovers-removed
+intent: >-
+  Shipped code stops importing two modules of a local Python executor that is long gone: the checkpoint store scripts/execution_state.py
+  and the settings loader src/common/config.py. Nothing saves a checkpoint any more and the loader's file does not exist, so both calls do
+  nothing today. Both modules, their own tests and the lines about the two calls in other tests go, as the operator approved (rec-8239,
+  split of rec-6718).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-old-executor-leftovers-removed.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8239 (ws-release-prep), split from rec-6718. No tier_item is targeted and no exit
+  criterion closes.
+closes_criteria: []
+cites: [dec:79, dec:235, dec:247, dec:282, dec:327]
+amends: []
+introduces: []
+scope:
+  - file: scripts/execution_state.py
+    action: Delete
+    purpose: The checkpoint store. Its one importer is the postflight helper below, which only clears; nothing has saved a checkpoint since PR 2697.
+  - file: src/common/config.py
+    action: Delete
+    purpose: The settings loader. Its one importer is the evidence uploader below, and the file it reads by default does not exist.
+  - file: scripts/postflight/_common.py
+    action: Modify
+    purpose: The clear_checkpoint import goes, and the docstring stops naming it.
+  - file: scripts/postflight/remote.py
+    action: Modify
+    purpose: The three clear_checkpoint calls go (merged, failed check, timeout), with the comment on the third. Every status, exit code and message stays.
+  - file: scripts/session/postflight.py
+    action: Modify
+    purpose: The re-export of clear_checkpoint goes.
+  - file: scripts/ci_rca/evidence/__init__.py
+    action: Modify
+    purpose: _resolve_bucket loses the block that asked the loader. S3_LOG_BUCKET first and config/config.personal.yaml second stay as they are.
+  - file: config/config.personal.yaml
+    action: Modify
+    purpose: The aws.region key goes, since only the deleted loader could read it, and the comment says who reads the key that stays.
+  - file: config/release/classification_rows.yaml
+    action: Modify
+    purpose: The row of src/common/config.py goes. scripts/execution_state.py has none.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: One terse amendment_log row, first in the log, which validate_release_classification asks for when the rows file changes.
+  - file: docs/contracts/environment-reads.yaml
+    action: Modify
+    purpose: The pending rows ENVIRONMENT, S3_BUCKET and THESEUS_CONFIG go, because nothing reads them now and the check refuses a row without a reader. One amendment_log row, last in the log.
+  - file: docs/contracts/file-router.yaml
+    action: Modify
+    purpose: The route execution-state-management and the scripts_root_allowlist entry execution_state.py go. One amendment_log row, first in the log.
+  - file: ontheloop/checks/mypy_baseline.yaml
+    action: Modify
+    purpose: The count of src/common/config.py goes.
+  - file: ontheloop/settings/current_homes.yaml
+    action: Modify
+    purpose: The note of clouds.aws.region no longer names the two copies that are gone. It still says the other Python literals are rec-4404's.
+  - file: src/lambdas/data-pipeline/manifest.yaml
+    action: Modify
+    purpose: The asset entry config/config.yaml goes. The file does not exist, and the deleted loader was the only code in the zip that would read it.
+  - file: .gitignore
+    action: Modify
+    purpose: The line of the checkpoint file goes.
+  - file: scripts/test_coverage_checker.py
+    action: Modify
+    purpose: Three docstring examples and the usage line name src/common/neon_api.py, which exists. No code changes.
+  - file: tests/test_execution_state.py
+    action: Delete
+    purpose: The checkpoint store's own tests.
+  - file: tests/test_config.py
+    action: Delete
+    purpose: The loader's own tests. The one test that is not about the loader moves to the next file.
+  - file: tests/ci_rca/evidence/test_personal_config.py
+    action: Create
+    purpose: >-
+      test_personal_config_holds_only_keys_a_reader_reads, moved, without aws.region; its reader assertion now looks for the read that
+      stays. A new test reads the real file through _resolve_bucket with S3_LOG_BUCKET unset.
+  - file: tests/ci_rca/evidence/test_bucket_pending.py
+    action: Modify
+    purpose: The bucket test loses its two blocks about the loader and is renamed for what it checks. The personal file's value and the refused shapes stay asserted.
+  - file: tests/session/postflight/test_push.py
+    action: Modify
+    purpose: >-
+      Three patches of clear_checkpoint and the two assertions that it was called go. The merge test, renamed, now asserts the printed
+      status instead.
+  - file: tests/test_session_postflight_decomposition.py
+    action: Modify
+    purpose: clear_checkpoint leaves FROZEN_EXPORTS.
+  - file: tests/release/test_old_executor_modules_removed.py
+    action: Create
+    purpose: The rec's acceptance tests - neither file exists and no shipped code imports either module, and no file under scripts/, src/, bin/, .claude/ or .github/ names them, the checkpoint file or THESEUS_CONFIG.
+bundled_recommendations: [rec-8239]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Two unused modules and their calls are deleted; nothing takes items from a source and acts on each.
+infrastructure_dependencies:
+  - >-
+    Lambda (Decision 79): compute_affected_artifacts maps src/common/config.py and src/lambdas/data-pipeline/manifest.yaml to
+    data-pipeline (status active), the first only through its includes src/ wildcard. LAMBDA-DEPLOY DEFERRED for data-pipeline,
+    per-artifact reason: no code in the zip imports the deleted loader, the asset entry names a file that does not exist, and the
+    prod deploy channel watches neither path, so deploy-prod-lambdas.yml does not fire and the zip drops the unused file at its next
+    governed deploy, which smoke-tests the function itself. The function calls no model, so there is no model id to check. Step 3
+    proves each of these (precedents PLAN-aws-profile-url-discovery VP 4 and PLAN-reader-busy-retry VP 7). No other artifact, and no
+    Terraform, IAM, table or schema change.
+acceptance_criteria:
+  - scripts/execution_state.py and src/common/config.py do not exist, and no file under scripts/, src/, bin/, .claude/ or .github/ names them, clear_checkpoint, the checkpoint file or THESEUS_CONFIG.
+  - The two edges that go from the release boundary's list are the two named in context; no edge is new.
+  - The push step prints the same status and returns the same exit code as before when a pull request merges, when a check fails and when the wait times out.
+  - The evidence uploader takes the bucket from S3_LOG_BUCKET, else from config/config.personal.yaml, else answers empty.
+  - config/config.personal.yaml holds only aws.s3_agent_logs_bucket, and a test still refuses a key that no reader reads.
+  - Every Lambda package still stages, and its handlers import.
+  - Every test or assertion that goes is about one of the two modules and is listed in weakening_dispositions; nothing else is removed or loosened.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The rec's acceptance, and what the callers still do without the two modules.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/release/test_old_executor_modules_removed.py::test_no_shipped_code_imports_a_module_of_the_old_executor
+      tests/release/test_old_executor_modules_removed.py::test_nothing_that_runs_names_a_removed_module
+      tests/ci_rca/evidence/test_personal_config.py::test_personal_config_holds_only_keys_a_reader_reads
+      tests/ci_rca/evidence/test_personal_config.py::test_the_bucket_comes_from_the_personal_config_without_the_variable
+      tests/ci_rca/evidence/test_bucket_pending.py::TestResolveBucket::test_personal_file_value_and_invalid_shape
+      tests/session/postflight/test_push.py::TestCIPollingTimeout::test_returns_ci_timeout_json
+      tests/session/postflight/test_push.py::TestCIPollingTimeout::test_merges_when_every_check_passes
+      tests/session/postflight/test_push.py::TestCIPollingTimeout::test_does_not_merge_when_a_check_fails
+      tests/test_session_postflight_decomposition.py::TestFacadeCompleteness::test_every_frozen_export_resolves_via_standard_import
+    expected: exit 0; red before (two of the test files and two of the test names do not exist).
+    fix_if: a file still names a module, or a caller's result changed; fix that file, never the test
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: old-executor-leftovers-removed
+  - step: 2
+    phase: pre-deploy
+    action: Against the merge base, only the two edges went and none is new. Run it on the committed build, after a fetch of origin/main.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import subprocess
+
+      from scripts.checks import _common
+      from scripts.checks.contracts import release_import_boundary as boundary
+
+      base = subprocess.run(["git", "merge-base", "HEAD", "origin/main"], capture_output=True, check=True, text=True).stdout.strip()
+      now, before = boundary.read_side(_common.ROOT).edges, boundary._base_side(_common.ROOT, base).edges
+      gone = {("scripts.postflight._common", "scripts.execution_state"), ("scripts.ci_rca.evidence", "src.common.config")}
+      assert not now - before, now - before
+      assert before - now == gone, before - now
+      print("only the two edges are gone")
+      print(len(before), "edges before,", len(now), "now")
+      EOF
+    expected: exit 0 and the first line printed; red before (no edge has gone).
+    fix_if: an edge is new or another one went; correct the imports or the row, never the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A claim about this branch's own diff; step 1 and the registered boundary check hold the result afterwards.
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      Deploy disposition (Decision 79). Each Lambda package is staged as the build stages it, and its handlers import from the staged copy;
+      nothing in a package imports the loader; no deploy channel watches a path that this plan changes.
+    command: |-
+      set -e
+      bin/venv-python -m scripts.lambda_manifest --check-bundles
+      bin/venv-python - <<'EOF'
+      import subprocess
+      import tempfile
+      from pathlib import Path
+
+      from scripts.lambda_manifest import compute_affected_artifacts, load_all, stage_bundle
+
+      changed = subprocess.run(["git", "diff", "--name-only", "origin/main...HEAD"], capture_output=True, check=True, text=True).stdout.split()
+      affected = {slug: sorted(files) for slug, files in compute_affected_artifacts(changed).items()}
+      assert affected == {"data-pipeline": ["src/common/config.py", "src/lambdas/data-pipeline/manifest.yaml"]}, affected
+      users = []
+      for manifest in load_all().values():
+          if manifest.status == "stub":
+              continue
+          with tempfile.TemporaryDirectory() as stage:
+              stage_bundle(manifest, Path(stage))
+              for path in Path(stage).rglob("*.py"):
+                  if "src.common.config" in path.read_text(encoding="utf-8") or "src.common import config" in path.read_text(encoding="utf-8"):
+                      users.append((manifest.artifact, str(path)))
+      assert not users, users
+      for channel in ("prod", "ducklake", "telemetry-content"):
+          command = ["bin/venv-python", "-m", "scripts.ci.deploy_gate", "pathspecs", "--channel", channel]
+          specs = subprocess.run(command, capture_output=True, check=True, text=True).stdout.split()
+          watched = subprocess.run(["git", "diff", "--name-only", "origin/main...HEAD", "--", *specs], capture_output=True, check=True, text=True).stdout
+          assert specs and not watched, (channel, watched)
+      print("no deploy is owed")
+      EOF
+    expected: exit 0, every package reads "handlers import-resolved, assets present", and the last line is printed. Red before (the affected list is empty).
+    fix_if: a handler misses a module, a packaged file imports the loader, or a channel watches a changed path; each is a plan defect, because a deploy step is then owed
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The bundle check has its own tests and a full-tier check; the rest is a claim about this branch's own diff.
+  - step: 4
+    phase: pre-deploy
+    action: The stale-reference sweep outside code, over the live contracts, settings and Terraform.
+    command: |-
+      set -e
+      test ! -e scripts/execution_state.py && test ! -e src/common/config.py
+      if git grep -nE 'scripts[./]execution_state|src[./]common[./]config([^a-zA-Z0-9_]|$)|[.]execution-state[.]json' -- docs/contracts config ontheloop terraform scripts src bin .claude .github .gitignore AGENTS.md CLAUDE.md pyproject.toml; then exit 1; fi
+      echo swept
+    expected: exit 0, no match printed, and the word swept. Red before - both files exist.
+    fix_if: a live file still names a deleted module; correct that file. Plans, audits, Decisions, the roadmap and the session log are history and are not swept.
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Step 1's graduated test holds the same claim for everything that runs; the contracts hold theirs through the checks in step 5.
+  - step: 5
+    phase: pre-deploy
+    action: The suites of the callers and of the tables that change, and the checks that judge them.
+    command: |-
+      set -e
+      bin/venv-python -m pytest -q -n 4 tests/ci_rca/evidence tests/session/postflight tests/test_session_postflight_decomposition.py tests/test_coverage_checker tests/test_extract_imports.py tests/lambda_manifest tests/release/test_old_executor_modules_removed.py tests/checks/contracts/test_release_import_boundary.py tests/checks/contracts/test_validate_release_classification.py tests/checks/contracts/test_release_classification_headroom.py tests/checks/contracts/test_validate_environment_reads.py
+      bin/venv-python - <<'EOF'
+      from scripts.checks import registry
+
+      failed = []
+      for name in ("validate_release_classification", "validate_release_import_boundary", "validate_environment_reads", "validate_project_configuration", "validate_contract_drift", "validate_lambda_manifests", "validate_lambda_manifest_coverage", "validate_verification_registry", "validate_weakening_dispositions", "validate_import_contracts", "validate_vendor_sdk_boundary", "validate_sloc_limits"):
+          registry.resolve(name)(failed)
+      assert not failed, failed
+      EOF
+    expected: every command exits 0. Apart from the new and renamed tests it passes before the build too.
+    fix_if: a check or a test fails; correct the rows, the log rows or the callers, never the assertion or the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Suites and checks that every full tier already runs.
+test_obligations:
+  - source: scripts/execution_state.py
+    behavior: "the file is gone and no shipped code imports it"
+    verification_step: 1
+    test_selector: tests/release/test_old_executor_modules_removed.py::test_no_shipped_code_imports_a_module_of_the_old_executor
+    red_green_expectation: "red before (one edge, and the file exists), green after"
+  - source: src/common/config.py
+    behavior: "the file is gone and no shipped code imports it"
+    verification_step: 1
+    test_selector: tests/release/test_old_executor_modules_removed.py::test_no_shipped_code_imports_a_module_of_the_old_executor
+    red_green_expectation: "red before (one edge, and the file exists), green after"
+  - source: scripts/postflight/_common.py
+    behavior: "nothing that runs names clear_checkpoint"
+    verification_step: 1
+    test_selector: tests/release/test_old_executor_modules_removed.py::test_nothing_that_runs_names_a_removed_module
+    red_green_expectation: "red before, green after"
+  - source: scripts/postflight/remote.py
+    behavior: "a merge, a failed check and a timeout print the same status and return the same code without the call"
+    verification_step: 1
+    test_selector: tests/session/postflight/test_push.py::TestCIPollingTimeout::test_merges_when_every_check_passes
+    red_green_expectation: "red before (no such test name), green after; its two siblings in step 1 hold the other two results"
+  - source: scripts/session/postflight.py
+    behavior: "every frozen export of the facade still resolves"
+    verification_step: 1
+    test_selector: tests/test_session_postflight_decomposition.py::TestFacadeCompleteness::test_every_frozen_export_resolves_via_standard_import
+    waiver_reason: "One re-export goes with the module it came from. The existing test holds the exports that stay, and passes before and after."
+  - source: scripts/ci_rca/evidence/__init__.py
+    behavior: "without S3_LOG_BUCKET the bucket comes from the personal settings file, and a wrong shape answers empty"
+    verification_step: 1
+    test_selector: tests/ci_rca/evidence/test_bucket_pending.py::TestResolveBucket::test_personal_file_value_and_invalid_shape
+    red_green_expectation: "red before (no such test name), green after"
+  - source: config/config.personal.yaml
+    behavior: "the file holds only keys that a reader reads"
+    verification_step: 1
+    test_selector: tests/ci_rca/evidence/test_personal_config.py::test_personal_config_holds_only_keys_a_reader_reads
+    red_green_expectation: "red before (no such file, and aws.region would be refused), green after"
+  - source: config/release/classification_rows.yaml
+    behavior: "no row names a file that does not exist"
+    verification_step: 5
+    test_selector: tests/checks/contracts/test_validate_release_classification.py
+    waiver_reason: "One row leaves with its file. validate_release_classification in the same step refuses a row whose file does not exist."
+  - source: docs/contracts/release-classification.yaml
+    behavior: "the amendment log names the plan and stays within its limits"
+    verification_step: 5
+    test_selector: tests/checks/contracts/test_validate_release_classification.py
+    waiver_reason: "One terse log row that changes no behaviour. validate_release_classification in the same step fails when the rows file changes without it."
+  - source: docs/contracts/environment-reads.yaml
+    behavior: "every pending name still has a reader"
+    verification_step: 5
+    test_selector: tests/checks/contracts/test_validate_environment_reads.py
+    waiver_reason: "Three rows leave with their reader. validate_environment_reads in the same step refuses a listed name that nothing reads."
+  - source: docs/contracts/file-router.yaml
+    behavior: "no route or allowlist entry names the deleted module"
+    verification_step: 4
+    command: "git grep -nE 'scripts[./]execution_state|src[./]common[./]config([^a-zA-Z0-9_]|$)|[.]execution-state[.]json' -- docs/contracts config ontheloop terraform scripts src bin .claude .github .gitignore AGENTS.md CLAUDE.md pyproject.toml"
+    waiver_reason: "Two entries leave with their file; step 4's sweep refuses the route, and the allowlist only gets shorter."
+  - source: ontheloop/checks/mypy_baseline.yaml
+    behavior: "the baseline names no deleted file"
+    verification_step: 4
+    command: "git grep -nE 'scripts[./]execution_state|src[./]common[./]config([^a-zA-Z0-9_]|$)|[.]execution-state[.]json' -- docs/contracts config ontheloop terraform scripts src bin .claude .github .gitignore AGENTS.md CLAUDE.md pyproject.toml"
+    waiver_reason: "One count leaves with its file; step 4's sweep refuses a line that names it."
+  - source: ontheloop/settings/current_homes.yaml
+    behavior: "the region's note names no deleted copy"
+    verification_step: 4
+    command: "git grep -nE 'scripts[./]execution_state|src[./]common[./]config([^a-zA-Z0-9_]|$)|[.]execution-state[.]json' -- docs/contracts config ontheloop terraform scripts src bin .claude .github .gitignore AGENTS.md CLAUDE.md pyproject.toml"
+    waiver_reason: "A note's wording; step 4's sweep refuses the deleted path and validate_project_configuration in step 5 reads the row."
+  - source: src/lambdas/data-pipeline/manifest.yaml
+    behavior: "the workflow dispatcher's zip still stages and its handler imports"
+    verification_step: 3
+    command: bin/venv-python -m scripts.lambda_manifest --check-bundles
+    waiver_reason: "The entry names a file that does not exist, so the staged zip is the same with and without it; step 3 stages it."
+  - source: .gitignore
+    behavior: "no line names the checkpoint file"
+    verification_step: 4
+    command: "git grep -nE 'scripts[./]execution_state|src[./]common[./]config([^a-zA-Z0-9_]|$)|[.]execution-state[.]json' -- docs/contracts config ontheloop terraform scripts src bin .claude .github .gitignore AGENTS.md CLAUDE.md pyproject.toml"
+    waiver_reason: "One ignore line leaves with the code that wrote the file; step 4's sweep reads .gitignore and refuses the name."
+  - source: scripts/test_coverage_checker.py
+    behavior: "the documented examples name a file that exists"
+    verification_step: 1
+    test_selector: tests/release/test_old_executor_modules_removed.py::test_nothing_that_runs_names_a_removed_module
+    red_green_expectation: "red before (the docstring names src/common/config.py), green after"
+weakening_dispositions:
+  - {candidate: "[assertion-removed] tests/session/postflight/test_push.py::TestCIPollingTimeout::test_does_not_merge_when_a_check_fails", disposition: retirement, cite: "scripts/execution_state.py"}
+  - {candidate: "[test-file-deleted] tests/test_config.py::*", disposition: retirement, cite: "src/common/config.py"}
+  - {candidate: "[test-file-deleted] tests/test_execution_state.py::*", disposition: retirement, cite: "scripts/execution_state.py"}
+  - {candidate: "[test-moved-weaker] tests/ci_rca/evidence/test_personal_config.py::test_personal_config_holds_only_keys_a_reader_reads", disposition: refactor, cite: "tests/ci_rca/evidence/test_personal_config.py::test_personal_config_holds_only_keys_a_reader_reads"}
+  - {candidate: "[test-removed] tests/ci_rca/evidence/test_bucket_pending.py::TestResolveBucket::test_config_value_and_config_failure_fallback", disposition: refactor, cite: "tests/ci_rca/evidence/test_bucket_pending.py::TestResolveBucket::test_personal_file_value_and_invalid_shape"}
+  - {candidate: "[test-removed] tests/session/postflight/test_push.py::TestCIPollingTimeout::test_clears_checkpoint_on_successful_merge", disposition: refactor, cite: "tests/session/postflight/test_push.py::TestCIPollingTimeout::test_merges_when_every_check_passes"}
+  - {candidate: "[test-removed] tests/test_config.py::test_aws_profile_none_when_env_absent", disposition: retirement, cite: "src/common/config.py"}
+  - {candidate: "[test-removed] tests/test_config.py::test_aws_profile_reads_env", disposition: retirement, cite: "src/common/config.py"}
+  - {candidate: "[test-removed] tests/test_config.py::test_aws_region_falls_back_to_env", disposition: retirement, cite: "src/common/config.py"}
+  - {candidate: "[test-removed] tests/test_config.py::test_config_defaults", disposition: retirement, cite: "src/common/config.py"}
+  - {candidate: "[test-removed] tests/test_config.py::test_config_from_file", disposition: retirement, cite: "src/common/config.py"}
+  - {candidate: "[test-removed] tests/test_config.py::test_config_initialization", disposition: retirement, cite: "src/common/config.py"}
+  - {candidate: "[test-removed] tests/test_config.py::test_config_nested_access", disposition: retirement, cite: "src/common/config.py"}
+  - {candidate: "[test-removed] tests/test_config.py::test_config_validate_passes_when_region_present", disposition: retirement, cite: "src/common/config.py"}
+  - {candidate: "[test-removed] tests/test_config.py::test_config_validate_rejects_empty_string", disposition: retirement, cite: "src/common/config.py"}
+  - {candidate: "[test-removed] tests/test_config.py::test_empty_yaml_file_yields_empty_config", disposition: retirement, cite: "src/common/config.py"}
+  - {candidate: "[test-removed] tests/test_config.py::test_explicit_env_var_selects_config_path", disposition: retirement, cite: "src/common/config.py"}
+  - {candidate: "[test-removed] tests/test_config.py::test_missing_config_file_degrades_to_empty", disposition: retirement, cite: "src/common/config.py"}
+  - {candidate: "[test-removed] tests/test_config.py::test_personal_environment_selects_personal_config", disposition: retirement, cite: "src/common/config.py"}
+  - {candidate: "[test-removed] tests/test_config.py::test_s3_bucket_falls_back_to_env", disposition: retirement, cite: "src/common/config.py"}
+  - {candidate: "[test-removed] tests/test_config.py::test_unknown_environment_falls_back_to_base_config", disposition: retirement, cite: "src/common/config.py"}
+  - {candidate: "[test-removed] tests/test_execution_state.py::TestClearCheckpoint::test_deletes_existing_checkpoint", disposition: retirement, cite: "scripts/execution_state.py"}
+  - {candidate: "[test-removed] tests/test_execution_state.py::TestClearCheckpoint::test_returns_false_when_no_checkpoint", disposition: retirement, cite: "scripts/execution_state.py"}
+  - {candidate: "[test-removed] tests/test_execution_state.py::TestGetCheckpointAgeMinutes::test_returns_age_for_valid_checkpoint", disposition: retirement, cite: "scripts/execution_state.py"}
+  - {candidate: "[test-removed] tests/test_execution_state.py::TestGetCheckpointAgeMinutes::test_returns_none_when_no_checkpoint", disposition: retirement, cite: "scripts/execution_state.py"}
+  - {candidate: "[test-removed] tests/test_execution_state.py::TestLoadCheckpoint::test_loads_valid_checkpoint", disposition: retirement, cite: "scripts/execution_state.py"}
+  - {candidate: "[test-removed] tests/test_execution_state.py::TestLoadCheckpoint::test_returns_none_for_malformed_json", disposition: retirement, cite: "scripts/execution_state.py"}
+  - {candidate: "[test-removed] tests/test_execution_state.py::TestLoadCheckpoint::test_returns_none_for_missing_fields", disposition: retirement, cite: "scripts/execution_state.py"}
+  - {candidate: "[test-removed] tests/test_execution_state.py::TestLoadCheckpoint::test_returns_none_when_no_file", disposition: retirement, cite: "scripts/execution_state.py"}
+  - {candidate: "[test-removed] tests/test_execution_state.py::TestSaveCheckpoint::test_creates_checkpoint_file", disposition: retirement, cite: "scripts/execution_state.py"}
+  - {candidate: "[test-removed] tests/test_execution_state.py::TestSaveCheckpoint::test_overwrites_existing_checkpoint", disposition: retirement, cite: "scripts/execution_state.py"}
+  - {candidate: "[test-removed] tests/test_execution_state.py::TestTodoStatePersistence::test_migration_from_old_format", disposition: retirement, cite: "scripts/execution_state.py"}
+  - {candidate: "[test-removed] tests/test_execution_state.py::TestTodoStatePersistence::test_partial_completion_recovery", disposition: retirement, cite: "scripts/execution_state.py"}
+  - {candidate: "[test-removed] tests/test_execution_state.py::TestTodoStatePersistence::test_save_and_load_with_todo_state", disposition: retirement, cite: "scripts/execution_state.py"}
+  - {candidate: "[test-removed] tests/test_execution_state.py::TestTodoStatePersistence::test_save_without_todo_state_defaults_to_empty", disposition: retirement, cite: "scripts/execution_state.py"}
+  - {candidate: "[test-removed] tests/test_execution_state.py::TestValidStatuses::test_save_and_load_ci_pending", disposition: retirement, cite: "scripts/execution_state.py"}
+  - {candidate: "[test-removed] tests/test_execution_state.py::TestValidStatuses::test_save_and_load_plan_complete", disposition: retirement, cite: "scripts/execution_state.py"}
+  - {candidate: "[test-removed] tests/test_execution_state.py::TestValidStatuses::test_save_and_load_review_complete", disposition: retirement, cite: "scripts/execution_state.py"}
+  - {candidate: "[test-removed] tests/test_execution_state.py::TestValidStatuses::test_valid_statuses_constant", disposition: retirement, cite: "scripts/execution_state.py"}
+constraints:
+  - Only what the operator agreed to goes. If the build meets another test or check that would be removed or loosened, it stops and reports a plan defect (Decision 235).
+  - Kept, in the operator's approval - the test of what config/config.personal.yaml holds, without aws.region, and the half of the bucket test that reads the file.
+  - release-classification.yaml gets one terse amendment row (Decisions 282 and 327); no rule, pin or budget changes.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator approval, project chat, 2027-01-02. 12:59Z: yes to deleting both modules with their tests. 16:44Z, after the callers were found: yes to the calls and the lines about them in other tests, because the modules were for a very old Python executor that ran locally and is fully superseded."
+  - "The two edges: scripts.postflight._common -> scripts.execution_state, and scripts.ci_rca.evidence -> src.common.config. On 25d3e0355 they are two of 45; 43 are left. The build measures again; no step holds a count."
+  - "Why clearing does nothing: save_checkpoint and load_checkpoint have had no caller since PR 2697 (7913c00fc), so logs/.execution-state.json is never written and clear_checkpoint always finds nothing."
+  - "Why the loader answers nothing: without THESEUS_CONFIG or ENVIRONMENT it reads config/config.yaml, which is not tracked and which nothing creates; nothing in the repository sets either name. CI sets S3_LOG_BUCKET, so CI never gets that far."
+  - "Callers of the deleted writer: clear_checkpoint's three calls are removed, and nothing takes their place (planning skill, Closure Obligation)."
+  - "Lambda: the workflow dispatcher's zip (data-pipeline) takes all of src/, so it loses one file that nothing in it imports. src/common/ is not in PROD_SOURCE_PATHSPECS, so this merge starts no deploy; infrastructure_dependencies and step 3 hold the Decision 79 disposition."
+  - "weakening_dispositions was made from validate_weakening_candidates on the prototype: 33 tests of the two modules, two renamed tests, one moved test, one assertion, two whole files."
+  - "Left as they are: tests that use src/common/config.py as made-up input (test_extract_imports, test_plan_scope_entry, test_pytest_diff_coverage, test_affected_channels, test_coverage_checker_map) pass without the file. config/agent/fast_tier/module_costs.json and its test fixture name the two test files and are generated. scripts/postflight/housekeeping.py reads an optional config/config.yaml for itself, so .gitignore keeps that line."
+  - "rec-6117 keeps the retirement of config/config.personal.yaml; its note hands the loader to rec-8239. rec-7873 owns the bucket's setting, and its unbuilt plan PLAN-data-lake-bucket-one-setting edits environment-reads.yaml and current_homes.yaml too. Another unbuilt plan may edit one of these files; whichever builds second takes main in."
+  - "rec-4404's stored acceptance reads src/common/config.py, so it can't hold once the file is gone. The coordinator has been told; the build doesn't touch that rec."
+  - "Same files: PR 4204 (rec-7811) is on main (25d3e0355) and the prototype sits on top of it. Open: PR 4311 edits both classification files, PR 4324 and PR 3909 edit environment-reads.yaml. Whichever merges later takes main in and keeps every row that is not about the two modules."
+  - "Unbuilt plans that name the files: private-values-outside-checkout allows src/common/config.py's docstring by name in a sweep (a path that matches nothing), and test-decomp-foundation uses it as an example."
+  - "selection_budget 2027-01-02: breadth_waived (test half 170 to 649 s), because tests read the release table and the router."
+  - "Prototype: /mnt/project-files/project-config/rec-8239/PROTOTYPE.diff (outside the repository; made on 25d3e0355). Every step passes on it."
+  - "red_overlap 2027-01-02: blocked by rec-8157 (slo_breached, no shared file). Deferral: its fix is on main (PR 4326) and only the closure is open, with Agents in GitHub. The build runs it again."
+  - "Kept: tests/test_coverage_checker kept, since only docstrings of scripts/test_coverage_checker.py change; and the shards aws-profile-literals-use-resolver-units, session-cli-retired-tombstone, session-reads-through-resolver and session-steps-leave-logs-uncommitted are kept as they are, since the tests they name in test_session_postflight_decomposition.py stay under their names."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets; the removals have the two approvals above."
+  - "Decision scout (GitHub, 2027-01-02): round 1 FLAGS_FOUND, one WARN on Decision 282, accepted as it is: the rule asks for one more compaction only while the tool can select a row, and amendment_compact --check reads compactable=0 on all three contracts. The three new rows are terse, so no full row is added, and validate_contract_drift, which enforces the rule, passes on the prototype. Round 2, after the tier and the Decision 79 disposition: NO_FLAGS. CITE list: dec:79, dec:235, dec:247, dec:282, dec:327. Decisions triaged: 288 of 288. Serves: NS.4 (score 2)."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165161354251", scout_input_fingerprint: "v1:278e7b90fd3174d41205e2a1dcbe74a1dec099d23bcc0cd07fa8c6113d20f4a9"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 2
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165168506584"
+    findings:
+      - id: "12m:verification_tier"
+        severity: blocking
+        origin: mechanical
+        anchor: "verification_tier"
+        subject: "The tier is V3 and Decision 79 is cited, because the scope holds a packaged file and the manifest of data-pipeline."
+        disposition: fixed
+      - id: "12b:affected_artifacts"
+        severity: blocking
+        origin: mechanical
+        anchor: "affected_artifacts"
+        subject: "infrastructure_dependencies names data-pipeline, its two files and why no deploy is owed; step 3 proves each reason."
+        disposition: fixed
+      - id: "5d:context"
+        severity: nit
+        origin: judgement
+        anchor: "context"
+        subject: "The line no longer says that plan_obligations lists the unbuilt plans."
+        disposition: applied-wording
+      - id: "12c-1:test_obligations[source=scripts/execution_state.py]"
+        severity: nit
+        origin: judgement
+        anchor: "test_obligations[source=scripts/execution_state.py]"
+        subject: "The scope row says that the named test asserts that neither file exists, as the prototype's test does."
+        disposition: applied-wording
+    category_consistency: []
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165174599748", scout_input_fingerprint: "v1:d25e1d6fd44a5b3e1ec7aeb708bfdf1a5e5b197c863f170bdbc86db0ecbc4dd4"}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165183894457"
+    findings:
+      - id: "12n:scope[docs/contracts/file-router.yaml]"
+        severity: nit
+        origin: mechanical
+        anchor: "scope[docs/contracts/file-router.yaml]"
+        subject: "file-router.yaml is near its cap (489 of 500 effective lines); the edit ends near 486. Measure it on main first; past 498, report a plan defect, never raise the cap."
+        disposition: build-note
+      - id: "12n:scope[scripts/test_coverage_checker.py]"
+        severity: nit
+        origin: mechanical
+        anchor: "scope[scripts/test_coverage_checker.py]"
+        subject: "test_coverage_checker.py is near its cap (489 of 500 SLOC); change text inside existing lines only and add none. If main is past 500, report a plan defect."
+        disposition: build-note
+      - id: "12c:verification_plan[step=5].command"
+        severity: nit
+        origin: judgement
+        anchor: "verification_plan[step=5].command"
+        subject: "Run validate_placement, the check of file-router.yaml, with step 5's list of checks as well."
+        disposition: build-note
+      - id: "5d:scope[tests/release/test_old_executor_modules_removed.py].purpose"
+        severity: nit
+        origin: judgement
+        anchor: "scope[tests/release/test_old_executor_modules_removed.py].purpose"
+        subject: "The new test's sweep also refuses the name clear_checkpoint, as acceptance criterion 1 and the prototype do."
+        disposition: build-note
+      - id: "5d:acceptance_criteria[2]"
+        severity: nit
+        origin: judgement
+        anchor: "acceptance_criteria[2]"
+        subject: "In test_returns_ci_timeout_json also keep run_push's return value and assert that it is 1."
+        disposition: build-note
+      - id: "12c-1:test_obligations[source=scripts/test_coverage_checker.py]"
+        severity: nit
+        origin: judgement
+        anchor: "test_obligations[source=scripts/test_coverage_checker.py]"
+        subject: "Read the obligation as - the docstrings and the usage line no longer name src/common/config.py."
+        disposition: build-note
+    category_consistency: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Before editing: git grep the two module names and clear_checkpoint. A caller that this plan does not name is a plan defect."
+  - "The callers first (_common.py, remote.py, session/postflight.py, evidence/__init__.py), then delete the two modules and their two test files."
+  - "The tests, as the scope rows say. In test_push.py only what is about clear_checkpoint goes; the merge test asserts that the printed status is merged."
+  - "The settings file, the tables, the two log rows in release-classification.yaml and file-router.yaml (first in the log) and the one in environment-reads.yaml (last)."
+  - "The graduation shard ontheloop/verification_registry/entries/old-executor-leftovers-removed.yaml: check_id and plan_slug old-executor-leftovers-removed, primitive_slot test_selector, guard_target scripts/postflight/_common.py, graduated_at the build's date, graduated_by implement-agent, check_spec node_id tests/release/test_old_executor_modules_removed.py::test_nothing_that_runs_names_a_removed_module."
+  - "Run validate_weakening_candidates on the committed build. Every candidate must already be in weakening_dispositions; a new one is a plan defect."
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-8239; read it back as closed. rec-6718 stays open for the other imports.
+  - 'Report: what was implemented, verification results, and the counts step 2 prints'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.

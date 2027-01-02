@@ -18,6 +18,12 @@ KEY = "read_masked.ACCOUNT_ID.account_id_bare@0123abcd"
 OTHER = "read_masked.ACCOUNT_ID.account_id_arn_quoted@4567abcd"
 CODEOWNERS = "\n".join(f"/{spec} @owner" for spec in det.PROTECTED)
 BOUNDARY = [
+    "packages/ontheloop-py/src/ontheloop/__init__.py",
+    "packages/ontheloop-py/src/ontheloop/paths/__init__.py",
+    "packages/ontheloop-py/src/ontheloop/paths/roots.py",
+    "packages/ontheloop-py/src/ontheloop/paths/roles.py",
+    "packages/ontheloop-py/src/ontheloop/paths/contracts.py",
+    "packages/ontheloop-py/src/ontheloop/paths/files.yaml",
     "src/sensitive_values/",
     "src/turn_capture/scrub.py",
     "config/sensitive_value_detectors.yaml",
@@ -58,10 +64,8 @@ CONTENT_DEPLOY_PATHS = [
     "scripts/checks/ci_guards/validate_content_reader_lock.py",
 ]
 _GATE_CONTRACT = "docs/contracts/protected-actions.yaml"
-PROTECTED_ACTION_GATE_PATHS = [
-    *yaml.safe_load((ROOT / _GATE_CONTRACT).read_text(encoding="utf-8"))["gate"]["modules"],
-    _GATE_CONTRACT,
-]
+_GATE = yaml.safe_load((ROOT / _GATE_CONTRACT).read_text(encoding="utf-8"))["gate"]
+PROTECTED_ACTION_GATE_PATHS = [*_GATE["modules"], *_GATE["package_modules"], _GATE_CONTRACT]
 
 
 def _registered() -> dict[str, int]:
@@ -164,7 +168,7 @@ def test_content_deploy_channel_paths_are_protected_owned_and_in_boundary() -> N
 
 
 def test_protected_action_gate_paths_are_protected() -> None:
-    assert len(PROTECTED_ACTION_GATE_PATHS) == len(set(PROTECTED_ACTION_GATE_PATHS)) >= 14
+    assert len(PROTECTED_ACTION_GATE_PATHS) == len(set(PROTECTED_ACTION_GATE_PATHS)) >= 20
     assert all(path in det.PROTECTED for path in PROTECTED_ACTION_GATE_PATHS)
     head = (ROOT / det.CODEOWNERS_REL).read_text(encoding="utf-8")
     caps = yaml.safe_load((ROOT / det.CAPABILITIES_REL).read_text(encoding="utf-8"))["boundary_patterns"]

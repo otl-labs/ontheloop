@@ -1,7 +1,7 @@
 """Role-served paths of scripts/schema_to_field_semantics.py and the manifest copies held equal to the roles (rec-6215).
 
 Separate module because tests/test_schema_to_field_semantics.py sits at its SLOC cap (Decision 128). The holding test
-reads scripts/paths/roles.yaml (Decision 301 cl.4): a repointed role row selects it, and it fails closed when a
+reads the package's paths/roles.yaml (Decision 301 cl.4): a repointed role row selects it, and it fails closed when a
 manifest pre_globs copy of a schema file is left behind.
 """
 

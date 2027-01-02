@@ -35,10 +35,10 @@ from typing import Any
 
 import yaml
 
+from ontheloop.paths import PathRoleError, ProjectRootNotFound, role_rel
 from scripts.checks import _common, registry
 from scripts.checks.ops_governance._reconcile_base_sidecar import base_sidecar
 from scripts.contracts import ContractValidationError, _parse_ref
-from scripts.paths import PathRoleError, ProjectRootNotFound, role_rel
 
 _CONTRACTS_SUBDIR = Path("docs") / "contracts"
 _VALID_SCOPES = ("ducklake", "exempt", "telemetry_catalog")

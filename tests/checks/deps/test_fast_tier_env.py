@@ -6,6 +6,7 @@ TestConsoleScriptsRunFromFinalPath, which creates a real (offline) venv.
 
 from __future__ import annotations
 
+import gc
 import os
 import runpy
 import subprocess
@@ -566,3 +567,16 @@ class TestUnresolvableProject:
             fte.reexec_pre_if_needed(["validate", "--pre"], {})
         assert exc.value.code == 1
         assert "no project root resolves" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("collecting", [True, False])
+def test_the_caller_has_its_own_collector_state_back_after_a_failed_run(collecting: bool) -> None:
+    was_on = gc.isenabled()
+    (gc.enable if collecting else gc.disable)()
+    try:
+        with pytest.raises(SystemExit), fte.collector_off_for_pre(["validate", "--pre"]):
+            assert not gc.isenabled()
+            sys.exit(1)
+        assert gc.isenabled() is collecting
+    finally:
+        (gc.enable if was_on else gc.disable)()
