@@ -54,9 +54,7 @@ class TestRunPytestDiffReactiveDefer:
             result = MagicMock()
             result.stdout = ""
             result.stderr = ""
-            if "pytest" not in cmd:
-                result.returncode = 0  # git probe for the diff-coverage tracing scope
-            elif "--collect-only" in cmd:
+            if "--collect-only" in cmd:
                 result.returncode = 0
             else:
                 real_run_calls["n"] += 1
@@ -362,10 +360,7 @@ class TestReactiveProbeNarrowing:
         def mock_run(cmd: list[str], **kwargs: object) -> MagicMock:
             result = MagicMock()
             result.stderr = ""
-            if "pytest" not in cmd:
-                result.returncode = 0  # git probe for the diff-coverage tracing scope
-                result.stdout = ""
-            elif "--collect-only" in cmd:
+            if "--collect-only" in cmd:
                 result.returncode = 0
                 result.stdout = ""
             elif "-q" in cmd:

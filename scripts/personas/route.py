@@ -16,7 +16,7 @@ from typing import Any
 
 import yaml
 
-from scripts.paths import contract_rel
+from ontheloop.paths import contract_rel
 from scripts.personas import (
     critique_coupling,
     empty_run,
@@ -31,10 +31,10 @@ from scripts.personas import (
 )
 from scripts.session import merge_checks
 
-ROOT = Path(__file__).resolve().parents[2]
-FIXTURE_DIR = "tests/fixtures/persona_verdict/fixture_pr/"
+FIXTURE_DIR = persona_index.rel("test_fixtures") + "persona_verdict/fixture_pr/"
 DRILL_PATH = FIXTURE_DIR + "fallback_drill.txt"
-PLAN_PATH = re.compile(r"docs/plans/PLAN-[^/]+\.yaml")
+PLANS = persona_index.rel("plans")
+PLAN_PATH = re.compile(re.escape(PLANS) + r"PLAN-[^/]+\.yaml")
 PLAN_SIZE_CAP = 512 * 1024
 COMPARE_LIMIT = 300
 MOVED_UNCHANGED = move_listing.MOVED_UNCHANGED
@@ -46,7 +46,7 @@ CI_PATH = ".github/workflows/ci.yml"
 TRIGGER_PATH = ".github/workflows/persona-verdict-trigger.yml"
 OVERRIDE_PATH = resolve_pr.OVERRIDE_WORKFLOW
 UPSTREAM_PATHS = {CI_PATH: "ci", TRIGGER_PATH: "trigger", OVERRIDE_PATH: "override"}
-CONFIG = "docs/contracts/project-configuration.yaml"
+CONFIG = contract_rel("project-configuration.yaml")
 VERDICT_TITLE = merge_checks.VERDICT_TITLE
 
 
@@ -64,8 +64,9 @@ def changed_files(
     merge_base = str((data.get("merge_base_commit") or {}).get("sha") or "")
     files: list[dict[str, Any]] = [f for f in batch if isinstance(f, dict)]
     if len(files) >= COMPARE_LIMIT and merge_base:
+        main = execute.trusted_root()
         known, unknown = move_listing.listing(
-            repo, files, merge_base, head_sha, token, ROOT, COMPARE_LIMIT, _fetch_text, parse_plan, PLAN_PATH, patches
+            repo, files, merge_base, head_sha, token, main, COMPARE_LIMIT, _fetch_text, parse_plan, PLAN_PATH, patches
         )
         return known, unknown, merge_base
     return files, len(files) >= COMPARE_LIMIT, merge_base
@@ -166,9 +167,9 @@ def fixture_paths(files: list[dict[str, Any]], unknown: bool) -> list[str]:
     )
 
 
-def fixture_routes(files: list[dict[str, Any]], unknown: bool, root: Path = ROOT) -> list[str]:
+def fixture_routes(files: list[dict[str, Any]], unknown: bool, root: Path | None = None) -> list[str]:
     """The index's fixture_kind personas when the diff is fixture-only with a .txt to read, else []."""
-    return execute.fixture_personas(root) if fixture_paths(files, unknown) else []
+    return execute.fixture_personas(execute.trusted_root(root)) if fixture_paths(files, unknown) else []
 
 
 def fallback_drill(files: list[dict[str, Any]], unknown: bool) -> bool:
@@ -186,8 +187,9 @@ def route(
     head_sha: str,
     merge_base: str,
     token: str | None,
-    root: Path = ROOT,
+    root: Path | None = None,
 ) -> list[str]:
+    root = execute.trusted_root(root)
     paths = path_set(files)
     sets: set[str] = set()
     if unknown:
@@ -412,7 +414,7 @@ def work_out(resolution: dict[str, Any], repo: str, token: str | None, ran: froz
     critic_keys: dict[str, str] | None = None
     gate: dict[str, Any] | None = None
     upstream: str | None = None
-    main_root = Path(os.environ["GITHUB_WORKSPACE"]) / "main" if os.environ.get("GITHUB_WORKSPACE") else ROOT
+    main_root = Path(os.environ["GITHUB_WORKSPACE"]) / "main" if os.environ.get("GITHUB_WORKSPACE") else execute.trusted_root()
     wr = _event().get("workflow_run")
     wr = wr if isinstance(wr, dict) else {}
     if resolution.get("resolved") and resolve_pr.is_trusted_plan(wr):

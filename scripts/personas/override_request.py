@@ -12,6 +12,7 @@ import sys
 import urllib.parse
 from typing import Any
 
+from ontheloop.paths import current
 from scripts.personas import override
 from scripts.session import merge_checks
 
@@ -43,7 +44,7 @@ def request(repo: str, token: str | None, pr: int, route: str, review: str) -> d
     name = urllib.parse.quote(merge_checks.persona_check_name(route), safe="")
     listed = override._get(f"/repos/{repo}/commits/{head}/check-runs?check_name={name}&filter=all&per_page=100", token)
     rows = listed.get("check_runs") if isinstance(listed, dict) else None
-    verdict_app = override.app_id()
+    verdict_app = override.app_id(current().project_root)
     held = merge_checks.standing(r for r in rows or [] if (r.get("app") or {}).get("id") == verdict_app)
     if held is None:
         raise override.Refused("the head has no such verdict check")

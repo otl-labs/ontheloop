@@ -16,19 +16,20 @@ from typing import Any
 
 import yaml
 
-from scripts.personas import egress_trees, materialise, plan_index, route, snapshot
+from ontheloop.paths import contract_rel
+from scripts.personas import egress_trees, execute, materialise, persona_index, plan_index, route, snapshot
 from scripts.personas.materialise import Unusable
 from scripts.personas.rescout import SLUG_RE
 from scripts.roadmap import approved_words, plan_obligations, review_page, scope_projection
 
 CONTRACT = "docs/contracts/personas/plan_critic.yaml"
-PROJECT_CONTEXT = "docs/PROJECT_CONTEXT.md"
-NORTH_STAR = "docs/contracts/north-star.yaml"
-DECISIONS = "docs/DECISIONS.md"
-ROADMAP = "docs/ROADMAP-PLATFORM.yaml"
-DEPLOY_PATHS = "docs/contracts/deploy-paths.yaml"
-DECISION_ENTRY = "docs/contracts/decision-entry.yaml"
-DECISION_KIND = "docs/contracts/decision-kind.yaml"
+PROJECT_CONTEXT = persona_index.rel("project_context")
+NORTH_STAR = contract_rel("north-star.yaml")
+DECISIONS = persona_index.rel("decisions")
+ROADMAP = persona_index.rel("roadmap")
+DEPLOY_PATHS = contract_rel("deploy-paths.yaml")
+DECISION_ENTRY = contract_rel("decision-entry.yaml")
+DECISION_KIND = contract_rel("decision-kind.yaml")
 ITEM_ID = re.compile(r"\b(T-?[0-9]+\.[0-9]+[a-z]?)\b")
 EMPTY_JSON = "{}"
 
@@ -213,7 +214,7 @@ def main_context(base: Path, plan: dict[str, Any]) -> dict[str, str]:
 
 
 def build(root: Path, ctx: dict[str, Any]) -> dict[str, Any]:
-    base = ctx.get("base_root") or materialise.execute.ROOT
+    base = execute.trusted_root(ctx.get("base_root"))
     plan_paths = list(ctx.get("plan_paths") or [])
     fields = materialise.shared_fields(root, ctx["resolution"], plan_paths)
     plan_text = fields["plan"]

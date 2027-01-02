@@ -192,7 +192,7 @@ class TestMeasureAndCheck:
         assert pcts == {str(source.resolve()): None}
         assert any("0% coverage" in e for e in errors)
 
-    def test_missing_coverage_json_yields_none_no_error(self, tmp_path: Path) -> None:
+    def test_a_run_that_leaves_no_report_is_an_error(self, tmp_path: Path) -> None:
         source, test_file = _probe_files(tmp_path)
 
         mock_subprocess = _mock_subprocess()
@@ -205,7 +205,7 @@ class TestMeasureAndCheck:
             subprocess_module=mock_subprocess,
         )
         assert pcts == {str(source.resolve()): None}
-        assert errors == []
+        assert errors == ["scripts/probe.py: the coverage run left no report (pytest exit 0)"]
 
     def test_source_path_outside_root_is_skipped(self, tmp_path: Path) -> None:
         outside = tmp_path.parent / "not_under_root.py"
@@ -221,7 +221,7 @@ class TestMeasureAndCheck:
         assert pcts == {}
         assert errors == []
 
-    def test_malformed_coverage_json_yields_none(self, tmp_path: Path) -> None:
+    def test_a_run_that_leaves_an_unreadable_report_is_an_error(self, tmp_path: Path) -> None:
         source, test_file = _probe_files(tmp_path)
 
         (tmp_path / ".coverage.json").write_text("{not valid json", encoding="utf-8")
@@ -236,7 +236,7 @@ class TestMeasureAndCheck:
             subprocess_module=mock_subprocess,
         )
         assert pcts == {str(source.resolve()): None}
-        assert errors == []
+        assert errors == ["scripts/probe.py: the coverage run left an unreadable report (pytest exit 0)"]
 
     def test_unlink_oserror_is_swallowed(self, tmp_path: Path) -> None:
         source, test_file = _probe_files(tmp_path)

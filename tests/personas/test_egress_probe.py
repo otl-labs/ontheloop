@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from scripts.personas import egress_control, egress_probe, egress_self_check
+from scripts.personas import egress_control, egress_probe, egress_self_check, execute
 
 P = egress_probe
 
@@ -369,9 +369,10 @@ def test_fetch_vendor_hosts_reads_the_actions_domains(monkeypatch: pytest.Monkey
 
 def _control(monkeypatch: pytest.MonkeyPatch, reached: set[str], served: list[str] | Exception, tmp_path: Path) -> None:
     _patch_attempts(monkeypatch, reached)
-    config = tmp_path / "egress.yaml"
+    config = tmp_path / egress_control.CONFIG
+    config.parent.mkdir(exist_ok=True)
     config.write_text("filter_supplied:\n  - ghcr.io\n")
-    monkeypatch.setattr(egress_control, "CONFIG", config)
+    monkeypatch.setattr(execute, "trusted_root", lambda: tmp_path)
 
     def fetch() -> list[str]:
         if isinstance(served, Exception):

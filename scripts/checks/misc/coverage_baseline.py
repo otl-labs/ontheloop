@@ -42,8 +42,7 @@ The child selects tests with `-m "not integration"`, the same expression the ful
 live-boundary test never runs inside a coverage measurement (rec-4273).
 
 Every per-file coverage child runs on coverage.py's sysmon core (rec-4365): PEP 669 monitoring
-disables line events for untraced code, where the C tracer still pays a per-event callback --
-the same choice and rationale as scripts/checks/_pytest_diff.py:68-82.
+disables line events for untraced code, where the C tracer still pays a per-event callback.
 """
 
 from __future__ import annotations
@@ -172,13 +171,14 @@ def measure_and_check(source_files: list, *, root, map_source_to_test, is_empty_
 
         coverage_json = root / ".coverage.json"
         if not coverage_json.exists():
-            print(f"  [info] no coverage data for {rel} (coverage.py unavailable or file not tracked)")
+            errors.append(f"{rel}: the coverage run left no report (pytest exit {returncode})")
             pcts[key] = None
             continue
 
         try:
             data = json.loads(coverage_json.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
+            errors.append(f"{rel}: the coverage run left an unreadable report (pytest exit {returncode})")
             pcts[key] = None
             continue
         finally:

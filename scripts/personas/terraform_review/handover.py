@@ -122,7 +122,7 @@ def prepare(resolution: dict[str, Any], run: dict[str, Any], repo: str, token: s
         if artifact is None:
             return doc
         doc["routes"] = [builder.PERSONA]
-        if tier_selection.first_role(builder.PERSONA, tier_selection.load(execute.ROOT)[0]) != JOB_ROLE:
+        if tier_selection.first_role(builder.PERSONA, tier_selection.load(execute.trusted_root())[0]) != JOB_ROLE:
             raise Refused("the reviewer's first role is not the one run-fallback runs")
         if not resolution["allowlisted"]:
             return doc

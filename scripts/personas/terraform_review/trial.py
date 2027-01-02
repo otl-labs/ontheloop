@@ -21,12 +21,12 @@ from typing import Any
 
 import yaml
 
+from ontheloop.paths import current
 from scripts.llm import tier_selection
-from scripts.personas import execute
 from scripts.personas.terraform_review import builder, cases
 from src.persona_backends.events import canonical_json, input_sha256
 
-RECORD = execute.ROOT / "tests/fixtures/persona_verdict/terraform_plan_trial.yaml"
+RECORD = "tests/fixtures/persona_verdict/terraform_plan_trial.yaml"
 SCRIPTS = (
     "scripts/ci/terraform_hcl_lexer.py",
     "scripts/ci/terraform_plan_digest.py",
@@ -66,8 +66,9 @@ def opaque_ids(unseen: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return unseen
 
 
-def registration(unseen: list[dict[str, Any]], root: Path = execute.ROOT) -> dict[str, Any]:
+def registration(unseen: list[dict[str, Any]], root: Path | None = None) -> dict[str, Any]:
     """What a counted run is held to: the unseen cases, the reviewer and the scripts that shape its input."""
+    root = root if root is not None else current().project_root
     contract = yaml.safe_load((root / builder.CONTRACT).read_text(encoding="utf-8"))
     provider, config = tier_selection.load(root)
     role = tier_selection.first_role(builder.PERSONA, provider)
@@ -163,21 +164,26 @@ def real_shortfalls(rows: list[dict[str, Any]]) -> list[str]:
     return out
 
 
-def judge(part: str, record_path: Path = RECORD) -> list[str]:
-    record = yaml.safe_load(record_path.read_text(encoding="utf-8"))
+def _record(path: Path | None) -> Path:
+    return path if path is not None else current().project_root / RECORD
+
+
+def judge(part: str, record_path: Path | None = None) -> list[str]:
+    record = yaml.safe_load(_record(record_path).read_text(encoding="utf-8"))
     out = case_shortfalls(record, cases.load()[0])
     return out + (real_shortfalls(record["real_changes"]) if part == "all" else [])
 
 
-def _add(case_path: Path, case_id: str, folder: Path, record_path: Path = RECORD) -> str:
-    record, (_, case_list) = yaml.safe_load(record_path.read_text(encoding="utf-8")), cases.load(case_path)
+def _add(case_path: Path, case_id: str, folder: Path, record_path: Path | None = None) -> str:
+    target = _record(record_path)
+    record, (_, case_list) = yaml.safe_load(target.read_text(encoding="utf-8")), cases.load(case_path)
     if registration(case_list) != record["registration"]:
         raise ValueError("the reviewer, its input scripts or the cases changed since the registration: the count starts again")
     row = run_row(next(case for case in case_list if case["id"] == case_id), folder)
     if row["reviewer_sha256"] != record["registration"]["reviewer_sha256"]:
         raise ValueError(f"{case_id}: the run was not made on the registered reviewer")
     record["case_runs"].append(row)
-    record_path.write_text(dump(record), encoding="utf-8")
+    target.write_text(dump(record), encoding="utf-8")
     return f"{case_id}: {row['grade']} recorded"
 
 
@@ -185,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="terraform_review.trial")
     parser.add_argument("command", choices=["register", "add", "cases", "all"])
     parser.add_argument("folder", nargs="?", type=Path)
-    parser.add_argument("--cases", type=Path, default=cases.CASES)
+    parser.add_argument("--cases", type=Path, default=None)
     parser.add_argument("--case", default="")
     args = parser.parse_args(argv)
     if args.command == "register":

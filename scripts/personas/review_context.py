@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from scripts.checks._source_roots import prefixes, require_source_roots
-from scripts.personas import git_contents, resolve_pr, snapshot
+from scripts.personas import execute, git_contents, resolve_pr, snapshot
 from scripts.personas import route as route_mod
 from scripts.personas.wake import BOT_LOGIN
 
@@ -136,7 +136,7 @@ def _diff(
 
 
 def _base_paths(files: list[dict[str, Any]]) -> list[str]:
-    folders = ("tests/", *prefixes(require_source_roots(route_mod.ROOT)))
+    folders = ("tests/", *prefixes(require_source_roots(execute.trusted_root())))
     paths: list[str] = []
     for item in files:
         if item.get("status") not in KEEP_BASE:

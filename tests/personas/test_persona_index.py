@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 import yaml
 
-from scripts.paths.roles import PathRoleError, shipped_roles
+from ontheloop.paths.roles import PROJECT_ROLES, PathRoleError, shipped_roles
 from scripts.persona_contracts.schema import load_index
 from scripts.personas import execute, persona_index, resolve_pr, route
 
@@ -97,6 +97,16 @@ def test_a_role_table_without_the_role_is_named(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(persona_index, "rel_in_table", lambda *_: None)
     with pytest.raises(PathRoleError, match=persona_index.INSTANCE_ROLE):
         persona_index.rels()
+
+
+def test_a_name_comes_from_the_shipped_table_and_never_from_a_project(fixture_project: Path) -> None:
+    table = fixture_project / "ontheloop" / PROJECT_ROLES
+    table.parent.mkdir()
+    table.write_text("roles:\n  test_fixtures: {root: project, path: x/, required: true}\n", encoding="utf-8")
+    assert persona_index.rel("test_fixtures") == shipped_roles().roles["test_fixtures"].path
+    for name in ("logs", "ci_rca_taxonomy"):
+        with pytest.raises(PathRoleError, match=name):
+            persona_index.rel(name)
 
 
 def test_the_instance_role_is_named_the_same_in_every_home() -> None:
