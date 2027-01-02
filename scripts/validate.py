@@ -387,7 +387,7 @@ def main() -> None:
             _gate_derivation_ok = False
             print(f"pre_globs: diff derivation failed ({exc}); running all gated checks (fail-closed).")
 
-        for step in registry.pre_sequence():
+        for step in repository.with_early_reads(registry.pre_sequence()) if repository else registry.pre_sequence():
             step_t0 = time.monotonic()
             if step.kind == "check":
                 if _should_run_in_pre(step.pre_globs, _gate_changed_paths, _gate_derivation_ok):

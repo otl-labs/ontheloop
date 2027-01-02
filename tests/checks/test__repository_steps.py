@@ -11,6 +11,7 @@ import pytest
 
 from scripts import aws_identity
 from scripts.checks import _common, _range_legs, _repository_steps, _terraform, registry
+from scripts.checks.deps import affected_tests
 from scripts.checks.typing import validate_mypy_changed
 from tests.fixtures.subprocess_stubs import _pre_mock_run
 from tests.fixtures.validate_module import _validate
@@ -93,6 +94,31 @@ class TestEarlyReads:
         expected = list(names)
         if waiting:
             expected.insert(expected.index("validate_ports_contract"), "early start")
+        assert order == expected
+
+    @pytest.mark.parametrize("case", ["check in the sequence", "check not in the sequence", "no repository steps"])
+    def test_the_type_check_starts_after_the_tests_and_before_the_first_check(
+        self, monkeypatch: pytest.MonkeyPatch, case: str
+    ) -> None:
+        order: list[str] = []
+        steps = [
+            s for s in registry.pre_sequence() if case != "check not in the sequence" or s.name != "validate_mypy_changed"
+        ]
+        monkeypatch.setattr(registry, "pre_sequence", lambda: steps)
+        monkeypatch.setattr(validate_mypy_changed, "start_early", lambda: order.append("early start"))
+        monkeypatch.setattr(affected_tests, "derive_affected_tests", lambda *a, **k: {"selected": [], "manifest": {}})
+        monkeypatch.setattr(affected_tests, "emit_manifest", lambda manifest: None)
+        monkeypatch.setattr(_validate, "_should_run_in_pre", lambda *a: True)
+        monkeypatch.setattr(_validate, "_dispatch_check", lambda name, failed: order.append(name))
+        monkeypatch.setattr(_validate.validation_result, "run_scaffold", lambda name, failed, fn: order.append(name))
+        if case == "no repository steps":
+            monkeypatch.setattr(_validate, "_REPOSITORY_STEPS", "scripts.checks._no_such_module")
+        assert _run_main(monkeypatch, "--pre") == 0
+        expected = [step.name for step in steps]
+        if case == "check in the sequence":
+            first_check = next(step.name for step in steps if step.kind == "check")
+            assert expected.index("pytest_diff") < expected.index(first_check)
+            expected.insert(expected.index(first_check), "early start")
         assert order == expected
 
 
