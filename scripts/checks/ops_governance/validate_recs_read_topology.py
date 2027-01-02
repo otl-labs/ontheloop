@@ -12,12 +12,14 @@ function body, or relayed through a non-allowlisted module, is outside its reach
 from __future__ import annotations
 
 import ast
+from collections.abc import Iterable
 from dataclasses import dataclass
 from fnmatch import fnmatch
 from pathlib import Path
 
 from scripts.checks import _common, registry
 from scripts.checks._source_roots import path_to_module, require_source_roots, source_dirs
+from scripts.checks._syntax_nodes import nodes_and_parents
 
 SELF_REL = "scripts/checks/ops_governance/validate_recs_read_topology.py"
 READER_CLIENT_REL = "src/common/ducklake_reader_client.py"
@@ -101,9 +103,9 @@ def _segments(dotted: str | None) -> set[str]:
     return set(dotted.split(".")) if dotted else set()
 
 
-def _docstring_ids(tree: ast.Module) -> set[int]:
+def _docstring_ids(nodes: list[ast.AST]) -> set[int]:
     ids: set[int] = set()
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
             first = node.body[0]
             if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
@@ -111,9 +113,9 @@ def _docstring_ids(tree: ast.Module) -> set[int]:
     return ids
 
 
-def _type_checking_ids(tree: ast.Module) -> set[int]:
+def _type_checking_ids(nodes: list[ast.AST]) -> set[int]:
     ids: set[int] = set()
-    for node in ast.walk(tree):
+    for node in nodes:
         if not isinstance(node, ast.If):
             continue
         test = node.test
@@ -125,13 +127,12 @@ def _type_checking_ids(tree: ast.Module) -> set[int]:
     return ids
 
 
-def _bindings(nodes: list[ast.stmt] | ast.Module) -> tuple[dict[str, str], set[str]]:
+def _bindings(nodes: Iterable[ast.AST]) -> tuple[dict[str, str], set[str]]:
     """Map each local name bound to a module (asname, else the bound name) to that module's dotted
     name, plus the dotted chains a bare `import a.b.c` makes reachable as an Attribute chain."""
-    walk = ast.walk(nodes) if isinstance(nodes, ast.Module) else iter(nodes)
     names: dict[str, str] = {}
     chains: set[str] = set()
-    for node in walk:
+    for node in nodes:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.asname:
@@ -165,7 +166,7 @@ def _derive(root: Path, trees: dict[str, ast.Module], allowed: list[str]) -> dic
         for rel in allowed:
             tree = trees[rel]
             module = path_to_module(rel, roots) or rel
-            names, _ = _bindings(list(tree.body))
+            names, _ = _bindings(tree.body)
             added: set[str] = set()
             for stmt in tree.body:
                 if isinstance(stmt, ast.ImportFrom) and stmt.module in exports and stmt.level == 0:
@@ -230,9 +231,9 @@ def _is_protocol(cls: ast.ClassDef) -> bool:
     return False
 
 
-def _check_readers(rel: str, tree: ast.Module, declared: set[str]) -> list[Finding]:
+def _check_readers(rel: str, nodes: list[ast.AST], declared: set[str]) -> list[Finding]:
     findings = []
-    for node in ast.walk(tree):
+    for node in nodes:
         if not isinstance(node, ast.ClassDef) or _is_protocol(node) or node.name in declared:
             continue
         methods = {b.name for b in node.body if isinstance(b, (ast.FunctionDef, ast.AsyncFunctionDef))}
@@ -241,11 +242,11 @@ def _check_readers(rel: str, tree: ast.Module, declared: set[str]) -> list[Findi
     return findings
 
 
-def _check_retired(rel: str, tree: ast.Module) -> list[Finding]:
-    docstrings = _docstring_ids(tree)
+def _check_retired(rel: str, nodes: list[ast.AST]) -> list[Finding]:
+    docstrings = _docstring_ids(nodes)
     retired_modules = set(RETIRED_MODULES)
     findings = []
-    for node in ast.walk(tree):
+    for node in nodes:
         hit = ""
         if isinstance(node, ast.Name) and node.id in RETIRED_TOKENS:
             hit = node.id
@@ -268,11 +269,11 @@ def _check_retired(rel: str, tree: ast.Module) -> list[Finding]:
     return findings
 
 
-def _check_engine(rel: str, tree: ast.Module, derived: dict[str, frozenset[str]]) -> list[Finding]:
-    guarded = _type_checking_ids(tree)
-    names, chains = _bindings(tree)
+def _check_engine(rel: str, nodes: list[ast.AST], derived: dict[str, frozenset[str]]) -> list[Finding]:
+    guarded = _type_checking_ids(nodes)
+    names, chains = _bindings(nodes)
     findings = []
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Import) and id(node) not in guarded:
             for alias in node.names:
                 if alias.name.split(".")[0] in ENGINE_IMPORTS:
@@ -310,10 +311,11 @@ def scan(
     findings += _check_factory(trees, declared, root)
     derived = _derive(root, trees, [rel for rel in trees if _allowed(rel, rows)])
     for rel, tree in trees.items():
-        findings += _check_readers(rel, tree, declared)
-        findings += _check_retired(rel, tree)
+        nodes, _ = nodes_and_parents(tree)
+        findings += _check_readers(rel, nodes, declared)
+        findings += _check_retired(rel, nodes)
         if not _allowed(rel, rows):
-            findings += _check_engine(rel, tree, derived)
+            findings += _check_engine(rel, nodes, derived)
     return ScanResult(tuple(findings), len(trees))
 
 
