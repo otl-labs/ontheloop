@@ -110,9 +110,11 @@ acceptance_criteria:
   and _pr_key return. Not covered: a copy written by hand outside these folders, and the old folders, which VP 7 clears.'
 - The restore rehearsal stops before it creates anything when the deployed commit's copy is gone, and says what to do (VP
   2 the refusal, VP 3 the order).
-- After the apply the first deploy stores its copies in the new folder (VP 6), and after the operator's own step no copy is
-  left in the old layout, neither in a commit folder nor in the local folder that a break-glass deploy writes, with the deletion
-  undoable for 30 days (VP 7).
+- The guard against one data folder inside another allows exactly two named pairs, commit and pr inside lambda-packages, and
+  still refuses every other nesting (VP 3).
+- The first function deploy after the apply, whenever a watched source change next brings one, stores its copies in the new
+  folder (VP 6), and after the operator's own step no copy is left in the old layout, neither in a commit folder nor in the
+  local folder that a break-glass deploy writes, with the deletion undoable for 30 days (VP 7).
 verification_plan:
 - step: 1
   phase: pre-deploy
@@ -173,18 +175,23 @@ verification_plan:
   after_merge_due_days: 3
 - step: 6
   phase: post-deploy
-  action: 'The first deploy after the merge stores its copies in the new folder. The job id: list the newest successful deploy-ducklake-lambdas
-    run on main whose commit holds this merge (gh api repos/otl-labs/ontheloop/actions/runs/<run id>/jobs) and take its deploy-maintenance
-    job, which must not be skipped.'
+  action: 'The next function deploy stores its copies in the new folder. This merge does not bring one: the deploy gate skips
+    it (no_source_change), since no path in DUCKLAKE_SOURCE_PATHSPECS changes here. So the build waits for the next watched
+    change on main; there were 16 deploys from 29 to 31 December. The job id: in the newest deploy-ducklake-lambdas run on
+    main whose commit holds this merge and whose deploy-maintenance job ran (gh api repos/otl-labs/ontheloop/actions/runs/<run
+    id>/jobs), that job.'
   command: 'gh api repos/otl-labs/ontheloop/actions/jobs/__DEPLOY_MAINTENANCE_JOB_ID__/logs | grep -cE ''upload: .* to s3://[^
     ]*/lambda-packages/commit/[0-9a-f]{40}/'''
   expected: 10, one line for each package, and the run's maintenance smoke job succeeded
-  fix_if: '0: the deploy ran an older commit, so read the next one; any other count: stop and report'
+  fix_if: 'A skipped deploy-maintenance job is no deploy: read the next run. 0 lines: the deploy ran a commit older than this
+    merge, so read the next one. No deploy 7 days after the apply: the build asks the operator to run that workflow on main
+    with force ticked, which redeploys the newest green commit; the build never dispatches it itself. Any other count: stop
+    and report'
   hermetic: false
   graduation: not-applicable
   after_merge: true
-  after_merge_reason: Deploys run from main only.
-  after_merge_due_days: 7
+  after_merge_reason: Deploys run from main only, when a watched source change lands.
+  after_merge_due_days: 14
 - step: 7
   phase: post-deploy
   action: 'OPERATOR STEP, its own approval: clear the old per-commit folders, CloudShell in the PROD account as the break-glass
@@ -247,9 +254,11 @@ verification_plan:
     [ "$DELETE" = yes ] && echo CLEAR_OK || echo COUNT_OK )
   expected: 'First run: PRODUCTION_OK, LATEST_DEPLOY_IN_NEW_FOLDER, an OLD_COPIES line, COUNT_OK. Second run: the same, then
     a DELETED line with left=0, then CLEAR_OK. OLD_COPIES counts commit folders and the local folder of break-glass deploys.'
-  fix_if: 'CLEAR_FAILED: the operator reads /tmp/clear-packages.err; nothing was deleted unless a DELETED line printed, and
-    a second run finishes a partial one. A failure before LATEST_DEPLOY_IN_NEW_FOLDER: VP 6 has not happened yet, so wait
-    for it. UNKNOWN_FOLDERS: nothing was deleted; a folder exists that this plan does not know, so stop and report its name.'
+  fix_if: 'CLEAR_FAILED: the operator reads /tmp/clear-packages.err; deletes go in batches of 500, so after an OLD_COPIES
+    line on a delete run some copies may already be gone (each comes back by removing its delete marker, for 30 days); the
+    next count is the truth, and a second run finishes the rest. A failure before LATEST_DEPLOY_IN_NEW_FOLDER: VP 6 has not
+    happened yet, so wait for it. UNKNOWN_FOLDERS: nothing was deleted; a folder exists that this plan does not know, so stop
+    and report its name.'
   hermetic: false
   graduation: not-applicable
   after_merge: true
@@ -307,7 +316,7 @@ weakening_dispositions:
   cite: acceptance_criteria[0]
 - candidate: '[assertion-changed] tests/checks/iam_tf/test_telemetry_production_catalog_infra.py::prefix_problems'
   disposition: planned-change
-  cite: acceptance_criteria[1]
+  cite: acceptance_criteria[3]
 constraints:
 - No rescue agents or workaround loops (Decision 55).
 - rec-4729's rule and its test assertions are not edited.
@@ -317,6 +326,8 @@ constraints:
 context:
 - 'Operator choice, 2027-01-02, project thread: 30 days, over 14 and 90. The card said picking it was the go-ahead to write
   this plan, and that clearing the existing pile comes back separately.'
+- 'VP 6''s upload lines were read in a real log (deploy of 2e37f72f, 2027-01-02): one line for each of ten packages in the
+  commit folder.'
 - 'Three named weakenings, for the operator to confirm before critique ends (Decision 235 cl.1, asked 2027-01-02 on a card
   in the project thread): the guard against expiring current files gains two exact rules; the guard against one data folder
   inside another gains two exact pairs; and the saved record artifact-s3-key-content-addressed, whose grep for the old key
@@ -334,8 +345,9 @@ context:
   rules on one object; if the longer one won, copies would stay 30 days more, which is the safe side.
 - Deletes on this versioned bucket leave markers, so rec-4729's rule keeps the cleared copies for 30 days.
 - 'Tested prototype: /mnt/project-files/aws-bill/rec-7720-prototype.diff (project folder), on PR 3909''s head merged with
-  main. VP 7''s block was run against a stand-in for the AWS command only: count, delete, second run, a local folder, an unknown
-  folder and a missing new copy.'
+  main. VP 7''s block ran with the real AWS CLI (2.44.11) against a local S3 server (moto) holding 1,101 old copies, some
+  in a local folder: it stopped while the new copy was missing, then counted, cleared and recounted, and left one delete marker
+  per copy; an unknown folder was tried on a stand-in. Not run on AWS itself.'
 - rec-5033 (promotion from test to production) is not built; whatever a promotion may ship again must live outside these folders.
   That line goes on rec-5033 when this merges.
 - 'Graduated shards whose test files this plan edits, all kept and unedited: aws-profile-literals-use-resolver-units, build-lambda-content-addressed-key-test,
@@ -428,6 +440,52 @@ gate_rounds:
     origin: judgement
     anchor: affected_artifacts
     subject: 'nothing to change: the plan deploys no artifact of its own'
+    disposition: build-note
+- gate: plan-critique
+  round: 2
+  verdict: REVISE
+  blocking: 1
+  nits: 5
+  category_consistency: []
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/165199297595
+  findings:
+  - id: 5d:verification_plan[step=6]
+    severity: blocking
+    origin: judgement
+    anchor: verification_plan[step=6]
+    subject: step 6 waits for the next watched-source deploy, names the skipped job and the operator's forced run as the fallback;
+      the criterion says the same
+    disposition: fixed
+  - id: 5d:verification_plan[step=6].command
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[step=6].command
+    subject: 'Outside tool: read a real deploy-maintenance log; it prints one such upload line per package, ten in the commit
+      folder'
+    disposition: fixed
+  - id: 5d:verification_plan[step=7].command
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[step=7].command
+    subject: 'Outside tool: ran the block with the real AWS CLI against a local S3 server; every form worked as the plan says'
+    disposition: fixed
+  - id: 5d:weakening_dispositions[1]
+    severity: nit
+    origin: judgement
+    anchor: weakening_dispositions[1]
+    subject: a new criterion names the two nestings and the row cites it
+    disposition: fixed
+  - id: 5d:verification_plan[step=7].fix_if
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[step=7].fix_if
+    subject: it says earlier batches may be gone and the next count is the truth
+    disposition: fixed
+  - id: 5d:context[1]
+    severity: nit
+    origin: judgement
+    anchor: context[1]
+    subject: the merge waits for the operator's answer on the card, which is then recorded in context
     disposition: build-note
 pre_implementation_checklist:
 - Branch confirmed not on main
