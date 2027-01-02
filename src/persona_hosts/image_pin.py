@@ -9,7 +9,9 @@ from typing import Any
 
 import yaml
 
-PIN_PATH = "config/persona_image.yaml"
+from ontheloop.paths.roles import shipped_roles
+
+PIN_PATH = shipped_roles().roles["persona_image"].path
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _TOP_KEYS = {"image", "digest", "source_commit", "build", "consumers"}
