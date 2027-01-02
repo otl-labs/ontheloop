@@ -287,3 +287,41 @@ def test_lock_is_classified_repository_only() -> None:
     table = release_table.load(_REPO / CLS_PATH)
     row = table.resolve("scripts/checks/hygiene/_zero_lock.py")
     assert row is not None and row.bucket == "repository_only"
+
+
+def _parses(monkeypatch: pytest.MonkeyPatch) -> Counter[str]:
+    seen: Counter[str] = Counter()
+    real = ast.parse
+
+    def parse(source: str, *args: object, **kwargs: object) -> ast.AST:
+        seen[source] += 1
+        return real(source, *args, **kwargs)  # type: ignore[call-overload]
+
+    monkeypatch.setattr(ast, "parse", parse)
+    return seen
+
+
+def test_an_unchanged_module_is_parsed_once_per_counter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    same = f"SAME = {str(tmp_path)!r}\n"
+    root = _repo(tmp_path, {"scripts/zero/z.py": "x = 2\n"}, base={"scripts/zero/same.py": same})
+    seen = _parses(monkeypatch)
+    assert _run(root) == []
+    assert 1 <= seen[same] <= 2
+
+
+def test_a_directory_past_zero_on_both_counts_is_not_parsed_further(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    later = f"LATER = {str(tmp_path)!r}\n"
+    base = {"scripts/hot/z.py": later, "scripts/hot/zz.py": "x = 1\n"}
+    root = _repo(tmp_path, {"scripts/hot/h.py": SITE + BULK + "y = 1\n"}, base=base)
+    seen = _parses(monkeypatch)
+    real = Path.read_text
+
+    def refused(self: Path, *args: str, **kwargs: str) -> str:
+        if self.name == "zz.py":
+            raise PermissionError(13, "refused", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", refused)
+    failed = _run(root)
+    assert failed and all("cannot read scripts/hot/zz.py" in f for f in failed)
+    assert seen[later] == 0

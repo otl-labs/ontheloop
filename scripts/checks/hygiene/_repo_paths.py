@@ -12,6 +12,7 @@ module may turn a quoted path into a name but not gain a read. Pure AST: no rege
 from __future__ import annotations
 
 import ast
+import functools
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -207,16 +208,21 @@ def _docstring_ids(tree: ast.AST) -> set[int]:
 def path_sites(text: str, tracked: Index | Iterable[str], table: release_table.Table) -> list[Site] | None:
     """Every repository-path literal in one module's source; None when the text does not parse."""
     index = tracked if isinstance(tracked, Index) else Index(tracked, table)
+    found = _literals(text)
+    return None if found is None else [s for lit in found if (s := index.site(*lit)) is not None]
+
+
+@functools.lru_cache(maxsize=4096)
+def _literals(text: str) -> tuple[tuple[int, str, bool, bool], ...] | None:
+    """Each (line, literal, chained, manifest) path_sites asks the index about; the text alone decides them."""
     tree = parse(text)
     if tree is None:
         return None
     docs = _docstring_ids(tree)
-    sites: list[Site] = []
+    sites: list[tuple[int, str, bool, bool]] = []
 
     def add(line: int, literal: str, chained: bool, manifest: bool) -> None:
-        found = index.site(line, literal, chained, manifest)
-        if found is not None:
-            sites.append(found)
+        sites.append((line, literal, chained, manifest))
 
     def visit(node: ast.AST, manifest: bool) -> None:
         if isinstance(node, (ast.Raise, ast.Assert, ast.JoinedStr)):
@@ -250,7 +256,7 @@ def path_sites(text: str, tracked: Index | Iterable[str], table: release_table.T
                 visit(child, manifest)
 
     visit(tree, False)
-    return sites
+    return tuple(sites)
 
 
 def _covers(row: AssumptionRow, module: str) -> bool:
