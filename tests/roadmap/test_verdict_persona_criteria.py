@@ -13,6 +13,7 @@ to name it until the three ADD criteria carry the ruling. The fixture hydrates a
 sibling, so a pin keeps reading an item after lifecycle_archival moves it.
 
 The last test is the exception on statuses: it carries the retired record t425-reserved-per-persona, which pinned them.
+It pins them by design, so a plan that flips a T4.25 criterion edits that test in its own PR.
 """
 
 from __future__ import annotations
