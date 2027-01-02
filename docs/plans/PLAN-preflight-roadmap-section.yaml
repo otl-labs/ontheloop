@@ -1,0 +1,283 @@
+schema_version: 7
+implementation_declared: true
+slug: preflight-roadmap-section
+intent: >-
+  The roadmap state in the session preflight report comes from a section of this repository, so that the preflight that ships no longer
+  imports the reader of this repository's roadmap (rec-8084, part 3 of 8 of session preflight in rec-6718).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-preflight-roadmap-section.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8084 (ws-release-prep), split from rec-6718. No tier_item is targeted and no exit
+  criterion closes.
+closes_criteria: []
+cites: ["dec:128", "dec:130"]
+amends: []
+introduces: []
+scope:
+  - file: scripts/preflight/roadmap_state.py
+    action: Create
+    purpose: >-
+      This repository's half, which has no release row and so stays. read_state(inputs) computes the state and projects it with
+      _slim_roadmap_state, which moves here unchanged from scripts/session/preflight.py. A state that says the roadmap cannot be read
+      raises, so the section is a failed one.
+  - file: scripts/preflight/_repository_sections.py
+    action: Modify
+    purpose: SECTIONS gains the section roadmap with the key platform_roadmap. It prints nothing, as today. Each collect takes the inputs.
+  - file: scripts/preflight/sections.py
+    action: Modify
+    purpose: >-
+      Inputs, a frozen dataclass with roadmap_detail and latest_decision_ts. collect(inputs) hands it to each section's collect.
+      SECTION_KEYS gains platform_roadmap.
+  - file: scripts/session/preflight.py
+    action: Modify
+    purpose: >-
+      The import of platform_roadmap, its one call, the report row and _slim_roadmap_state go. The decision timestamp, which is derived
+      from rows already in memory, is worked out before phase B and passed on with the value of --roadmap-detail. The flag keeps its name,
+      choices and default; its help text says that a section reports the state.
+  - file: tests/session/preflight/test_sections.py
+    action: Modify
+    purpose: >-
+      Two new tests, for the section and for a roadmap that cannot be read. The sections that the tests make take the inputs, two more
+      modules are blocked where the entry is loaded without the staying ones, and the test of every section stubs the roadmap state,
+      because its fixture project has no roadmap. No assertion changes.
+  - file: tests/test_session_preflight_decomposition.py
+    action: Modify
+    purpose: >-
+      _slim_roadmap_state leaves FROZEN_EXPORTS for SECTION_EXPORTS, a mapping of module to names, and a new test checks each of its names
+      in its module. The operator approved that change of place.
+  - file: tests/test_session_preflight_platform_roadmap.py
+    action: Modify
+    purpose: The import of _slim_roadmap_state names its new module. Nothing else changes.
+  - file: tests/platform_roadmap_models/test_graph_validation.py
+    action: Modify
+    purpose: The import of _slim_roadmap_state names its new module. Nothing else changes.
+  - file: tests/session/preflight/test_context_docs.py
+    action: Modify
+    purpose: Four calls of _slim_roadmap_state use its new module. Nothing else changes.
+  - file: tests/session/preflight/conftest.py
+    action: Modify
+    purpose: The patch of compute_state_dict names scripts.roadmap.platform_roadmap, the same attribute that it reached through the entry.
+  - file: tests/session/preflight/test_env_git.py
+    action: Modify
+    purpose: The same patch target.
+  - file: tests/session/preflight/test_main_branches.py
+    action: Modify
+    purpose: The same patch target, seven times.
+  - file: tests/session/preflight/test_main_session_history.py
+    action: Modify
+    purpose: The same patch target.
+  - file: tests/session/preflight/test_telemetry_health.py
+    action: Modify
+    purpose: The same patch target.
+  - file: tests/session/preflight/test_main_report.py
+    action: Modify
+    purpose: The wiring test reads the attribute on scripts.roadmap.platform_roadmap, where the section reads it.
+  - file: tests/session/preflight/test_yaml_parse_budget.py
+    action: Modify
+    purpose: The patch target and the stub test read the attribute on scripts.roadmap.platform_roadmap.
+bundled_recommendations: [rec-8084]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: It reads one document and reports its state; it takes no items from a source to act on.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - scripts/session/preflight.py no longer imports scripts/roadmap/platform_roadmap.py, and no import of staying code by shipped code is new.
+  - In this repository the report's platform_roadmap is what it is on main, for both values of --roadmap-detail, and repository_sections names the section roadmap as ok.
+  - Without this repository's sections preflight runs to the end, platform_roadmap is absent from the report, and not_provided names it.
+  - A roadmap that cannot be read makes platform_roadmap null, with the reason in the report and on stderr. On main it reads as a roadmap with nothing in it.
+  - _slim_roadmap_state is still a checked name, in the module that now holds it; every other name on the frozen export list is checked as before.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The roadmap state is a section, in both projections; one that cannot be read is a failed section; and the entry runs and loads without either.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/session/preflight/test_sections.py::test_the_roadmap_state_is_a_section
+      tests/session/preflight/test_sections.py::test_a_roadmap_that_cannot_be_read_is_never_an_empty_one
+      tests/session/preflight/test_sections.py::test_every_section_of_this_repository_is_there
+      tests/session/preflight/test_sections.py::test_preflight_runs_without_the_repositorys_own_sections
+      tests/session/preflight/test_sections.py::test_the_entry_loads_without_the_modules_behind_the_sections
+      tests/test_session_preflight_decomposition.py::test_every_name_of_a_section_resolves_in_its_own_module
+    expected: exit 0; red before (no section has the key, and the new module is absent).
+    fix_if: the state is missing, empty or cut differently; correct the section, never the test
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The graduated record preflight-repository-sections already runs the whole file that holds the first five tests, and the full tier the sixth.
+  - step: 2
+    phase: pre-deploy
+    action: Against the merge base, only the one edge from the entry into the roadmap module went and none is new. Run it on the committed build, after a fetch of origin/main.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import subprocess
+
+      from scripts.checks import _common
+      from scripts.checks.contracts import release_import_boundary as boundary
+
+      base = subprocess.run(["git", "merge-base", "HEAD", "origin/main"], capture_output=True, check=True, text=True, encoding="utf-8").stdout.strip()
+      now, before = boundary.read_side(_common.ROOT).edges, boundary._base_side(_common.ROOT, base).edges
+      assert not now - before, now - before
+      assert before - now == {("scripts.session.preflight", "scripts.roadmap.platform_roadmap")}, sorted(before - now)
+      print("only the edge into scripts.roadmap.platform_roadmap is gone")
+      EOF
+    expected: exit 0 and the line printed; red before (no edge has gone).
+    fix_if: an edge is new or another one went; correct the import, never the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A claim about this branch's own diff; the registered boundary check holds the result afterwards.
+  - step: 3
+    phase: pre-deploy
+    action: The real command in this checkout, in both projections, against the state computed directly.
+    command: |-
+      set -e
+      for detail in full slim; do
+      rm -f ontheloop/.local/logs/.preflight-report.json
+      bin/venv-python -m scripts.session.preflight --roadmap-detail "$detail" > /dev/null || echo "preflight exited $?"
+      DETAIL=$detail bin/venv-python - <<'EOF'
+      import json
+      import os
+
+      from scripts import paths
+      from scripts.roadmap import platform_roadmap
+      from scripts.session.preflight_report import report_path
+
+      report = json.loads(report_path().read_text(encoding="utf-8"))
+      state = report["repository_sections"]
+      assert state["sections"]["roadmap"] == {"status": "ok"} and state["not_provided"] == [], state
+      reported, direct = report["platform_roadmap"], platform_roadmap.compute_state_dict(paths.role("roadmap"))
+      assert reported == json.loads(json.dumps({key: direct[key] for key in reported}))
+      assert len(reported) == {"full": 9, "slim": 2}[os.environ["DETAIL"]]
+      print(os.environ["DETAIL"], "roadmap state ok,", len(report), "report keys")
+      EOF
+      done
+    expected: exit 0 and one line for each projection, each ending in the same number of report keys; red before (the section is absent). Preflight may itself exit 1 for a reason outside the sections; the report decides here.
+    fix_if: the section failed or a value differs; read its reason in the report and correct the section
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: It reads the live store and the session's own credentials; step 1 holds the same states without them.
+  - step: 4
+    phase: pre-deploy
+    action: The suites of preflight and of the roadmap's projection, and the checks that judge imports, paths, exports, a shipping module's words and file sizes.
+    command: |-
+      set -e
+      bin/venv-python -m pytest -q -n 4 --randomly-seed=20260710 tests/session/preflight tests/platform_roadmap_models tests/test_platform_roadmap.py tests/session/test_session_cli_retired.py tests/test_session_preflight_cache_serving.py tests/test_session_preflight_contracts.py tests/test_session_preflight_decomposition.py tests/test_session_preflight_platform_roadmap.py tests/test_session_preflight_report.py tests/release/test_shipped_modules_load_without_a_project.py tests/release/test_shipped_prose.py
+      bin/venv-python - <<'EOF'
+      from scripts.checks import registry
+
+      failed = []
+      for name in ("validate_release_classification", "validate_release_import_boundary", "validate_project_configuration", "validate_file_location_roots", "validate_decision_id_patterns", "validate_shipped_decision_citations", "validate_sloc_limits", "validate_verification_registry"):
+          registry.resolve(name)(failed)
+      assert not failed, failed
+      EOF
+    expected: every command exits 0. The same suites and checks pass on main with main's own test files, because they hold what must stay true.
+    fix_if: a check or a test fails; correct the code, never the assertion or the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Suites and checks that every full tier already runs.
+test_obligations:
+  - source: scripts/preflight/roadmap_state.py
+    behavior: both projections reach the report, and a roadmap that cannot be read is null with a reason
+    verification_step: 1
+    test_selector: tests/session/preflight/test_sections.py::test_a_roadmap_that_cannot_be_read_is_never_an_empty_one
+    red_green_expectation: red before (the report holds empty lists), green after
+  - source: scripts/preflight/_repository_sections.py
+    behavior: the section roadmap is listed and reported
+    verification_step: 1
+    test_selector: tests/session/preflight/test_sections.py::test_every_section_of_this_repository_is_there
+    red_green_expectation: red before (the stub of the roadmap state has no section to reach, and SECTION_KEYS lacks the key), green after
+  - source: scripts/preflight/sections.py
+    behavior: every section gets the inputs, and an absent module names platform_roadmap as not provided
+    verification_step: 1
+    test_selector: tests/session/preflight/test_sections.py::test_the_roadmap_state_is_a_section
+    red_green_expectation: red before (no Inputs and no such section), green after
+  - source: scripts/session/preflight.py
+    behavior: the entry passes the detail and the decision timestamp on, and loads without the roadmap reader
+    verification_step: 1
+    test_selector: tests/session/preflight/test_sections.py::test_the_entry_loads_without_the_modules_behind_the_sections
+    red_green_expectation: red before (the entry imports the blocked module), green after
+weakening_dispositions:
+  - {candidate: "[assertion-changed] tests/session/preflight/test_main_report.py::TestLiveRoadmapStateWiring::test_facade_attribute_is_live_state_dict", disposition: planned-change, cite: "acceptance_criteria[0]"}
+  - {candidate: "[assertion-changed] tests/session/preflight/test_yaml_parse_budget.py::TestPackageFixtureStubs::test_compute_state_dict_is_the_live_memo", disposition: planned-change, cite: "acceptance_criteria[0]"}
+constraints:
+  - Nothing is loosened (Decision 235). Every name on the frozen list is still checked, one of them in another module. The two changed assertions hold the same attribute of the same module, no longer reached through the entry.
+  - An unavailable signal is null and never an empty answer (Decision 215 clause 2).
+  - --roadmap-detail keeps its name, choices and default, because /orient and /plan pass it.
+  - The other three shipped importers of platform_roadmap.py (personas/plan_input, roadmap/plan_edges, roadmap/scope_projection) are not touched.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Decision scout (round 1, on a750555e): NO_FLAGS. CITE: 128, 130 (the new module and every edited file stay under 500 lines, with no budget entry). Decisions triaged: 284 of 284. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.7 2/5."
+  - "Operator's approval: Benjamin, project chat, 2027-01-01 21:51Z, 'yes, you can update the tests', to the question whether tests/test_session_preflight_decomposition.py may check 37 names in the modules that will hold them. _slim_roadmap_state is the first of the 37."
+  - "Part 1's plan (preflight-repository-sections) left the inputs of a section to this part, its first user. Parts 4, 5 and 7 add fields to Inputs when they need them."
+  - "latest_decision_ts is worked out before phase B, because a section may not wait for another task of the same pool. main() always hands _get_latest_decision_ts the rows or None, so no read moves."
+  - "Two things a reader may notice: an error while the state is computed (on main a traceback, and no report) is now a failed section with its reason, as for every section since part 1; and a roadmap file that cannot be read is null, where main reports empty lists and drops the error. rec-3630 asks for that of every signal and stays open."
+  - "/orient runs with --roadmap-detail full and reads platform_roadmap. The sentence that lets it leave out a row that not_provided names belongs to part 5 (rec-8086); here the key is always there."
+  - "No row in config/release/classification_rows.yaml changes: the new module stays, and the rest ship already."
+  - "Found and left: rec-7967 (the full projection leaves out realization_candidates) and rec-8097 (the loader's wording of a reason)."
+  - "Kept as they are, because each passes on the prototype: tests/session/preflight kept, and the graduated records preflight-repository-sections, preflight-live-roadmap-state-wiring, preflight-yaml-parse-budget, yaml-parse-spy-frame-walk, endstate-drift-libyaml, stamp-assertion-fails-never-skips, preflight-ci-rca-liveness-rendered, telemetry-health-gauge, telemetry-read-clients-build-the-routed-reader, session-cli-retired-tombstone and session-steps-leave-logs-uncommitted kept."
+  - "Compared on the live store with --roadmap-detail full: the reports of main and of the prototype hold the same keys, and platform_roadmap is equal. Both runs took 48 to 49 seconds."
+  - "Built after PLAN-generic-preflight-modules-ship (rec-8083), which edits the entry and the frozen list too; in the other order the second takes main in."
+  - "selection_budget: breadth_waived, 47 test files of 1802. Eleven test files name the function or the patch target that moves, so the scope cannot be smaller."
+  - "red_overlap 2027-01-01: blocked by rec-8005 alone (slo_breached, no shared file). Deferral: it is fixed by PR 4215 (ed984211), owned by CI Reform and waits only for its closure. The build runs it again; an open telemetry alarm among rec-8128 to rec-8135 is the Agents in GitHub project's and is deferred the same way."
+  - "Prototype: /mnt/project-files/project-config/rec-8084/PROTOTYPE.diff (outside the repository; made on c41e23eb with rec-8083's prototype in). Steps 1 to 4 pass on it."
+  - "Nothing deploys: no changed path is in a Lambda manifest."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164779396652", scout_input_fingerprint: "v1:c2f3a9356e666f60edf6ed28c004b80301f7a54afcb7efdf18f8c4a01acc2353"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164787867924"
+    findings:
+      - id: "5d:verification_plan[3].expected"
+        severity: nit
+        origin: judgement
+        anchor: "verification_plan[3].expected"
+        subject: "Run step 4's suites and checks once in the build tree before the first edit, so that the pass on main is this build's own evidence."
+        disposition: build-note
+      - id: "12c-1:test_obligations[3]"
+        severity: nit
+        origin: judgement
+        anchor: "test_obligations[3]"
+        subject: "test_the_roadmap_state_is_a_section asserts both projections through main(roadmap_detail=...) and the latest_decision_ts that compute_state_dict gets, as the prototype's test does."
+        disposition: build-note
+      - id: "12n:scope[tests/test_session_preflight_decomposition.py]"
+        severity: nit
+        origin: mechanical
+        anchor: "scope[tests/test_session_preflight_decomposition.py]"
+        subject: "Measure the file with validate_sloc_limits before and after the edit; if it crosses 500, stop and report a plan defect."
+        disposition: build-note
+      - id: "9:context[10]"
+        severity: nit
+        origin: judgement
+        anchor: "context[10]"
+        subject: "If rec-8083 is not on main when the build starts, read its diff first; both plans change FROZEN_EXPORTS and the entry."
+        disposition: build-note
+      - id: "8:scope[scripts/preflight/sections.py]"
+        severity: nit
+        origin: judgement
+        anchor: "scope[scripts/preflight/sections.py]"
+        subject: "The docstring of Inputs says that the fields are handed through to whichever section a repository provides; the field names stay."
+        disposition: build-note
+    category_consistency: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "scripts/preflight/sections.py: Inputs, collect(inputs) and the new key."
+  - "scripts/preflight/roadmap_state.py with _slim_roadmap_state moved as it is, and the section in _repository_sections.py."
+  - "scripts/session/preflight.py: the import, the call, the row and the function go; the inputs are passed."
+  - The tests, patch targets and imports as the scope rows say.
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-8084; read it back as closed. rec-6718 stays open for the other parts.
+  - 'Report: what was implemented, verification results, and how many imports the boundary list still holds'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.

@@ -11,8 +11,11 @@ from unittest.mock import patch
 
 import pytest
 
+from scripts.preflight import ci_rca_signals
+
 boto3 = pytest.importorskip("boto3")
 
+from scripts.roadmap import platform_roadmap  # noqa: E402
 from tests.fixtures.platform_roadmap_state import live_state_dict  # noqa: E402
 from tests.fixtures.session_preflight_module import preflight as _preflight  # noqa: E402
 
@@ -59,12 +62,8 @@ class TestStdoutDoesNotDumpFullJson:
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("agent/test", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
-            patch(
-                "scripts.preflight.session_history.read_session_history",
-                return_value={"status": "empty", "window_days": 2, "recent_sessions": [], "last_session": ""},
-            ),
             patch("session_preflight._sync_ops_pull", return_value={}),
             patch(
                 "scripts.preflight.context_docs.read_context_files",
@@ -105,17 +104,8 @@ class TestJsonOutputSchema:
                     "main_files_changed_since_branch": [],
                 },
             ),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
-            patch(
-                "scripts.preflight.session_history.read_session_history",
-                return_value={
-                    "status": "ok",
-                    "window_days": 2,
-                    "recent_sessions": ["2026-10-28T09:00Z"],
-                    "last_session": "2026-10-28T09:00Z",
-                },
-            ),
             patch("session_preflight._sync_ops_pull", return_value={}),
             patch(
                 "scripts.preflight.context_docs.read_context_files",
@@ -143,8 +133,6 @@ class TestJsonOutputSchema:
             "main_freshness",
             "creds_status",
             "terraform_pending",
-            "last_session",
-            "session_history",
             "open_recommendations",
             "aging_recommendations",
             "non_automatable_recommendations",
@@ -179,12 +167,8 @@ class TestJsonOutputSchema:
                     "main_files_changed_since_branch": [],
                 },
             ),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
-            patch(
-                "scripts.preflight.session_history.read_session_history",
-                return_value={"status": "empty", "window_days": 2, "recent_sessions": [], "last_session": ""},
-            ),
             patch(
                 "scripts.sync.ops.warm_sync",
                 return_value={
@@ -240,16 +224,12 @@ class TestMainIncludesPriorityQueue:
                 return_value=("main", False, []),
             ),
             patch(
-                "scripts.preflight.aws_infra.check_terraform_pending",
-                return_value=False,
+                "scripts.preflight.convergence.check_terraform_pending",
+                return_value=(False, None),
             ),
             patch(
                 "scripts.preflight.aws_infra.check_credentials",
                 return_value="ok",
-            ),
-            patch(
-                "scripts.preflight.session_history.read_session_history",
-                return_value={"status": "empty", "window_days": 2, "recent_sessions": [], "last_session": ""},
             ),
             patch(
                 "scripts.preflight.priority_queue.read_priority_queue",
@@ -301,16 +281,12 @@ class TestMainIncludesPriorityQueue:
                 return_value=("main", False, []),
             ),
             patch(
-                "scripts.preflight.aws_infra.check_terraform_pending",
-                return_value=False,
+                "scripts.preflight.convergence.check_terraform_pending",
+                return_value=(False, None),
             ),
             patch(
                 "scripts.preflight.aws_infra.check_credentials",
                 return_value="ok",
-            ),
-            patch(
-                "scripts.preflight.session_history.read_session_history",
-                return_value={"status": "empty", "window_days": 2, "recent_sessions": [], "last_session": ""},
             ),
             patch(
                 "scripts.preflight.priority_queue.read_priority_queue",
@@ -348,7 +324,7 @@ class TestCiRcaHardBlock:
             printed.append(" ".join(str(a) for a in args))
 
         with patch("builtins.print", side_effect=capture):
-            _preflight.print_ci_rca_recs(
+            ci_rca_signals.print_ci_rca_recs(
                 [{"id": "rec-999", "title": "CI broken", "priority": "critical", "created_timestamp": "2026-05-13"}]
             )
         output = "\n".join(printed)
@@ -361,7 +337,7 @@ class TestCiRcaHardBlock:
             printed.append(" ".join(str(a) for a in args))
 
         with patch("builtins.print", side_effect=capture):
-            _preflight.print_ci_rca_recs([])
+            ci_rca_signals.print_ci_rca_recs([])
         output = "\n".join(printed)
         assert "HARD BLOCK" not in output
 
@@ -384,12 +360,8 @@ class TestPreflightReportDisputeKey:
             patch("scripts.preflight.ci_rca_signals._fetch_ci_rca_dispute_recs", return_value=dispute_recs),
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
-            patch(
-                "scripts.preflight.session_history.read_session_history",
-                return_value={"status": "empty", "window_days": 2, "recent_sessions": [], "last_session": ""},
-            ),
             patch("scripts.preflight.context_docs.read_context_files", return_value={}),
             patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
             patch("builtins.print"),
@@ -421,12 +393,8 @@ class TestDecisionConditionsGlue:
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("main", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
-            patch(
-                "scripts.preflight.session_history.read_session_history",
-                return_value={"status": "empty", "window_days": 2, "recent_sessions": [], "last_session": ""},
-            ),
             patch("session_preflight._sync_ops_pull", return_value={}),
             patch(
                 "scripts.preflight.context_docs.read_context_files",
@@ -469,12 +437,8 @@ class TestDecisionConditionsGlue:
             with (
                 patch("scripts.preflight.env_git.check_venv", return_value=True),
                 patch("scripts.preflight.env_git.get_git_status", return_value=("main", False, [])),
-                patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+                patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
                 patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
-                patch(
-                    "scripts.preflight.session_history.read_session_history",
-                    return_value={"status": "empty", "window_days": 2, "recent_sessions": [], "last_session": ""},
-                ),
                 patch("scripts.preflight.priority_queue.read_priority_queue", return_value=[]),
                 patch("session_preflight._sync_ops_pull", return_value={}),
                 patch(
@@ -500,9 +464,8 @@ class TestDecisionConditionsGlue:
 
 
 class TestLiveRoadmapStateWiring:
-    """rec-4006 seam B: the package autouse fixture installs live_state_dict on the facade
-    attribute main() reads (scripts.roadmap.platform_roadmap.compute_state_dict via
-    session_preflight.platform_roadmap)."""
+    """rec-4006 seam B: the package autouse fixture installs live_state_dict on the
+    attribute that the roadmap section reads (scripts.roadmap.platform_roadmap.compute_state_dict)."""
 
     def test_facade_attribute_is_live_state_dict(self) -> None:
-        assert _preflight.platform_roadmap.compute_state_dict is live_state_dict
+        assert platform_roadmap.compute_state_dict is live_state_dict

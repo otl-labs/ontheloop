@@ -43,8 +43,10 @@ from src.common.ducklake_control_tables import (  # noqa: F401 -- re-exported fa
 )
 from src.common.ducklake_metrics import (  # noqa: F401 -- re-exported facade surface (PLAN-sloc-ducklake-layer)
     CLOUDWATCH_NAMESPACE,
+    connect_step,
     emit_metric,
     make_metric_sink,
+    record_connect,
 )
 from src.common.ducklake_named_reads import read_version  # noqa: F401 -- re-exported for the reader handler's per-verb stamp
 from src.common.ducklake_reads import (  # noqa: F401 -- re-exported facade surface (PLAN-sloc-ducklake-layer)
@@ -219,15 +221,18 @@ def fetch_dsn(parameter_name: str = DSN_PARAMETER_NAME, *, profile: str | None =
     to require). Raises RuntimeError if the document is missing a required key, and ValueError for a
     name outside /secret/ (a stale Secrets Manager id fails loudly). Store errors propagate unwrapped.
     """
-    import boto3  # noqa: PLC0415
+    with connect_step("import_boto3"):
+        import boto3  # noqa: PLC0415
 
     from scripts.aws_profile import resolve_aws_profile  # noqa: PLC0415
 
     if not parameter_name.startswith("/secret/"):
         raise ValueError(f"DSN parameter name {parameter_name!r} is not under /secret/")
-    session = boto3.Session(profile_name=resolve_aws_profile(profile))
-    client = session.client("ssm")
-    resp = client.get_parameter(Name=parameter_name, WithDecryption=True)
+    with connect_step("dsn_client"):
+        session = boto3.Session(profile_name=resolve_aws_profile(profile))
+        client = session.client("ssm")
+    with connect_step("dsn_fetch"):
+        resp = client.get_parameter(Name=parameter_name, WithDecryption=True)
     payload = _parse_dsn_document(resp["Parameter"]["Value"])
     missing = [k for k in ("host", "dbname", "username", "password") if not payload.get(k)]
     if missing:
@@ -315,9 +320,11 @@ def open_connection(
     """
     if not data_path:
         raise DuckLakeRuntimeError("no data_path given: is DUCKLAKE_DATA_PATH set?")
-    duckdb = ducklake_spike._require_duckdb()
+    with connect_step("import_duckdb"):
+        duckdb = ducklake_spike._require_duckdb()
     engine_version = assert_duckdb_version(duckdb)
-    con = duckdb.connect()
+    with connect_step("start_engine"):
+        con = duckdb.connect()
     # Limit DuckDB's internal thread pool to 1. The churn gate runs 8 Python threads, each with its
     # own connection; DuckDB's background parallelism compounds vCPU starvation on constrained Lambda
     # allocations. Our caller provides the concurrency -- DuckDB does not need to add its own.
@@ -329,7 +336,8 @@ def open_connection(
         con.execute("SET autoload_known_extensions=false")
         con.execute("SET custom_extension_repository=''")
         for load_name, _stem in BAKED_EXTENSIONS:
-            con.execute(f"LOAD {load_name}")
+            with connect_step(f"load_{load_name}"):
+                con.execute(f"LOAD {load_name}")
     else:
         for load_name, _stem in BAKED_EXTENSIONS:
             con.execute(f"INSTALL {load_name}; LOAD {load_name}")
@@ -342,7 +350,8 @@ def open_connection(
         if tok:
             con.execute(f"SET s3_session_token={ducklake_spike._sql_str_literal(tok)}")
     else:
-        ducklake_spike._set_s3_credentials(con, profile=profile)
+        with connect_step("s3_credentials"):
+            ducklake_spike._set_s3_credentials(con, profile=profile)
 
     # Inlining off for ALL tables (CD.34 / EC11): write S3 Parquet immediately, never inline rows.
     con.execute("SET ducklake_default_data_inlining_row_limit=0")
@@ -359,10 +368,11 @@ def open_connection(
         [dsn["host"], dsn["dbname"], dsn["username"], dsn["password"]],
     )
     read_only_option = ", READ_ONLY" if read_only else ""
-    con.execute(
-        f"ATTACH 'ducklake:postgres:{_libpq_options(dsn)}' AS {alias} "
-        f"(DATA_PATH '{data_path}', META_SCHEMA '{meta_schema}'{read_only_option}{attach_format_option(engine_version)})"
-    )
+    with connect_step("attach_catalog"):
+        con.execute(
+            f"ATTACH 'ducklake:postgres:{_libpq_options(dsn)}' AS {alias} "
+            f"(DATA_PATH '{data_path}', META_SCHEMA '{meta_schema}'{read_only_option}{attach_format_option(engine_version)})"
+        )
     return con
 
 
@@ -507,21 +517,22 @@ def get_warm_connection(
             store.pop("key", None)
 
         t0 = time.perf_counter()
-        if opener is not None:
-            con = opener()
-        else:
-            resolved_dsn = dsn if dsn is not None else (dsn_factory() if dsn_factory is not None else None)
-            if resolved_dsn is None:
-                raise DuckLakeRuntimeError("get_warm_connection requires a dsn, dsn_factory, or opener")
-            con = open_connection(
-                dsn=resolved_dsn,
-                data_path=data_path,
-                meta_schema=meta_schema,
-                extension_directory=extension_directory,
-                profile=profile,
-                alias=alias,
-                _creds=_creds,
-            )
+        with record_connect(slot):
+            if opener is not None:
+                con = opener()
+            else:
+                resolved_dsn = dsn if dsn is not None else (dsn_factory() if dsn_factory is not None else None)
+                if resolved_dsn is None:
+                    raise DuckLakeRuntimeError("get_warm_connection requires a dsn, dsn_factory, or opener")
+                con = open_connection(
+                    dsn=resolved_dsn,
+                    data_path=data_path,
+                    meta_schema=meta_schema,
+                    extension_directory=extension_directory,
+                    profile=profile,
+                    alias=alias,
+                    _creds=_creds,
+                )
         connect_ms = (time.perf_counter() - t0) * 1000.0
         store["con"] = con
         store["key"] = key

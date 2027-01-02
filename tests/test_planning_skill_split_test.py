@@ -3,12 +3,15 @@
 import re
 from pathlib import Path
 
+import yaml
+
 from scripts.checks.deps.selection_budget import _DECLARE_OR_SPLIT
 
 _AGENTS = Path("AGENTS.md")
 _PLANNING = Path(".claude/skills/planning/SKILL.md")
 _PLAN_CMD = Path(".claude/commands/plan.md")
 _CRITIQUE = Path(".claude/skills/plan-critique/SKILL.md")
+_CRITIC = Path("docs/contracts/personas/plan_critic.yaml")
 
 
 def _norm(text: str) -> str:
@@ -21,6 +24,11 @@ def _section(path: Path, heading: str) -> str:
     nxt = re.search(r"^## ", text[start + len(heading) :], re.MULTILINE)
     end = start + len(heading) + nxt.start() if nxt else len(text)
     return _norm(text[start:end])
+
+
+def _critic_step(step: str, following: str) -> str:
+    template = yaml.safe_load(_CRITIC.read_text(encoding="utf-8"))["prompt_template"]
+    return _norm(template[template.index(f"[step {step}]") : template.index(f"[step {following}]")])
 
 
 def _step4_item5() -> str:
@@ -96,11 +104,13 @@ def test_bundling_is_capped_at_two_beside_the_primary() -> None:
 
 
 def test_critique_template_offers_more_prs_or_child_recs() -> None:
-    assert "more PRs, or child recs" in _norm(_CRITIQUE.read_text(encoding="utf-8"))
+    step = _critic_step("8", "9")
+    assert "delivery mechanics alone" in step and "follow that item's rule" in step
+    assert "Suggest a split as child recs with dependency edges" in step
 
 
 def test_no_live_planning_surface_offers_atomic_plans() -> None:
-    for path in (_AGENTS, _PLANNING, _PLAN_CMD, _CRITIQUE):
+    for path in (_AGENTS, _PLANNING, _PLAN_CMD, _CRITIQUE, _CRITIC):
         text = _norm(path.read_text(encoding="utf-8"))
         assert "atomic plans" not in text, path
         assert "atomic IMPLEMENTATION plans" not in text, path

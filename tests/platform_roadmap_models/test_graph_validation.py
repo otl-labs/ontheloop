@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import pytest
 
+from scripts.preflight.roadmap_state import _slim_roadmap_state
 from scripts.roadmap.platform_roadmap import PlatformRoadmapState, RoadmapDocument, load
-from scripts.session.preflight import _slim_roadmap_state
 from tests.fixtures.platform_roadmap_models import _LIVE_ROADMAP, _doc, _item
 
 # ---------------------------------------------------------------------------
