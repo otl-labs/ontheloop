@@ -1,0 +1,131 @@
+schema_version: 7
+implementation_declared: true
+slug: retire-duplicate-security-trail
+intent: >-
+  The production account records its management events once, in platform-security-trail, whose alarms are proven live
+  (rec-7722). The second trail, agent-platform-org-security-trail, and its five alarm and filter pairs there are stopped
+  and deleted by the operator as a break-glass act (rec-7723), which ends the double alarm e-mails and the charge for the
+  second copy. Its bucket and log files stay as evidence, and platform-security-trail is not touched. No Terraform runs in
+  the first Organization's account and no grant changes: the operator, as user/platform-breakglass, pastes one reviewed
+  block, so StopLogging and DeleteTrail stay banned in every grant (Decision 202 cl.2). terraform/organization/trail.tf
+  stays on main as the new management account's trail, so no test and no Decision text changes; each account then has the
+  one trail Decision 202's 2026-11-20 Update describes. What is given up is the independent second copy.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-retire-duplicate-security-trail.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-7723 (High, ws-ci-reform), second half of the first item of the
+  operator's accepted cost audit of 2026-12-29. No tier_item is targeted and no exit criterion closes.
+closes_criteria: []
+amends: []
+introduces: []
+cites: [dec:181, dec:202, dec:235, dec:252, dec:256, dec:283, dec:290]
+scope:
+  - file: terraform/organization/CLAUDE.md
+    action: Modify
+    purpose: >-
+      The list of acts run outside Terraform gains this one, and the sitting order says rec-7726 alone next runs the
+      first Organization's Terraform and first takes SIT and the deleted trail and alarms out of its state (approved
+      wording).
+  - file: terraform/organization/AGENTS.md
+    action: Modify
+    purpose: The same text as CLAUDE.md.
+bundled_recommendations: [rec-7723]
+followon_recs: []
+infrastructure_dependencies:
+  - "No .tf file changes and no Terraform runs. VP 3 is one operator paste in the production account as user/platform-breakglass (Decisions 202 cl.2 and 256 cl.3)."
+acceptance_criteria:
+  - "In the production account agent-platform-org-security-trail and its five alarms and five metric filters no longer exist, and the old log group receives no event (VP 3, VP 4)."
+  - "platform-security-trail logs and delivers without an error before, during and after the change, and its twelve alarms stay enabled (VP 3, VP 4)."
+  - "The old trail's bucket still exists and the block makes no call that writes to it (VP 3)."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The folder texts name the act, agree with each other and equal the approved sidecar.
+    command: >-
+      cmp terraform/organization/CLAUDE.md terraform/organization/AGENTS.md && grep -q 'rec-7723'
+      terraform/organization/CLAUDE.md && bin/venv-python -m scripts.roadmap.approved_text verify --slug
+      retire-duplicate-security-trail
+    expected: exit 0.
+    fix_if: verify names a block; place the sidecar's words exactly.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: validate_merge_step binds the approved words in PR CI.
+  - step: 2
+    phase: pre-deploy
+    action: The fast tier passes.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0.
+    fix_if: A check fails; fix the change, never the check.
+    hermetic: false
+    graduation: not-applicable
+  - step: 3
+    phase: post-deploy
+    action: >-
+      OPERATOR STEP, break-glass, on the operator's own words naming the stop and the deletion. In the PRODUCTION account,
+      signed in as user/platform-breakglass with MFA, in CloudShell in the project region. The operator types the
+      production account's number once.
+    command: |-
+      ( set -o pipefail; M=__MERGE_SHA__; case "$M" in *__*) echo BLOCK_NOT_FILLED; exit 1 ;; esac
+      D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
+      { git init -q "$D/repo" && git -C "$D/repo" fetch -q --depth 1 https://github.com/otl-labs/ontheloop.git "$M" && git -C "$D/repo" checkout -q --detach FETCH_HEAD; } || { echo CLONE_FAILED; exit 1; }
+      . "$D/repo/terraform/organization/sittings/account_check.sh"
+      case "$(aws sts get-caller-identity --query Arn --output text 2>> "$SITTING_LOG")" in arn:aws:iam::*:user/platform-breakglass) echo 'caller-arn check: ADMIN_CHAIN_OK' ;; *) echo 'caller-arn check: ADMIN_CHAIN_ABSENT'; exit 1 ;; esac
+      read_caller Production || exit 1
+      [ "$(workload_probe)" = present ] || { echo NOT_PRODUCTION; exit 1; }
+      echo ACCOUNT_OK
+      AWS_REGION=$(python3 -I "$D/repo/scripts/settings/read_setting.py" "$D/repo/ontheloop/project.yaml" clouds.aws.region 2>> "$SITTING_LOG"); [ -n "$AWS_REGION" ] || { echo REGION_ABSENT; exit 1; }
+      export AWS_REGION AWS_DEFAULT_REGION="$AWS_REGION"
+      T=agent-platform-org-security-trail; G=agent-platform-org-security-cloudtrail
+      N='agent-platform-org-security-admin-role-assumed agent-platform-org-security-signin-anomaly agent-platform-org-security-policy-change agent-platform-org-security-root-activity agent-platform-org-security-detector-tamper'
+      q() { aws "$@" --output text 2>> "$SITTING_LOG"; }
+      main_ok() { [ "$(q cloudtrail get-trail-status --name platform-security-trail --query '[IsLogging,LatestDeliveryError,LatestCloudWatchLogsDeliveryError]')" = "$(printf 'True\tNone\tNone')" ] && [ "$(q cloudwatch describe-alarms --alarm-name-prefix platform-security- --query 'length(MetricAlarms[?ActionsEnabled])')" -ge 12 ]; }
+      main_ok || { echo MAIN_LOG_NOT_HEALTHY; exit 1; }
+      echo MAIN_LOG_OK
+      have() { q cloudtrail describe-trails --no-include-shadow-trails --query "length(trailList[?Name=='$T'])"; }
+      H=$(have); case "$H" in 0) ;; 1) q cloudtrail stop-logging --name "$T" || { echo STOP_FAILED; exit 1; }; echo STOPPED; main_ok || { echo MAIN_LOG_NOT_HEALTHY; exit 1; }; q cloudtrail delete-trail --name "$T" || { echo DELETE_FAILED; exit 1; } ;; *) echo TRAILS_UNREADABLE; exit 1 ;; esac
+      q cloudwatch delete-alarms --alarm-names $N || { echo ALARMS_FAILED; exit 1; }
+      for F in $(q logs describe-metric-filters --log-group-name "$G" --query 'metricFilters[].filterName'); do case " $N " in *" $F "*) q logs delete-metric-filter --log-group-name "$G" --filter-name "$F" || { echo FILTERS_FAILED; exit 1; } ;; esac; done
+      echo "OLD_TRAIL $(have)"
+      echo "OLD_ALARMS $(q cloudwatch describe-alarms --alarm-name-prefix agent-platform-org-security- --query 'length(MetricAlarms)')"
+      echo "OLD_FILTERS $(q logs describe-metric-filters --log-group-name "$G" --query 'length(metricFilters)')"
+      q s3api head-bucket --bucket "$T-$ACCOUNT-$AWS_REGION" > /dev/null && echo 'OLD_FILES kept' || echo 'OLD_FILES unreadable'
+      main_ok && echo MAIN_LOG_OK || echo MAIN_LOG_NOT_HEALTHY
+      echo "M $M" )
+    expected: >-
+      ADMIN_CHAIN_OK; ACCOUNT_OK; MAIN_LOG_OK; STOPPED; OLD_TRAIL 0; OLD_ALARMS 0; OLD_FILTERS 0; OLD_FILES kept;
+      MAIN_LOG_OK; M. No account number prints. One tamper e-mail arrives by design.
+    fix_if: >-
+      MAIN_LOG_NOT_HEALTHY before STOPPED: nothing was changed; stop and report. Any *_FAILED line: paste the block again,
+      since it repeats safely; twice, stop and report.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The act is break-glass and runs only from the merged plan and folder text.
+    after_merge_due_days: 30
+  - step: 4
+    phase: post-deploy
+    action: A session reads, a day later, that the old log group took no event and the main one did, and that the hourly probe is green.
+    command: >-
+      for G in agent-platform-org-security-cloudtrail platform-security-cloudtrail; do aws cloudwatch
+      get-metric-statistics --region eu-west-2 --namespace AWS/Logs --metric-name IncomingLogEvents --dimensions
+      Name=LogGroupName,Value=$G --start-time "$(date -u -d '-3 hours' +%FT%TZ)" --end-time "$(date -u +%FT%TZ)" --period
+      10800 --statistics Sum --query 'sum(Datapoints[].Sum)' --output text; done
+    expected: the first line is 0 or None and the second is above 0.
+    fix_if: The first is above 0; the old trail still runs; report.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: It reads the state VP 3 leaves.
+    after_merge_due_days: 30
+constraints:
+  - "No rescue agents or workaround loops (Decision 55)."
+  - "No account number, address or billing figure enters the repository, a PR, a rec or a chat (Decision 290 cl.2)."
+  - "No assertion, test or Decision text changes (Decision 235)."
+context:
+  - "Draft for the decision scout; the operator has not yet confirmed the approach."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+execution_steps:
+  - Edit the two folder texts to the approved words, run VP 1 and 2, merge, then post VP 3's filled block to the operator.
