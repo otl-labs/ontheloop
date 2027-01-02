@@ -130,9 +130,8 @@ def test_unreachable_daemon_raises(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_non_mapping_contract_file_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    (tmp_path / "docs/contracts").mkdir(parents=True)
-    (tmp_path / "docs/contracts/project-configuration.yaml").write_text("- a\n", encoding="utf-8")
-    monkeypatch.setattr(adapter, "_ROOT", tmp_path)
+    (tmp_path / "project-configuration.yaml").write_text("- a\n", encoding="utf-8")
+    monkeypatch.setattr(adapter, "contract_schema", lambda name: tmp_path / name)
     with pytest.raises(ValueError, match="not a YAML mapping"):
         adapter._key_variables()
 

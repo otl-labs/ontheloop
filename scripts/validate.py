@@ -361,18 +361,17 @@ def main() -> None:
                     print("mypy: type errors found in changed files (informational - not blocking). Fix progressively.")
 
         def _scaffold_pytest_diff() -> None:
-            with suite_temp_root():
-                run_pytest_diff(changed_tests, failed)
+            from scripts.checks.misc.validate_diff_coverage import measuring_changed_files  # noqa: PLC0415
 
-        def _scaffold_verifier_coverage_report() -> None:
-            run_coverage_check(changed)
+            with measuring_changed_files(failed), suite_temp_root():
+                run_pytest_diff(changed_tests, failed)
 
         scaffold_fns = {
             "lint": _scaffold_lint,
             "precommit_changed": _scaffold_precommit_changed,
             "mypy_diff": _scaffold_mypy_diff,
             "pytest_diff": _scaffold_pytest_diff,
-            "verifier_coverage_report": _scaffold_verifier_coverage_report,
+            "verifier_coverage_report": lambda: run_coverage_check(changed),
             "budget_assertion": lambda: assert_budget(budget_run),
         }
 

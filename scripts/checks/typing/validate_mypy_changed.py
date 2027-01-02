@@ -7,12 +7,16 @@ the change's. validate_mypy_ratchet reads the whole tree after the merge.
 
 from __future__ import annotations
 
+import contextvars
 import io
 import re
 import subprocess
 import tarfile
 import tempfile
+import threading
 import tomllib
+from concurrent.futures import Future
+from dataclasses import dataclass
 from pathlib import Path
 
 from scripts.checks import _common, registry
@@ -26,6 +30,19 @@ _ERROR_RE = re.compile(r"^(?P<path>[^:]+):\d+(?::\d+)*: error: ")
 _NOT_FOUND_RE = re.compile(r'module named "(?P<head>[^".]+)[^"]*"\s+\[import-not-found\]$')
 _PIN_RE = re.compile(r"^(?:mypy|types-)[^\s=]*==\S+", re.MULTILINE)
 _STOPPED_EARLY = "errors prevented further checking"
+
+_Run = tuple[list[str], str | None]
+_Key = tuple[Path, list[str] | None]
+_early: tuple[_Key, Future[_Run]] | None = None
+
+
+@dataclass(frozen=True)
+class _Scope:
+    """What one read covers. `targets` is None for the whole tree and empty when no source file changed."""
+
+    roots: tuple[SourceRoot, ...]
+    base: str | None
+    targets: list[str] | None
 
 
 def _checker_settings(pins: str, pyproject: str) -> tuple[list[str], object]:
@@ -120,43 +137,79 @@ def _base_counts(paths: list[str], base: str, roots: tuple[SourceRoot, ...]) -> 
     return {path: len(lines) for path, lines in _errors_by_file(stdout or "", roots).items()}
 
 
-@registry.register("validate_mypy_changed", owner="platform")
-def validate_mypy_changed(failed: list[str]) -> None:
-    """Fails a change whose source files, or the files that use them, hold more type errors than the baseline and the base."""
-    print(f"\n=== {_LABEL} ===")
-    print("Blocking. The informational mypy section also lists test files, which do not count here.")
+def _scope(failed: list[str]) -> _Scope | None:
+    """The files the check reads, or None after appending why they cannot be worked out."""
     declared = declared_source_roots(_common.ROOT)
     if declared.state != "declared":
         failed.append(f"{_LABEL}: {declared.reason}")
-        registry.examined(0, unit="python_files")
-        return
+        return None
     base = _common.status_diff_base()
     # get_status_aware_diff drops a failed git diff in silence, which would read as "nothing changed".
     probe = _common.run(["git", "diff", "--name-status", base or "HEAD"], capture_output=True, cwd=_common.ROOT)
     if probe.returncode != 0:
         failed.append(f"{_LABEL}: git diff failed, so the change cannot be read")
+        return None
+    present = {path for status, path in _common.get_status_aware_diff() if status != "D"} | _quoted_names()
+    if base is None or _checker_changed(present, base):
+        return _Scope(declared.roots, base, None)
+    changed = sorted(p for p in present if p.endswith(".py") and p.startswith(prefixes(declared.roots)))
+    return _Scope(declared.roots, base, _with_importers(changed, declared.roots) if changed else [])
+
+
+def start_early() -> None:
+    """Start the check's mypy run before its turn, so that it can use a processor the other checks leave idle."""
+    global _early
+    _early = None
+    try:
+        scope = _scope([])
+    except Exception:  # noqa: BLE001 -- the check meets the same error at its turn and reports it there
+        return
+    if scope is None or scope.targets == []:
+        return
+    targets = scope.targets
+    run: Future[_Run] = Future()
+
+    def read() -> None:
+        failed: list[str] = []
+        try:
+            run.set_result((failed, mypy_baseline.mypy_stdout(failed, targets)))
+        except BaseException as exc:  # noqa: BLE001 -- handed to the check, which raises it
+            run.set_exception(exc)
+
+    # A new thread does not inherit the caller's context, and use_project selects the project root there.
+    threading.Thread(target=contextvars.copy_context().run, args=(read,), daemon=True).start()
+    _early = ((_common.ROOT, targets), run)
+
+
+@registry.register("validate_mypy_changed", owner="platform")
+def validate_mypy_changed(failed: list[str]) -> None:
+    """Fails a change whose source files, or the files that use them, hold more type errors than the baseline and the base."""
+    print(f"\n=== {_LABEL} ===")
+    print("Blocking. The informational mypy section also lists test files, which do not count here.")
+    global _early
+    early, _early = _early, None
+    scope = _scope(failed)
+    if scope is None or scope.targets == []:
+        if scope is not None:
+            print("No source file changed.")
         registry.examined(0, unit="python_files")
         return
-    present = {path for status, path in _common.get_status_aware_diff() if status != "D"} | _quoted_names()
-    targets: list[str] | None = None
-    if base is not None and not _checker_changed(present, base):
-        changed = sorted(p for p in present if p.endswith(".py") and p.startswith(prefixes(declared.roots)))
-        if not changed:
-            print("No source file changed.")
-            registry.examined(0, unit="python_files")
-            return
-        targets = _with_importers(changed, declared.roots)
+    roots, base, targets = scope.roots, scope.base, scope.targets
     print(f"Reading {'the whole tree' if targets is None else f'{len(targets)} file(s)'}.")
-    stdout = mypy_baseline.mypy_stdout(failed, targets)
+    if early is not None and early[0] == (_common.ROOT, targets):
+        errors_of_run, stdout = early[1].result()
+        failed.extend(errors_of_run)
+    else:
+        stdout = mypy_baseline.mypy_stdout(failed, targets)
     if stdout is None:
         registry.examined(0, unit="python_files")
         return
-    errors = _errors_by_file(stdout, declared.roots)
+    errors = _errors_by_file(stdout, roots)
     allowed = mypy_baseline.load_baseline()
     registry.examined(len(targets) if targets is not None else len(set(errors) | set(allowed)), unit="python_files")
     over = [p for p, lines in sorted(errors.items()) if len(lines) > allowed.get(p, mypy_baseline.DEFAULT_ERROR_COUNT)]
     if over and base is not None and targets is not None:
-        inherited = _base_counts(over, base, declared.roots)
+        inherited = _base_counts(over, base, roots)
         for path in [p for p in over if len(errors[p]) <= inherited.get(p, 0)]:
             print(f"{path}: {len(errors[path])} type error(s), all of them already on the base; not this change's.")
             over.remove(path)

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
 
+from ontheloop.paths import use_project
 from scripts.checks import registry
 from scripts.checks.contracts import release_table
 from scripts.checks.typing import _manifest, mypy_baseline
@@ -282,3 +285,105 @@ def test_settings_that_cannot_be_compared_count_as_changed(project: Path, edited
 
 def test_a_base_without_the_settings_file_counts_as_changed(project: Path) -> None:
     assert check._checker_changed({"requirements-dev.txt"}, "no-such-commit")
+
+
+_LATE = {"scripts/core.py": "def size(name: str) -> int:\n    return 0\n"}
+
+
+def test_the_check_collects_the_run_that_was_started_early(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    started = threading.Event()
+    answer = threading.Event()
+    calls: list[list[str] | None] = []
+
+    def slow_mypy(failed: list[str], only: list[str] | None = None, tree: Path | None = None) -> str:
+        calls.append(only)
+        started.set()
+        assert answer.wait(30)
+        failed.append("a note from the early run")
+        return "Success: no issues found in 1 source file\n"
+
+    monkeypatch.setattr(mypy_baseline, "mypy_stdout", slow_mypy)
+    _write(project, _LATE)
+    check.start_early()
+    assert started.wait(30)
+    answer.set()
+    assert _run() == ["a note from the early run"]
+    assert calls == [["scripts/core.py", "scripts/user.py"]]
+
+
+def test_the_early_run_reads_the_callers_project_root(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    read_in: list[Path] = []
+
+    def mypy_here(failed: list[str], only: list[str] | None = None, tree: Path | None = None) -> str:
+        read_in.append(tree or check._common.ROOT)
+        return "Success: no issues found in 1 source file\n"
+
+    monkeypatch.setattr(mypy_baseline, "mypy_stdout", mypy_here)
+    _write(project, _LATE)
+    check.start_early()
+    assert _run() == []
+    assert read_in == [project]
+    # A run read in another project is not collected, even when it read files of the same names.
+    other = project.parent / f"{project.name}-other"
+    shutil.copytree(project, other)
+    check.start_early()
+    with use_project(other):
+        assert _run() == []
+    assert sorted(read_in[1:]) == sorted([project, other])
+
+
+def test_an_early_run_that_read_other_files_is_not_used(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _fake(monkeypatch)
+    _write(project, _LATE)
+    check.start_early()
+    _write(project, {"scripts/old.py": "X: int = 2\n"})
+    assert _run() == []
+    assert check._early is None
+    assert fake.calls == [["scripts/core.py", "scripts/user.py"], ["scripts/core.py", "scripts/old.py", "scripts/user.py"]]
+
+
+def test_an_early_run_serves_one_check_only(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _fake(monkeypatch)
+    _write(project, _LATE)
+    check.start_early()
+    assert _run() == _run() == []
+    assert len(fake.calls) == 2
+
+
+@pytest.mark.parametrize("why", ["no source change", "undeclared", "git diff fails", "import graph raises"])
+def test_nothing_starts_early_when_there_is_nothing_to_read(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], why: str
+) -> None:
+    fake = _fake(monkeypatch)
+    _write(project, _LATE)
+    check.start_early()
+    if why == "no source change":
+        _write(project, {"scripts/core.py": _FILES["scripts/core.py"]})
+    elif why == "undeclared":
+        _write(project, {"pyproject.toml": "[project]\nname = 'x'\n"})
+    elif why == "git diff fails":
+        real = check._common.run
+        monkeypatch.setattr(
+            check._common, "run", lambda cmd, **kw: real(["false"] if cmd[:2] == ["git", "diff"] else cmd, **kw)
+        )
+    else:
+
+        def broken(*_args: object) -> list[str]:
+            raise ValueError("no graph")
+
+        monkeypatch.setattr(check, "_with_importers", broken)
+    capsys.readouterr()
+    check.start_early()
+    assert check._early is None and len(fake.calls) <= 1
+    assert capsys.readouterr().out == ""
+
+
+def test_a_crash_in_the_early_run_is_the_checks_crash(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def crash(*_args: object) -> str:
+        raise OSError("no room")
+
+    monkeypatch.setattr(mypy_baseline, "mypy_stdout", crash)
+    _write(project, _LATE)
+    check.start_early()
+    with pytest.raises(OSError, match="^no room$"):
+        _run()

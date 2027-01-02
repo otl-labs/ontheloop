@@ -18,9 +18,9 @@ from typing import Any
 
 import yaml
 
+from ontheloop.paths import contract_rel, role_rel
 from scripts.checks.verification import directory_moves
-from scripts.paths import contract_rel, role_rel
-from scripts.personas import resolve_pr
+from scripts.personas import execute, resolve_pr
 from scripts.personas.git_contents import Tree, read_tree
 
 MOVED_UNCHANGED = "moved_unchanged"
@@ -62,7 +62,7 @@ def _moves(
 
 def _rule(root: Path) -> directory_moves.Rule:
     contract = yaml.safe_load((root / contract_rel("implement-scope-boundary.yaml")).read_text(encoding="utf-8"))
-    caps = yaml.safe_load((root / role_rel("executor_capabilities")).read_text(encoding="utf-8"))
+    caps = yaml.safe_load((root / role_rel("executor_capabilities", execute.trusted_project())).read_text(encoding="utf-8"))
     rule = directory_moves.load_rule(contract, caps)
     if rule is None:
         raise _Refuse("no rule")

@@ -14,11 +14,10 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict
 
+from ontheloop.paths import current
 from scripts.personas import persona_index
 
-ROOT = Path(__file__).resolve().parents[2]
 INDEX_REL = persona_index.INDEX_REL
-_ROADMAP_REL = "docs/ROADMAP-PLATFORM.yaml"
 _NAMED_READS_REL = "src/common/ducklake_named_reads.py"
 _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
@@ -165,7 +164,7 @@ def load_yaml(path: Path) -> Any:
 
 def load_index(root: Path | None = None) -> PersonaIndex:
     """The joined index: the contract with this project's own part."""
-    return PersonaIndex.model_validate(persona_index.load(root or ROOT))
+    return PersonaIndex.model_validate(persona_index.load(root if root is not None else current().project_root))
 
 
 def load_contract(path: Path) -> PersonaContract:
@@ -203,7 +202,7 @@ def check_schema_dialect(schema: Any, keywords: list[str], where: str = "schema"
 
 def open_criteria(root: Path) -> set[str]:
     """Every "<item>:<criterion>" whose status is open on the roadmap under `root`."""
-    data = yaml.load((root / _ROADMAP_REL).read_text(encoding="utf-8"), Loader=_LOADER)
+    data = yaml.load((root / persona_index.rel("roadmap")).read_text(encoding="utf-8"), Loader=_LOADER)
     found: set[str] = set()
     for item in data.get("tier_items", []):
         for crit in item.get("exit_criteria", []) or []:

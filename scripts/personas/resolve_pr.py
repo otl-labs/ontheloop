@@ -46,18 +46,14 @@ def _unresolved(head_sha: str, reason: str) -> dict[str, Any]:
 
 def agent_user_id(root: Path | None = None) -> int | None:
     """The agent account's id from the row under root (default: the checked-out main, never the cwd or the PR head)."""
-    from scripts.paths import contract_rel  # noqa: PLC0415 - keeps the module's import surface stdlib
+    from ontheloop.paths import contract_rel  # noqa: PLC0415 - keeps the module's import surface stdlib
+    from scripts.personas import execute  # noqa: PLC0415
     from scripts.session import merge_checks  # noqa: PLC0415
 
     try:
         if root is None:
             workspace = os.environ.get("GITHUB_WORKSPACE")
-            if workspace:
-                root = Path(workspace) / "main"
-            else:
-                from scripts.paths import current  # noqa: PLC0415
-
-                root = current().project_root
+            root = Path(workspace) / "main" if workspace else execute.trusted_root()
         text = (root / contract_rel("project-configuration.yaml")).read_text(encoding="utf-8")
         value = merge_checks.positive_int_row(text, merge_checks.AGENT_USER_ROW)
     except Exception:  # noqa: BLE001 - any error is fail closed
@@ -154,7 +150,7 @@ def trusted_plan_reviewer() -> Any:
     from scripts.personas import execute, persona_index  # noqa: PLC0415 - keeps the module's import surface stdlib
 
     workspace = os.environ.get("GITHUB_WORKSPACE")
-    root = Path(workspace) / "main" if workspace else execute.ROOT
+    root = execute.trusted_root(Path(workspace) / "main" if workspace else None)
     names = persona_index.load(root).get("apply_verdict_personas") or []
     bound = execute.load_bound(root, str(names[0])) if len(names) == 1 else None
     if bound is None:

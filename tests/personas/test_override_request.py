@@ -12,6 +12,8 @@ from scripts.personas import override, override_request, post_verdict, resolve_p
 from scripts.session import merge_checks
 from src.common import ducklake_reader_client
 
+ROOT = Path(__file__).resolve().parents[2]
+
 REPO = "o/r"
 HEAD = "a" * 40
 APP = {"id": 424242}
@@ -39,7 +41,7 @@ def held(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[dict[str, Any]
     monkeypatch.setenv("GITHUB_RUN_ID", "900")
     monkeypatch.setattr(post_verdict, "success_output", lambda *a: CRITIC_OUT)
     monkeypatch.setattr(override_request, "_recs", lambda rec_id: [REVIEW] if rec_id == "rec-41" else [])
-    monkeypatch.setattr(override, "app_id", lambda: APP["id"])
+    monkeypatch.setattr(override, "app_id", lambda *_: APP["id"])
     verdict, ids, out = post_verdict.overridable_output(tmp_path, CRITIC, {"route": CRITIC}) or ("", [], {})
     text = post_verdict.record_text(CRITIC, HEAD, verdict, ids, out)
     row = {"id": 55, "app": APP, "name": f"persona-verdict/{CRITIC}", "head_sha": HEAD, "status": "completed"}
@@ -124,7 +126,7 @@ def test_a_request_refuses_a_head_with_nothing_to_override(
 
 
 def test_the_workflow_hands_render_each_field_a_request_holds(held: list[dict[str, Any]]) -> None:
-    doc = yaml.safe_load((override.ROOT / override.OVERRIDE_WORKFLOW).read_text(encoding="utf-8"))
+    doc = yaml.safe_load((ROOT / override.OVERRIDE_WORKFLOW).read_text(encoding="utf-8"))
     step = next(s for s in doc["jobs"]["render"]["steps"] if s.get("id") == "override-render")
     fields = override_request.request(REPO, None, 7, CRITIC, "rec-41")
     handed = {key: value for key, value in step["env"].items() if key.startswith("INPUT_")}

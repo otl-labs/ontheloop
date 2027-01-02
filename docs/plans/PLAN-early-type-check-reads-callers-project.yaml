@@ -1,0 +1,102 @@
+schema_version: 7
+slug: early-type-check-reads-callers-project
+intent: >-
+  The blocking type check can now be started before its turn, in a second thread. That thread does not know which project the caller
+  selected, so under a project override it would read another folder than the check reports on. This plan hands the caller's selection to
+  the thread. It lands before anything starts the check early.
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V2
+plan_path: docs/plans/PLAN-early-type-check-reads-callers-project.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8276 (Medium, ws-ci-reform). No tier_item criterion is claimed.
+closes_criteria: []
+cites: ["dec:55", "dec:161", "dec:235", "dec:331"]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/typing/validate_mypy_changed.py
+    action: Modify
+    purpose: start_early runs its thread in a copy of the caller's context, so the selected project root is the same in both.
+    new_imports: []
+  - file: tests/checks/typing/test_validate_mypy_changed.py
+    action: Modify
+    purpose: One added test -- the early run sees the project root that the caller selected.
+bundled_recommendations: [rec-8276]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One thread is given its caller's context; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A type check started early reads the project root that the code which started it had selected.
+  - What the check reads, compares and reports at its own turn stays as it is.
+  - No check, baseline, limit, allowance, test, workflow or job is removed, loosened or moved.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The early run sees the caller's project root and not the folder of the running code.
+    command: bin/venv-python -m pytest tests/checks/typing/test_validate_mypy_changed.py::test_the_early_run_reads_the_callers_project_root -q --no-cov
+    expected: exit 0. Red before - the named test does not exist, so pytest exits 4; with the test and without the fix it fails.
+    fix_if: the thread is started without the caller's context
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: early-type-check-reads-the-callers-project
+  - step: 2
+    phase: pre-deploy
+    action: The standing tests of the type check and of the repository steps pass with no existing assertion changed.
+    command: bin/venv-python -m pytest tests/checks/typing tests/checks/test__repository_steps.py -q --no-cov -n 4
+    expected: exit 0, no failures
+    fix_if: an existing test fails; fix the code, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole test folders and files that every full run executes; a saved check would repeat them.
+  - step: 3
+    phase: pre-deploy
+    action: The fast tier on this branch.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails on a file this plan changes
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal).
+test_obligations:
+  - source: scripts/checks/typing/validate_mypy_changed.py
+    behavior: the early run's thread reads the project root its caller selected
+    verification_step: 1
+    test_selector: tests/checks/typing/test_validate_mypy_changed.py::test_the_early_run_reads_the_callers_project_root
+    red_green_expectation: red before (the thread reads the folder of the running code), green after
+constraints:
+  - Nothing is loosened - the type check's baseline, comparison and verdict stay (Decisions 161, 235, 331).
+  - No workflow or job changes. No file of PR 4204 is touched.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator choice: Benjamin 2026-12-30 00:14Z, project thread: 'Cut checks, then adjust for speed', then 'write the plan'. This is a repair inside that work, found by the code review of PR 4429 (rec-8243, 8a693fa8). It opens no new fork."
+  - "Why now: nothing starts the check early today, so there is no live defect. rec-8244 (PLAN-type-check-starts-beside-other-checks) switches the early start on and waits for this build; its step 5 runs this plan's test."
+  - "Cause: use_project keeps the selected project in a ContextVar, and a new thread does not inherit its caller's context (the module note of scripts/checks/_common.py, rec-5824)."
+  - "How: threading.Thread(target=contextvars.copy_context().run, args=(read,), daemon=True). scripts/session/preflight.py:109 and scripts/preflight/sections.py:144 do the same for their threads. Passing tree= instead was turned down: the tests' stand-in for mypy treats any tree as the base copy, so existing assertions would have to change."
+  - "Tested prototype: /mnt/project-files/slow-runner-limit/rec-8276-draft/prototype.diff (project folder, not in the repository). With it the file's 45 tests pass; without the code half only the added test fails."
+  - "selection_budget: breadth_waived, 250 test modules, 218 to 828 s, declared here. PR 4429 selected 280 modules and its tests took 363 s on GitHub."
+  - "Saved checks that name the edited test file stay as they are: mypy-pin-change-reads-the-whole-tree, pull-request-type-error-fails-the-fast-tier and type-check-collects-an-early-run are kept."
+  - "Left out: the Low findings of the same review, rec-8278."
+  - "red_overlap 2027-01-02: blocked on age only, nothing shared. Deferral: rec-8157 was fixed by PR 4326 (45ca3e49b); only its closing is left."
+  - "Decision scout round 1: NO_FLAGS; cites 161, 331 (55 and 235 are the plan's own). Serves: NS.6."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165222126431", scout_input_fingerprint: "v1:f462b2ab72c033309731eff242607fced8d355298e3cd1e2092d6f6609eec4a2"}
+  - {gate: plan-critique, round: 1, verdict: PROCEED, blocking: 0, nits: 2, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165225408564", findings: [{id: "5d:constraints[1]", severity: nit, origin: judgement, anchor: "constraints[1]", subject: "PR 4204 is merged (25d3e035), so nothing of it is open any more; the constraint asks nothing of this build", disposition: build-note}, {id: "5d:context[8]", severity: nit, origin: judgement, anchor: "context[8]", subject: "run selection_budget and red_overlap again at build start; the outcome should still be breadth_waived with nothing shared", disposition: build-note}]}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Write the added test; see it fail.
+  - Start the thread in a copy of the caller's context; see the test pass.
+  - Break step -- try to make the early run read another folder than the check.
+  - Execute Verification Plan -- run each step; loop until pass
+  - Graduation walk for step 1 -- write its entry under ontheloop/verification_registry/entries/ as the implement skill says
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says
+  - 'Report: what was implemented and verification results'
+rollback: Revert the merge; the early run reads the folder of the running code again, and nothing starts it before rec-8244.

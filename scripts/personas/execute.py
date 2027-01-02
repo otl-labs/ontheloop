@@ -5,6 +5,7 @@ plus the implemented verdict rows) has a schema here; any other route gets None,
 a schema it does not have.
 guidance_slots is the exception: it reads any persona's contract under the trusted root, fixture or not.
 registry_key is the second whole-index read: it answers any personas row's registry_key, fixture or not.
+trusted_root is where the whole chain asks for the project it reads (rec-5960).
 """
 
 from __future__ import annotations
@@ -17,14 +18,38 @@ from typing import Any
 
 import yaml
 
+from ontheloop.paths import ENV_VAR, ProjectPaths, contract_rel, current
 from scripts.personas import persona_index
 
-ROOT = Path(__file__).resolve().parents[2]
 INDEX = persona_index.INDEX_REL
-CONTRACTS = "docs/contracts/personas"
+CONTRACTS = contract_rel("personas")
 AGENT_KEY = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 LOCATION = re.compile(r"scripts/personas/(?:[a-z][a-z0-9_]*/)*[a-z][a-z0-9_]*\.py")
 KINDS = {"input": "input_schema", "output": "output_schema"}
+TRUSTED_SOURCES = frozenset({"argument", "env"})
+
+
+class UntrustedProjectRoot(RuntimeError):
+    """The active project was named by neither the caller nor the environment."""
+
+
+def trusted(paths: ProjectPaths) -> ProjectPaths:
+    """paths itself when its project was named, else UntrustedProjectRoot; a source the resolver adds later is refused."""
+    if paths.source not in TRUSTED_SOURCES:
+        raise UntrustedProjectRoot(
+            f"the verdict chain reads no project found from the working directory (source {paths.source}); set {ENV_VAR}"
+        )
+    return paths
+
+
+def trusted_project() -> ProjectPaths:
+    """The active project, refused when it was found by walking up: on a runner that can be a pull request's tree."""
+    return trusted(current())
+
+
+def trusted_root(base: Path | None = None) -> Path:
+    """The tree the verdict chain reads: base when the caller holds one, else the project that run.py named."""
+    return base if base is not None else trusted_project().project_root
 
 
 def _load(path: Path) -> Any:
