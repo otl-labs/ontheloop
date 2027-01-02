@@ -344,3 +344,13 @@ def test_a_real_duckdb_out_of_memory_error_is_recognised() -> None:
         con.execute("SELECT len(list(range)) FROM range(20000000)").fetchall()
     assert type(caught.value).__name__ == "OutOfMemoryException"
     assert h._is_out_of_memory(caught.value)
+
+
+def test_live_columns_answers_the_production_schema_from_the_telemetry_catalog(
+    wiring: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    aliases: list[str] = []
+    monkeypatch.setattr(h.live, "read_live_columns", lambda _con, alias: aliases.append(alias) or {"t": {}})
+    status, body = _call({"action": "live_columns"})
+    assert (status, body["tables"], body["meta_schema"]) == (200, {"t": {}}, rt.TELEMETRY_PROD_META_SCHEMA)
+    assert aliases == [rt.TELEMETRY_CATALOG_ALIAS]
