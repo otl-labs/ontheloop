@@ -1,0 +1,425 @@
+schema_version: 7
+slug: live-column-drift-alarm
+intent: >-
+  A live DuckLake table whose columns no longer match its contract is noticed within hours instead of at the next failed write. The hourly
+  convergence-health run reads the live column names, types and nullability of both production catalogs through the two closed readers, compares them with
+  the declared schema, and keeps one recommendation open while they differ (rec-8195). It is an alarm, never a gate (Decision 55), reads no row, and adds no
+  job, workflow, permission or caller SQL. The comparison and the read name no account, engine or table, so they work the same on an adopter's own warehouse.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-live-column-drift-alarm.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8195 (Medium), found while planning rec-8073. No tier_item is claimed.
+closes_criteria: []
+cites: [dec:55, dec:79, dec:84, dec:88, dec:125, dec:181, dec:201, dec:215, dec:236, dec:272]
+amends: []
+introduces: []
+scope:
+  - file: src/common/ducklake_live_columns.py
+    action: Create
+    purpose: >-
+      read_live_columns(con, catalog_alias) runs one server-owned, bound statement on information_schema.columns (the attached catalog, schema main) and
+      answers {table: {column: {type, nullable}}}. A catalog that answers no table raises DuckLakeRuntimeError, so an empty read is never "no drift".
+      fetch_live_columns(reader) asks for the same answer through either reader client, as fetch_recs_by_ids does, because ducklake_reader_client.py
+      stands at 498 of 500 lines and stays untouched.
+    new_imports: [src.common.ducklake_scd2_schema]
+  - file: src/common/ducklake_column_drift.py
+    action: Create
+    purpose: >-
+      compare_catalog(catalog, live, semantics, pending) -> ColumnDrift(findings, notes), pure. The catalog of a declared table comes from its own
+      write_boundary and its physical names from build_registry, so the module names no table of ours.
+    new_imports: [src.common.ducklake_control_tables, src.common.ducklake_maintenance_scope]
+  - file: src/lambdas/ducklake_reader/handler.py
+    action: Modify
+    purpose: >-
+      The closed, parameterless action live_columns on the ops catalog, on the warm connection.
+    new_imports: [src.common.ducklake_live_columns]
+  - file: src/lambdas/ducklake_reader/manifest.yaml
+    action: Modify
+    purpose: includes gains src/common/ducklake_live_columns.py.
+  - file: src/lambdas/ducklake_telemetry_reader/handler.py
+    action: Modify
+    purpose: The same action on the telemetry catalog, behind the function's production pin.
+    new_imports: [src.common.ducklake_live_columns]
+  - file: src/lambdas/ducklake_telemetry_reader/manifest.yaml
+    action: Modify
+    purpose: includes gains src/common/ducklake_live_columns.py.
+  - file: docs/contracts/ducklake_reader.yaml
+    action: Modify
+    purpose: >-
+      verbs.live_columns; the audit invariant that lists what the reader runs names the new statement; one amendment_log row (field_add).
+  - file: docs/contracts/ducklake_telemetry_reader.yaml
+    action: Modify
+    purpose: >-
+      verbs.live_columns; the invariant that lists what is served names it, and the deadline invariant counts it with describe and attach_check, which run
+      with no deadline; one amendment_log row (field_add).
+  - file: scripts/convergence_health/column_drift.py
+    action: Create
+    purpose: >-
+      measure() reads both catalogs and compares them, shared by the sensor and the acceptance probe. detect_column_drift() prints one "compared both
+      catalogs" line, every finding and every note, then files, updates or closes the one rec through run_episode.
+    new_imports: [src.common.ducklake_column_drift, src.common.ducklake_live_columns, src.common.ducklake_reader_client, scripts.telemetry_capture.read_route, scripts.checks.ops_governance.validate_reconcile_pending_gate, scripts.ops_portal.acceptance_lint, scripts.rec_episode, scripts.paths]
+  - file: scripts/convergence_health/__main__.py
+    action: Modify
+    purpose: >-
+      --ducklake-drift runs the code sensor, then the column sensor, each in its own try, and exits 1 when either failed. --column-drift runs the new one
+      alone; --assert-columns-match is the probe.
+    new_imports: [scripts.convergence_health.column_drift]
+  - file: scripts/convergence_health/assert_probes.py
+    action: Modify
+    purpose: main_assert_columns_match, exit 0 no finding, 1 findings named, 2 a read failed or the action is not served. Read-only.
+    new_imports: [scripts.convergence_health.column_drift]
+  - file: ontheloop/agents/source_registry.yaml
+    action: Modify
+    purpose: The source live_column_drift with its registered acceptance probe and monitor_closes flag.
+  - file: scripts/checks/ops_governance/check_source_registry.py
+    action: Modify
+    purpose: SCANNED_PATHS gains the new sensor file.
+  - file: config/ops_verbs/field_semantics.yaml
+    action: Modify
+    purpose: Regenerated with bin/venv-python -m scripts.schema_to_field_semantics; the source and its probe appear in the generated lists.
+  - file: tests/fixtures/live_columns.py
+    action: Create
+    purpose: A live answer built from the declared schema, and a stand-in reader.
+  - file: tests/common/test_ducklake_live_columns.py
+    action: Create
+    purpose: The answer's shape, the one bound statement, the empty-catalog refusal, and the call through both reader clients.
+  - file: tests/common/test_ducklake_column_drift.py
+    action: Create
+    purpose: Each finding and note kind, which tables each catalog must hold, and a made-up warehouse with its own tables.
+  - file: tests/common/test_ducklake_live_columns_integration.py
+    action: Create
+    purpose: The repository's own DDL on a real DuckLake engine over a local file catalog reads as no drift, and each real change as its finding.
+  - file: tests/lambdas/ducklake_reader/test_live_columns_action.py
+    action: Create
+    purpose: Both handlers answer the action on one warm connection and refuse an unknown action with the served list.
+  - file: tests/lambdas/ducklake_telemetry_reader/test_handler.py
+    action: Modify
+    purpose: The exact list of served actions gains live_columns.
+  - file: tests/lambdas/ducklake_telemetry_reader/test_packaging.py
+    action: Modify
+    purpose: The exact bundle list gains the new module.
+  - file: tests/convergence_health/test_column_drift.py
+    action: Create
+    purpose: The episode's lifecycle (rec-8195's acceptance test), the not-served and failed-read paths, pending columns and the probe's exit codes.
+  - file: tests/convergence_health/test___main__.py
+    action: Modify
+    purpose: The three command routes, and that either sensor's failure turns the step red.
+  - file: tests/ops_portal/test_acceptance_closable.py
+    action: Modify
+    purpose: The new probe is an acceptance command the writer accepts.
+  - file: tests/test_machine_closer_census.py
+    action: Modify
+    purpose: The new closer's rows, and a driver that shows a refused close ends red and named.
+bundled_recommendations: [rec-8195]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One comparison of two schemas opens or closes one recommendation; no items are taken from a source and acted on one by one.
+infrastructure_dependencies:
+  - >-
+    No Terraform, IAM, grant, layer, workflow, schedule or job change. CI's role already invokes both readers, and the hourly step
+    "python -m scripts.convergence_health --ducklake-drift" exists.
+  - >-
+    compute_affected_artifacts: the two readers through their handlers and manifests. field_semantics.yaml adds ducklake_writer, ducklake_maintenance,
+    ducklake_maintenance_smoke, ducklake_telemetry_writer and ducklake_telemetry_content_reader. All but the last ship through deploy-ducklake-lambdas.yml on its
+    own after the next green full tier on main (step 7). The content reader ships with its next operator-approved deploy (step 9); this build starts none.
+  - >-
+    data-pipeline includes all of src/, so the two new modules reach its bundle. No deploy: no data-pipeline handler calls them, and
+    the next governed deploy carries them without effect.
+acceptance_criteria:
+  - >-
+    While a live column is missing, undeclared, of another type, or NOT NULL where the contract allows null, or a table that must exist is absent, one
+    recommendation of source live_column_drift is open and names each difference; it closes by itself on the first run that reads both catalogs and finds none.
+  - >-
+    The recommendation moves only when both catalogs were read. A reader that does not serve the action yet is printed, exits 0 and touches nothing; any other
+    failed read exits 1 and touches nothing.
+  - >-
+    A column listed in pending_reconcile, a column declared NOT NULL that is nullable live, and a live table that no contract registers are printed and never
+    filed.
+  - >-
+    "Covers: every table that field_semantics declares with a live status, a telemetry boundary or as a control table, in either catalog, by column name,
+    engine type name (letter case ignored) and nullability; a declared dormant table when it is live. Not covered: partition layout (rec-4094), column order,
+    defaults, row values, the smoke tables, and a table that no contract registers beyond printing its name."
+  - Neither reader takes a parameter for the action, and its answer holds no row, count or value.
+  - >-
+    The read and the comparison name no account, catalog engine or table. They are proven on a local file catalog with a real engine and on a made-up warehouse's
+    own declared tables, so an adopter's warehouse is compared with the adopter's own contracts.
+  - Each hourly run makes one schema read per catalog on the reader's warm connection and adds no job and no schedule.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The sensor, its commands, the probe and the closing rules.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/convergence_health/test_column_drift.py
+      tests/convergence_health/test___main__.py
+      tests/ops_portal/test_acceptance_closable.py
+      tests/test_machine_closer_census.py
+    expected: every test passes. Red before, because the sensor module does not exist.
+    fix_if: a test fails; a pinned list is extended only by the new name, never loosened
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Every selected test already runs in every full tier, so a registry entry would repeat it.
+  - step: 2
+    phase: pre-deploy
+    action: The read, its caller, the comparison, both handlers and both bundles.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/common/test_ducklake_live_columns.py
+      tests/common/test_ducklake_column_drift.py
+      tests/lambdas/ducklake_reader
+      tests/lambdas/ducklake_telemetry_reader
+      tests/test_ducklake_reader_handler.py
+    expected: every test passes. Red before, because the two modules and the action do not exist.
+    fix_if: a test fails
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Every selected test already runs in every full tier, so a registry entry would repeat it.
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      A real DuckLake engine on a local file catalog. Tables made by the repository's own DDL give no finding in either catalog, and a dropped column, an added
+      one, a changed type, a tightened null rule and a dropped table each give exactly their line.
+    command: bin/venv-python -m pytest -q tests/common/test_ducklake_live_columns_integration.py
+    expected: 3 passed, none skipped. Red before, because the file does not exist.
+    fix_if: an engine type name differs from the declared one on an unchanged table; fix the comparison, never the contract
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: It needs the DuckLake extension; the same tests run in every full tier.
+  - step: 4
+    phase: pre-deploy
+    action: The generated file is the generator's output, and the source registry check knows the new source.
+    command: >-
+      bin/venv-python -m scripts.schema_to_field_semantics && git diff --exit-code -- config/ops_verbs/field_semantics.yaml &&
+      grep -q live_column_drift config/ops_verbs/field_semantics.yaml &&
+      bin/venv-python -m pytest -q tests/checks/ops_governance -k source_registry
+    expected: exit 0 on the committed tree. Red before on the grep.
+    fix_if: the generator changes the file; commit its output
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The contract drift check and the source registry check hold both on every run.
+  - step: 5
+    phase: pre-deploy
+    action: The action's code reaches the two readers only.
+    command: |-
+      bin/venv-python - <<'EOF'
+      from pathlib import Path
+
+      from scripts.lambda_manifest import compute_affected_artifacts
+
+      readers = sorted(compute_affected_artifacts(["src/lambdas/ducklake_reader/handler.py", "src/lambdas/ducklake_telemetry_reader/handler.py"]))
+      bundled = sorted(p.parent.name for p in Path("src/lambdas").glob("*/manifest.yaml") if "src/common/ducklake_live_columns.py" in p.read_text(encoding="utf-8"))
+      print(readers, bundled)
+      assert readers == bundled == ["ducklake_reader", "ducklake_telemetry_reader"]
+      EOF
+    expected: exit 0 and the two readers twice. Red before, because no manifest names the module.
+    fix_if: another function bundles the module; take it out
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time read of which functions this change reaches; the manifest checks guard the lists themselves.
+  - step: 6
+    phase: pre-deploy
+    action: The fast tier on this branch. The full tier is main's run that covers the merge (Decision 325); no build runs it in the session.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails on a file this plan changes
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal).
+  - step: 7
+    phase: post-deploy
+    action: >-
+      Decision 79 for the functions of the automatic channel that bundle a changed file, the writer among them: the newest deploy-ducklake-lambdas.yml run whose
+      smoke jobs are green deployed a commit that contains the build, and the generated file at that commit holds live_column_drift. The build starts no deploy.
+    command: |-
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-live-column-drift-alarm.yaml) && test -n "$build" || exit 1
+      ok=
+      for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-ducklake-lambdas.yml/runs?status=success&per_page=100' --jq '.workflow_runs[].id'); do
+        jobs=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs?per_page=100" --jq '.jobs[] | select(.conclusion=="success") | .name + " " + (.id|tostring)')
+        echo "$jobs" | grep -q '^smoke ' && echo "$jobs" | grep -q '^telemetry-smoke ' || continue
+        job=$(echo "$jobs" | sed -n 's/^deploy-telemetry //p'); test -n "$job" || continue
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        echo "run $id deployed $deployed"
+        git merge-base --is-ancestor "$build" "$deployed" && git show "$deployed:config/ops_verbs/field_semantics.yaml" | grep -q live_column_drift && echo key_deployed && ok=1
+        break
+      done
+      test -n "$ok"
+    expected: '"run <id> deployed <sha>" then key_deployed, exit 0. Non-zero before that run exists is a wait, not a failure.'
+    fix_if: >-
+      a telemetry production hold (telemetry-smoke skipped): re-run after it clears; a red channel run: read its log and RCA (Decision 55), forward-fix by PR;
+      never deploy by hand and never dispatch the channel
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time read of this merge's deploy; the channel's own smoke jobs are the standing check.
+    after_merge: true
+    after_merge_reason: The channel deploys only main commits, after the next green full tier.
+    after_merge_due_days: 7
+  - step: 8
+    phase: post-deploy
+    action: >-
+      The alarm reads both production catalogs on its schedule. A successful convergence-health run on a commit that contains the build printed the line that only
+      a full read of both catalogs prints, and it did so after step 7's deploy, since a reader without the action prints NOT SERVED instead. The command also
+      prints every finding and the episode's result.
+    command: |-
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-live-column-drift-alarm.yaml) && test -n "$build" || exit 1
+      gh api 'repos/otl-labs/ontheloop/actions/workflows/convergence-health.yml/runs?status=success&branch=main&per_page=10' --jq '.workflow_runs[] | (.id|tostring) + " " + .head_sha' | {
+        while read -r id sha; do
+          git merge-base --is-ancestor "$build" "$sha" || continue
+          job=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.name=="health-check") | .id')
+          lines=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -aoE '\[convergence_health\] column_drift (compared|FINDING|NOT SERVED|failed|result).*')
+          echo "run $id $sha"; echo "$lines"
+          echo "$lines" | grep -q 'compared both catalogs: ' && exit 0
+        done
+        exit 1
+      }
+    expected: '"run <id> <sha>" and a line "column_drift compared both catalogs: N finding(s), M note(s)", exit 0. N above 0 still passes: the alarm works, and its rec carries the differences.'
+    fix_if: >-
+      only NOT SERVED lines: step 7 has not passed yet, wait. A "failed" line: read the error and RCA (Decision 55). A FINDING that names a table nobody changed:
+      tell the coordinator, and treat a wrong comparison as a defect of this build
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time read of the first scheduled runs; the hourly run itself is the standing check.
+    after_merge: true
+    after_merge_reason: The readers serve the action only after the channel deploys main, and the schedule runs main.
+    after_merge_due_days: 7
+  - step: 9
+    phase: post-deploy
+    action: >-
+      Decision 79 for the masked content reader, which bundles the generated file and uses nothing that changed in it. Its channel deploys only on the operator's
+      approval (Decision 272), so its next approved deploy ships the file; this build starts none.
+    command: |-
+      git fetch -q origin main && build=$(git log -1 --format=%H -G'^implementation_declared: true' origin/main -- docs/plans/PLAN-live-column-drift-alarm.yaml) && test -n "$build" || exit 1
+      ok=
+      for id in $(gh api 'repos/otl-labs/ontheloop/actions/workflows/deploy-telemetry-content.yml/runs?status=success&per_page=100' --jq '.workflow_runs[].id'); do
+        job=$(gh api "repos/otl-labs/ontheloop/actions/runs/$id/jobs" --jq '.jobs[] | select(.name=="record" and .conclusion=="success") | .id')
+        [ -n "$job" ] || continue
+        deployed=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$job/logs" | grep -oE 'LAMBDA_ARTIFACT_SHA: [0-9a-f]{40}' | head -1 | cut -d' ' -f2)
+        echo "run $id deployed $deployed"
+        git merge-base --is-ancestor "$build" "$deployed" && echo contains && ok=1
+        break
+      done
+      test -n "$ok"
+    expected: '"run <id> deployed <sha>" then contains, exit 0.'
+    fix_if: >-
+      no approved deploy since the merge: the row stays UNPROVEN under rec-5333, which owns the operator-gated case; tell the coordinator, never dispatch. A failed
+      deploy takes the content channel's own recovery
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time operator-gated deploy; a standing check cannot approve a deploy.
+    after_merge: true
+    after_merge_reason: Needs the operator's next approved deploy-telemetry-content run (Decision 272).
+    after_merge_due_days: 30
+test_obligations:
+  - source: src/common/ducklake_live_columns.py
+    behavior: one bound metadata statement answers names, types and nullability, and an empty catalog raises
+    verification_step: 2
+    test_selector: tests/common/test_ducklake_live_columns.py
+    red_green_expectation: red before (no module), green after
+  - source: src/common/ducklake_column_drift.py
+    behavior: each kind of difference is its own finding or note, for any declared warehouse
+    verification_step: 2
+    test_selector: tests/common/test_ducklake_column_drift.py
+    red_green_expectation: red before (no module), green after
+  - source: src/lambdas/ducklake_reader/handler.py
+    behavior: the ops reader serves the action on its warm connection
+    verification_step: 2
+    test_selector: tests/lambdas/ducklake_reader
+    red_green_expectation: red before (unknown action), green after
+  - source: src/lambdas/ducklake_reader/manifest.yaml
+    behavior: the ops reader's bundle holds the module
+    verification_step: 5
+    command: bin/venv-python -
+    red_green_expectation: red before (no manifest names it), green after
+  - source: src/lambdas/ducklake_telemetry_reader/handler.py
+    behavior: the telemetry reader serves exactly four actions, the new one among them
+    verification_step: 2
+    test_selector: tests/lambdas/ducklake_telemetry_reader
+    red_green_expectation: red before (three actions), green after
+  - source: src/lambdas/ducklake_telemetry_reader/manifest.yaml
+    behavior: the telemetry reader's bundle is the exact list
+    verification_step: 2
+    test_selector: tests/lambdas/ducklake_telemetry_reader
+    red_green_expectation: red before (the list lacks the module), green after
+  - source: docs/contracts/ducklake_reader.yaml
+    behavior: the contract names the action beside the reader that serves it
+    verification_step: 6
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: Contract text beside code; the contract checks read its shape on every run and no test reads its prose.
+  - source: docs/contracts/ducklake_telemetry_reader.yaml
+    behavior: the contract names the action beside the reader that serves it
+    verification_step: 6
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: Contract text beside code; the contract checks read its shape on every run and no test reads its prose.
+  - source: scripts/convergence_health/column_drift.py
+    behavior: one rec per episode, moved only by a full read of both catalogs
+    verification_step: 1
+    test_selector: tests/convergence_health/test_column_drift.py
+    red_green_expectation: red before (no module), green after
+  - source: scripts/convergence_health/__main__.py
+    behavior: the hourly step runs both sensors and either failure is red
+    verification_step: 1
+    test_selector: tests/convergence_health/test___main__.py
+    red_green_expectation: red before (one sensor), green after
+  - source: scripts/convergence_health/assert_probes.py
+    behavior: the probe's exit is 0, 1 or 2 as the measure says
+    verification_step: 1
+    test_selector: tests/convergence_health/test_column_drift.py
+    red_green_expectation: red before (no probe), green after
+  - source: ontheloop/agents/source_registry.yaml
+    behavior: the source's registered probe is an acceptance command the writer accepts
+    verification_step: 1
+    test_selector: tests/ops_portal/test_acceptance_closable.py
+    red_green_expectation: red before (unknown probe), green after
+  - source: scripts/checks/ops_governance/check_source_registry.py
+    behavior: the check reads the source name out of the new sensor file
+    verification_step: 4
+    command: bin/venv-python -m pytest -q tests/checks/ops_governance -k source_registry
+    waiver_reason: One path joins a list of scanned files; the census tests of step 1 fail while the new closer's file is unknown.
+  - source: config/ops_verbs/field_semantics.yaml
+    behavior: the generated projection
+    verification_step: 4
+    command: bin/venv-python -m scripts.schema_to_field_semantics
+    waiver_reason: Generated from the contracts; the drift check compares it with them on every run.
+constraints:
+  - Alarm, not gate (Decision 55). Nothing here repairs a table; repair stays with the admin maintenance actions.
+  - No new workflow, job, schedule, permission, Terraform or caller SQL (Decision 84 I-3). The hourly step's command line stays as it is.
+  - No in-code cadence gate. The read is small (context), and a gate would hide a sensor that stopped working.
+  - A rec that this alarm files is closed by the alarm; no plan or merge ever names one in a Resolves trailer.
+  - Steps 7 to 9 are proven in docs/plans/proof/live-column-drift-alarm.yaml; the Resolves trailer rides the proof PR that makes every row PASS, never the build PR.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Place: the convergence-health step --ducklake-drift already runs hourly as CI's role and reads the warehouse. Not --sensor-liveness, which the heartbeat step follows, so a failed read there would look like a dead monitor."
+  - "rec-4094 (partition layout, planned, not built) stays separate: another property, its own rec source, one outcome each. Its plan predates this one and adds a reader action and a workflow of its own; it should be refreshed onto this action pattern and this hourly step before it is built."
+  - "Undeclared live columns are findings because provisioning already refuses them (check_existing_tables in src/common/ducklake_telemetry_provision.py)."
+  - "Declared NOT NULL but nullable live is a note: the event tables' DDL holds only their key columns NOT NULL, and title of ops_recommendations is the known case (rec-4171)."
+  - "Measured 2027-01-02 on PostgreSQL 16 with DuckDB 1.5.4 and every declared table: a cold attach reads 573 KB from the catalog, the first schema read 46 KB, a warm one 469 bytes, with no per-file statistics query. Both readers cold every hour is under 1 GB a month of Neon's 500 GB (Decision 88 cl.1)."
+  - "Read live 2027-01-02 through the session's route: column names match the contracts on the four ops tables with rows. Live types, nullability and the telemetry catalog are UNPROVEN until step 8, since no served read shows them today."
+  - "First runs: between the merge and the deploy both readers answer 400 with their action list, which the sensor prints as NOT SERVED and exits 0. ducklake_code_drift already alarms when deployed code stays behind main."
+  - "The pending columns come from the sidecar through validate_reconcile_pending_gate's own loader, so the gate and the alarm read one list."
+  - "Adopters: src/common, both readers, scripts/rec_episode.py and scripts/telemetry_capture ship; scripts/convergence_health does not, so a release gives them the action and the comparison, not our hourly run."
+  - "rec-7811's build (PR 4204) moves scripts.paths into the package. If it is on main first, import the new name; that is the only edit."
+  - "Coverage homes: tests/convergence_health/test_assert_probes.py kept (the new probe's cases sit with the sensor's tests) and tests/test_ducklake_reader_handler.py kept."
+  - "Saved checks kept as they are, since the test files they name gain cases and lose none: budget-audit-fallback-closable, capture-verify-latest-tree, closable-acceptance-rule, closure-basis-gate-and-census, convergence-assert-record-probe, convergence-health-assert-aliases, every-close-carries-a-record-gate, every-close-carries-a-record, every-closing-call-passes-a-record, machine-filer-acceptance-closable, rec-pause-and-blockers, refused-close-ends-red, registered-probe-helper, registered-probe-not-restated, self-closing-sensor-probes-closable, telemetry-reader-drops-connection-after-oom, telemetry-reader-no-content-bundle, telemetry-reader-served-verbs, telemetry-security-cost-closable."
+  - "red_overlap 2027-01-02: blocked by rec-8157 (slo_breached, no shared file). Deferral: its repair is on main (PR 4326, 45ca3e49b) and waits for its closure."
+  - "Breadth, declared: 373 test modules, predicted test half 489 to 1,888 s of 1,110 s, which the tool calls a breach. About 250 of them come from source_registry.yaml alone, which the alarm cannot do without, so a split would not clear it. PR 4184 (508 modules, also called a breach) took 536 and 671 s. If the build's fast tier does breach, stop and report."
+  - "Prototype outside the repository, project folder rec-8195/prototype.patch on e59cb7c5b: steps 1 to 5 pass on it."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - The tests and the fixture first; they go red because the modules and the action do not exist.
+  - The two src/common modules, both handlers and both manifests, then both reader contracts.
+  - The sensor, its commands and its probe; the source registry entry and the scanned path; then regenerate config/ops_verbs/field_semantics.yaml.
+  - >-
+    Record weakening_dispositions in this plan for the two exact lists that gain the new name, as planned-change citing acceptance_criteria[4]:
+    the action list in tests/lambdas/ducklake_telemetry_reader/test_handler.py, and the bundle list in test_packaging.py if the marker guard names it.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - After the merge, steps 7 to 9 and the proof file, per docs/contracts/post-merge-proof.yaml; an UNPROVEN row carries the open rec that owns its proof.
+  - 'Report: what was implemented, verification results'
+rollback: >-
+  Revert the build commit; the channel redeploys both readers without the action, and an open live_column_drift rec is then closed by hand. No stored data changes.
