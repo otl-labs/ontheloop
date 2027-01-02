@@ -15,7 +15,7 @@ phase: >-
 closes_criteria: []
 amends: []
 introduces: []
-cites: [dec:100, dec:181, dec:235, dec:237, dec:252, dec:256, dec:283, dec:290]
+cites: [dec:100, dec:181, dec:223, dec:235, dec:237, dec:252, dec:256, dec:282, dec:283, dec:290]
 scope:
   - file: terraform/organization/cost_view.tf
     action: Create
@@ -145,7 +145,8 @@ verification_plan:
       the plan PR; the build only reads them there, and in the usual order they are older than the build. The block reads
       AWS's own Cost Explorer (Decision 100): AWS's Cost and Usage Report could carry past months only after a new report, a
       delivery grant and a support case answered before SIT moves. The window is the current month and the 13 before it, all
-      that Cost Explorer holds (https://docs.aws.amazon.com/cost-management/latest/userguide/ce-what-is.html). It writes four files to a dated folder of the private
+      that Cost Explorer holds (https://docs.aws.amazon.com/cost-management/latest/userguide/ce-what-is.html), asked for in
+      two halves, since no AWS page says whether one request may span more than 12 months. It writes four files to a dated folder of the private
       data-lake bucket and prints counts, the first month with spend and whether the last full month is final, never a figure or an account
       number.
     command: |
@@ -159,7 +160,7 @@ verification_plan:
       import datetime, json, subprocess, sys
       today = datetime.datetime.now(datetime.timezone.utc).date()
       back = today.year * 12 + today.month - 1 - 13
-      start = f"{back // 12}-{back % 12 + 1:02d}-01"
+      start, half = (f"{m // 12}-{m % 12 + 1:02d}-01" for m in (back, back + 7))
       last = (today.replace(day=1) - datetime.timedelta(days=1)).strftime("%Y-%m")
       VIEWS = {
           "monthly-account-service": ("MONTHLY", ["LINKED_ACCOUNT", "SERVICE"]),
@@ -168,25 +169,28 @@ verification_plan:
           "daily-account-service": ("DAILY", ["LINKED_ACCOUNT", "SERVICE"]),
       }
       for name, (grain, groups) in VIEWS.items():
-          ask = {"TimePeriod": {"Start": start, "End": today.isoformat()}, "Granularity": grain,
+          ask = {"Granularity": grain,
                  "Metrics": ["UnblendedCost", "AmortizedCost", "UsageQuantity"],
                  "GroupBy": [{"Type": "DIMENSION", "Key": k} for k in groups]}
           pages, rows, first, final = [], 0, "", "no"
-          while True:
-              out = subprocess.run(["aws", "ce", "get-cost-and-usage", "--region", "us-east-1", "--output", "json",
-                                    "--cli-input-json", json.dumps(ask)], check=True, stdout=subprocess.PIPE).stdout
-              page = json.loads(out)
-              pages.append(page)
-              for period in page["ResultsByTime"]:
-                  rows += len(period["Groups"])
-                  day = period["TimePeriod"]["Start"]
-                  if period["Groups"] and not first:
-                      first = day[:7]
-                  if day[:7] == last and not period["Estimated"]:
-                      final = "yes"
-              if not page.get("NextPageToken"):
-                  break
-              ask["NextPageToken"] = page["NextPageToken"]
+          for begin, end in ((start, half), (half, today.isoformat())):
+              ask["TimePeriod"] = {"Start": begin, "End": end}
+              ask.pop("NextPageToken", None)
+              while True:
+                  out = subprocess.run(["aws", "ce", "get-cost-and-usage", "--region", "us-east-1", "--output", "json",
+                                        "--cli-input-json", json.dumps(ask)], check=True, stdout=subprocess.PIPE).stdout
+                  page = json.loads(out)
+                  pages.append(page)
+                  for period in page["ResultsByTime"]:
+                      rows += len(period["Groups"])
+                      day = period["TimePeriod"]["Start"]
+                      if period["Groups"] and not first:
+                          first = day[:7]
+                      if day[:7] == last and not period["Estimated"]:
+                          final = "yes"
+                  if not page.get("NextPageToken"):
+                      break
+                  ask["NextPageToken"] = page["NextPageToken"]
           if not rows:
               sys.exit(f"{name}: no rows")
           with open(f"{sys.argv[1]}/{name}.json", "w", encoding="utf-8") as handle:
@@ -383,11 +387,11 @@ context:
   - "Later: rec-7933 retires production's hand-made alerts a month after rec-5065; rec-5065 repeats VP 6's block just before production joins. Red overlap: clear, no reds (2026-12-31)."
   - "Residual: the saved history sits in the data-lake bucket, which is closed to the public but readable by the CI and agent roles that already read all of it; accepted: amounts by service, no personal data."
   - >-
-    Decision-scout rounds 5 and 6 NO_FLAGS; rounds 1 to 4 FLAGS_FOUND, no BLOCK, folded: 252 (the export leaves sittings/; the Update records role,
+    Decision-scout rounds 5 and 6 NO_FLAGS; rounds 1 to 4 and 7 FLAGS_FOUND, no BLOCK, folded: 252 (the export leaves sittings/; the Update records role,
     grant, export check, budget-line exception and rollback; VP 7 checks the account first; VP 9 stops on a refused verb;
     management_admin.tf's header corrected; the folder's CLAUDE.md, at its byte cap,
-    stays unedited), 100 (why a pasted block), 181 (ModifyBudget also deletes a budget). CITE 100, 181, 235, 237, 252, 256, 283, 290.
-    Decisions triaged: 280 of 280. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.9 2/5 -- It gives the operator, as arbiter of
+    stays unedited), 100 (why a pasted block: VP 6; round 7's one flag), 181 (ModifyBudget also deletes a budget). CITE 100, 181, 223, 235, 237, 252, 256, 282, 283, 290.
+    Decisions triaged: 288 of 288. Roadmap items intersected: 4; CONFLICT: 0; RELATED: 4. Serves: NS.9 2/5 -- It gives the operator, as arbiter of
     acceptable cost, one place to read spend; it adds no approval gate, so the link is indirect.
 item_outcomes:
   pipeline: false
@@ -488,6 +492,8 @@ gate_rounds:
       - {id: "12l:closes_criteria", severity: nit, origin: mechanical, anchor: "closes_criteria", subject: "Nothing to do: the phase line says why no criterion closes", disposition: build-note}
       - {id: "5c:verification_plan[step=6]", severity: nit, origin: judgement, anchor: "verification_plan[step=6]", subject: "Nothing to do at build: AccessDenied in VP 6 is a named stop that the planning thread handles", disposition: build-note}
       - {id: "12o:verification_plan[step=5]", severity: nit, origin: judgement, anchor: "verification_plan[step=5]", subject: "Nothing to do: VP 5 is met by main's covering run (Decision 325 cl.5)", disposition: build-note}
+  - {gate: decision-scout, round: 7, verdict: FLAGS_FOUND, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165160574814", scout_input_fingerprint: "v1:7e2176232f194f210472fcc3dde99c7691fb6b3c6356d1824fd14660f3452d29"}  # pragma: allowlist secret
+  - {gate: wording-check, round: 3, verdict: PASS, digest: c7680dc1de5d9d1eafde6bca779cef6ad5ecceb9405dceb3a784838a7caeaa43, base: c1c8be245371801d1abab0ef93b63bdcaf1e0f95, selection: complete}  # pragma: allowlist secret
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
