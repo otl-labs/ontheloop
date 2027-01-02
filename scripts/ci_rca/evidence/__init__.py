@@ -54,20 +54,10 @@ _EVIDENCE_PREFIX = "ci-rca-evidence"
 
 
 def _resolve_bucket() -> str:
-    """Resolve agent-logs S3 bucket via config or S3_LOG_BUCKET env override."""
+    """The agent-logs bucket: S3_LOG_BUCKET, else the personal settings file, else empty."""
     env = os.environ.get("S3_LOG_BUCKET", "").strip()
     if env:
         return env
-    try:
-        if str(ROOT) not in sys.path:
-            sys.path.insert(0, str(ROOT))
-        from src.common.config import Config
-
-        val = Config().get("aws.s3_agent_logs_bucket", "")
-        if val:
-            return val
-    except Exception:
-        pass
     try:
         personal_cfg = ROOT / role_rel("config_personal")
         if personal_cfg.exists():
