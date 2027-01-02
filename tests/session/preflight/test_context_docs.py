@@ -17,6 +17,7 @@ from scripts import paths
 from scripts.checks._common import status_diff_base
 from scripts.contract_rules import parse_yaml
 from scripts.history_scrub import commit_map
+from scripts.preflight import endstate_drift
 from scripts.preflight.roadmap_state import _slim_roadmap_state
 
 boto3 = pytest.importorskip("boto3")
@@ -206,7 +207,7 @@ class TestEndstateDrift:
         roadmap = self._make_old_roadmap_yaml()
         self._setup_tmpdir(_project(), context, roadmap)
 
-        result = _preflight._check_endstate_drift()
+        result = endstate_drift._check_endstate_drift()
 
         assert result["stale"] is False
         assert result["current_hash"] == current_hash
@@ -226,7 +227,7 @@ class TestEndstateDrift:
         with (
             patch("session_preflight.subprocess.run", return_value=git_result),
         ):
-            result = _preflight._check_endstate_drift()
+            result = endstate_drift._check_endstate_drift()
 
         assert result["stale"] is True
         assert self._NEW_ID in result["new_ids"]
@@ -239,7 +240,7 @@ class TestEndstateDrift:
         roadmap = self._make_completed_roadmap_yaml()
         self._setup_tmpdir(_project(), context, roadmap)
 
-        result = _preflight._check_endstate_drift()
+        result = endstate_drift._check_endstate_drift()
 
         assert result["stale"] is False
         assert result["new_ids"] == []
@@ -265,11 +266,12 @@ class TestEndstateDriftParser:
         git_result.returncode = 0
         git_result.stdout = old_roadmap_yaml
 
+        paths.role("roadmap")  # the role tables are read once per process, and that is no parse of the roadmap
         log = install_yaml_parse_spy(monkeypatch)
         with (
             patch("session_preflight.subprocess.run", return_value=git_result),
         ):
-            result = _preflight._check_endstate_drift()
+            result = endstate_drift._check_endstate_drift()
 
         assert result["stale"] is True
         assert result["reason"] == "stamp_ref_new_ids_named"
@@ -310,7 +312,7 @@ class TestEndstateStampRefResolves:
         with (
             patch("session_preflight.subprocess.run", side_effect=_record),
         ):
-            result = _preflight._check_endstate_drift()
+            result = endstate_drift._check_endstate_drift()
         return result, recorded
 
     def _recorded_show_ref(self, recorded: list[list[str]]) -> str:

@@ -63,8 +63,8 @@ def test_the_entry_loads_without_the_modules_behind_the_sections() -> None:
     code = (
         "import sys; sys.modules.update(dict.fromkeys(['scripts.preflight._repository_sections', "
         "'scripts.preflight.ci_rca_gauges', 'scripts.preflight.ci_rca_section', 'scripts.preflight.ci_rca_signals', "
-        "'scripts.preflight.convergence', 'scripts.preflight.correlation', 'scripts.preflight.dependabot', "
-        "'scripts.preflight.roadmap_state', "
+        "'scripts.preflight.convergence', 'scripts.preflight.correlation', 'scripts.preflight.data_quality', "
+        "'scripts.preflight.dependabot', 'scripts.preflight.endstate_drift', 'scripts.preflight.roadmap_state', "
         "'scripts.roadmap.platform_roadmap'])); "
         "import scripts.session.preflight"
     )
@@ -178,6 +178,51 @@ def test_the_convergence_record_is_a_section(capsys: pytest.CaptureFixture[str])
     printed = capsys.readouterr().err
     assert "Convergence sensor liveness alert: latest convergence-health.yml run concluded 'failure'" in printed
     assert "Convergence RCA gap alert: record red 5.0h (commit abcdef01)" in printed
+
+
+def test_the_convergence_alerts_get_the_inputs_they_are_given() -> None:
+    health, rows = {"status": "red"}, [{"id": "rec-1"}]
+    signals = "scripts.preflight.ci_rca_signals._check_convergence"
+    (section,) = (s for s in _repository_sections.SECTIONS if s.name == "convergence")
+    with (
+        patch("scripts.preflight.convergence.check_terraform_pending", return_value=(True, health)),
+        patch(f"{signals}_sensor_liveness", return_value=None) as liveness,
+        patch(f"{signals}_rca_gap", return_value=None) as gap,
+    ):
+        section.collect(Inputs("slim", "ok", rows, [], None))
+    liveness.assert_called_once_with("ok")
+    gap.assert_called_once_with(health, rows)
+
+
+def test_data_quality_and_end_state_drift_are_sections(capsys: pytest.CaptureFixture[str]) -> None:
+    last_run = {"verdict": "FAIL", "failed": 2, "timestamp": "2027-01-01"}
+    coverage = {"tables_covered": 3, "checks_defined": 9, "last_run": last_run}
+    drift = {"stale": True, "new_ids": ["T9.1"], "reason": "stamp_ref_new_ids_named", "stamp_ref": "abc1234"}
+    with (
+        patch("scripts.preflight.data_quality.check_data_quality_coverage", return_value=coverage) as read,
+        patch("scripts.preflight.endstate_drift._check_endstate_drift", return_value=drift),
+    ):
+        _, report = _run_main()
+    read.assert_called_once_with()
+    assert (report["data_quality"], report["endstate_drift"]) == (coverage, drift)
+    states = report["repository_sections"]["sections"]
+    assert states["data quality"] == states["end-state drift"] == {"status": "ok"}
+    out, err = capsys.readouterr()
+    assert "Data quality: 9 checks across 3 tables" in out and "data-quality last run verdict=FAIL" in err
+    assert "Platform End-State fingerprint stale" in err and "(new ids: ['T9.1'])" in err
+
+
+def test_a_health_check_prints_what_the_sections_say(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sections.show_health()
+    assert "Data quality: " in capsys.readouterr().out
+    monkeypatch.setattr(_repository_sections, "SECTIONS", 7)
+    sections.show_health()
+    assert capsys.readouterr().out.startswith("CRITICAL: scripts.preflight._repository_sections cannot be used: TypeError")
+    monkeypatch.setattr(sections, "REPOSITORY_SECTIONS", "scripts.preflight._no_such_module")
+    sections.show_health()
+    assert capsys.readouterr() == ("", "")
 
 
 def test_the_ci_root_cause_signals_are_sections(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

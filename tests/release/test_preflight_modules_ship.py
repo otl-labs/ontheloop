@@ -134,6 +134,20 @@ def test_the_generic_modules_import_only_shipped_code() -> None:
     assert sorted(edge for edge in side.edges if modules & set(edge)) == []
 
 
+def test_context_docs_imports_only_shipped_code() -> None:
+    row = release_table.load(_common.ROOT / release_table.CONTRACT_REL).resolve("scripts/preflight/context_docs.py")
+    assert row and (row.kind, row.bucket) == ("bucket", "core_engine")
+    edges = release_import_boundary.read_side(_common.ROOT).edges
+    assert sorted(edge for edge in edges if "scripts.preflight.context_docs" in edge) == []
+    code = (
+        "import sys; sys.modules['scripts.data_quality_runner'] = None; from scripts.preflight import context_docs; "
+        "print(sorted(context_docs.read_context_files(4)))"
+    )
+    done = subprocess.run([sys.executable, "-c", code], cwd=_CHECKOUT, capture_output=True, text=True, encoding="utf-8")
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == "['open_decisions_count', 'recommendations_count', 'roadmap_phase']\n"
+
+
 def test_the_entry_no_longer_passes_on_the_log_stores_names() -> None:
     assert [name for name in ("get_backend", "read_jsonl") if hasattr(preflight, name)] == []
 

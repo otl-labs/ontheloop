@@ -50,8 +50,10 @@ from scripts.preflight import (
     context_docs,
     convergence,
     correlation,
+    data_quality,
     dependabot,
     emergent_north_star,
+    endstate_drift,
     env_git,
     priority_queue,
     recs_cache,
@@ -191,8 +193,6 @@ FROZEN_EXPORTS = frozenset(
         "print_priority_queue",
         # context_docs
         "read_context_files",
-        "check_data_quality_coverage",
-        "_check_endstate_drift",
         "_scan_provisional_contracts",
         # facade-resident
         "main",
@@ -247,6 +247,8 @@ SECTION_EXPORTS = {
         "correlate_ci_rca_with_main",
         "surface_queue_relevance_triage",
     ),
+    "scripts.preflight.data_quality": ("check_data_quality_coverage",),
+    "scripts.preflight.endstate_drift": ("_check_endstate_drift",),
     "scripts.preflight.roadmap_state": ("_slim_roadmap_state",),
 }
 
@@ -322,9 +324,9 @@ def _base_stub_specs() -> list[tuple[object, str, object]]:
                 "recommendations_count": 0,
             },
         ),
-        (context_docs, "check_data_quality_coverage", {"tables_covered": 0, "checks_defined": 0, "last_run": None}),
+        (data_quality, "check_data_quality_coverage", {"tables_covered": 0, "checks_defined": 0, "last_run": None}),
         (
-            context_docs,
+            endstate_drift,
             "_check_endstate_drift",
             {"stale": False, "synthesized_hash": None, "current_hash": None, "new_ids": []},
         ),

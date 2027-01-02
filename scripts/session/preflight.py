@@ -60,10 +60,7 @@ from scripts.preflight.aws_infra import (  # noqa: F401
     check_credentials,
 )
 from scripts.preflight.context_docs import (  # noqa: F401
-    _check_endstate_drift,
     _scan_provisional_contracts,
-    check_data_quality_coverage,
-    print_data_quality_health,
     read_context_files,
 )
 from scripts.preflight.env_git import (  # noqa: F401
@@ -96,8 +93,6 @@ from scripts.sync.ops import _rebuild_local_cache as _sync_ops_pull  # noqa: F40
 
 def main(roadmap_detail: str = "slim") -> int:
     session_start = datetime.now(timezone.utc).isoformat()
-
-    context_docs.print_data_quality_health()
 
     venv_ok = env_git.check_venv()
     if not venv_ok:
@@ -220,7 +215,6 @@ def main(roadmap_detail: str = "slim") -> int:
         "recent_main_commits": recent_main_commits,
         "friction_patterns": [],
         "recommendation_sync": recommendation_sync,
-        "data_quality": context_docs.check_data_quality_coverage(),
         "context": context,
         "session_start": session_start,
     }
@@ -240,10 +234,6 @@ def main(roadmap_detail: str = "slim") -> int:
     summary.print_budget_bypass_alert(budget_bypass_alert)
     report["budget_breach_summary"] = budget_breach_summary
     summary.print_budget_breach_summary(budget_breach_summary)
-
-    endstate_drift = context_docs._check_endstate_drift()
-    report["endstate_drift"] = endstate_drift
-    summary.print_endstate_drift_advisory(endstate_drift)
 
     # Fail-open prose-context advisory (Decision 110/62/59); never affects the exit code below.
     report["prose_context"] = prose_context.measure_prose_context()
@@ -265,7 +255,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--health",
         action="store_true",
-        help=("Run only the data-quality health check and print the telemetry-store gauge. Exits 0."),
+        help="Print only what the sections say for a health check, and the telemetry-store gauge. Exits 0.",
     )
     parser.add_argument(
         "--roadmap-detail",
@@ -280,7 +270,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     if args.health:
-        context_docs.print_data_quality_health()
+        sections.show_health()
         print(telemetry_health.format_gauge(telemetry_health.check_telemetry_health()))
         sys.exit(0)
 

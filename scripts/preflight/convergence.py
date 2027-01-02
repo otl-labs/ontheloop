@@ -10,6 +10,10 @@ from scripts.preflight.sections import Inputs
 
 
 def read_state(inputs: Inputs) -> dict[str, Any]:
+    """The section's four keys: the record's pending state and health, and the two alerts.
+
+    The sensor alert needs creds_status and the gap alert recs_rows, the only inputs read here; either is null without them.
+    """
     pending, health = check_terraform_pending()
     return {
         "terraform_pending": pending,
@@ -20,6 +24,7 @@ def read_state(inputs: Inputs) -> dict[str, Any]:
 
 
 def show(values: dict[str, Any]) -> None:
+    """Print the two alerts of read_state to stderr; an alert that is null prints nothing."""
     print_convergence_sensor_liveness_alert(values["convergence_sensor_liveness_alert"])
     print_convergence_rca_gap_alert(values["convergence_rca_gap_alert"])
 

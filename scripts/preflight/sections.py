@@ -39,9 +39,11 @@ SECTION_KEYS = (
     "convergence_health",
     "convergence_rca_gap_alert",
     "convergence_sensor_liveness_alert",
+    "data_quality",
     "dedup_effectiveness_escalation",
     "dedup_effectiveness_gauge",
     "dependabot_stranded_prs",
+    "endstate_drift",
     "forward_fix_recursion_alert",
     "platform_roadmap",
     "s3_log_bucket_set",
@@ -65,13 +67,17 @@ class Inputs:
 
 @dataclass(frozen=True)
 class Section:
-    """One section. Only one that may close a rec gives refused_closes, which names the keys whose close was refused."""
+    """One section. Only one that may close a rec gives refused_closes, which names the keys whose close was refused.
+
+    health prints what the section has to say when preflight runs for a health check alone.
+    """
 
     name: str
     keys: tuple[str, ...]
     collect: Callable[[Inputs], dict[str, Any]]
     show: Callable[[dict[str, Any]], None]
     refused_closes: Callable[[dict[str, Any]], list[str]] | None = None
+    health: Callable[[], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -99,8 +105,8 @@ def _collect_one(section: Section, inputs: Inputs) -> tuple[Section, dict[str, A
         return section, {}, _reason(exc)
 
 
-def collect(inputs: Inputs) -> Collected:
-    """Load the repository's sections and run them side by side, four at a time at most."""
+def _load() -> tuple[Section, ...] | Collected:
+    """The repository's sections, or the state that stands for having none."""
     try:
         if importlib.util.find_spec(REPOSITORY_SECTIONS) is None:
             return Collected("not_installed")
@@ -109,6 +115,30 @@ def collect(inputs: Inputs) -> Collected:
             raise TypeError(f"SECTIONS holds entries that are no Section: {strays}")
     except Exception as exc:  # noqa: BLE001 -- never read as absent: add_to names the reason and preflight exits 1
         return Collected("failed", _reason(exc))
+    return sections
+
+
+def _print_unusable(collected: Collected) -> None:
+    print(f"CRITICAL: {REPOSITORY_SECTIONS} cannot be used: {collected.reason}")
+
+
+def show_health() -> None:
+    """Print what each section has to say for a health check, without reading or writing a report."""
+    sections = _load()
+    if isinstance(sections, Collected):
+        if sections.status == "failed":
+            _print_unusable(sections)
+        return
+    for section in sections:
+        if section.health is not None:
+            section.health()
+
+
+def collect(inputs: Inputs) -> Collected:
+    """Load the repository's sections and run them side by side, four at a time at most."""
+    sections = _load()
+    if isinstance(sections, Collected):
+        return sections
     with ThreadPoolExecutor(max_workers=4) as pool:
         # A worker starts without the caller's context, which names the project (use_project), so each run brings a copy.
         runs = [pool.submit(copy_context().run, _collect_one, section, inputs) for section in sections]
@@ -147,5 +177,5 @@ def add_to(report: dict[str, Any], collected: Collected) -> bool:
     }
     report[REPORT_KEY] |= {k: v for k, v in {"unavailable": unavailable, "refused_closes": refused}.items() if v}
     if unusable:
-        print(f"CRITICAL: {REPOSITORY_SECTIONS} cannot be used: {collected.reason}")
+        _print_unusable(collected)
     return not unusable and not refused

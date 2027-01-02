@@ -200,7 +200,7 @@ class TestRecsReadStatusDegradation:
                 },
             ),
             patch(
-                "scripts.preflight.context_docs.check_data_quality_coverage",
+                "scripts.preflight.data_quality.check_data_quality_coverage",
                 return_value={"tables_covered": 0, "checks_defined": 0, "last_run": None},
             ),
             patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
