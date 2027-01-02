@@ -34,7 +34,7 @@ TOOLING_FILES: tuple[str, ...] = (
 
 
 def layer_input() -> str:
-    from scripts.paths import role_rel
+    from ontheloop.paths import role_rel
 
     return role_rel("ducklake_version")
 
