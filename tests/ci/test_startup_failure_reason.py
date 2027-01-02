@@ -187,4 +187,5 @@ def test_without_a_repository_name_the_reason_is_unknown(
     monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
     with use_project(make_fixture_project(tmp_path)):
         assert sfr.run(["--sha", SHA], fake([], [])) == 2
-    assert "ports.change_surface.github.repository" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "nothing read" in err and "ports.change_surface.github.repository" in err

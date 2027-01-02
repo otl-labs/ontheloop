@@ -10,6 +10,7 @@ from ontheloop.paths import roots
 from scripts import github_repository
 from scripts.checks.roadmap import _plan_sidecar_approval
 from scripts.checks.verification import _loosening_approval, validate_merge_step
+from scripts.convergence_health import approvals, assert_probes
 from scripts.roadmap import approved_text_github, approved_words
 from scripts.roadmap import approved_text_provenance as prov
 from tests.fixtures import merge_step_repos as fx
@@ -113,3 +114,22 @@ def test_each_approval_check_names_the_projects_repository(monkeypatch: pytest.M
     _loosening_approval.read_approval("demo", sidecar, tmp_path, False, prov.Deadline(30))
     validate_merge_step._sidecar_provenance("demo", sidecar, tmp_path, False, prov.Deadline(30))
     assert asked == ["otl-labs/ontheloop"] * 3
+
+
+@pytest.mark.parametrize(
+    "query", ["find_stuck_gated_approvals", "find_unfinished_apply", "find_reconcile_runs_since", "diagnose_stuck_approvals"]
+)
+def test_an_approvals_query_without_a_name_raises_and_asks_nothing(fixture_project: Path, query: str) -> None:
+    asked: list[str] = []
+    with pytest.raises(github_repository.RepositoryUnknown, match="ports.change_surface.github.repository"):
+        getattr(approvals, query)(gh_caller=asked.append)
+    assert asked == []
+
+
+def test_the_converged_probe_without_a_name_is_unmeasurable(
+    monkeypatch: pytest.MonkeyPatch, fixture_project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("GH_TOKEN", "test-token")
+    monkeypatch.setattr(assert_probes, "read_convergence_record", lambda _client: {"status": "green"})
+    assert assert_probes.main_assert_converged(s3_client=None, gh_caller=lambda _url: {}) == 2
+    assert "RepositoryUnknown" in capsys.readouterr().out

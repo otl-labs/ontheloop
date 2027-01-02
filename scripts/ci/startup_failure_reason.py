@@ -118,8 +118,11 @@ def run(argv: list[str], get: Get | None = None) -> int:
         repo = args.repo or github_repository.full_name()
         sha = args.sha or head_sha_of_pr(get, repo, args.pr)
         found = find_startup_failures(get, repo, sha)
-    except (ReadError, github_repository.RepositoryUnknown) as exc:
+    except ReadError as exc:
         print(f"startup_failure_reason: UNKNOWN, read failed: {exc}", file=sys.stderr)
+        return 2
+    except github_repository.RepositoryUnknown as exc:
+        print(f"startup_failure_reason: UNKNOWN, nothing read: {exc}", file=sys.stderr)
         return 2
     print("\n".join(render(found, repo)))
     return 1 if found else 0
