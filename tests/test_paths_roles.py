@@ -363,3 +363,4 @@ def test_table_from_reads_the_split_tables_the_former_one_or_none() -> None:
     former = table_from({FORMER_TABLE: _VALID}.get, "ontheloop", "r")
     assert former is not None and set(former.roles) == {"a"}
     assert table_from({}.get, "ontheloop", "r") is None
+# timing trial, never merged

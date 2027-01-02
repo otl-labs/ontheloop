@@ -223,3 +223,4 @@ def test_an_unreadable_base_sidecar_binds_nothing_and_an_unreadable_plan_drafts_
     (root / "docs/plans/approved/lb.yaml").write_text(_sidecar("lb", [("docs/x.md", "b")]), encoding="utf-8")
     (root / "docs/plans/PLAN-lb.yaml").write_text("- a\nb: [", encoding="utf-8")
     assert _run(root, base, ["docs/plans/approved/lb.yaml"])[0] == []
+# timing trial, never merged

@@ -30,3 +30,4 @@ def suite_temp_root() -> Iterator[None]:
         yield
     finally:
         os.environ.pop(_ENV, None)
+# timing trial, never merged

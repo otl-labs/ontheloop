@@ -513,3 +513,4 @@ def validate_decision_entry_conformance(
         plural = "y" if len(new_numbers) == 1 else "ies"
         print(f"  PASS: {len(new_numbers)} new decision entr{plural} conform to the canonical grammar ({new_numbers}).")
     registry.examined(len(new_numbers) + superseded_checked, unit="decision_entries_checked")
+# timing trial, never merged

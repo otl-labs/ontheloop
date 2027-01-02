@@ -265,3 +265,4 @@ ENTRIES: tuple[Entry, ...] = (
         full_segment="full_after_lint",
     ),
 )
+# timing trial, never merged

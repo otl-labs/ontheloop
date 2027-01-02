@@ -50,3 +50,4 @@ def _lazy_attr(name: str) -> str:
 
 if not TYPE_CHECKING:
     __getattr__ = _lazy_attr
+# timing trial, never merged

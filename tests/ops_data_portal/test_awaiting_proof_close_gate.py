@@ -94,3 +94,4 @@ def test_other_writes_and_untagged_closes_pass() -> None:
             assert update_rec("rec-1", updates, acceptance_verdict=record) is True, updates
         assert write.called, updates
     assert not awaits_proof({"tags": None}) and awaits_proof({"tags": [AWAITING_PROOF_TAG]})
+# timing trial, never merged

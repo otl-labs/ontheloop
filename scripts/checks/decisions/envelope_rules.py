@@ -260,3 +260,4 @@ def malformed_envelope_detail(block: str, placeholder: bool = False) -> str:
     if not isinstance(data, dict):
         return "the envelope is not a YAML mapping"
     return _shape_detail(data)
+# timing trial, never merged

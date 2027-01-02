@@ -297,3 +297,4 @@ def declared_plan(root: Path, sha: str) -> str | None:
         ):
             return found.group(1)
     return None
+# timing trial, never merged

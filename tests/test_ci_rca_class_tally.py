@@ -393,3 +393,4 @@ def test_reconcile_names_why_a_red_is_unkeyed(extra: dict, reason: str) -> None:
     report, code = class_tally.reconcile(warehouse, NOW - timedelta(days=7), NOW)
     assert code == 0
     assert report["unkeyed"] == [{"id": "rec-1", "reason": reason}, {"id": "rec-2", "reason": "no_bundle"}]
+# timing trial, never merged

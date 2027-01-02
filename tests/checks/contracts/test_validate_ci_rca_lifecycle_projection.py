@@ -348,3 +348,4 @@ class TestPassLineOutput:
         out = capsys.readouterr().out
         expected = "  PASS: ci-rca-lifecycle.yaml projection_fields, escape_class enum, and watched_workflow_set all resolve."
         assert expected in out
+# timing trial, never merged

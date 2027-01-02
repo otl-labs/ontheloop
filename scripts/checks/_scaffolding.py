@@ -268,3 +268,4 @@ def run_coverage_check(changed_files: list[str] | None = None) -> None:
     for f in uncovered:
         print(f"  - {f}")
     print("\n(Advisory only -- this does not fail the build.)")
+# timing trial, never merged

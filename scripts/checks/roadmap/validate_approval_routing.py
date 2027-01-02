@@ -137,3 +137,4 @@ def validate_approval_routing(
         failed.append("Approval routing")
     elif not findings:
         print("  PASS: no gated change lacks a binding sidecar")
+# timing trial, never merged

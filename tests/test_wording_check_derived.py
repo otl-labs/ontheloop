@@ -199,3 +199,4 @@ def test_a_generator_value_that_is_not_a_command_is_a_reason(tmp_path: Path, val
 def test_this_repository_lists_the_generated_files_that_gated_wording_feeds() -> None:
     listed = wcd.generators(Path(__file__).resolve().parents[1])
     assert {"docs/decisions-index.json", "config/release/tier_b_decisions.yaml", _COPY} <= listed.keys()
+# timing trial, never merged

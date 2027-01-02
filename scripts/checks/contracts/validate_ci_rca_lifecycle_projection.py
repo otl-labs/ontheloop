@@ -163,3 +163,4 @@ def validate_ci_rca_lifecycle_projection(failed: list[str], *, contracts_dir: Pa
 
     if len(failed) == error_count_before:
         print(f"  PASS: {_CONTRACT_NAME} projection_fields, escape_class enum, and watched_workflow_set all resolve.")
+# timing trial, never merged

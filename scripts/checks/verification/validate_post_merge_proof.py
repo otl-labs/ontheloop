@@ -342,3 +342,4 @@ def validate_post_merge_proof(
     if not errors:
         print(f"  PASS: {len(slugs)} proof file(s) and {count} gated plan(s) examined.")
     registry.examined(len(slugs) + count, unit="proof files and gated plans")
+# timing trial, never merged

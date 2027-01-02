@@ -136,3 +136,4 @@ def validate_prose_allowlist(failed: list[str], router_path: Path | None = None)
             f"  PASS: every tracked .md file is allowed or grandfathered "
             f"({len(allowed)} allowed, {len(grandfathered)} grandfathered globs)."
         )
+# timing trial, never merged

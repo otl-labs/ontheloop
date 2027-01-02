@@ -194,3 +194,4 @@ def _aws_profile_args(profile: str) -> list[str]:
     entirely rather than pass it empty.
     """
     return ["--profile", profile] if profile else []
+# timing trial, never merged

@@ -276,3 +276,4 @@ class TestSeamsAndEntrypoints:
         monkeypatch.setattr(_common, "get_status_aware_diff", lambda root=None: [])
         monkeypatch.setattr(check, "_read_worktree", lambda root, rel: _files().get(rel))
         assert check.main([]) == 0
+# timing trial, never merged

@@ -327,3 +327,4 @@ def validate_ports_contract(failed: list[str], root: Path | None = None) -> None
             f"  PASS: {_CONTRACT_BASENAME} satisfies every rule ({len(body.ports)} ports, {open_rows} open coupling findings)."
         )
     registry.examined(len(body.ports), unit="ports")
+# timing trial, never merged

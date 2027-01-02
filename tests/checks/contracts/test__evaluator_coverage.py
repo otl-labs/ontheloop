@@ -234,3 +234,4 @@ def test_a_malformed_row_names_the_file_it_stands_in(tmp_path: Path) -> None:
             _write(tmp_path, whole, good)
             _write(tmp_path, broken, f"evaluator_coverage: {table}\n")
             assert f": {Path(broken).name}: " in str(cov.load_coverage(tmp_path)), (broken, table)
+# timing trial, never merged
