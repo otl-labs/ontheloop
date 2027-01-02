@@ -7,6 +7,7 @@ the change's. validate_mypy_ratchet reads the whole tree after the merge.
 
 from __future__ import annotations
 
+import contextvars
 import io
 import re
 import subprocess
@@ -31,7 +32,8 @@ _PIN_RE = re.compile(r"^(?:mypy|types-)[^\s=]*==\S+", re.MULTILINE)
 _STOPPED_EARLY = "errors prevented further checking"
 
 _Run = tuple[list[str], str | None]
-_early: tuple[list[str] | None, Future[_Run]] | None = None
+_Key = tuple[Path, list[str] | None]
+_early: tuple[_Key, Future[_Run]] | None = None
 
 
 @dataclass(frozen=True)
@@ -174,8 +176,9 @@ def start_early() -> None:
         except BaseException as exc:  # noqa: BLE001 -- handed to the check, which raises it
             run.set_exception(exc)
 
-    threading.Thread(target=read, daemon=True).start()
-    _early = (targets, run)
+    # A new thread does not inherit the caller's context, and use_project selects the project root there.
+    threading.Thread(target=contextvars.copy_context().run, args=(read,), daemon=True).start()
+    _early = ((_common.ROOT, targets), run)
 
 
 @registry.register("validate_mypy_changed", owner="platform")
@@ -193,7 +196,7 @@ def validate_mypy_changed(failed: list[str]) -> None:
         return
     roots, base, targets = scope.roots, scope.base, scope.targets
     print(f"Reading {'the whole tree' if targets is None else f'{len(targets)} file(s)'}.")
-    if early is not None and early[0] == targets:
+    if early is not None and early[0] == (_common.ROOT, targets):
         errors_of_run, stdout = early[1].result()
         failed.extend(errors_of_run)
     else:

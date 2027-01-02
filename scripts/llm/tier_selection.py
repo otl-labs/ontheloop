@@ -18,19 +18,19 @@ import argparse
 import logging
 import sys
 from dataclasses import dataclass, field
+from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from ontheloop.paths import ProjectRootNotFound
-from scripts.settings import SettingsError
+from ontheloop.paths import ProjectRootNotFound, contract_rel, contract_schema, release_root
+from scripts.settings import Settings, SettingsError
 from scripts.settings import load as load_settings
 from scripts.settings.schema import load_schema
 
-_ROOT = Path(__file__).resolve().parents[2]
-_INFERENCE_PROVIDER = "docs/contracts/inference-provider.yaml"
-_PROJECT_CONFIGURATION = "docs/contracts/project-configuration.yaml"
+_INFERENCE_PROVIDER = contract_rel("inference-provider.yaml")
+_PROJECT_CONFIGURATION = contract_rel("project-configuration.yaml")
 _ROLES = ("primary", "warm_fetched_escape_hatch")
 _MEMBERS_ROW = "project.capability_class.members"
 _CLASSES_ROW = "project.capability_class.classes"
@@ -452,7 +452,7 @@ def resolve_all(
     ]
 
 
-def load_one(path: Path) -> dict[str, Any]:
+def load_one(path: Path | Traversable) -> dict[str, Any]:
     """One YAML file as a mapping, or a TierSelectionError that names it."""
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -463,14 +463,24 @@ def load_one(path: Path) -> dict[str, Any]:
     return data
 
 
+def _settings(root: Path | None) -> Settings:
+    """The settings of root, or of the checkout this release runs from, so no working folder picks a reviewer's model."""
+    base = root if root is not None else release_root()
+    return load_settings(base, schema=load_schema(base))
+
+
 def load(root: Path | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The provider contract joined with the project's choices, and the settings registry."""
-    base = root if root is not None else _ROOT
-    contract, registry = load_one(base / _INFERENCE_PROVIDER), load_one(base / _PROJECT_CONFIGURATION)
+    """The provider contract joined with the project's choices, and the settings registry.
+
+    With a root, every file is read there. With none, the contracts are the shipped ones and the choices are those of
+    the checkout that ships them.
+    """
+    rels = (_INFERENCE_PROVIDER, _PROJECT_CONFIGURATION)
+    contract, registry = (load_one(contract_schema(Path(rel).name) if root is None else root / rel) for rel in rels)
     if holds_choices(contract):
         raise TierSelectionError(f"{_INFERENCE_PROVIDER} names providers or personas; they are project settings, {CHOICES}")
     try:
-        settings = load_settings(base, schema=load_schema(base))
+        settings = _settings(root)
         choices = {name: settings.get(f"{CHOICES}.{name}").value for name in _CHOICE_NAMES}
     except (SettingsError, ProjectRootNotFound) as exc:
         raise TierSelectionError(f"tier selection refused: {exc}") from exc
@@ -478,10 +488,9 @@ def load(root: Path | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
 
 
 def load_capability(root: Path | None = None) -> Capability:
-    """Both settings through the loader, with the schema of root's registry; warns when a clone file sets either."""
-    base = root if root is not None else _ROOT
+    """Both settings through the loader, as load reads the choices; warns when a clone file sets either."""
     try:
-        settings = load_settings(base, schema=load_schema(base))
+        settings = _settings(root)
         found = {key: settings.get(key) for key in (_MEMBERS_ROW, _CLASSES_ROW)}
     except (SettingsError, ProjectRootNotFound) as exc:
         raise TierSelectionError(f"cannot read the capability class settings: {exc}") from exc
