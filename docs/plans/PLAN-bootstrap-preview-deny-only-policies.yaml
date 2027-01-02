@@ -1,0 +1,150 @@
+schema_version: 7
+slug: bootstrap-preview-deny-only-policies
+intent: >-
+  The preview of a terraform/bootstrap change stops, without naming the policy, when the change edits a policy that holds only Deny
+  statements. This plan has the preview judge such a policy itself: it passes when every Deny still refuses at least what it
+  refused, and is flagged WIDENS when one does not, so a loosened guard is never shown as a pass. A run that still stops names the
+  policy and the check it stopped on. Every refusal, protected name and approval stays as it is.
+plan_type: IMPLEMENTATION
+implementation_declared: false
+verification_tier: V3
+plan_path: docs/plans/PLAN-bootstrap-preview-deny-only-policies.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8246 (High, ws-ci-reform). No tier_item criterion is claimed.
+closes_criteria: []
+cites: ["dec:235", "dec:238", "dec:257", "dec:342"]
+amends: []
+introduces: []
+scope:
+  - file: scripts/ci/terraform_bootstrap_apply_analyzer.py
+    action: Modify
+    purpose: >-
+      The no-new-access check moves to one function. When the new document holds only Deny statements it makes no AWS call: PASS if each
+      Deny of the old document is kept by one Deny of the new one (no fewer Action or Resource values, no more NotAction or NotResource
+      values, every other key but Sid equal), else WIDENS. When only the old document is deny-only, the new one grants something, so
+      WIDENS with no call. Every other pair goes to AWS as today, and so does a document with no statement or an unreadable one. When a check cannot be read, main also
+      prints "ANALYZER_STOPPED_AT <address> <check>" on stderr; the stdout line and exit code 2 stay as they are.
+    new_imports: []
+  - file: tests/fixtures/bootstrap_analyzer.py
+    action: Modify
+    purpose: >-
+      The fake AWS answers InvalidParameterException when check-no-new-access is sent a document with no Allow statement, its docstring
+      saying that this is inferred from run 53327553209.
+  - file: tests/test_terraform_bootstrap_apply_analyzer_denies.py
+    action: Create
+    purpose: >-
+      Four tests, in their own file because the analyzer's test file has 5 lines left under its size limit: a widened Deny passes with no call; each way of loosening one, on each of the four
+      guard names, is flagged and ends CLOUDSHELL_REQUIRED; a policy left with only Denies is judged on them; a stopped run names the
+      document and the check.
+bundled_recommendations: [rec-8246]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One check of a plan's documents changes how it judges a pair; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A change to a deny-only policy no longer stops the preview, and no check-no-new-access call is made for it.
+  - A deny-only policy in which a Deny was dropped or narrowed reads WIDENS in the preview's Analyzer column, never PASS.
+  - A change to any of the four guard policies still ends CLOUDSHELL_REQUIRED, so CI never applies it.
+  - A stopped run names the resource address and the check, and no document, ARN, account or AWS message text.
+  - No existing assertion, never-list row, protected name or refusal is removed or loosened.
+  - >-
+    Covers: an update of an identity policy whose old or new document holds only Deny statements, compared on Action, Resource, NotAction
+    and NotResource values and on equality of every other key except Sid. Not covered: a value dropped because a wildcard beside it already
+    includes it, a reordered Condition list, or one Deny split into two (each reads WIDENS though nothing was loosened); a pair in which both documents hold an
+    Allow, which AWS judges as today; what the principal's other policies grant.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: A deny-only policy is judged without the AWS call, a loosened one is flagged and never applied by CI, and a stopped run names where it stopped.
+    command: bin/venv-python -m pytest tests/test_terraform_bootstrap_apply_analyzer_denies.py::test_a_change_that_grants_nothing_is_not_sent_to_no_new_access tests/test_terraform_bootstrap_apply_analyzer_denies.py::test_a_loosened_guard_is_flagged_and_never_applied_by_ci tests/test_terraform_bootstrap_apply_analyzer_denies.py::test_a_policy_left_with_only_denies_is_judged_on_its_denies tests/test_terraform_bootstrap_apply_analyzer_denies.py::test_a_stopped_run_names_the_document_and_the_check_on_stderr -q --no-cov
+    expected: exit 0. Red before - the file does not exist, so pytest exits 4.
+    fix_if: a loosened Deny reads PASS, a guard change is offered to CI, or the call is still made
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: bootstrap-preview-deny-only-policies
+  - step: 2
+    phase: pre-deploy
+    action: The standing tests of the analyzer and the gate pass with no existing assertion changed.
+    command: bin/venv-python -m pytest tests/test_terraform_bootstrap_apply_analyzer.py tests/test_terraform_bootstrap_apply_analyzer_trust.py tests/test_terraform_bootstrap_apply_gate.py tests/test_terraform_bootstrap_apply_gate_analyzer.py tests/checks/ci_guards/test_validate_bootstrap_apply.py -q --no-cov
+    expected: exit 0, no failures
+    fix_if: an existing test fails; fix the code, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole test files that every full run executes; a saved check would repeat them.
+  - step: 3
+    phase: pre-deploy
+    action: The fast tier on this branch.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails on a file this plan changes
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal).
+  - step: 4
+    phase: post-deploy
+    action: >-
+      The changed checker reads every live policy. Merging it starts terraform-bootstrap-apply on main with a full sweep, because the
+      checker's own file changed. Export MERGE_SHA; read-only, as the session's GitHub identity (actions read).
+    command: >-
+      R=$(gh api "repos/otl-labs/ontheloop/actions/workflows/terraform-bootstrap-apply.yml/runs?event=push&head_sha=$MERGE_SHA" --jq
+      '.workflow_runs[0].id') && J=$(gh api "repos/otl-labs/ontheloop/actions/runs/$R/jobs" --jq '.jobs[] | select(.name=="preview" and
+      .conclusion=="success") | .id') && test -n "$J" && gh api "repos/otl-labs/ontheloop/actions/jobs/$J/logs" | grep -q
+      'ANALYZER_SUMMARY verdict=PASS mode=full' && echo "full_sweep_ok $R"
+    expected: full_sweep_ok and the run id
+    fix_if: >-
+      ANALYZER_UNREADABLE - read the ANALYZER_STOPPED_AT line, which names the policy and the check, and RCA (Decision 55); never re-run to
+      pass. A REFUSED verdict is a live policy failing a check, reported to the coordinator
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A one-time read of this merge's own run; the workflow itself is the standing check.
+    after_merge: true
+    after_merge_due_days: 7
+    after_merge_reason: The preview reads AWS only from main, with a role that no pull request can use.
+test_obligations:
+  - source: scripts/ci/terraform_bootstrap_apply_analyzer.py
+    behavior: a loosened Deny in a deny-only policy reads WIDENS, and a guard change stays out of CI's hands
+    verification_step: 1
+    test_selector: tests/test_terraform_bootstrap_apply_analyzer_denies.py::test_a_loosened_guard_is_flagged_and_never_applied_by_ci
+    red_green_expectation: red before (the fake AWS rejects the call, so the run exits 2), green after
+  - source: tests/fixtures/bootstrap_analyzer.py
+    behavior: the fake AWS rejects check-no-new-access for a document with no Allow, so the test is red if the call comes back
+    verification_step: 1
+    test_selector: tests/test_terraform_bootstrap_apply_analyzer_denies.py::test_a_change_that_grants_nothing_is_not_sent_to_no_new_access
+    red_green_expectation: red before (the call is made and rejected), green after
+constraints:
+  - Output stays names and verdicts. AWS's message, a document, an ARN or an account is never printed (Decision 257 as updated 2026-11-16, Decision 238 cl.4).
+  - WIDENS stays a flag and never a refusal (Decision 257 as updated 2026-11-16); no Decision text changes.
+  - No AWS permission, Terraform, workflow or never-list change.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - >-
+    Cause, likely and not proven: run 53327553209 stopped 4.5 s into the step, after two or three AWS calls. The first changed policy by address was
+    bootstrap-apply-guard (Deny statements only). Full sweeps pass deny-only policies through validate-policy and check-access-not-granted,
+    and no run since 2026-11-16 shows check-no-new-access answering for one; each of its 11 answers was for a policy with an Allow.
+  - "AWS's documentation of CheckNoNewAccess does not say when it answers InvalidParameterException (read 2027-01-02). The agent session's AWS user may not call it."
+  - "If the cause is another one, the next change to a guard policy stops as before, fails closed, and the new stderr line names it."
+  - >-
+    What catches a loosened guard today, and stays: the classifier holds all four names as protected (CLOUDSHELL_REQUIRED, the operator applies),
+    its GRANT_SHAPE flag lists the Sid of a changed Deny, and the tests under tests/checks/iam_tf pin the guards' content.
+  - "The four deny-only policies: bootstrap-apply-guard, bootstrap-preview-guard, bootstrap-pr-plan-guard, agent-platform-session-guard. rec-8189's build touches none of them, so neither waits for the other (coordinator, 2027-01-02)."
+  - "The script is the operator's under CODEOWNERS, so the build PR needs the operator's GitHub review."
+  - "Tested prototype: /mnt/project-files/access-preview-fix/PROTOTYPE.diff (project folder, not in the repository)."
+  - "red_overlap 2027-01-02 on main e940f6c46: blocked on age only, nothing shared. Deferral: rec-8157 was fixed by PR 4326 (45ca3e49b); only its closing is left."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Change the fixture and write the new test file; see its tests fail.
+  - Change the analyzer; see them pass.
+  - Break step -- try to write a loosened deny-only policy that reads PASS, within what the Covers criterion claims.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Graduation walk for step 1 -- write its entry under ontheloop/verification_registry/entries/ as the implement skill says
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says
+  - 'Report: what was implemented, verification results, and the run that step 4 reads'
+rollback: Revert the merge; the preview stops again on a change to a deny-only policy, and nothing in AWS changes.
