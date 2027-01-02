@@ -1,4 +1,4 @@
-"""The telemetry checks that shipped code imports ship with it; the scheduled monitor beside them stays in this repository."""
+"""The telemetry code that shipped code imports ships with it; the scheduled monitor beside it stays in this repository."""
 
 from __future__ import annotations
 
@@ -11,7 +11,8 @@ from scripts.checks import _common
 from scripts.checks.contracts import release_import_boundary, release_table
 
 PACKAGE = "scripts.telemetry_verify"
-SHIPPED = ("alarms", "compare", "dedupe", "derive", "ledger", "orphans", "rows", "shape", "stored_ledger")
+READERS = ("scripts.telemetry_content", "scripts.telemetry_reads", "scripts.telemetry_usage")
+SHIPPED = ("alarms", "compare", "dedupe", "derive", "ledger", "merged_commits", "orphans", "rows", "shape", "stored_ledger")
 STAYING = (
     "__main__",
     "derive_usage",
@@ -53,11 +54,20 @@ def test_no_shipped_code_imports_a_telemetry_module_that_stays_here() -> None:
     assert sorted(edge for edge in side.edges if any(name.startswith(PACKAGE) for name in edge)) == []
 
 
-def test_the_capture_check_loads_no_module_that_stays_here() -> None:
-    code = (
-        "import sys, scripts.telemetry_capture.verify\n"
-        f"print(*sorted(m.rsplit('.', 1)[1] for m in sys.modules if m.startswith('{PACKAGE}.')))"
-    )
+def _checks_loaded_with(module: str) -> set[str]:
+    code = f"import sys, {module}\nprint(*sorted(m.rsplit('.', 1)[1] for m in sys.modules if m.startswith('{PACKAGE}.')))"
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=_common.ROOT, check=True)
-    loaded = set(done.stdout.split())
+    return set(done.stdout.split())
+
+
+def test_the_capture_check_loads_no_module_that_stays_here() -> None:
+    loaded = _checks_loaded_with("scripts.telemetry_capture.verify")
     assert "compare" in loaded and loaded <= set(SHIPPED)
+
+
+def test_the_transcript_and_usage_readers_ship() -> None:
+    side = release_import_boundary.read_side(_common.ROOT)
+    assert "scripts.telemetry_content" in side.imports["scripts.persona_contracts.findings_read"]
+    assert sorted(edge for edge in side.edges if any(name.startswith(READERS) for name in edge)) == []
+    loaded = _checks_loaded_with("scripts.telemetry_content")
+    assert "merged_commits" in loaded and loaded <= set(SHIPPED)

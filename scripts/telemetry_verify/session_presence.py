@@ -5,7 +5,7 @@ resolve to a captured root session (set inclusion on harness_session_key). A mer
 warehouse is red; a source that cannot be read is unreadable (red, never a pass); an empty denominator is skipped, never
 green. The SLA is read from the arrival declarations (role arrival_declarations), never restated here. Output
 is counts, commit shas and a failed reader's HTTP status, error_type, error_class and request_id (Decision 101).
-Imports only the standard library and yaml.
+Imports the standard library, yaml, scripts.paths and this package's reader of merged commits.
 
 Author-date rule (rec-5084, Decision 235): when a pull request's creation misses every lost window, an uncaptured key
 still counts lost_window if the earliest commit that PR lists with that key's own trailer was authored inside a window
@@ -18,7 +18,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -31,6 +30,7 @@ from typing import Any
 import yaml
 
 from scripts.paths import role_rel
+from scripts.telemetry_verify.merged_commits import Commit, git_commits
 
 MODULE = "scripts/telemetry_verify/session_presence.py"
 
@@ -55,8 +55,6 @@ _TRAILER = re.compile(r"^Claude-Session:[ \t]*(\S+)[ \t]*$", re.MULTILINE)
 _PR = re.compile(r"\(#([0-9]+)\)\s*$")
 _LOST_OWNER = re.compile(r"^(rec-[0-9]{4,}|Decision [0-9]+)$")
 _EXCUSED_OWNER = re.compile(r"^rec-[0-9]{4,}$")
-_SEP = "\x1f"
-_END = "\x1e"
 _PREFIXES = ("session_", "cse_")
 
 
@@ -73,14 +71,6 @@ def normalise_key(value: Any) -> str | None:
 
 class Unreadable(Exception):
     """A source or expectation the oracle cannot judge; the class name is reported, with a reader failure's safe fields."""
-
-
-@dataclass(frozen=True)
-class Commit:
-    sha: str
-    committed_at: datetime
-    subject: str
-    body: str
 
 
 @dataclass
@@ -354,20 +344,6 @@ def write_junit(path: Path | str, r: ArrivalResult) -> None:
             fail = ET.SubElement(case, "failure", type="ArrivalUnreadable")
             fail.set("message", f"arrival source unreadable: {r.cause}")
     ET.ElementTree(suite).write(path, encoding="utf-8", xml_declaration=True)
-
-
-def git_commits(root: Path, ref: str = "origin/main", since: datetime | None = None) -> list[Commit]:
-    window = [f"--since={since.isoformat()}"] if since is not None else []
-    proc = subprocess.run(
-        ["git", "log", "--first-parent", *window, f"--format=%H{_SEP}%cI{_SEP}%s{_SEP}%B{_END}", ref],
-        cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
-    )  # fmt: skip
-    out = []
-    for record in proc.stdout.split(_END):
-        if record.strip():
-            sha, stamp, subject, body = record.strip("\n").split(_SEP, 3)
-            out.append(Commit(sha.strip(), _utc(stamp), subject, body))
-    return out
 
 
 def _github_json(path: str) -> Any:
