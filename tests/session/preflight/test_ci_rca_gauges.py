@@ -13,9 +13,10 @@ from unittest.mock import patch
 
 import pytest
 
+from scripts.preflight import ci_rca_gauges
+
 boto3 = pytest.importorskip("boto3")
 
-from scripts.preflight import ci_rca_gauges  # noqa: E402
 from scripts.preflight.recs_signals_source import RecsSignalInputs  # noqa: E402
 from tests.fixtures.session_preflight_module import preflight as _preflight  # noqa: E402
 
@@ -29,11 +30,11 @@ class TestAbstentionGauge:
     """T1.13 c12(i): _compute_ci_rca_abstention / _escalate_ci_rca_probe_health / preflight report JSON."""
 
     def test_compute_returns_none_when_cache_unavailable(self) -> None:
-        assert _preflight._compute_ci_rca_abstention(None) is None
+        assert ci_rca_gauges._compute_ci_rca_abstention(None) is None
 
     def test_compute_delegates_to_ci_rca_probe_health(self) -> None:
         with patch("scripts.ci_rca.probe_health.compute_abstention_rate", return_value=(2, 5, 0.4)) as mock_compute:
-            gauge = _preflight._compute_ci_rca_abstention([{"id": "rec-1"}], window_days=14)
+            gauge = ci_rca_gauges._compute_ci_rca_abstention([{"id": "rec-1"}], window_days=14)
         mock_compute.assert_called_once_with([{"id": "rec-1"}], window_days=14)
         assert gauge == {
             "low_or_undetermined_count": 2,
@@ -44,7 +45,7 @@ class TestAbstentionGauge:
 
     def test_escalate_skipped_when_creds_not_ok(self) -> None:
         with patch("scripts.ci_rca.probe_health.escalate") as mock_escalate:
-            result = _preflight._escalate_ci_rca_probe_health(
+            result = ci_rca_gauges._escalate_ci_rca_probe_health(
                 "unavailable",
                 [{"id": "rec-1"}],
                 {"low_or_undetermined_count": 1, "total_count": 1, "rate": 1.0, "window_days": 14},
@@ -54,7 +55,7 @@ class TestAbstentionGauge:
 
     def test_escalate_skipped_when_cache_unavailable(self) -> None:
         with patch("scripts.ci_rca.probe_health.escalate") as mock_escalate:
-            result = _preflight._escalate_ci_rca_probe_health(
+            result = ci_rca_gauges._escalate_ci_rca_probe_health(
                 "ok", None, {"low_or_undetermined_count": 1, "total_count": 1, "rate": 1.0, "window_days": 14}
             )
         assert result is None
@@ -62,7 +63,7 @@ class TestAbstentionGauge:
 
     def test_escalate_skipped_when_gauge_is_none(self) -> None:
         with patch("scripts.ci_rca.probe_health.escalate") as mock_escalate:
-            result = _preflight._escalate_ci_rca_probe_health("ok", [{"id": "rec-1"}], None)
+            result = ci_rca_gauges._escalate_ci_rca_probe_health("ok", [{"id": "rec-1"}], None)
         assert result is None
         mock_escalate.assert_not_called()
 
@@ -75,7 +76,7 @@ class TestAbstentionGauge:
         with patch(
             "scripts.ci_rca.probe_health.escalate", return_value={"action": "file", "rec_id": "rec-9"}
         ) as mock_escalate:
-            result = _preflight._escalate_ci_rca_probe_health("ok", cache_rows, gauge)
+            result = ci_rca_gauges._escalate_ci_rca_probe_health("ok", cache_rows, gauge)
         assert result == {"action": "file", "rec_id": "rec-9"}
         mock_escalate.assert_called_once()
         args, kwargs = mock_escalate.call_args
@@ -91,7 +92,7 @@ class TestAbstentionGauge:
         gauge = {"low_or_undetermined_count": 1, "total_count": 1, "rate": 1.0, "window_days": 14}
         transient = RuntimeError("ducklake_writer file_ops ops_recommendations failed (HTTP 503): backend unavailable")
         with patch("scripts.ci_rca.probe_health.escalate", side_effect=transient):
-            result = _preflight._escalate_ci_rca_probe_health("ok", [], gauge)
+            result = ci_rca_gauges._escalate_ci_rca_probe_health("ok", [], gauge)
         assert result is None
 
     def test_escalate_non_transient_reraises(self) -> None:
@@ -102,16 +103,16 @@ class TestAbstentionGauge:
         gauge = {"low_or_undetermined_count": 1, "total_count": 1, "rate": 1.0, "window_days": 14}
         with patch("scripts.ci_rca.probe_health.escalate", side_effect=RuntimeError("portal down")):
             with pytest.raises(RuntimeError, match="portal down"):
-                _preflight._escalate_ci_rca_probe_health("ok", [], gauge)
+                ci_rca_gauges._escalate_ci_rca_probe_health("ok", [], gauge)
 
     def test_print_gauge_line_format(self, capsys: pytest.CaptureFixture) -> None:
         gauge = {"low_or_undetermined_count": 2, "total_count": 8, "rate": 0.25, "window_days": 14}
-        _preflight.print_ci_rca_abstention_gauge(gauge)
+        ci_rca_gauges.print_ci_rca_abstention_gauge(gauge)
         out = capsys.readouterr().out
         assert "CI-RCA agent rca_confidence abstention (last 14d): 2/8 low-confidence/undetermined (25%)" in out
 
     def test_print_gauge_noop_when_none(self, capsys: pytest.CaptureFixture) -> None:
-        _preflight.print_ci_rca_abstention_gauge(None)
+        ci_rca_gauges.print_ci_rca_abstention_gauge(None)
         out = capsys.readouterr().out
         assert out == ""
 
@@ -131,12 +132,8 @@ class TestAbstentionGauge:
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("main", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
-            patch(
-                "scripts.preflight.session_history.read_session_history",
-                return_value={"status": "empty", "window_days": 2, "recent_sessions": [], "last_session": ""},
-            ),
             patch("scripts.preflight.priority_queue.read_priority_queue", return_value=[]),
             patch("session_preflight._sync_ops_pull", return_value={}),
             patch("session_preflight.fetch_recs_signal_inputs", return_value=recs_inputs),
@@ -169,13 +166,13 @@ class TestEscapeModeGauge:
     -- a SEPARATE gauge from TestAbstentionGauge above (which covers the rca_confidence gauge)."""
 
     def test_compute_returns_none_when_cache_unavailable(self) -> None:
-        assert _preflight._compute_ci_rca_escape_mode_abstention(None) is None
+        assert ci_rca_gauges._compute_ci_rca_escape_mode_abstention(None) is None
 
     def test_compute_delegates_to_ci_rca_probe_health(self) -> None:
         with patch(
             "scripts.ci_rca.probe_health.compute_escape_mode_abstention_rate", return_value=(3, 8, 0.375)
         ) as mock_compute:
-            gauge = _preflight._compute_ci_rca_escape_mode_abstention([{"id": "rec-1"}], window_days=14)
+            gauge = ci_rca_gauges._compute_ci_rca_escape_mode_abstention([{"id": "rec-1"}], window_days=14)
         mock_compute.assert_called_once_with([{"id": "rec-1"}], window_days=14)
         assert gauge == {
             "undetermined_count": 3,
@@ -186,12 +183,12 @@ class TestEscapeModeGauge:
 
     def test_print_gauge_line_format(self, capsys: pytest.CaptureFixture) -> None:
         gauge = {"undetermined_count": 2, "total_count": 8, "rate": 0.25, "window_days": 14}
-        _preflight.print_ci_rca_escape_mode_abstention_gauge(gauge)
+        ci_rca_gauges.print_ci_rca_escape_mode_abstention_gauge(gauge)
         out = capsys.readouterr().out
         assert "CI-RCA probe escape_mode abstention (last 14d): 2/8 detection_gap.escape_mode=undetermined (25%)" in out
 
     def test_print_gauge_noop_when_none(self, capsys: pytest.CaptureFixture) -> None:
-        _preflight.print_ci_rca_escape_mode_abstention_gauge(None)
+        ci_rca_gauges.print_ci_rca_escape_mode_abstention_gauge(None)
         out = capsys.readouterr().out
         assert out == ""
 
@@ -213,12 +210,8 @@ class TestEscapeModeGauge:
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("main", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
-            patch(
-                "scripts.preflight.session_history.read_session_history",
-                return_value={"status": "empty", "window_days": 2, "recent_sessions": [], "last_session": ""},
-            ),
             patch("scripts.preflight.priority_queue.read_priority_queue", return_value=[]),
             patch("session_preflight._sync_ops_pull", return_value={}),
             patch("session_preflight.fetch_recs_signal_inputs", return_value=recs_inputs),
@@ -285,7 +278,7 @@ class TestCiRcaTelemetrySection:
         }
 
     def test_returns_none_when_cache_unavailable(self) -> None:
-        assert _preflight._compute_ci_rca_telemetry(None) is None
+        assert ci_rca_gauges._compute_ci_rca_telemetry(None) is None
 
     def test_recurrence_class_distribution(self) -> None:
         rows = [
@@ -294,7 +287,7 @@ class TestCiRcaTelemetrySection:
             self._row(recurrence_class="instance_of_known_pattern"),
             self._row(recurrence_class="regression"),
         ]
-        telemetry = _preflight._compute_ci_rca_telemetry(rows, window_days=7, now=self.NOW)
+        telemetry = ci_rca_gauges._compute_ci_rca_telemetry(rows, window_days=7, now=self.NOW)
         assert telemetry["recurrence_class_distribution"] == {"novel": 2, "instance_of_known_pattern": 1, "regression": 1}
         assert telemetry["ci_rca_total"] == 4
 
@@ -305,32 +298,32 @@ class TestCiRcaTelemetrySection:
             self._row(warn_mode_reject=False),
             self._row(warn_mode_reject=False),
         ]
-        telemetry = _preflight._compute_ci_rca_telemetry(rows, window_days=7, now=self.NOW)
+        telemetry = ci_rca_gauges._compute_ci_rca_telemetry(rows, window_days=7, now=self.NOW)
         assert telemetry["warn_mode_reject_count"] == 1
         assert telemetry["ci_rca_total"] == 4
         assert telemetry["warn_mode_reject_rate"] == pytest.approx(0.25)
 
     def test_threshold_note_over_25_percent(self) -> None:
         rows = [self._row(warn_mode_reject=True), self._row(warn_mode_reject=True), self._row(warn_mode_reject=False)]
-        telemetry = _preflight._compute_ci_rca_telemetry(rows, window_days=7, now=self.NOW)
+        telemetry = ci_rca_gauges._compute_ci_rca_telemetry(rows, window_days=7, now=self.NOW)
         assert telemetry["warn_mode_reject_rate"] == pytest.approx(2 / 3)
         assert telemetry["warn_mode_reject_threshold_note"] == "enforcement may need tuning"
 
     def test_threshold_note_at_or_under_5_percent(self) -> None:
         rows = [self._row(warn_mode_reject=False) for _ in range(20)]
-        telemetry = _preflight._compute_ci_rca_telemetry(rows, window_days=7, now=self.NOW)
+        telemetry = ci_rca_gauges._compute_ci_rca_telemetry(rows, window_days=7, now=self.NOW)
         assert telemetry["warn_mode_reject_rate"] == 0.0
         assert telemetry["warn_mode_reject_threshold_note"] == "Phase-4 promotion gate met"
 
     def test_threshold_note_none_in_middle_band(self) -> None:
         rows = [self._row(warn_mode_reject=True)] + [self._row(warn_mode_reject=False) for _ in range(9)]
-        telemetry = _preflight._compute_ci_rca_telemetry(rows, window_days=7, now=self.NOW)
+        telemetry = ci_rca_gauges._compute_ci_rca_telemetry(rows, window_days=7, now=self.NOW)
         assert telemetry["warn_mode_reject_rate"] == pytest.approx(0.1)
         assert telemetry["warn_mode_reject_threshold_note"] is None
 
     def test_dispute_path_traffic_counted(self) -> None:
         rows = [self._row(source="ci_rca_evidence_dispute"), self._row(source="ci_rca_evidence_dispute"), self._row()]
-        telemetry = _preflight._compute_ci_rca_telemetry(rows, window_days=7, now=self.NOW)
+        telemetry = ci_rca_gauges._compute_ci_rca_telemetry(rows, window_days=7, now=self.NOW)
         assert telemetry["dispute_count"] == 2
         assert telemetry["ci_rca_total"] == 1
 
@@ -340,35 +333,35 @@ class TestCiRcaTelemetrySection:
             self._row(upload_status="upload_failed"),
             self._row(upload_status=None),
         ]
-        telemetry = _preflight._compute_ci_rca_telemetry(rows, window_days=7, now=self.NOW)
+        telemetry = ci_rca_gauges._compute_ci_rca_telemetry(rows, window_days=7, now=self.NOW)
         assert telemetry["bundle_upload_backlog"] == 1
 
     def test_override_usage_counted(self) -> None:
         rows = [self._row(override=True), self._row(override=False)]
-        telemetry = _preflight._compute_ci_rca_telemetry(rows, window_days=7, now=self.NOW)
+        telemetry = ci_rca_gauges._compute_ci_rca_telemetry(rows, window_days=7, now=self.NOW)
         assert telemetry["why_chain_terminus_override_count"] == 1
 
     def test_window_filtering_excludes_old_rows(self) -> None:
         rows = [self._row(created_days_ago=1), self._row(created_days_ago=60)]
-        telemetry = _preflight._compute_ci_rca_telemetry(rows, window_days=7, now=self.NOW)
+        telemetry = ci_rca_gauges._compute_ci_rca_telemetry(rows, window_days=7, now=self.NOW)
         assert telemetry["ci_rca_total"] == 1
 
     def test_zero_total_guard(self) -> None:
-        telemetry = _preflight._compute_ci_rca_telemetry([], window_days=7, now=self.NOW)
+        telemetry = ci_rca_gauges._compute_ci_rca_telemetry([], window_days=7, now=self.NOW)
         assert telemetry["ci_rca_total"] == 0
         assert telemetry["warn_mode_reject_rate"] == 0.0
 
     def test_print_noop_body_when_none(self, capsys: pytest.CaptureFixture) -> None:
-        _preflight.print_ci_rca_telemetry(None)
+        ci_rca_gauges.print_ci_rca_telemetry(None)
         out = capsys.readouterr().out
         assert "CI-RCA Telemetry" in out
         assert "unavailable" in out
 
     def test_print_renders_all_fields(self, capsys: pytest.CaptureFixture) -> None:
-        telemetry = _preflight._compute_ci_rca_telemetry(
+        telemetry = ci_rca_gauges._compute_ci_rca_telemetry(
             [self._row(recurrence_class="novel", warn_mode_reject=True)], window_days=7, now=self.NOW
         )
-        _preflight.print_ci_rca_telemetry(telemetry)
+        ci_rca_gauges.print_ci_rca_telemetry(telemetry)
         out = capsys.readouterr().out
         assert "CI-RCA Telemetry (last 7d)" in out
         assert "novel=1" in out
@@ -386,7 +379,7 @@ class TestCiRcaTelemetrySection:
 
         rows = [self._row(recurrence_class="novel")]
         with patch("src.common.ducklake_reader_client.make_reader", side_effect=_boom):
-            telemetry = _preflight._compute_ci_rca_telemetry(rows, window_days=7, now=self.NOW)
+            telemetry = ci_rca_gauges._compute_ci_rca_telemetry(rows, window_days=7, now=self.NOW)
         assert telemetry is not None
         assert telemetry["ci_rca_total"] == 1
 
@@ -395,7 +388,7 @@ class TestCiRcaBackValidationSection:
     """T1.13 c12(iii): _derive_ci_rca_back_validation / print_ci_rca_back_validation / report JSON."""
 
     def test_returns_none_when_cache_unavailable(self) -> None:
-        assert _preflight._derive_ci_rca_back_validation(None) is None
+        assert ci_rca_gauges._derive_ci_rca_back_validation(None) is None
 
     def test_delegates_to_ci_rca_back_validation_module(self) -> None:
         flagged = [
@@ -407,17 +400,17 @@ class TestCiRcaBackValidationSection:
             }
         ]
         with patch("scripts.ci_rca.back_validation.find_preventive_regressions", return_value=flagged) as mock_find:
-            result = _preflight._derive_ci_rca_back_validation([{"id": "rec-1"}])
+            result = ci_rca_gauges._derive_ci_rca_back_validation([{"id": "rec-1"}])
         mock_find.assert_called_once_with([{"id": "rec-1"}])
         assert result == flagged
 
     def test_empty_on_no_matches(self) -> None:
         with patch("scripts.ci_rca.back_validation.find_preventive_regressions", return_value=[]):
-            result = _preflight._derive_ci_rca_back_validation([])
+            result = ci_rca_gauges._derive_ci_rca_back_validation([])
         assert result == []
 
     def test_print_none_body(self, capsys: pytest.CaptureFixture) -> None:
-        _preflight.print_ci_rca_back_validation([])
+        ci_rca_gauges.print_ci_rca_back_validation([])
         out = capsys.readouterr().out
         assert "CI-RCA Back-Validation" in out
         assert "none" in out
@@ -431,7 +424,7 @@ class TestCiRcaBackValidationSection:
                 "preventive_action_excerpt": "Fix it.",
             }
         ]
-        _preflight.print_ci_rca_back_validation(flagged)
+        ci_rca_gauges.print_ci_rca_back_validation(flagged)
         out = capsys.readouterr().out
         assert "rec-2" in out
         assert "rec-1" in out
@@ -445,7 +438,7 @@ class TestCiRcaBackValidationSection:
             raise AssertionError("_derive_ci_rca_back_validation must not construct a DuckLake reader")
 
         with patch("src.common.ducklake_reader_client.make_reader", side_effect=_boom):
-            result = _preflight._derive_ci_rca_back_validation([])
+            result = ci_rca_gauges._derive_ci_rca_back_validation([])
         assert result == []
 
     def test_back_validation_banner_is_grade_aware(self, capsys: pytest.CaptureFixture) -> None:
@@ -462,7 +455,7 @@ class TestCiRcaBackValidationSection:
                 "grade": "VERIFIED-PRESENT",
             }
         ]
-        _preflight.print_ci_rca_back_validation(flagged)
+        ci_rca_gauges.print_ci_rca_back_validation(flagged)
         out = capsys.readouterr().out
         assert "VERIFIED-PRESENT" in out
         assert "shard:some-shard" in out
@@ -471,7 +464,7 @@ class TestCiRcaBackValidationSection:
     def test_open_escape_recs_are_surfaced(self, capsys: pytest.CaptureFixture) -> None:
         """Decision 186 D-B1 mitigation: any OPEN escape-classified rec is listed in this same
         section, making a refusal legible before the 30-day sweep waivers it."""
-        _preflight.print_ci_rca_back_validation([], open_escape_recs=[{"id": "rec-9001", "file": "scripts/foo.py"}])
+        ci_rca_gauges.print_ci_rca_back_validation([], open_escape_recs=[{"id": "rec-9001", "file": "scripts/foo.py"}])
         out = capsys.readouterr().out
         assert "rec-9001" in out
         assert "scripts/foo.py" in out
@@ -479,7 +472,7 @@ class TestCiRcaBackValidationSection:
     def test_open_escape_recs_omitted_renders_no_extra_section(self, capsys: pytest.CaptureFixture) -> None:
         """The existing single-arg call site (session/preflight.py) is unaffected -- the second
         parameter defaults to None and prints nothing extra."""
-        _preflight.print_ci_rca_back_validation([])
+        ci_rca_gauges.print_ci_rca_back_validation([])
         out = capsys.readouterr().out
         assert "Open escape-classified recs" not in out
 

@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from scripts.preflight.roadmap_state import _slim_roadmap_state
 from scripts.roadmap.platform_roadmap import load
-from scripts.session.preflight import _slim_roadmap_state
 from tests.fixtures.platform_roadmap_state import live_state_dict
 
 _LIVE_YAML = Path(__file__).parent.parent / "docs" / "ROADMAP-PLATFORM.yaml"
