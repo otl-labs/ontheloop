@@ -142,6 +142,7 @@ _REQUIRED_CLAUSES = {
         '$.eventSource = "iam.amazonaws.com"',
         "$.readOnly IS FALSE",
         '"*:policy/agent-platform-github-ci-apply-boundary"',
+        '"*:policy/agent-platform-github-ci-apply-role-boundary"',
         '"*:policy/platform-security-detector-admin"',
         '"CreatePolicyVersion"',
         '"SetDefaultPolicyVersion"',

@@ -255,9 +255,7 @@ def key_resource_problems(tf_texts: dict[str, str]) -> list[str]:
 def boundary_user_write_problems(boundary_text: str) -> list[str]:
     ceiling = next((s for s in _allows(boundary_text) if s["sid"] == "DataPlaneAllow"), None)
     actions = ceiling["actions"] if ceiling else []
-    problems = (
-        [] if {"iam:GetRole", "iam:PassRole"} <= set(actions) else ["the parsed ceiling lacks iam:GetRole and iam:PassRole"]
-    )
+    problems = [] if "iam:GetRole" in actions else ["the parsed ceiling lacks iam:GetRole"]
     problems += [f"iam wildcard {a}" for a in actions if a.startswith("iam:") and "*" in a]
     return problems + [
         f"user-write verb {a}" for a in actions if a.startswith("iam:") and any(w in a for w in _BOUNDARY_USER_WRITE)

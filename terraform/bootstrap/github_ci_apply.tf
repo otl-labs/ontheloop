@@ -48,7 +48,7 @@ import {
 resource "aws_iam_role" "github_ci_apply" {
   name                 = "agent-platform-github-ci-apply"
   description          = "GitHub Actions sandbox apply (Decisions 77, 94): refs/heads/main and environment:tf-gated-apply via OIDC"
-  permissions_boundary = aws_iam_policy.github_ci_apply_boundary.arn
+  permissions_boundary = aws_iam_policy.github_ci_apply_role_boundary.arn
 
   # Decision 277 cl.1 as updated: only a job in the tf-gated-apply Environment assumes this role, after its required
   # reviewer approves. GitHub sets such a job's sub to repo:<OWNER@ID/REPO@ID>:environment:tf-gated-apply (the env claim
