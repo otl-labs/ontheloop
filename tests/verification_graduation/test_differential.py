@@ -1,4 +1,4 @@
-"""run_differential / run_verifier_differential / worktree classes (Decision 176 concern-split
+"""run_differential / worktree classes (Decision 176 concern-split
 decomposition of the former tests/test_verification_graduation.py monolith), moved verbatim.
 
 Covers: the KERNEL differential (a real git worktree revert against origin/main on a synthetic
@@ -10,22 +10,17 @@ assertions.
 
 from __future__ import annotations
 
-import json
-import runpy
 import subprocess
-import sys
-import types
 from pathlib import Path
 from unittest import mock
 
 import pytest
 
 from scripts import verification_graduation as vg
-from scripts.checks import _common
 from scripts.checks.verification import _graduation_git as _gg
 from scripts.verification_checks import CheckStatus
 
-from .conftest import _commit_all, _git, _init_repo, _seed_graduation_deps
+from .conftest import _commit_all, _git, _init_repo
 
 # ---------------------------------------------------------------------------
 # TestKernelDifferential (c2) -- real git worktree revert on a synthetic repo
@@ -236,144 +231,6 @@ class TestSkipPredicateEdgeCases:
         assert vg._differential_skip_reason(row, live, tmp_path) is None
 
 
-# ---------------------------------------------------------------------------
-# TestVerifierDifferential (c3) -- synthetic new verifier files
-# ---------------------------------------------------------------------------
-
-_HERMETIC_GENUINE_VERIFIER = """\
-from scripts.verifiers.harness import Verifier, VerifierResult, VerifierStatus
-
-
-class NewVerifier(Verifier):
-    covers = ["covered.txt"]
-
-    async def verify(self) -> VerifierResult:
-        from pathlib import Path
-        text = Path("covered.txt").read_text(encoding="utf-8")
-        status = VerifierStatus.PASS if "expected-marker" in text else VerifierStatus.FAIL
-        return VerifierResult(name=self.name, status=status)
-"""
-
-_HERMETIC_TAUTOLOGICAL_VERIFIER = """\
-from scripts.verifiers.harness import Verifier, VerifierResult, VerifierStatus
-
-
-class NewVerifier(Verifier):
-    covers = ["covered.txt"]
-
-    async def verify(self) -> VerifierResult:
-        return VerifierResult(name=self.name, status=VerifierStatus.PASS)
-"""
-
-_NON_HERMETIC_VERIFIER = """\
-from scripts.verifiers.harness import Hermeticity, Verifier, VerifierResult, VerifierStatus
-
-
-class NewVerifier(Verifier):
-    covers = ["covered.txt"]
-    hermeticity = Hermeticity.NON_HERMETIC_BY_CONSTRUCTION
-
-    async def verify(self) -> VerifierResult:
-        return VerifierResult(name=self.name, status=VerifierStatus.PASS)
-"""
-
-_HERMETIC_ALWAYS_FAILS_VERIFIER = """\
-from scripts.verifiers.harness import Verifier, VerifierResult, VerifierStatus
-
-
-class NewVerifier(Verifier):
-    covers = ["covered.txt"]
-
-    async def verify(self) -> VerifierResult:
-        return VerifierResult(name=self.name, status=VerifierStatus.FAIL)
-"""
-
-
-class TestVerifierDifferential:
-    def _build_repo_with_verifier(self, tmp_path: Path, verifier_source: str) -> Path:
-        """A synthetic repo with a real scripts/verifiers/harness.py copy (imported at run time)
-        plus a brand-new scripts/verifiers/new_verifier.py and its covered file, at HEAD.
-        origin/main is set to the base commit, which lacks the new verifier entirely (this
-        models the "verifier does not exist on origin/main" c3 scenario).
-        """
-        real_root = _common.ROOT
-        repo = tmp_path / "repo"
-        _init_repo(repo)
-        (repo / "scripts").mkdir()
-        (repo / "scripts" / "__init__.py").write_text("", encoding="utf-8")
-        (repo / "scripts" / "verifiers").mkdir()
-        (repo / "scripts" / "verifiers" / "__init__.py").write_text("", encoding="utf-8")
-        harness_src = (real_root / "scripts" / "verifiers" / "harness.py").read_text(encoding="utf-8")
-        (repo / "scripts" / "verifiers" / "harness.py").write_text(harness_src, encoding="utf-8")
-        _seed_graduation_deps(repo)
-        (repo / "covered.txt").write_text("not yet marked\n", encoding="utf-8")
-        base_sha = _commit_all(repo, "base (no new verifier, no marker)")
-        _git(repo, ["update-ref", "refs/remotes/origin/main", base_sha])
-        (repo / "scripts" / "verifiers" / "new_verifier.py").write_text(verifier_source, encoding="utf-8")
-        (repo / "covered.txt").write_text("expected-marker\n", encoding="utf-8")
-        _commit_all(repo, "head: add new verifier + its covered change")
-        return repo
-
-    def test_genuine_hermetic_verifier_is_admitted(self, tmp_path: Path) -> None:
-        repo = self._build_repo_with_verifier(tmp_path, _HERMETIC_GENUINE_VERIFIER)
-        outcome = vg.run_verifier_differential(
-            "scripts/verifiers/new_verifier.py", "NewVerifier", ["covered.txt"], repo_root=repo
-        )
-        assert outcome.admitted and not outcome.skipped, outcome.reason
-
-    def test_tautological_hermetic_verifier_is_rejected(self, tmp_path: Path) -> None:
-        repo = self._build_repo_with_verifier(tmp_path, _HERMETIC_TAUTOLOGICAL_VERIFIER)
-        outcome = vg.run_verifier_differential(
-            "scripts/verifiers/new_verifier.py", "NewVerifier", ["covered.txt"], repo_root=repo
-        )
-        assert not outcome.admitted and not outcome.skipped
-        assert "passes even with its covered change reverted" in outcome.reason
-
-    def test_non_hermetic_verifier_is_advisory_skipped(self, tmp_path: Path) -> None:
-        repo = self._build_repo_with_verifier(tmp_path, _NON_HERMETIC_VERIFIER)
-        outcome = vg.run_verifier_differential(
-            "scripts/verifiers/new_verifier.py", "NewVerifier", ["covered.txt"], repo_root=repo
-        )
-        assert outcome.skipped
-        assert not outcome.admitted
-        assert "NON_HERMETIC_BY_CONSTRUCTION" in outcome.reason
-
-    def test_missing_verifier_file_raises(self, tmp_path: Path) -> None:
-        repo = self._build_repo_with_verifier(tmp_path, _HERMETIC_GENUINE_VERIFIER)
-        with pytest.raises(vg.GraduationError, match="cannot parse verifier file"):
-            vg.run_verifier_differential("scripts/verifiers/does_not_exist.py", "NewVerifier", ["covered.txt"], repo_root=repo)
-
-    def test_missing_class_raises(self, tmp_path: Path) -> None:
-        repo = self._build_repo_with_verifier(tmp_path, _HERMETIC_GENUINE_VERIFIER)
-        with pytest.raises(vg.GraduationError, match="not found"):
-            vg.run_verifier_differential("scripts/verifiers/new_verifier.py", "NoSuchClass", ["covered.txt"], repo_root=repo)
-
-    def test_verifier_failing_at_head_is_not_admitted(self, tmp_path: Path) -> None:
-        """A hermetic verifier that never PASSes at HEAD/live is rejected before any worktree op."""
-        repo = self._build_repo_with_verifier(tmp_path, _HERMETIC_ALWAYS_FAILS_VERIFIER)
-        outcome = vg.run_verifier_differential(
-            "scripts/verifiers/new_verifier.py", "NewVerifier", ["covered.txt"], repo_root=repo
-        )
-        assert not outcome.admitted and not outcome.skipped
-        assert "expected PASS" in outcome.reason
-
-    def test_checkout_failure_in_verifier_differential_raises(self, tmp_path: Path) -> None:
-        """A covered_changed path that doesn't resolve on origin/main fails the revert checkout."""
-        repo = self._build_repo_with_verifier(tmp_path, _HERMETIC_GENUINE_VERIFIER)
-        with pytest.raises(vg.GraduationError, match="could not revert covered files"):
-            vg.run_verifier_differential(
-                "scripts/verifiers/new_verifier.py",
-                "NewVerifier",
-                ["does-not-exist-anywhere.txt"],
-                repo_root=repo,
-            )
-
-
-# ---------------------------------------------------------------------------
-# Injected revert_runner + fail-loud-on-error
-# ---------------------------------------------------------------------------
-
-
 class TestInjectedRevertRunnerAndFailLoud:
     def test_make_worktree_revert_runner_real_checkout(self, tmp_path: Path) -> None:
         repo = tmp_path / "repo"
@@ -431,102 +288,3 @@ class TestInjectedRevertRunnerAndFailLoud:
         with vg.git_worktree("HEAD", repo_root=repo):
             pass
         assert any(a[:2] == ["worktree", "prune"] for a in calls), calls
-
-    def test_verifier_differential_non_deterministic_status_raises(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        repo = tmp_path / "repo"
-        _init_repo(repo)
-        (repo / "scripts").mkdir()
-        (repo / "scripts" / "verifiers").mkdir(parents=True)
-        (repo / "scripts" / "__init__.py").write_text("", encoding="utf-8")
-        (repo / "scripts" / "verifiers" / "__init__.py").write_text("", encoding="utf-8")
-        harness_src = (_common.ROOT / "scripts" / "verifiers" / "harness.py").read_text(encoding="utf-8")
-        (repo / "scripts" / "verifiers" / "harness.py").write_text(harness_src, encoding="utf-8")
-        _seed_graduation_deps(repo)
-        (repo / "covered.txt").write_text("x\n", encoding="utf-8")
-        base_sha = _commit_all(repo, "base")
-        _git(repo, ["update-ref", "refs/remotes/origin/main", base_sha])
-        (repo / "scripts" / "verifiers" / "new_verifier.py").write_text(_HERMETIC_GENUINE_VERIFIER, encoding="utf-8")
-        _commit_all(repo, "head")
-
-        statuses = iter(["PASS", "WARN"])
-        monkeypatch.setattr(vg, "_run_verifier_subprocess", lambda *a, **k: next(statuses))
-        with pytest.raises(vg.GraduationError, match="non-deterministic"):
-            vg.run_verifier_differential("scripts/verifiers/new_verifier.py", "NewVerifier", ["covered.txt"], repo_root=repo)
-
-
-# ---------------------------------------------------------------------------
-# _run_verifier_subprocess error paths (fail-loud on a crashed/garbled subprocess)
-# ---------------------------------------------------------------------------
-
-
-class TestRunVerifierSubprocessErrors:
-    def test_crash_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(
-            subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(args=[], returncode=2, stdout="", stderr="boom")
-        )
-        with pytest.raises(vg.GraduationError, match="crashed"):
-            vg._run_verifier_subprocess("mod", "Cls", Path("."))
-
-    def test_no_output_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(
-            subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
-        )
-        with pytest.raises(vg.GraduationError, match="produced no output"):
-            vg._run_verifier_subprocess("mod", "Cls", Path("."))
-
-    def test_bad_json_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(
-            subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(args=[], returncode=0, stdout="not json", stderr="")
-        )
-        with pytest.raises(vg.GraduationError, match="could not parse"):
-            vg._run_verifier_subprocess("mod", "Cls", Path("."))
-
-    def test_missing_status_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(
-            subprocess,
-            "run",
-            lambda *a, **k: subprocess.CompletedProcess(args=[], returncode=0, stdout='{"foo": "bar"}', stderr=""),
-        )
-        with pytest.raises(vg.GraduationError, match="missing 'status'"):
-            vg._run_verifier_subprocess("mod", "Cls", Path("."))
-
-
-# ---------------------------------------------------------------------------
-# Subprocess entry point (`python -m scripts.verification_graduation --run-verifier ...`)
-# ---------------------------------------------------------------------------
-
-
-class TestSubprocessEntryPoint:
-    def _register_fake_verifier(self, monkeypatch: pytest.MonkeyPatch, module_name: str) -> None:
-        from scripts.verifiers.harness import Verifier, VerifierResult, VerifierStatus
-
-        class _FakeVerifier(Verifier):
-            async def verify(self) -> VerifierResult:
-                return VerifierResult(name=self.name, status=VerifierStatus.PASS)
-
-        fake_module = types.ModuleType(module_name)
-        fake_module.FakeVerifier = _FakeVerifier
-        monkeypatch.setitem(sys.modules, module_name, fake_module)
-
-    def test_run_verifier_entry_prints_json(self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
-        self._register_fake_verifier(monkeypatch, "fake_verifier_module_for_entry_test")
-        vg._run_verifier_entry("fake_verifier_module_for_entry_test", "FakeVerifier")
-        payload = json.loads(capsys.readouterr().out.strip())
-        assert payload["status"] == "PASS"
-
-    def test_main_dispatches_to_run_verifier_entry(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-    ) -> None:
-        self._register_fake_verifier(monkeypatch, "fake_verifier_module_for_main_test")
-        monkeypatch.setattr(sys, "argv", ["prog", "--run-verifier", "fake_verifier_module_for_main_test", "FakeVerifier"])
-        runpy.run_module("scripts.verification_graduation", run_name="__main__")
-        payload = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-        assert payload["status"] == "PASS"
-
-    def test_main_prints_usage_on_bad_args(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(sys, "argv", ["prog"])
-        with pytest.raises(SystemExit) as exc_info:
-            runpy.run_module("scripts.verification_graduation", run_name="__main__")
-        assert exc_info.value.code == 2

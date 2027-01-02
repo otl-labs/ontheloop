@@ -104,7 +104,6 @@ def _drive_pre(
         patch("validate.run_lint_checks", side_effect=_advance("lint")),
         patch("validate.run_precommit_checks", side_effect=_advance_precommit),
         patch("validate.run_pytest_diff", side_effect=_advance("pytest_diff")),
-        patch("validate.run_coverage_check", side_effect=_advance("verifier_coverage_report")),
         patch("scripts.checks._budget_assertion._file_budget_breach_rec", breach_rec),
         patch("scripts.checks._budget_assertion._file_budget_bypass_rec", bypass_rec),
         patch("time.monotonic", side_effect=lambda: clock["t"]),

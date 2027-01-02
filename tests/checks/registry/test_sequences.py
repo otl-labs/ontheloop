@@ -42,12 +42,7 @@ import pytest
 import scripts.checks.registry as registry
 from scripts.checks import _common
 
-_UNSEQUENCED_CHECKS = (
-    "validate_terraform_try",
-    "validate_verification_harness",
-    "validate_verifier_hermeticity",
-    "validate_verifier_same_pr_guard",
-)
+_UNSEQUENCED_CHECKS = ("validate_terraform_try",)
 
 
 def _re_derive_pre_sequence() -> list[registry.Step]:
@@ -150,7 +145,6 @@ class TestOD3ScaffoldAnchorOrder:
             "precommit_changed",
             "mypy_diff",
             "pytest_diff",
-            "verifier_coverage_report",
             "budget_assertion",
         ]
 

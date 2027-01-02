@@ -272,7 +272,7 @@ the legacy best-effort walk in step 1 below.
 - `scripts/verification_checks.py` (the kernel) is never edited by this step -- it stays the pure
   six-slot vocabulary. All worktree/revert mechanics live in `scripts/verification_graduation.py`.
 - Do not graduate a check whose command depends on live infrastructure, credentials, or wall-clock
-  state (that's the domain of the V3 verifiers in `scripts/verifiers/`, not this kernel).
+  state (that's the domain of a scheduled probe, not this kernel).
 
 ## CD Ratification Bookkeeping (Workflow Step 6 -- CONDITIONAL, fires when the plan has a ratification block)
 

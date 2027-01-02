@@ -227,20 +227,6 @@ class TestWorktreeProvisioning:
 # ---------------------------------------------------------------------------
 
 _VALUE = "packages/p/src/otl_probe/__init__.py"
-_VERIFIER = """
-class _Status:
-    value = "{status}"
-
-
-class _Result:
-    status = _Status
-    message = ""
-
-
-class Probe:
-    async def run(self):
-        return _Result
-"""
 
 
 class TestWorktreePackage:
@@ -252,8 +238,8 @@ class TestWorktreePackage:
             "pyproject.toml": '[tool.mypy]\nfiles = ["packages/p/src/otl_probe"]\n',
             "test_value.py": "import otl_probe\n\n\ndef test_value():\n    assert otl_probe.VALUE == 1\n",
         }
-        for value, status in ((1, "PASS"), (2, "FAIL")):
-            files |= {_VALUE: f"VALUE = {value}\n", "packages/p/src/otl_probe/verifier.py": _VERIFIER.format(status=status)}
+        for value in (1, 2):
+            files |= {_VALUE: f"VALUE = {value}\n"}
             for rel, text in files.items():
                 (repo / rel).parent.mkdir(parents=True, exist_ok=True)
                 (repo / rel).write_text(text, encoding="utf-8")
@@ -281,14 +267,6 @@ class TestWorktreePackage:
         with vg.git_worktree("HEAD~1", repo_root=repo) as older:
             assert vg.materialize_check_in_tree(row, older).run().status == CheckStatus.PASS
         assert vg.materialize_check_in_tree(row, repo).run().status == CheckStatus.FAIL
-
-    def test_a_new_verifier_runs_from_the_worktree_s_package(self, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        here = _common.ROOT
-        monkeypatch.setenv("PYTHONPATH", f"{repo / 'packages/p/src'}:{here}:{here / 'packages/ontheloop-py/src'}")
-        monkeypatch.setenv("OTL_PROJECT_ROOT", str(here))
-        with vg.git_worktree("HEAD~1", repo_root=repo) as older:
-            assert vg._run_verifier_subprocess("otl_probe.verifier", "Probe", older) == "PASS"
-        assert vg._run_verifier_subprocess("otl_probe.verifier", "Probe", repo) == "FAIL"
 
     def test_an_acceptance_probe_reads_the_worktree_s_package(self, repo: Path) -> None:
         seen: list[str] = []

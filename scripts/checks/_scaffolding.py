@@ -2,7 +2,7 @@
 
 These implement the non-check scaffolding steps referenced by
 scripts/checks/registry.py's pre_sequence()/full_sequence() (lint, precommit,
-dependency health, verifier-coverage report and the unit-test command builder); the budget
+dependency health and the unit-test command builder); the budget
 assertion lives in scripts/checks/_budget_assertion.py, this repository's own steps in
 scripts/checks/_repository_steps.py, and the pytest-diff heavy-dependency-deferral machinery in
 scripts/checks/_pytest_diff.py (Decision 128 decompose-by-default extraction), re-exported here
@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import importlib.util
 import os
-import sys
 
 from scripts.checks import _common, _precommit_scope, registry, validation_result
 from scripts.checks._precommit_scope import _PRECOMMIT_CONFIG_PATH, _precommit_global_inputs  # noqa: F401
@@ -231,40 +230,3 @@ def run_dependency_checks() -> None:
         _common.run(["pip", "list", "--outdated"], cwd=_common.ROOT)
     except FileNotFoundError:
         print("Could not check outdated packages.")
-
-
-def run_coverage_check(changed_files: list[str] | None = None) -> None:
-    """Print scope files not covered by any registered verifier (advisory only).
-
-    Surfaces V3 verifier coverage gaps (Decision 48).
-    Never appends to the failed list -- exit 0 unconditionally.
-
-    changed_files: reuse an already-computed diff (e.g. the --pre closure's `changed`) to
-    avoid a redundant git call; falls back to _common.get_changed_files() when omitted.
-    """
-    print("\n=== Verifier coverage report (advisory) ===")
-    changed = changed_files if changed_files is not None else _common.get_changed_files()
-    if not changed:
-        print("No changed files detected on this branch -- coverage check has nothing to report.")
-        return
-
-    root_str = str(_common.ROOT)
-    injected = root_str not in sys.path
-    if injected:
-        sys.path.insert(0, root_str)
-    try:
-        from scripts.verifiers import check_coverage as _check_coverage
-
-        uncovered = _check_coverage(changed)
-    finally:
-        if injected and root_str in sys.path:
-            sys.path.remove(root_str)
-
-    if not uncovered:
-        print(f"All scope files covered by at least one verifier ({len(changed)} files checked).")
-        return
-
-    print(f"{len(uncovered)} of {len(changed)} scope files lack verifier coverage:")
-    for f in uncovered:
-        print(f"  - {f}")
-    print("\n(Advisory only -- this does not fail the build.)")

@@ -10,11 +10,6 @@ from scripts.checks._schema import CHECKS_TREE_GLOBS, COMMON_GLOBS, REGISTRY_GLO
 
 ENTRIES: tuple[Entry, ...] = (
     Entry(
-        name="validate_verification_harness",
-        module="scripts.checks.verification.validate_verification_harness",
-        # tier-demotion-approved: dec-344 retired with the verifier harness (Decision 344 cl.2)
-    ),
-    Entry(
         name="validate_hermeticity_flags",
         module="scripts.checks.verification.validate_hermeticity_flags",
         pre=True,
@@ -48,22 +43,11 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/rec_episode.py",
             "scripts/s3_log_store.py",
             "scripts/sync/ops.py",
-            "role:verifiers/**",
             "src/common/**",
             "scripts/decisions/ids.py",
             "src/decision_id.py",
         ),
         full_segment="full_after_lint",
-    ),
-    Entry(
-        name="validate_verifier_hermeticity",
-        module="scripts.checks.verification.validate_verifier_hermeticity",
-        # tier-demotion-approved: dec-344 retired with the verifier harness (Decision 344 cl.2)
-    ),
-    Entry(
-        name="validate_verifier_same_pr_guard",
-        module="scripts.checks.verification.validate_verifier_same_pr_guard",
-        # tier-demotion-approved: dec-344 retired with the verifier harness (Decision 344 cl.2)
     ),
     Entry(
         name="validate_verification_registry",
@@ -107,7 +91,6 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/rec_episode.py",
             "scripts/s3_log_store.py",
             "scripts/sync/ops.py",
-            "role:verifiers/**",
             "src/common/**",
             "scripts/decisions/ids.py",
             "src/decision_id.py",
@@ -155,7 +138,6 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/rec_episode.py",
             "scripts/s3_log_store.py",
             "scripts/sync/ops.py",
-            "role:verifiers/**",
             "src/common/**",
             "scripts/decisions/ids.py",
             "src/decision_id.py",
@@ -362,7 +344,6 @@ ENTRIES: tuple[Entry, ...] = (
             "scripts/rec_episode.py",
             "scripts/s3_log_store.py",
             "scripts/sync/ops.py",
-            "role:verifiers/**",
             "src/common/**",
             "role:plans/**",
             "scripts/decisions/ids.py",
