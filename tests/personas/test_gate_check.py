@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 import yaml
 
-from scripts.personas import app_token, gate_check, override, post_verdict, resolve_pr, route
+from scripts.personas import app_token, gate_check, github_client, override, post_verdict, resolve_pr, route
 from scripts.session import merge_checks
 from tests.personas import posting
 
@@ -19,11 +19,11 @@ ROOT = Path(__file__).resolve().parents[2]
 SHA = "a" * 40
 OTHER_SHA = "b" * 40
 APP = 5817535
-CODE, SCOUT, CRITIC = sorted(merge_checks.PERSONA_CLASSES)
+CODE, SCOUT, CRITIC = "code_reviewer", "decision_scout", "plan_critic"
 
 
 def _cfg(sources: dict[str, str] | None = None, app: Any = APP, dup_app: bool = False) -> str:
-    sources = sources or dict.fromkeys(merge_checks.PERSONA_CLASSES, "in_session")
+    sources = dict.fromkeys(merge_checks.PERSONA_CLASSES, "in_session") | (sources or {})
     rows: list[dict[str, Any]] = [
         {"id": f"gates.{p}.verdict_source", "defaults": {"local": v, "cloud": v}} for p, v in sources.items()
     ]
@@ -145,7 +145,7 @@ def test_gate_line_round_trips_and_pins_the_app_run() -> None:
 
 def test_head_runs_pages_and_reports_short_or_failed_reads(monkeypatch: pytest.MonkeyPatch) -> None:
     pages = {1: {"total_count": 3, "check_runs": [{"id": 1}, {"id": 2}]}, 2: {"total_count": 3, "check_runs": [{"id": 3}]}}
-    monkeypatch.setattr(resolve_pr, "get_json", lambda path, token: pages[int(path.rsplit("page=", 1)[1])])
+    monkeypatch.setattr(github_client, "get_json", lambda path, token: pages[int(path.rsplit("page=", 1)[1])])
     runs, complete = gate_check.head_runs("o/r", "t", SHA)
     assert complete and [r["id"] for r in runs] == [1, 2, 3]
     pages[2] = {"total_count": 3, "check_runs": []}
@@ -158,8 +158,13 @@ def test_head_runs_pages_and_reports_short_or_failed_reads(monkeypatch: pytest.M
     def boom(path: str, token: str | None) -> Any:
         raise RuntimeError("500")
 
-    monkeypatch.setattr(resolve_pr, "get_json", boom)
+    monkeypatch.setattr(github_client, "get_json", boom)
     assert gate_check.head_runs("o/r", "t", SHA) == ([], False)
+
+
+def _facts(*routes: str, changed: Any = (), refusal: str | None = None) -> dict[str, Any]:
+    """What the routing step hands the gate's step."""
+    return {"refusal": refusal} if refusal else {"routes": list(routes), "changed": None if changed is None else list(changed)}
 
 
 def _work(tmp_path: Path, gate: Any = None, head: str | None = SHA, raw: str | None = None) -> Path:
@@ -186,7 +191,7 @@ def _body(persona: str, conclusion: str) -> dict[str, Any]:
 
 
 def test_planned_gate_body_and_its_none_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(override, "app_id", lambda: APP)
+    monkeypatch.setattr(gate_check, "_main_text", lambda: ACT)
     reads: list[str] = []
     state: dict[str, Any] = {"runs": []}
 
@@ -194,17 +199,17 @@ def test_planned_gate_body_and_its_none_cases(tmp_path: Path, monkeypatch: pytes
         reads.append(path)
         return {"total_count": len(state["runs"]), "check_runs": state["runs"]}
 
-    monkeypatch.setattr(resolve_pr, "get_json", get_json)
+    monkeypatch.setattr(github_client, "get_json", get_json)
     plan = lambda w, bodies=(): gate_check.planned(w, "o/r", "t", list(bodies))  # noqa: E731
     assert plan(_work(tmp_path / "a")) is None
     assert plan(_work(tmp_path / "b", raw="not json")) is None
-    assert plan(_work(tmp_path / "c", gate=_gate(), head="")) is None
-    assert plan(_work(tmp_path / "d", gate=_gate(), head=None)) is None
-    out = plan(_work(tmp_path / "e", gate=_gate()))
+    assert plan(_work(tmp_path / "c", gate=_facts(), head="")) is None
+    assert plan(_work(tmp_path / "d", gate=_facts(), head=None)) is None
+    out = plan(_work(tmp_path / "e", gate=_facts()))
     assert out is not None and out["name"] == gate_check.CHECK_NAME and out["conclusion"] == "success" and not reads
-    out = plan(_work(tmp_path / "f", gate=_gate(CRITIC, refusal="no")))
+    out = plan(_work(tmp_path / "f", gate=_facts(CRITIC, refusal="no")))
     assert out is not None and out["conclusion"] == "failure" and not reads
-    work = _work(tmp_path / "g", gate=_gate(CRITIC))
+    work = _work(tmp_path / "g", gate=_facts(CRITIC))
     assert plan(work) is None and reads
     assert plan(work, [_body(CRITIC, "success")])["conclusion"] == "success"  # type: ignore[index]
     assert plan(work, [_body(CRITIC, "failure")])["conclusion"] == "failure"  # type: ignore[index]
@@ -213,18 +218,15 @@ def test_planned_gate_body_and_its_none_cases(tmp_path: Path, monkeypatch: pytes
     state["runs"] = [_run(CRITIC, None, None)]
     assert plan(work, [_body(CRITIC, "success")]) is None
 
-    def refused() -> int:
-        raise override.Refused("none")
-
-    monkeypatch.setattr(override, "app_id", refused)
+    monkeypatch.setattr(gate_check, "_main_text", lambda: _cfg(app=None))
     assert plan(work, [_body(CRITIC, "success")]) is None
-    assert plan(_work(tmp_path / "h", gate=_gate())) is None
-    monkeypatch.setattr(override, "app_id", lambda: APP)
+    assert plan(_work(tmp_path / "h", gate=_facts())) is None
+    monkeypatch.setattr(gate_check, "_main_text", lambda: ACT)
 
     def broken(path: str, token: str | None) -> Any:
         raise ValueError("x")
 
-    monkeypatch.setattr(resolve_pr, "get_json", broken)
+    monkeypatch.setattr(github_client, "get_json", broken)
     assert plan(work, [_body(CRITIC, "success")]) is None
 
 
@@ -247,9 +249,10 @@ def _wire(monkeypatch: pytest.MonkeyPatch, runs: list[dict[str, Any]] | Exceptio
         return 201, json.dumps({"app": {"id": APP}}).encode()
 
     monkeypatch.setattr(app_token, "session", session)
-    monkeypatch.setattr(resolve_pr, "get_json", get_json)
+    monkeypatch.setattr(github_client, "get_json", get_json)
     monkeypatch.setattr(resolve_pr, "request", request)
     monkeypatch.setattr(override, "app_id", lambda: APP)
+    monkeypatch.setattr(gate_check, "_main_text", lambda: ACT)
     return log
 
 
@@ -257,7 +260,7 @@ def test_post_all_posts_the_gate_last_with_every_read_before_the_mint(tmp_path: 
     persona = merge_checks.persona_check_name(CRITIC)
     log = _wire(monkeypatch, [_run(CRITIC, "failure")])
     monkeypatch.setattr(post_verdict, "plan_all", lambda *a: [_body(CRITIC, "success")])
-    work = _work(tmp_path / "a", gate=_gate(CRITIC))
+    work = _work(tmp_path / "a", gate=_facts(CRITIC))
     assert posting.post_all(ROOT, work, "o/r", "t") == [persona, gate_check.CHECK_NAME]
     kinds = [k for k, _ in log]
     assert kinds.index("mint") > max(i for i, k in enumerate(kinds) if k == "read")
@@ -265,14 +268,14 @@ def test_post_all_posts_the_gate_last_with_every_read_before_the_mint(tmp_path: 
 
     _wire(monkeypatch, [])
     monkeypatch.setattr(post_verdict, "plan_all", lambda *a: [])
-    assert posting.post_all(ROOT, _work(tmp_path / "b", gate=_gate()), "o/r", "t") == [gate_check.CHECK_NAME]
+    assert posting.post_all(ROOT, _work(tmp_path / "b", gate=_facts()), "o/r", "t") == [gate_check.CHECK_NAME]
 
     _wire(monkeypatch, RuntimeError("500"))
     monkeypatch.setattr(post_verdict, "plan_all", lambda *a: [_body(CRITIC, "success")])
-    assert posting.post_all(ROOT, _work(tmp_path / "c", gate=_gate(CRITIC)), "o/r", "t") == [persona]
+    assert posting.post_all(ROOT, _work(tmp_path / "c", gate=_facts(CRITIC)), "o/r", "t") == [persona]
 
     _wire(monkeypatch, [_run(CRITIC, None, None)])
-    assert posting.post_all(ROOT, _work(tmp_path / "d", gate=_gate(CRITIC)), "o/r", "t") == [persona]
+    assert posting.post_all(ROOT, _work(tmp_path / "d", gate=_facts(CRITIC)), "o/r", "t") == [persona]
 
     _wire(monkeypatch, [])
     assert posting.post_all(ROOT, _work(tmp_path / "e"), "o/r", "t") == [persona]
@@ -283,9 +286,10 @@ def test_post_all_posts_the_gate_last_with_every_read_before_the_mint(tmp_path: 
         raise override.Refused("none")
 
     monkeypatch.setattr(override, "app_id", refused)
+    monkeypatch.setattr(gate_check, "_main_text", lambda: _cfg(app=None))
     monkeypatch.setattr(post_verdict, "plan_all", lambda *a: [])
-    assert posting.post_all(ROOT, _work(tmp_path / "g", gate=_gate()), "o/r", "t") == []
-    assert posting.post_all(ROOT, _work(tmp_path / "h", gate=_gate(refusal="r")), "o/r", "t") == []
+    assert posting.post_all(ROOT, _work(tmp_path / "g", gate=_facts()), "o/r", "t") == []
+    assert posting.post_all(ROOT, _work(tmp_path / "h", gate=_facts(refusal="r")), "o/r", "t") == []
 
 
 def _main(
@@ -327,7 +331,7 @@ OVERRIDE = {**NORMAL, "override": {"run_id": 1}}
 
 def test_route_main_writes_gate_inputs_on_both_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     prepared = _main(tmp_path / "n", monkeypatch, NORMAL, CODE_FILES)
-    assert json.loads((prepared / "gate.json").read_text()) == _gate(CODE)
+    assert json.loads((prepared / "gate.json").read_text()) == _facts(CODE, changed=["scripts/x.py"])
     assert set(json.loads((prepared / "routes.json").read_text())) == {
         "routes",
         "plan_paths",
@@ -337,7 +341,7 @@ def test_route_main_writes_gate_inputs_on_both_paths(tmp_path: Path, monkeypatch
         "rescout_blocked",
     }
     prepared = _main(tmp_path / "o", monkeypatch, OVERRIDE, CODE_FILES)
-    assert json.loads((prepared / "gate.json").read_text()) == _gate(CODE)
+    assert json.loads((prepared / "gate.json").read_text()) == _facts(CODE, changed=["scripts/x.py"])
     assert json.loads((prepared / "routes.json").read_text())["routes"] == []
     assert not (_main(tmp_path / "u", monkeypatch, {"resolved": False}, CODE_FILES) / "gate.json").exists()
 
@@ -354,15 +358,64 @@ def test_route_main_gate_refuses_instead_of_raising_on_the_override_path(
 def test_route_main_gate_reads_the_head_config_and_refuses_an_unreadable_base(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    state: dict[str, Any] = {"base": ACT, "head": ALL_ACT}
+    monkeypatch.setattr(gate_check, "_main_text", lambda: state["base"])
+    monkeypatch.setattr(github_client, "raw_text", lambda *a: state["head"])
+
+    def judged(name: str, resolution: dict[str, Any], files: Any) -> str | None:
+        prepared = _main(tmp_path / name, monkeypatch, resolution, files)
+        return gate_check.judged(json.loads((prepared / "gate.json").read_text()), "o/r", "t", SHA)["refusal"]
+
     touching = ([{"filename": route.CONFIG, "status": "modified"}], False, "m")
-    monkeypatch.setattr(route, "_fetch_text", lambda *a: ALL_ACT)
-    prepared = _main(tmp_path / "a", monkeypatch, OVERRIDE, touching)
-    assert json.loads((prepared / "gate.json").read_text())["refusal"] is None
-    monkeypatch.setattr(route, "_fetch_text", lambda *a: None)
-    prepared = _main(tmp_path / "b", monkeypatch, NORMAL, ([], True, "m"))
-    assert json.loads((prepared / "gate.json").read_text())["refusal"] == "the head configuration is unreadable"
-    prepared = _main(tmp_path / "c", monkeypatch, NORMAL, CODE_FILES, config=None)
-    assert json.loads((prepared / "gate.json").read_text())["refusal"] == "the base configuration is unreadable"
+    assert judged("a", OVERRIDE, touching) is None
+    state["head"] = None
+    assert judged("b", NORMAL, touching) == "the head configuration is unreadable"
+    assert judged("c", NORMAL, ([], True, "m")) == "the head configuration is unreadable"
+    assert judged("d", NORMAL, CODE_FILES) is None
+    state["base"] = None
+    assert judged("e", NORMAL, CODE_FILES) == "the base configuration is unreadable"
+
+
+@pytest.mark.parametrize(
+    "facts", [{}, {"routes": "x", "changed": []}, {"routes": [], "changed": "x"}, {"routes": []} | {"changed": 5}]
+)
+def test_malformed_routing_facts_are_refused(facts: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gate_check, "_main_text", lambda: ACT)
+    assert gate_check.judged(facts, "o/r", "t", SHA) == _gate(refusal="the routing facts are malformed")
+
+
+def test_a_document_that_already_holds_the_gate_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(_work(tmp_path, gate=_facts()))
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    held = json.dumps({"app_id": APP, "bodies": [_body(CRITIC, "success") | {"name": gate_check.CHECK_NAME}]})
+    Path("to-post.json").write_text(held)
+    assert gate_check.main([]) == 1 and Path("to-post.json").read_text() == held
+    assert "PERSONA-VERDICT FAIL ValueError" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("status", [403, 404, 429, 502, None])
+def test_the_gate_verb_fails_when_the_head_configuration_read_fails(
+    status: int | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def answer(*args: Any) -> tuple[int, bytes]:
+        if status is None:
+            raise OSError("no network")
+        return status, b""
+
+    monkeypatch.chdir(_work(tmp_path, gate=_facts(CODE, changed=None)))
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setattr(github_client, "_answer", answer)
+    monkeypatch.setattr(gate_check, "_main_text", lambda: ACT)
+    held = json.dumps({"app_id": APP, "bodies": [_body(CRITIC, "success")]})
+    Path("to-post.json").write_text(held)
+    code, said = gate_check.main([]), capsys.readouterr().out
+    if status == 404:
+        assert code == 0 and "PERSONA-VERDICT gate=failure" in said, said
+    else:
+        assert code == 1 and "PERSONA-VERDICT FAIL RuntimeError" in said, said
+        assert Path("to-post.json").read_text() == held
 
 
 def _rows(state: dict[str, str]) -> str:
@@ -425,9 +478,9 @@ def test_gate_line_parse_round_trips_awaited_and_reads_old_summaries() -> None:
 
 
 def test_planned_overlays_its_own_awaited_body(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(override, "app_id", lambda: APP)
-    monkeypatch.setattr(resolve_pr, "get_json", lambda path, token: {"total_count": 0, "check_runs": []})
-    work = _work(tmp_path, gate={"applicable": [], "awaited": [CODE], "refusal": None})
+    monkeypatch.setattr(gate_check, "_main_text", lambda: ACT)
+    monkeypatch.setattr(github_client, "get_json", lambda path, token: {"total_count": 0, "check_runs": []})
+    work = _work(tmp_path, gate=_facts(CODE))
     assert gate_check.planned(work, "o/r", "t", []) is None
     out = gate_check.planned(work, "o/r", "t", [_body(CODE, "failure")])
     assert out is not None and out["conclusion"] == "success"
@@ -489,12 +542,12 @@ def test_a_running_repeat_after_a_revise_still_holds_the_gate_open() -> None:
 
 
 def test_planned_keeps_an_earlier_revise_over_its_own_proceed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(override, "app_id", lambda: APP)
+    monkeypatch.setattr(gate_check, "_main_text", lambda: ACT)
     listed = {"total_count": 1, "check_runs": [_revise(1)]}
-    monkeypatch.setattr(resolve_pr, "get_json", lambda path, token: listed)
+    monkeypatch.setattr(github_client, "get_json", lambda path, token: listed)
     own = _body(CRITIC, "success") | {"title": "verdict PROCEED"}
-    out = gate_check.planned(_work(tmp_path, gate=_gate(CRITIC)), "o/r", "t", [own])
+    out = gate_check.planned(_work(tmp_path, gate=_facts(CRITIC)), "o/r", "t", [own])
     assert out is not None and out["conclusion"] == "failure"
     released = own | {"title": "REVISE overridden by op"}
-    out = gate_check.planned(_work(tmp_path / "override", gate=_gate(CRITIC)), "o/r", "t", [released])
+    out = gate_check.planned(_work(tmp_path / "override", gate=_facts(CRITIC)), "o/r", "t", [released])
     assert out is not None and out["conclusion"] == "success"

@@ -155,9 +155,8 @@ def action_restore_drill(event: dict[str, Any], _con: Any) -> dict[str, Any]:
 
     scratch_meta = _require_scratch_catalog(event.get("scratch_meta", RESTORE_DRILL_META_SCHEMA))
     # Scratch data lives UNDER the production prefix (ducklake/_restore_drill/) so the maintenance S3
-    # grant already covers it -- no extra IAM prefix. Bucket is derived from the smoke path's bucket.
-    _bucket = rt.SMOKE_DATA_PATH.split("/")[2]
-    scratch_path = event.get("scratch_data_path") or f"s3://{_bucket}/ducklake/_restore_drill/"
+    # grant already covers it -- no extra IAM prefix.
+    scratch_path = event.get("scratch_data_path") or rt.own_data_path("ducklake/_restore_drill/")
     probe_id = event.get("probe_id", "drill-probe")
     dsn = rt.fetch_dsn()
 

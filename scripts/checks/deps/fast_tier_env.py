@@ -15,6 +15,7 @@ import contextlib
 import hashlib
 import importlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -115,22 +116,30 @@ def _is_ready(env_dir: Path, fingerprint: str) -> bool:
     return stamped == fingerprint and env_python(env_dir).is_file()
 
 
+def _without_hashes(source: Path, env_dir: Path) -> Path:
+    """A copy pip can use beside floors and an editable package, which it refuses next to a file with hashes."""
+    copy = env_dir / source.name
+    copy.write_text(re.sub(r"[ \t]*\\\n[ \t]*--hash=\S+", "", source.read_text(encoding="utf-8")), encoding="utf-8")
+    return copy
+
+
 def _build(env_dir: Path, repo_root: Path, run: Runner) -> None:
     python = env_python(env_dir)
+    files = {name: repo_root / name for name in (*requirement_rels(), *constraint_rels())}
     uv = shutil.which("uv")
     if uv:
         run([uv, "venv", "--python", sys.executable, str(env_dir)], repo_root)
-        installs = [
-            [uv, "pip", "install", "--python", str(python), "-r", str(repo_root / name)] for name in requirement_rels()
-        ]
+        install = [uv, "pip", "install", "--python", str(python)]
     else:
         run([sys.executable, "-m", "venv", str(env_dir)], repo_root)
-        installs = [[str(python), "-m", "pip", "install", "-r", str(repo_root / name)] for name in requirement_rels()]
+        files = {name: _without_hashes(path, env_dir) for name, path in files.items()}
+        install = [str(python), "-m", "pip", "install"]
+    needs = [["-r", str(files[name])] for name in requirement_rels()]
     if package := package_args(repo_root):
-        installs.append([*installs[-1][:-2], *package])
-    recorded = [arg for name in constraint_rels() for arg in ("-c", str(repo_root / name))]
-    for install in installs:
-        run([*install, *recorded], repo_root)
+        needs.append(package)
+    recorded = [arg for name in constraint_rels() for arg in ("-c", str(files[name]))]
+    for need in needs:
+        run([*install, *need, *recorded], repo_root)
 
 
 def _prune(cache_root: Path, keep: str) -> None:

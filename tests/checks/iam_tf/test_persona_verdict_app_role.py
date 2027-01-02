@@ -303,8 +303,16 @@ _JOB_WORKFLOW_REF = "otl-labs/ontheloop/.github/workflows/persona-verdict.yml@re
 _KEY_LITERAL = "arn:aws:ssm:${var.aws_region}:${var.account_id}:parameter/secret/agent-platform-persona-verdict-app-key"
 _KEY_PATH = "parameter/secret/agent-platform-persona-verdict-app-key"
 _LITERAL_READERS = {("oidc_persona_verdict_app_role.tf", "VerdictAppKeyParameterRead")}
-_PATTERN_READERS = {("github_ci_apply_boundary.tf", "DataPlaneAllow"), ("platform_admin_policies.tf", "SecretParameterAdmin")}
-_WRITE_ALLOWED_IN = {"platform_admin_policies.tf": "SecretParameterAdmin", "github_ci_apply_boundary.tf": "DataPlaneAllow"}
+_PATTERN_READERS = {
+    ("github_ci_apply_boundary.tf", "DataPlaneAllow"),
+    ("github_ci_apply_role_boundary.tf", "DataPlaneAllow"),
+    ("platform_admin_policies.tf", "SecretParameterAdmin"),
+}
+_WRITE_ALLOWED_IN = {
+    "platform_admin_policies.tf": "SecretParameterAdmin",
+    "github_ci_apply_boundary.tf": "DataPlaneAllow",
+    "github_ci_apply_role_boundary.tf": "DataPlaneAllow",
+}
 _WRITE_VERBS = ("ssm:PutParameter", "ssm:DeleteParameter", "ssm:DeleteParameters")
 
 

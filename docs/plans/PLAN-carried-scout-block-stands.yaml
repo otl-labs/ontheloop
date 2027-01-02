@@ -1,0 +1,145 @@
+schema_version: 7
+slug: carried-scout-block-stands
+intent: >-
+  A decision scout verdict is carried to the next head of a plan pull request while the scout's input is unchanged. The carry
+  reads the newest check on the earlier head, so a re-run that passes there clears a BLOCK with nothing fixed. This plan makes
+  the carry read the check that decides that head under Decision 312, before the scout's verdict comes from GitHub Actions
+  (rec-6517).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-carried-scout-block-stands.yaml
+implementation_declared: true
+phase: T4.30 (prerequisite of c5, rec-8063; closes no criterion)
+closes_criteria: []
+cites: ["dec:229", "dec:264", "dec:271", "dec:288", "dec:312"]
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/rescout.py
+    action: Modify
+    purpose: >-
+      prior() asks for a head's check runs with filter=all (GitHub's default lists only the latest run of a name) and hands the
+      verdict App's runs of that persona to merge_checks.standing(), the one function that the gate check, the merge gate and
+      the override already read, in place of the highest id. The run it returns is read as before: a BLOCK that stands on the
+      head is what is carried, and its check run id is the one recorded as from_check_run_id. A page that holds fewer runs than
+      total_count, or a reply without total_count, is "unreadable", which runs the scout again; nothing is carried on doubt.
+      The docstring says which check is read. No other function changes.
+  - file: tests/personas/test_rescout.py
+    action: Modify
+    purpose: >-
+      The fake API answers as GitHub does: total_count beside check_runs, and only the latest run unless the request says
+      filter=all. Three new tests: test_a_standing_block_is_carried_past_a_later_pass_on_the_same_head (BLOCK then a pass
+      carries the BLOCK; two passes carry the newer; a pass then BLOCK carries the BLOCK),
+      test_a_partial_or_uncounted_check_list_routes_the_scout (a short page, and a reply without total_count) and
+      test_a_carried_block_holds_its_head_like_a_fresh_one. No existing assertion changes.
+bundled_recommendations: [rec-6517]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "rec-6517's acceptance passes: a pass that follows a BLOCK on one head does not reach the next head."
+  - "A carried BLOCK holds the head it is posted on, as a fresh one does, against a later pass there; the next head carries it while the scout's input is the same, and gets a fresh scout run once that input moves."
+  - "A partial list of check runs, or one without a count, runs the scout again and carries nothing."
+  - "The existing persona, merge-check and gate tests pass with no assertion changed."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The carry reads the standing check, a partial list carries nothing, and a carried BLOCK holds its head.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/personas/test_rescout.py::test_a_standing_block_is_carried_past_a_later_pass_on_the_same_head
+      tests/personas/test_rescout.py::test_a_partial_or_uncounted_check_list_routes_the_scout
+      tests/personas/test_rescout.py::test_a_carried_block_holds_its_head_like_a_fresh_one
+    expected: exit 0; red before (no such tests; put on main's code, all three fail).
+    fix_if: a test fails; fix prior(), never the assertion
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: carried-scout-block-stands
+  - step: 2
+    phase: pre-deploy
+    action: The new read gives the same answer as main's on real plan pull requests, one of them with a real BLOCK.
+    command: |-
+      bin/venv-python - <<'EOF'
+      from scripts.personas import rescout, resolve_pr
+
+      repo = "otl-labs/ontheloop"
+      for number in (4098, 4228, 4225):
+          head = resolve_pr.get_json(f"/repos/{repo}/pulls/{number}", None)["head"]["sha"]
+          found = rescout.prior(repo, None, number, "decision_scout", head)
+          print(number, found if isinstance(found, str) else (found[0]["verdict"], found[3]))
+      blocked = "08071a1122a45e8c1eb7ddb2ccba62fac775686d"
+      rescout._commits = lambda *_: [blocked]
+      found = rescout.prior(repo, None, 4098, "decision_scout", blocked)
+      print("blocked head", found if isinstance(found, str) else (found[0]["verdict"], found[3]))
+      EOF
+    expected: >-
+      4098 NO_FLAGS 164010481962, 4228 NO_FLAGS 164192811940, 4225 NO_FLAGS 164179629623, then the blocked head with BLOCK
+      163606256077. It passes before the build too: none of these heads was judged twice, and the step shows that real replies
+      still parse.
+    fix_if: a line reads unreadable or missing; compare the reply with what prior() expects. A failed read is retried once.
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: It reads live check runs over the network, which GitHub may delete with age.
+  - step: 3
+    phase: pre-deploy
+    action: Every suite that loads the carry, the standing rule or the plan-persona gates.
+    command: >-
+      bin/venv-python -m pytest -q -n 4 tests/personas tests/test_session_merge_checks.py
+      tests/roadmap/test_verdict_persona_criteria.py tests/checks/decisions/test_rescout_block_decision_records.py
+    expected: exit 0, with no existing assertion edited.
+    fix_if: a test fails; fix the code. A test that must change goes to the operator first (Decision 235).
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The full tier already runs these suites; graduating them would make its own graduated check run them again.
+test_obligations:
+  - source: scripts/personas/rescout.py
+    behavior: the check that stands on the earlier head is the one carried, and doubt carries nothing
+    verification_step: 1
+    test_selector: tests/personas/test_rescout.py::test_a_standing_block_is_carried_past_a_later_pass_on_the_same_head
+    red_green_expectation: red before (the newest run is carried), green after
+constraints:
+  - "The build does not merge while the seed-plan test of the decision scout runs (rec-8063): rescout.py is one of the files that stay unchanged then. The coordinator says when that window opens and closes."
+  - "No change to merge_checks.standing(), post_verdict.py, override.py, a workflow or the persona image."
+  - "No existing assertion is edited (Decision 235)."
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Decision 312 cl.4 names this gap as its open residual, to close before decision_scout's lane reads actions; rec-8063 is that switch and depends on this rec. The residual's sentence in the Decision is updated by rec-8063's plan, which carries the wording approval, not here."
+  - "Covers: checks posted by the verdict App under the persona's check name on the newest head that has one, within the last 20 commits. Not covered: a head whose only run ended without a verdict, which runs the scout again as today; and an override, which clears the one head it is posted on, as today."
+  - "Not live today: gates.decision_scout.verdict_source reads in_session, so no scout check binds a merge."
+  - "rec-6517 also asks whether a carried failure should hold its new head. It should: Decision 312 cl.1 speaks of any BLOCK the App posts on a head, a carried one is posted with the same title form, and standing() already holds it. The third test pins that. What gives a fresh run is an edit to a hashed input (plan_fingerprint's list: intent, scope paths, cites and so on), or bringing in main after a cited Decision moved. A pivot written only in other fields, such as acceptance_criteria, keeps the BLOCK, as main does today when the newest check is the BLOCK (Decision 229 cl.4 and T4.32 c4 let an equal input share a verdict); rec-8063's plan tells planners so. No override route is registered for the scout."
+  - "Same pattern as plan_critic_carry._source, which already reads filter=all, total_count and standing()."
+  - "Operator approved the route and this fix on 2026-12-31 (decision card in the planning thread)."
+  - "Prototype on 5976fb06b: /mnt/project-files/decision-scout-switch/plan-6517/prototype.patch; 1,835 tests of step 3's set passed, and the three new tests fail on main's code."
+  - "Graduated shards kept unchanged (their file gains tests only): persona-verdict-scout-carry-acceptance kept, persona-verdict-scout-carry-units kept."
+  - "red_overlap 2026-12-31 19:5xZ: clear."
+  - "Decision-scout r1 FLAGS_FOUND (0b5013cf): CITE 229, 264, 271, 312, roadmap T4.32 c4. NOTE 312 (a new head is not always judged afresh, and the first draft said a held BLOCK can't trap a plan): the line above now says what does and does not clear it. Decisions triaged: 283 of 283. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 1. Serves: NS.9 4/5."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:db9cdcf712ed8d0ba6a88dd9fbccc464593302217cd8c993c1169631d495d42b"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164205099727"
+    category_consistency: []
+    findings:
+      - {id: "5d:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "the Covers/Not covered line moved to context", disposition: applied-wording}
+      - {id: "5d:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "BUILD NOTE: the doubt half of the behavior is test_a_partial_or_uncounted_check_list_routes_the_scout, which step 1 runs; a row holds one selector", disposition: build-note}
+      - {id: "12o:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "the waiver reason names the recursion ground", disposition: applied-wording}
+      - {id: "5d:context[0]", severity: nit, origin: judgement, anchor: "context[0]", subject: "BUILD NOTE: say in the build PR that rec-8063's plan updates Decision 312 cl.4's residual sentence", disposition: build-note}
+      - {id: "5d:verification_plan[1]", severity: nit, origin: judgement, anchor: "verification_plan[1]", subject: "BUILD NOTE: if a live figure in step 2 differs, record the real reply first; never loosen the total_count check to make it print", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "scripts/personas/rescout.py: prior() as scoped"
+  - "tests/personas/test_rescout.py: the fake's two changes and the three tests; confirm each is red on main's code"
+  - "Graduate step 1 and set implementation_declared: true in the build pull request"
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable failure stop and RCA (Decision 55)
+  - "Merge outside the seed-plan test window, with Resolves: rec-6517"
+rollback: Revert the build pull request; the carry reads the newest check again.

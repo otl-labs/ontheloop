@@ -25,7 +25,7 @@ from pydantic import ValidationError
 from scripts.checks import _common, registry
 from scripts.ops_portal import source_registry
 from scripts.paths import CONTRACTS_REL, contract_rel, current, role_rel
-from scripts.persona_contracts import guidance_evidence
+from scripts.persona_contracts import guidance_evidence, guidance_owners
 from scripts.persona_contracts.render import render, sha256_hex
 from scripts.persona_contracts.schema import (
     PersonaContract,
@@ -518,8 +518,10 @@ def _evidence_guard(index: PersonaIndex, root: Path) -> list[str]:
     out: list[str] = []
     for row in index.personas:
         slots = (_load_raw(root / row.contract) or {}).get("guidance_slots")
-        if isinstance(slots, list) and slots:
+        if isinstance(slots, list) and slots and not guidance_owners.applies(row.kind, slots):
             out.extend(guidance_evidence.evidence_failures(root, row.persona))
+        if row.kind == "verdict":
+            out.extend(guidance_owners.owner_failures(root, row.persona))
     return out
 
 

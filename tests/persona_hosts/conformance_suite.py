@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 import yaml
 
+from scripts.llm import tier_selection
 from src.persona_hosts.image_pin import load_pin
 from src.persona_hosts.local_container import build_image, run_argv, run_image
 from src.turn_capture.host_run import LOCAL_RUNTIMES, LocalRun, parse_persona_host_run, render_host_run_ref
@@ -73,7 +74,7 @@ def _key_variable() -> str:
 
 
 def _base_url_variable() -> str:
-    tier = _config("docs/contracts/inference-provider.yaml")["model_id_formats"]["litellm_tier_models"]["tier_1"]
+    tier = tier_selection.load(ROOT)[0]["model_id_formats"]["litellm_tier_models"]["tier_1"]
     return tier["default_model"].split("/", 1)[0].upper() + "_API_BASE"
 
 

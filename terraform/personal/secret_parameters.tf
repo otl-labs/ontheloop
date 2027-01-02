@@ -1,6 +1,6 @@
 # Decision 237: secret values live as SSM SecureString parameters under /secret/. This file holds the nine
 # parameter names, used for env vars only; every IAM grant writes the literal parameter ARN string instead, the one
-# form the coverage and planner checks recognise. Only the Neon catalog DSN parameter is Terraform-managed (see
+# form the read-coverage and secret-value-read checks recognise. Only the Neon catalog DSN parameter is Terraform-managed (see
 # neon_ducklake_catalog.tf); the other eight are copied in out of band.
 # Readers of the two inference keys (deepseek_api_key, anthropic_api_key): PlatformDev
 # (InferenceCredentialsParameterRead in terraform/bootstrap/platform_dev_policies.tf, the credential smoke test) and

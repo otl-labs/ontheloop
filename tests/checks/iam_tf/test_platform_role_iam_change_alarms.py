@@ -2,7 +2,7 @@
 
 Pins terraform/bootstrap/platform_security_{admin_policy,trail,alarms}.tf (Decision 202): a
 multi-region, global-events, log-file-validated trail homed in var.aws_region with a protected
-CloudTrail-only bucket; exactly seven alarms targeting the alerts topic, each filter pattern carrying
+CloudTrail-only bucket; exactly the alarms ALARMS names, on the alerts topic, each filter pattern carrying
 its required clauses inside CloudWatch Logs' documented limits; the platform-security-* name family;
 no region literal or provider alias; and no CI identity statement able to write the detector. The
 heartbeat alarm is now fed by platform-security-heartbeat-canary (its own declaration, roles, cadence

@@ -9,9 +9,12 @@ pre-existing POST-APPLY simulate step survives alongside it, in the right order.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import yaml
+
+from scripts.personas import plan_input, review_input
 
 CONTRACT_PATH = Path("docs/contracts/deploy-paths.yaml")
 
@@ -84,14 +87,12 @@ def test_split_apply_step_excludes_platform_iam() -> None:
 
 class TestPreMergeLivePlan:
     """rec-4140 / admin_out_of_band.pre_merge_live_plan: the standing rule's contract key, its
-    amendment_log entry, and the four skill pointers (planning, implement, code-review,
-    plan-critique). No exact rule-length assertion (tests/CLAUDE.md count-coupling rule)."""
+    amendment_log entry, the skill pointers (planning, implement) and the two
+    reviewers' inputs. No exact rule-length assertion (tests/CLAUDE.md count-coupling rule)."""
 
     SKILL_PATHS = (
         Path(".claude/skills/planning/SKILL.md"),
         Path(".claude/skills/implement/SKILL.md"),
-        Path(".claude/skills/code-review/SKILL.md"),
-        Path(".claude/skills/plan-critique/SKILL.md"),
     )
 
     def _doc(self) -> dict:
@@ -142,6 +143,23 @@ class TestPreMergeLivePlan:
         for path in self.SKILL_PATHS:
             text = path.read_text(encoding="utf-8")
             assert "admin_out_of_band.pre_merge_live_plan" in text, f"{path} missing the pointer"
+
+    def test_the_code_reviewer_is_given_the_rule(self) -> None:
+        """The code-review skill applies the persona's prompt (rec-7923), whose review_guidance input carries the rule."""
+        assert "scripts/personas/review_input.py" in Path(".claude/skills/code-review/SKILL.md").read_text(encoding="utf-8")
+        guidance = review_input._guidance(Path.cwd())
+        block = re.search(r"^admin_out_of_band:\n(?:(?:[ \t].*)?\n)+", guidance, re.MULTILINE)
+        assert block, "review_guidance has no admin_out_of_band block"
+        assert yaml.safe_load(block.group(0))["admin_out_of_band"]["pre_merge_live_plan"]
+
+    def test_the_plan_critic_is_given_the_rule(self) -> None:
+        """The plan-critique skill applies the persona's prompt (rec-7929); step 12c and an input of it carry the rule."""
+        assert "scripts/personas/plan_input.py" in Path(".claude/skills/plan-critique/SKILL.md").read_text(encoding="utf-8")
+        given = yaml.safe_load(plan_input._governance(Path.cwd()))
+        assert given[plan_input.DEPLOY_PATHS]["admin_out_of_band"]["pre_merge_live_plan"]
+        critic = yaml.safe_load(Path("docs/contracts/personas/plan_critic.yaml").read_text(encoding="utf-8"))
+        template = " ".join(critic["prompt_template"].split())
+        assert "is blocking unless its pre_merge_live_plan is met" in template
 
 
 def _steps(block: dict) -> list[dict]:

@@ -1,10 +1,10 @@
 """The post-job pins validate_persona_verdict_chain calls (PLAN-persona-verdict-app-post; Decision 271 cl.4, Decision 273).
 
 post is the one job that holds the verdict App token: in the persona-verdict-app Environment, behind the block-mode filter,
-its work-out step builds every check body and its post step then mints, posts and revokes. It carries exactly its pinned
-condition, needs, permissions and step sequence; packages reach it only as the hash-locked wheelhouse; the floor,
-switch and final-check rules stay in _persona_verdict_floor (applied to every covered job), so this helper pins only their
-places in post's sequence.
+its work-out step builds the personas' check bodies, its gate step adds the gate's and its post step then mints, posts and
+revokes. It carries exactly its pinned condition, needs, permissions and step sequence; packages reach it only as the
+hash-locked wheelhouse; the floor, switch and final-check rules stay in _persona_verdict_floor (applied to every covered
+job), so this helper pins only their places in post's sequence.
 Across .github/workflows/ no other job names the App Environment and no other file holds the App role name; that fence is
 advisory in --pre (the chain check's pre_globs match only persona-verdict*.yml) and binding in the full tier.
 Imports nothing from scripts/personas/.
@@ -39,7 +39,7 @@ W = f"{VERDICT}: post job"
 CONDITION = f"!cancelled() && {NOT_EMPTY_RUN}"
 NEEDS = ["prepare", "run", "run-fallback", "keyprep"]
 PERMISSIONS = {"checks": "read", "contents": "read", "pull-requests": "read", "actions": "read", "id-token": "write"}
-VERBS = ["egress-floor", "egress-self-check", "work-out", "post", "egress-self-check"]
+VERBS = ["egress-floor", "egress-self-check", "work-out", "gate", "post", "egress-self-check"]
 SEQUENCE = (
     "filter",
     "checkout",
@@ -52,6 +52,7 @@ SEQUENCE = (
     "results",
     "results-fallback",
     "work-out",
+    "gate",
     "post",
     "final-check",
 )
@@ -63,6 +64,7 @@ OPTIONAL = {RUN_RESULTS, FALLBACK_RESULTS}
 DOWNLOAD_INPUTS = {"name", "path"}
 STEP_ENV = {
     "work-out": {"GH_TOKEN": "${{ github.token }}", "PERSONA_FALLBACK_RESULT": "${{ needs.run-fallback.result }}"},
+    "gate": {"GH_TOKEN": "${{ github.token }}"},
     "post": {"AWS_ACCOUNT_ID": ACCOUNT_ENV, "PERSONA_AWS_REGION": REGION_ENV},
 }
 MKDIR = 'mkdir -p "$RUNNER_TEMP/work"'
@@ -92,7 +94,7 @@ def _kind(step: dict[str, Any]) -> str:
         return "final-check" if str(step.get("if", "")).strip() == "always()" else "self-check"
     if run == PIP_INSTALL:
         return "install"
-    if run in (RUN_PREFIX + "work-out", RUN_PREFIX + "post"):
+    if run in (RUN_PREFIX + "work-out", RUN_PREFIX + "gate", RUN_PREFIX + "post"):
         return run.removeprefix(RUN_PREFIX)
     return "other"
 

@@ -221,13 +221,20 @@ def test_non_string_commit_message_denies(env: dict[str, Path]) -> None:
 _HEAD = "a" * 40
 
 
-def _stub_judge(monkeypatch: pytest.MonkeyPatch, overlap_kind: str, scout: merge_scout_inputs.Verdict) -> list[tuple]:
+def _stub_judge(monkeypatch: pytest.MonkeyPatch, overlap_kind: str, scout: merge_scout_inputs.Verdict) -> list[list[str]]:
     monkeypatch.setattr(mg, "_fetch", lambda *a, **k: subprocess.CompletedProcess([], 0, "", ""))
     monkeypatch.setattr(mg, "_git", lambda *a, **k: subprocess.CompletedProcess([], 0, _HEAD + "\n", ""))
     verdict = merge_overlap.Verdict(overlap_kind, "b" * 40, 2, ("a.txt",) if overlap_kind == "OVERLAP" else ())
     monkeypatch.setattr(merge_overlap, "overlap", lambda *a, **k: verdict)
-    calls: list[tuple] = []
-    monkeypatch.setattr(merge_scout_inputs, "judge", lambda *a, **k: calls.append(a) or scout)
+    calls: list[list[str]] = []
+
+    def check(argv: list[str], cwd: Path, timeout: float) -> subprocess.CompletedProcess[str]:
+        assert argv[3:5] == ["-m", "scripts.session.merge_scout_inputs"]
+        calls.append(argv)
+        line = merge_scout_inputs.format_line(scout)
+        return subprocess.CompletedProcess(argv, merge_scout_inputs._EXIT[scout.kind], line + "\n", "")
+
+    monkeypatch.setattr(mg, "_exec", check)
     monkeypatch.setattr(mg, "_persona_leg_app", lambda *a: ([], None, None))
     monkeypatch.setattr(mg, "_checks_denial", lambda *a, **k: 0)
     return calls
@@ -247,7 +254,7 @@ def test_judge_refuses_a_stale_plan_after_a_clear_overlap(
     assert mg._judge(Path("."), _call(), mg._Deadline()) == 2
     err = capsys.readouterr().err
     assert "PLAN-x.yaml" in err and "decisions" in err and "re-scout required" in err and "--ff-only" in err
-    assert len(calls) == 1 and calls[0][2] == "refs/remotes/origin/main"
+    assert len(calls) == 1 and calls[0][calls[0].index("--base-ref") + 1] == "refs/remotes/origin/main"
 
 
 def test_judge_denies_when_scout_inputs_are_unavailable(
@@ -257,7 +264,32 @@ def test_judge_denies_when_scout_inputs_are_unavailable(
         monkeypatch, "CLEAR", merge_scout_inputs.Verdict(merge_scout_inputs.UNAVAILABLE, reason="git merge-tree exited 2")
     )
     assert mg._judge(Path("."), _call(), mg._Deadline()) == 2
-    assert "scout-inputs: UNAVAILABLE" in capsys.readouterr().err
+    assert "scout-inputs: UNAVAILABLE: git merge-tree exited 2" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("code", "said"),
+    [(0, ""), (0, "MERGE-SCOUT-INPUTS STALE path=x candidates=1"), (1, "Traceback"), (0, "noise\nMERGE-SCOUT-INPUTS CLEAR x")],
+)
+def test_judge_denies_when_the_plan_check_gives_no_matching_verdict(
+    code: int, said: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _stub_judge(monkeypatch, "CLEAR", merge_scout_inputs.Verdict(merge_scout_inputs.CLEAR))
+    monkeypatch.setattr(mg, "_exec", lambda *a: subprocess.CompletedProcess([], code, said, ""))
+    assert mg._judge(Path("."), _call(), mg._Deadline()) == 2
+    assert f"scout-inputs: UNAVAILABLE: the check exited {code} without a verdict" in capsys.readouterr().err
+
+
+def test_a_plan_check_that_outlives_its_time_is_no_verdict(monkeypatch: pytest.MonkeyPatch) -> None:
+    _stub_judge(monkeypatch, "CLEAR", merge_scout_inputs.Verdict(merge_scout_inputs.CLEAR))
+
+    def late(argv: list[str], cwd: Path, timeout: float) -> subprocess.CompletedProcess[str]:
+        assert timeout <= mg._BUDGET - mg._SCOUT_RESERVE + mg._SCOUT_START
+        raise subprocess.TimeoutExpired(argv, timeout)
+
+    monkeypatch.setattr(mg, "_exec", late)
+    with pytest.raises(mg._Unavailable, match="deadline spent"):
+        mg._judge(Path("."), _call(), mg._Deadline())
 
 
 def test_judge_skips_scout_inputs_on_overlap(monkeypatch: pytest.MonkeyPatch) -> None:

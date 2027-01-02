@@ -11,6 +11,7 @@ import pytest
 from scripts.checks import registry
 from scripts.checks.contracts._manifest import ENTRIES
 from scripts.checks.contracts.validate_persona_contracts import validate_persona_contracts
+from scripts.personas import guidance
 from tests.persona_contracts.fixture_tree import (
     CONTRACT_REL,
     EXPECTED,
@@ -172,6 +173,13 @@ def _declare_slot(c: dict[str, Any], slot: str = "project_guidance") -> None:
     c["guidance_slots"] = [slot]
 
 
+def _add_guidance(root: Path, slot: str = "project_guidance") -> Path:
+    path = root / f"ontheloop/guidance/fixture_verdict/{slot}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("Flag a bucket name written into code.\n", encoding="utf-8")
+    return path
+
+
 def _slot_mutation(name: str) -> Callable[[dict[str, Any]], None]:
     def change(c: dict[str, Any]) -> None:
         _declare_slot(c)
@@ -227,8 +235,10 @@ def test_malformed_guidance_slot_is_refused(tree: Path, name: str) -> None:
 
 def test_well_formed_and_empty_guidance_slots_pass(tree: Path) -> None:
     edit_contract(tree, _declare_slot, rerender=True)
+    added = _add_guidance(tree)
     failures = _run(tree)
     assert len(failures) == 1 and failures[0].startswith("guidance evidence: fixture_verdict:"), failures
+    added.unlink()
     edit_contract(tree, lambda c: c.__setitem__("guidance_slots", []), rerender=True)
     assert _run(tree) == []
     edit_contract(tree, lambda c: c.__setitem__("input_schema", {**c["input_schema"], "properties": ["x"]}))
@@ -242,8 +252,22 @@ def test_slot_contract_needs_guidance_evidence(tmp_path: Path) -> None:
     assert len(failures) == 1 and failures[0].startswith("guidance evidence: fixture_verdict:"), failures
     verdict = build_tree(tmp_path / "verdict")
     edit_contract(verdict, _declare_slot, rerender=True)
+    _add_guidance(verdict)
     failures = _run(verdict)
     assert len(failures) == 1 and failures[0].startswith("guidance evidence: fixture_verdict:"), failures
+
+
+def test_a_file_slot_needs_an_owner_only_once_its_file_holds_text(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    edit_contract(tree, _declare_slot, rerender=True)
+    assert _run(tree) == []
+    _add_guidance(tree)
+    assert [f for f in _run(tree) if "no owner in .github/CODEOWNERS" in f] == _run(tree) != []
+    owners = tree / ".github/CODEOWNERS"
+    owners.parent.mkdir()
+    owners.write_text("/ontheloop/guidance/fixture_verdict/ @someone\n", encoding="utf-8")
+    assert _run(tree) == []
+    monkeypatch.setitem(guidance._REGISTRY, "project_guidance", lambda base, persona, slot: "")
+    assert len(_run(tree)) == 1
 
 
 def test_guidance_home_outside_boundary_patterns_is_refused(tree: Path) -> None:

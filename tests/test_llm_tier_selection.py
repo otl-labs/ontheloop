@@ -13,6 +13,7 @@ import yaml
 from scripts.llm import tier_selection as ts
 from scripts.paths import resolve
 from tests.fixtures import litellm_capture as cap
+from tests.fixtures import provider_choices
 
 _ROOT = Path(__file__).resolve().parents[1]
 _CONTRACTS = ("docs/contracts/inference-provider.yaml", "docs/contracts/project-configuration.yaml")
@@ -386,9 +387,8 @@ def test_cli_check_same_vendor_fixture(tmp_path: Path, capsys: pytest.CaptureFix
     provider, config = ts.load(_ROOT)
     _same_vendor(provider, config)
     cap.contracts_copy(tmp_path)
-    for rel, data in zip(_CONTRACTS, (provider, config), strict=True):
-        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / rel).write_text(yaml.safe_dump(data), encoding="utf-8")
+    provider_choices.write(tmp_path, provider)
+    (tmp_path / _CONTRACTS[1]).write_text(yaml.safe_dump(config), encoding="utf-8")
     assert ts.main(["--check", "--root", str(tmp_path)]) == 1
     assert "2(b) vendor_independence" in capsys.readouterr().out
 
@@ -445,3 +445,31 @@ def test_load_capability_names_a_clone_file_that_sets_a_class(tmp_path: Path, ca
     assert loaded.members == members
     assert loaded.origins[0] == f"project.capability_class.members from clone_file ({clone})"
     assert [r.levelname for r in caplog.records] == ["WARNING"] and str(clone) in caplog.text
+
+
+def test_join_refuses_each_misfit_and_load_a_contract_that_holds_the_choices(tmp_path: Path) -> None:
+    root = cap.contracts_copy(tmp_path)
+    joined, _ = ts.load(root)
+    contract, choices = provider_choices.split(joined)
+    assert ts.join(joined, {}) is joined
+    body = {"ports": {"run_persona": {"litellm": {**choices, "other": 1}}}}
+    assert ts.choices_in(body) == choices and ts.choices_in({}) == {}
+    for bad, words in (
+        ({"model": []}, "model is not a mapping"),
+        ({"model": {"nobody": {}}}, "not a tier role"),
+        ({"personas": []}, "personas is not a mapping"),
+        ({"personas": {"plan_critic": "nobody"}}, "a first role outside"),
+        ({"model": {"primary": "x"}}, "takes text for"),
+        ({"model": {"primary": {"billing_shape": "free"}}}, "billing_shape 'free' is not in"),
+    ):
+        with pytest.raises(ts.TierSelectionError, match=words):
+            ts.join(contract, {**choices, **bad})
+    assert ts.join(contract, {})["model_id_formats"]["litellm_tier_models"] == {}
+    text = yaml.safe_dump(joined, sort_keys=False)
+    (root / ts._INFERENCE_PROVIDER).write_text(text, encoding="utf-8")
+    with pytest.raises(ts.TierSelectionError, match="they are project settings"):
+        ts.load(root)
+    (root / ts._INFERENCE_PROVIDER).write_text(yaml.safe_dump(contract), encoding="utf-8")
+    provider_choices.set_choices(root, {"personas": {}})
+    with pytest.raises(ts.TierSelectionError, match="litellm.model: no value"):
+        ts.load(root)

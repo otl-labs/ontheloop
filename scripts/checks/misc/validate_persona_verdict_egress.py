@@ -38,6 +38,7 @@ from scripts.checks.misc._persona_verdict_container import (
     sequence_problems,
 )
 from scripts.checks.misc._persona_verdict_floor import PROBE_PREFIX, floor_problems, is_floor_line
+from scripts.ci.install_python import hashed
 from scripts.paths import role_rel
 
 
@@ -93,6 +94,7 @@ def _drill(verb: str) -> list[tuple[str, str]]:
     ]
 
 
+LIGHT_INSTALL = "python3 -I scripts/ci/install_python.py light"
 PROBE_STEPS = {
     "egress-probe": [
         ("probe-floor", "sudo " + PROBE_PREFIX + "egress-floor"),
@@ -100,7 +102,7 @@ PROBE_STEPS = {
         ("probe-final-check", SELF),
     ],
     "egress-control": [
-        ("control-install", "pip install pyyaml -c requirements.txt"),
+        ("control-install", LIGHT_INSTALL),
         ("control-egress", PROBE_PREFIX + "egress-control"),
     ],
     "egress-container": [
@@ -451,7 +453,12 @@ def _probe_job_problems(name: str, want: list[tuple[str, str]], job: dict[str, A
     return out
 
 
-def _probe_problems(workflow: dict[str, Any]) -> list[str]:
+def light_install(root: Path) -> str:
+    """The one install line for a job that needs pyyaml: pip's, until the compiled files carry hashes, then the script's."""
+    return LIGHT_INSTALL if hashed(root) else "pip install pyyaml -c requirements.txt"
+
+
+def _probe_problems(workflow: dict[str, Any], install: str) -> list[str]:
     out: list[str] = []
     flags: dict[Any, Any] = workflow
     triggers = flags.get("on", flags.get(True))
@@ -464,7 +471,8 @@ def _probe_problems(workflow: dict[str, Any]) -> list[str]:
     jobs = workflow.get("jobs") or {}
     if set(jobs) != set(PROBE_STEPS):
         out.append(f"{PROBE}: jobs must be exactly {sorted(PROBE_STEPS)}")
-    for name, want in PROBE_STEPS.items():
+    for name, steps in PROBE_STEPS.items():
+        want = [(step, install if run == LIGHT_INSTALL else run) for step, run in steps]
         out.extend(_probe_job_problems(name, want, jobs.get(name) or {}))
     return out
 
@@ -486,7 +494,7 @@ def check_tree(root: Path) -> tuple[list[str], int]:
     if PROBE not in docs:
         out.append(f"{PROBE} is missing")
     else:
-        out.extend(_probe_problems(docs[PROBE][0]))
+        out.extend(_probe_problems(docs[PROBE][0], light_install(root)))
     for rel, jobs in rows.items():
         for name in jobs:
             declared = (docs.get(rel, ({}, ""))[0].get("jobs") or {}).get(name)

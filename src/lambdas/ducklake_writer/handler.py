@@ -49,7 +49,7 @@ from src.lambdas.ducklake_writer.smoke_actions import (
     action_write,
 )
 
-DATA_PATH = os.environ.get("DUCKLAKE_DATA_PATH", rt.SMOKE_DATA_PATH)
+DATA_PATH = os.environ.get("DUCKLAKE_DATA_PATH", "")
 META_SCHEMA = os.environ.get("DUCKLAKE_META_SCHEMA", rt.META_SCHEMA)
 EXTENSION_DIRECTORY = os.environ.get("DUCKLAKE_EXTENSION_DIRECTORY", rt.LAMBDA_EXTENSION_DIRECTORY)
 

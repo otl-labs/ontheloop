@@ -14,6 +14,9 @@ jobs:
     if: (github.event_name != 'workflow_dispatch' || github.actor != 'otl-workflow-dispatcher[bot]') && (github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      id-token: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,11 +29,20 @@ jobs:
       - name: Persona dispatch gate (Decision 205 cl.1)
         id: persona_gate
         env: {GH_TOKEN: "${{ github.token }}"}
-        run: pip install -q pyyaml -c requirements.txt -e packages/ontheloop-py && PYTHONPATH=. python3 scripts/ci/persona_dispatch_gate.py --root .
+        run: python3 -I scripts/ci/install_python.py light && PYTHONPATH=. python3 scripts/ci/persona_dispatch_gate.py --root .
+
+      - uses: ./.github/actions/aws-region
+
+      - name: Configure AWS credentials (OIDC -- branch role)
+        if: steps.persona_gate.outputs.refused != 'true'
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        env:
+          MASK_AWS_ROLE_ID_ACCOUNT_PART: ${{ secrets.AWS_ROLE_ID_ACCOUNT_PART }}
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/agent-platform-github-ci-branch
+          aws-region: ${{ env.AWS_REGION }}
 
       - name: Run reviewer smoke
         id: run-smoke
         if: steps.persona_gate.outputs.refused != 'true'
-        env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-        run: bash scripts/ci/subagent_review_smoke.sh
+        run: bash scripts/ci/claude_token.sh run -- bash scripts/ci/subagent_review_smoke.sh

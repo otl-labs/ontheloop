@@ -77,13 +77,8 @@ def _key_variables() -> set[str]:
 
 
 def _base_url_variables() -> set[str]:
-    tiers = _load("docs/contracts/inference-provider.yaml")["model_id_formats"]["litellm_tier_models"]
-    names = set()
-    for row in tiers.values():
-        model = row.get("default_model") if isinstance(row, dict) else None
-        if isinstance(model, str) and "/" in model:
-            names.add(model.split("/", 1)[0].upper() + "_API_BASE")
-    return names
+    """One per key variable: the tier resolver refuses a role whose key variable is not its provider's <PREFIX>_API_KEY."""
+    return {name.removesuffix("_API_KEY") + "_API_BASE" for name in _key_variables() if name.endswith("_API_KEY")}
 
 
 _ROLE = re.compile(r"^[a-z_]+$")

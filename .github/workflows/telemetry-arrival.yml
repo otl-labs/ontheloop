@@ -3,7 +3,8 @@ name: telemetry-arrival
 # Arrival check for telemetry_sessions (Decision 250 cl.5, rec-4940): each distinct Claude-Session trailer of a squash commit
 # merged to main more than the declared SLA ago must resolve to a captured root session. A merged session that never reached the
 # warehouse, or a source the check cannot read, fails the run; ci-rca (watched) files the rec. It is an alarm, never a gate or a
-# required check (Decisions 83, 210 cl.2) and files no rec itself. Counts and commit shas only in the log (Decision 101).
+# required check (Decisions 83, 210 cl.2) and the arrival check files no rec itself. Counts and commit shas only in the log (Decision 101).
+# The 'Record telemetry alarms' step records telemetry alarms as recs of their own (rec-6855) and is red only when it could not.
 #
 # Triggers: a 3-hourly clock (the EventBridge dispatcher starts it as workflow_dispatch, Decision 297; GitHub's cron is the
 # fallback) and dispatch on main. Each run judges every merge past its SLA in the judge window, so a lost session is seen within
@@ -45,8 +46,7 @@ jobs:
 
       - name: Install Python dependencies (venv)
         run: |
-          python -m venv .venv
-          .venv/bin/pip install -r requirements.txt -e "packages/ontheloop-py[aws,github]"
+          python3 -I scripts/ci/install_python.py --venv .venv runtime
 
       - name: Configure AWS credentials (OIDC -- github_ci_branch role, DuckLake telemetry reader invoke)
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
@@ -79,6 +79,17 @@ jobs:
           set -euo pipefail
           mkdir -p reports
           .venv/bin/python -m scripts.telemetry_verify arrival --junit-xml reports/pytest-junit.xml
+
+      - name: Record telemetry alarms
+        # Decision 62's own-rec route, no CI-RCA run: red only when a read or a filing failed (rec-6855). The prefixes and the
+        # history grant in oidc_ci_roles.tf name the same alarms.
+        if: "!cancelled()"
+        run: |
+          set -euo pipefail
+          .venv/bin/python -m scripts.ci.telemetry_alarm_recs --tag ws-agents-in-github \
+            --name-prefix ducklake-telemetry- \
+            --name-prefix agent-platform-workflow-dispatch-not-fired-telemetry- \
+            --name-prefix agent-platform-workflow-dispatch-not-fired-persona-telemetry-send
 
       - name: Upload pytest junit report (v2 fingerprint substrate)
         if: always()

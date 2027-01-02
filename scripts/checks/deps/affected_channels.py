@@ -34,12 +34,16 @@ follow at all) and 0 were `capped`, so the gap is in the channels, never the bud
   * RUN-BY-PATH EDGES (run_by_path_hits) -- a test that starts a script by its path, or loads a hook by its module name, holds
     that path or name and no import (rec-7609).
 
-All five feed the protected (never-capped) set: Decision 135 permits capping only the
+  * FILES THAT STILL NAME A DELETED MODULE (files_naming_deleted) -- a source file whose string holds a deleted module's name
+    counts as changed, so its direct tests run (rec-7994).
+
+All but the last two feed the protected (never-capped) set: Decision 135 permits capping only the
 transitive import-closure residue, and none of these is transitive residue.
 """
 
 from __future__ import annotations
 
+import ast
 import re
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path, PurePosixPath
@@ -104,6 +108,10 @@ def is_extra_tree_py(path: str, roots: tuple[str, ...], source: tuple[SourceRoot
     return path.endswith(".py") and not path.startswith(prefixes(source) + tuple(root + "/" for root in roots))
 
 
+def _in_roots(path: str, roots: tuple[str, ...]) -> bool:
+    return path.startswith(tuple(root + "/" for root in roots))
+
+
 def run_by_path_hits(
     repo_root: Path, roots: tuple[str, ...], entries: Iterable[tuple[str, str]], source: tuple[SourceRoot, ...]
 ) -> set[str]:
@@ -133,6 +141,56 @@ def run_by_path_hits(
         for rel_test, text in scan_test_texts(repo_root, roots)
         if any(needle in text and (path in text or pattern.search(text)) for needle, path, pattern in patterns)
     }
+
+
+def _strings_in(text: str) -> Iterator[str]:
+    """The string constants of a Python source, docstrings left out; nothing when it does not parse."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return
+    prose = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr)}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in prose:
+            yield node.value
+
+
+def files_naming_deleted(
+    repo_root: Path, entries: Iterable[tuple[str, str]], roots: tuple[str, ...], source: tuple[SourceRoot, ...]
+) -> list[str]:
+    """Source files that hold the name of a module this diff deletes as a whole word of a string.
+
+    Such a file points at the deleted module as data (a rule id, a registry key), which no import shows. Only a name with an
+    inner underscore counts: a one-word name (report, plan) is an ordinary word of many strings. A name that a module or
+    package under a source root still has is left out: the module moved, or became a package.
+    """
+    gone = {
+        PurePosixPath(path).stem
+        for status, path in entries
+        if status == "D" and path.endswith(".py") and path.startswith(prefixes(source)) and not _in_roots(path, roots)
+    }
+    gone = {name for name in gone if "_" in name.strip("_")}
+    if not gone:
+        return []
+    files = sorted(
+        {
+            path
+            for root in source
+            for path in (repo_root / root.directory).rglob("*.py")
+            if "__pycache__" not in path.parts and not _in_roots(path.relative_to(repo_root).as_posix(), roots)
+        }
+    )
+    gone -= {path.parent.name if path.name == "__init__.py" else path.stem for path in files}
+    if not gone:
+        return []
+    word = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, sorted(gone))) + r")(?!\w)")
+    hits: list[str] = []
+    for path in files:
+        # Every file is parsed: an escape or a split literal hides the name from a search of the raw text.
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+        if any(word.search(value) for value in _strings_in(text)):
+            hits.append(path.relative_to(repo_root).as_posix())
+    return hits
 
 
 def mention_pattern(basename: str) -> re.Pattern[str]:

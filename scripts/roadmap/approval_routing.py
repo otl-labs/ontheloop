@@ -19,6 +19,7 @@ from scripts.paths import contract_rel, role_rel
 MAP_REL = contract_rel("approval-routing.yaml")
 _HEADING = re.compile(r"^(#{1,6})\s")
 _ITEM = re.compile(r"^\s*\d+[a-z]*\.\s")
+_STEP = re.compile(r"^\s*\[step [^\]]+\]")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -110,28 +111,32 @@ def _keys_changed(keys: Any, base_text: str | None, head_text: str | None) -> bo
     return False
 
 
-def _section(text: str | None, entry: str) -> str | None:
-    if text is None:
-        return None
-    lines = text.splitlines()
+def section_span(lines: list[str], entry: str) -> tuple[int, int] | None:
+    """The [start, end) lines an md_sections entry names: a heading, a list item ("12p.") or a prompt step ("[step 12p]")."""
+    step = entry.startswith("[") and entry.endswith("]")
     for i, line in enumerate(lines):
-        if entry.endswith("."):
-            if not line.startswith(entry):
-                continue
-            end = next((j for j in range(i + 1, len(lines)) if _ITEM.match(lines[j]) or _HEADING.match(lines[j])), len(lines))
-            return "\n".join(lines[i:end])
-        if line.rstrip() != entry:
-            continue
-        marks = _HEADING.match(line)
-        level = len(marks.group(1)) if marks else 0
-        end = len(lines)
-        for j in range(i + 1, len(lines)):
-            found = _HEADING.match(lines[j])
-            if found and len(found.group(1)) <= level:
-                end = j
-                break
-        return "\n".join(lines[i:end])
+        rest = range(i + 1, len(lines))
+        if step:
+            if line.lstrip().startswith(entry):
+                return i, next((j for j in rest if not lines[j].strip() or _STEP.match(lines[j])), len(lines))
+        elif entry.endswith("."):
+            if line.startswith(entry):
+                return i, next((j for j in rest if _ITEM.match(lines[j]) or _HEADING.match(lines[j])), len(lines))
+        elif line.rstrip() == entry:
+            level = _level(line)
+            return i, next((j for j in rest if 0 < _level(lines[j]) <= level), len(lines))
     return None
+
+
+def _level(line: str) -> int:
+    marks = _HEADING.match(line)
+    return len(marks.group(1)) if marks else 0
+
+
+def _section(text: str | None, entry: str) -> str | None:
+    lines = [] if text is None else text.splitlines()
+    span = section_span(lines, entry)
+    return "\n".join(lines[span[0] : span[1]]) if span else None
 
 
 def _sections_changed(entries: Any, base_text: str | None, head_text: str | None) -> bool:

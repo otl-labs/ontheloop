@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 
-from tests.fixtures.session_preflight_module import preflight as _preflight
+from scripts.preflight import ci_rca_signals
 
 
 class TestAbstentionSurfaceConfidenceMatrix:
@@ -35,25 +35,25 @@ class TestAbstentionSurfaceConfidenceMatrix:
 
     def test_low_confidence_surfaces(self) -> None:
         rows = [self._make_row("rec-low", "low")]
-        result = _preflight._derive_ci_rca_undetermined_open(rows)
+        result = ci_rca_signals._derive_ci_rca_undetermined_open(rows)
         assert [r["id"] for r in result] == ["rec-low"]
 
     def test_undetermined_still_surfaces(self) -> None:
         rows = [self._make_row("rec-undetermined", "undetermined")]
-        result = _preflight._derive_ci_rca_undetermined_open(rows)
+        result = ci_rca_signals._derive_ci_rca_undetermined_open(rows)
         assert [r["id"] for r in result] == ["rec-undetermined"]
 
     def test_high_confidence_does_not_surface(self) -> None:
         rows = [self._make_row("rec-high", "high")]
-        assert _preflight._derive_ci_rca_undetermined_open(rows) == []
+        assert ci_rca_signals._derive_ci_rca_undetermined_open(rows) == []
 
     def test_medium_confidence_does_not_surface(self) -> None:
         rows = [self._make_row("rec-medium", "medium")]
-        assert _preflight._derive_ci_rca_undetermined_open(rows) == []
+        assert ci_rca_signals._derive_ci_rca_undetermined_open(rows) == []
 
     def test_absent_confidence_does_not_surface(self) -> None:
         rows = [self._make_row("rec-absent", None)]
-        assert _preflight._derive_ci_rca_undetermined_open(rows) == []
+        assert ci_rca_signals._derive_ci_rca_undetermined_open(rows) == []
 
     def test_mixed_confidence_matrix(self) -> None:
         rows = [
@@ -63,19 +63,19 @@ class TestAbstentionSurfaceConfidenceMatrix:
             self._make_row("rec-medium", "medium"),
             self._make_row("rec-absent", None),
         ]
-        result = _preflight._derive_ci_rca_undetermined_open(rows)
+        result = ci_rca_signals._derive_ci_rca_undetermined_open(rows)
         assert {r["id"] for r in result} == {"rec-low", "rec-undetermined"}
 
     def test_section_title_and_decision_substring_retained(self, capsys) -> None:
         recs = [self._make_row("rec-low", "low")]
-        _preflight.print_ci_rca_undetermined_recs(recs)
+        ci_rca_signals.print_ci_rca_undetermined_recs(recs)
         out = capsys.readouterr().out
         assert "CI-RCA Abstention Review" in out
         assert "Decision 73 L5" in out
 
     def test_overflow_label_matches_widened_wording(self, capsys) -> None:
         recs = [self._make_row(f"rec-{i}", "low") for i in range(7)]
-        _preflight.print_ci_rca_undetermined_recs(recs)
+        ci_rca_signals.print_ci_rca_undetermined_recs(recs)
         out = capsys.readouterr().out
         assert "showing 5 of 7" in out
         assert "low-confidence/undetermined" in out

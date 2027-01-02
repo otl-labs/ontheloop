@@ -32,7 +32,6 @@ from src.turn_capture import host_run, refs
 ROOT = Path(__file__).resolve().parents[2]
 ENV_SUFFIX = ":environment:persona-verdict"
 WORKFLOW_REF = "/.github/workflows/persona-verdict.yml@refs/heads/main"
-INFERENCE_PROVIDER = "docs/contracts/inference-provider.yaml"
 KEY_ROW_PREFIX = "ports.run_persona.litellm.api_key."  # pragma: allowlist secret
 JOB_ROLES = {"run": "primary", "run-fallback": "warm_fetched_escape_hatch"}
 TREE_CHUNK = 1 << 20
@@ -65,15 +64,17 @@ def _json(path: Path) -> Any:
 
 
 def role_provider(root: Path, role: str) -> str:
-    """The role's LiteLLM prefix with its slash, read from inference-provider.yaml (the sole provider home)."""
-    doc = _load_yaml(root / INFERENCE_PROVIDER)
+    """The role's LiteLLM prefix with its slash, read through scripts.llm.tier_selection (the sole provider reader)."""
+    from scripts.llm import tier_selection  # noqa: PLC0415 - it loads scripts.settings, as key_parameter does
+
     try:
+        doc = tier_selection.load(root)[0]
         tiers = doc["tier_model"]["tiers"]
         models = doc["model_id_formats"]["litellm_tier_models"]
         tier = next(t for t in tiers if isinstance(t, dict) and t.get("role") == role)
         name = str(tier["selection_ref"]).rsplit(".", 1)[-1]
         default = str(models[name]["default_model"])
-    except (KeyError, TypeError, StopIteration):
+    except (tier_selection.TierSelectionError, KeyError, TypeError, StopIteration):
         raise Refusal("provider") from None
     if "/" not in default:
         raise Refusal("provider")

@@ -23,7 +23,7 @@ class TestDecisionsIndexFreshness:
     def test_fails_when_export_is_absent(self, tmp_path: Path) -> None:
         """Absence is itself a failure -- the opposite of the dependency-graph precedent."""
         missing = tmp_path / "nonexistent.json"
-        with patch("scripts.decisions_index._EXPORT_PATH", missing):
+        with patch("scripts.decisions_index.index_path", return_value=missing):
             failed: list[str] = []
             validate_decisions_index_freshness(failed)
         assert len(failed) == 1
@@ -47,7 +47,7 @@ class TestDecisionsIndexFreshness:
             "metadata": {"generated_by": "scripts.decisions_index"},
         }
         export_path.write_text(json.dumps(tampered), encoding="utf-8")
-        with patch("scripts.decisions_index._EXPORT_PATH", export_path):
+        with patch("scripts.decisions_index.index_path", return_value=export_path):
             failed: list[str] = []
             validate_decisions_index_freshness(failed)
         assert len(failed) == 1
@@ -58,7 +58,7 @@ class TestDecisionsIndexFreshness:
         """A freshly written, correctly-regenerated index passes cleanly."""
         export_path = tmp_path / "decisions-index.json"
         export_path.write_text(json.dumps(build_index(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        with patch("scripts.decisions_index._EXPORT_PATH", export_path):
+        with patch("scripts.decisions_index.index_path", return_value=export_path):
             failed: list[str] = []
             validate_decisions_index_freshness(failed)
         assert not failed
@@ -66,7 +66,7 @@ class TestDecisionsIndexFreshness:
     def test_fails_when_export_is_unreadable_json(self, tmp_path: Path) -> None:
         export_path = tmp_path / "decisions-index.json"
         export_path.write_text("not valid json {{{", encoding="utf-8")
-        with patch("scripts.decisions_index._EXPORT_PATH", export_path):
+        with patch("scripts.decisions_index.index_path", return_value=export_path):
             failed: list[str] = []
             validate_decisions_index_freshness(failed)
         assert len(failed) == 1
@@ -79,7 +79,7 @@ class TestPassLineIsGatedOnTheFailureDelta:
     def test_pass_line_is_printed_when_the_index_is_current(self, tmp_path: Path, capsys) -> None:
         export_path = tmp_path / "decisions-index.json"
         export_path.write_text(json.dumps(build_index(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        with patch("scripts.decisions_index._EXPORT_PATH", export_path):
+        with patch("scripts.decisions_index.index_path", return_value=export_path):
             failed: list[str] = []
             validate_decisions_index_freshness(failed)
         assert failed == []
@@ -88,7 +88,7 @@ class TestPassLineIsGatedOnTheFailureDelta:
     def test_pass_line_is_withheld_when_the_index_is_stale(self, tmp_path: Path, capsys) -> None:
         export_path = tmp_path / "decisions-index.json"
         export_path.write_text(json.dumps({"decisions": [], "metadata": {}}), encoding="utf-8")
-        with patch("scripts.decisions_index._EXPORT_PATH", export_path):
+        with patch("scripts.decisions_index.index_path", return_value=export_path):
             failed: list[str] = []
             validate_decisions_index_freshness(failed)
         out = capsys.readouterr().out
@@ -109,7 +109,7 @@ _SYNTHETIC_INDEX = {
 def _declared(export_path: Path, index: dict | None = None) -> tuple[list[str], registry._Declaration | None]:
     registry.pop_declaration()
     failed: list[str] = []
-    with patch("scripts.decisions_index._EXPORT_PATH", export_path):
+    with patch("scripts.decisions_index.index_path", return_value=export_path):
         if index is None:
             validate_decisions_index_freshness(failed)
         else:

@@ -35,8 +35,9 @@ OTHER_ATTACH_TYPES = frozenset(
     {"aws_iam_user_policy_attachment", "aws_iam_group_policy_attachment", "aws_iam_policy_attachment"}
 )
 BOUNDARY_NAME = "agent-platform-github-ci-apply-boundary"
-BOUNDARY_SUFFIX = f":policy/{BOUNDARY_NAME}"
 APPLY_ROLE = "agent-platform-github-ci-apply"
+APPLY_ROLE_BOUNDARY_NAME = f"{APPLY_ROLE}-role-boundary"
+BOUNDARY_NAMES = frozenset({BOUNDARY_NAME, APPLY_ROLE_BOUNDARY_NAME})
 TRUST_WRITABLE_ROLES = frozenset({APPLY_ROLE})
 PROTECTED_NAME_PATTERNS = frozenset(
     {
@@ -47,7 +48,7 @@ PROTECTED_NAME_PATTERNS = frozenset(
         "role/platform-security-*",
         "role/ducklake-api-*",
         "role/telemetry-content-*",
-        f"policy/{BOUNDARY_NAME}",
+        *(f"policy/{name}" for name in BOUNDARY_NAMES),
         "policy/agent-platform-session-*",
         "policy/platform-security-*",
         "policy/bootstrap-*",
@@ -179,9 +180,15 @@ def _name_ok(name: str | None) -> bool:
     return (
         name is not None
         and name.startswith("agent-platform-")
-        and name != BOUNDARY_NAME
+        and name not in BOUNDARY_NAMES
         and not name.startswith("agent-platform-session-")
     )  # type: ignore[union-attr]
+
+
+def _carries_its_boundary(role: str | None, boundary: Any) -> bool:
+    """The apply role carries its own boundary and every other CI role the shared one; neither may carry the other's."""
+    want = APPLY_ROLE_BOUNDARY_NAME if role == APPLY_ROLE else BOUNDARY_NAME
+    return role is not None and isinstance(boundary, str) and boundary.endswith(f":policy/{want}")
 
 
 def _statements(doc: Any) -> list[dict[str, Any]]:
@@ -261,9 +268,8 @@ def _role_reasons(plan: Plan, address: str, change: dict[str, Any]) -> list[str]
     after = _dict(change.get("after"))
     boundary = after.get("permissions_boundary")
     reasons: list[str] = []
-    if _dict(change.get("after_unknown")).get("permissions_boundary") or not (
-        isinstance(boundary, str) and boundary.endswith(BOUNDARY_SUFFIX)
-    ):
+    role = target_names(plan, address)[0]
+    if _dict(change.get("after_unknown")).get("permissions_boundary") or not _carries_its_boundary(role, boundary):
         reasons.append("boundary")
     unknown = _dict(change.get("after_unknown"))
     if any(after.get(k) or unknown.get(k) for k in ("inline_policy", "managed_policy_arns")):
@@ -335,12 +341,12 @@ def _bounded_role(plan: Plan, role: str | None) -> bool:
     for address, rc in plan.by_address.items():
         if _row_type(address) == "aws_iam_role" and plan.value(address, "name") == role:
             boundary = _dict(_dict(rc.get("change")).get("after")).get("permissions_boundary")
-            return isinstance(boundary, str) and boundary.endswith(BOUNDARY_SUFFIX)
+            return _carries_its_boundary(role, boundary)
     for r in plan.prior:
         values = _dict(r.get("values"))
         if str(r.get("type")) == "aws_iam_role" and values.get("name") == role:
             boundary = values.get("permissions_boundary")
-            return isinstance(boundary, str) and boundary.endswith(BOUNDARY_SUFFIX)
+            return _carries_its_boundary(role, boundary)
     return False
 
 
@@ -420,7 +426,9 @@ def build_rows(plan: Plan) -> list[dict[str, Any]]:
         deny_sids = _deny_changes(before_doc, after_doc) if kind in ("aws_iam_role_policy", "aws_iam_policy") else []
         if deny_sids:
             flags.append("GRANT_SHAPE")
-        if APPLY_ROLE in [n for n in target_names(plan, address) if n] and kind != "aws_iam_role":
+        if APPLY_ROLE in [n for n in target_names(plan, address) if n] and (
+            kind != "aws_iam_role" or "permissions_boundary" in changed
+        ):
             flags.append("NARROWS")
         if kind == "aws_iam_policy" and _attached_to(plan, address, APPLY_ROLE):
             flags.append("NARROWS")

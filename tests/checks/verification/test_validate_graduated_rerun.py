@@ -199,6 +199,22 @@ class TestRerun:
             time.sleep(0.1)
         assert not _alive(pid)
 
+    def test_a_record_over_a_given_limit_is_left_out_not_red(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        _record(tmp_path, "slow", ["bash", "-c", "sleep 60"])
+        (outcome,) = rerun.evaluate(tmp_path, limit_s=1)
+        assert (outcome.red, outcome.over_limit, outcome.detail) == (False, True, "timed out after 1 s")
+        (outcome,) = rerun.evaluate(tmp_path, start_within_s=-1)
+        assert (outcome.red, outcome.over_limit, outcome.detail) == (False, True, "not started in time")
+        monkeypatch.setattr(rerun, "RECORD_TIMEOUT_S", 2)
+        (outcome,) = rerun.evaluate(tmp_path)
+        assert (outcome.red, outcome.over_limit, outcome.detail) == (True, False, "timed out after 2 s")
+
+    def test_a_record_stopped_when_run_alone_is_left_out(self, tmp_path: Path) -> None:
+        flag = tmp_path / "flag"
+        _record(tmp_path, "slow-later", ["bash", "-c", f"[ -e {flag} ] && sleep 60; touch {flag}; exit 1"])
+        (outcome,) = rerun.evaluate(tmp_path, limit_s=3)
+        assert (outcome.red, outcome.over_limit) == (False, True)
+
     def test_examined_count_equals_records_evaluated(self, tmp_path: Path) -> None:
         _record(tmp_path, "a")
         _record(tmp_path, "b")

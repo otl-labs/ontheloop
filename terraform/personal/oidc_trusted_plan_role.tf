@@ -3,7 +3,7 @@
 #
 # The speculative plan runs main's terraform-plan-trusted.yml on pull_request_target under this role, so
 # no identity an agent can obtain without review reads Terraform state or saved plans. Dedicated rather
-# than a third planner trust statement: the planner's trust sits near the 2048-character trust limit.
+# than another trust statement on the drift-check AWS role, whose trust sits near the 2048-character trust limit.
 #
 # Trust: ONE statement, StringEquals on aud, the tf-trusted-plan Environment sub (main-only deployment
 # policy, no reviewers, no admin bypass) and job_workflow_ref naming a trusted workflow file at

@@ -33,6 +33,7 @@ KEYS = [
     "plan-critique",
     "canary-persona",
     "terraform-plan-review",
+    "closing-list-review",
 ]
 
 

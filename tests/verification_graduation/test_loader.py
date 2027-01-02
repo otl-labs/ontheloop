@@ -14,6 +14,7 @@ from unittest import mock
 import pytest
 
 from scripts import verification_graduation as vg
+from scripts.checks import _common
 from scripts.checks.verification import _graduation_git as _gg
 from scripts.paths import role_rel
 from scripts.paths.roles import ROLES_REL
@@ -251,7 +252,7 @@ class TestLoaderEdgeCases:
 
     def test_shard_path_for_default_root(self) -> None:
         path = vg.shard_path_for("some-check")
-        assert path == vg.ROOT / role_rel("verification_registry") / "entries" / "some-check.yaml"
+        assert path == _common.ROOT / role_rel("verification_registry") / "entries" / "some-check.yaml"
 
     def test_shard_path_for_explicit_root(self, tmp_path: Path) -> None:
         path = vg.shard_path_for("some-check", repo_root=tmp_path)

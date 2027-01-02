@@ -1,7 +1,14 @@
 # rec-5065 imports PROD's membership; rec-5064's SIT account is declared here.
-# count stays 0 until rec-7725 imports the existing account: without the import an apply would create a second one.
+# The account exists already, so it is only ever imported: the sitting scripts pass its live id once it is a member of this
+# Organization (rec-7725). With no id the count is 0, so no apply can create a second SIT account.
+import {
+  for_each = var.sit_account_id == "" ? toset([]) : toset([var.sit_account_id])
+  to       = aws_organizations_account.sit[0]
+  id       = each.value
+}
+
 resource "aws_organizations_account" "sit" {
-  count = 0
+  count = var.sit_account_id == "" ? 0 : 1
 
   name                       = "SIT"
   email                      = var.sit_account_email

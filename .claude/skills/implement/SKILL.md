@@ -127,8 +127,10 @@ If the Verification Plan contains V3 post-deploy steps, execute the full sequenc
 Only when ALL steps pass can you proceed to code review.
 
 
-## Code Review Protocol (Workflow Step 5 -- MANDATORY)
-**You MUST trigger the code-review immediately after the Verification Plan passes. Do not wait for the human to prompt you.**
+## Code Review Protocol (outage fallback for Workflow Step 5)
+Applies only while `gates.code_reviewer.verdict_source` reads `in_session` on origin/main, which only an operator-merged change sets, when the GitHub reviewer is out (Decision 264 cl.5). On `actions`, dispatch no review: implement.md's Actions review lane holds the verdict.
+
+On the fallback the review is mandatory: trigger it as soon as the Verification Plan passes, without waiting to be asked.
 
 ### Trigger
 **Subagent-dispatch mode:** same three-signal check as planning's subagent-dispatch gates -- if you
@@ -341,7 +343,6 @@ bin/venv-python -m scripts.session.rebase_resolve   # STOP unless RESOLVE CLEAN
 git push -u origin HEAD   # its own tool call
 ```
 A proof-gated plan (post-merge-proof.yaml) carries no `Resolves:` trailer on its build commit, PR body or squash message and makes no criterion flip; both ride its first all-PASS proof PR (the contract's trailer and bookkeeping keys); step 4's "trailer included" reads with it.
-After this push and every later push to the PR (a fix, a bookkeeping commit or a merge of main), run implement.md's "### Dual-run head review (T4.28 c5 trial)" on that head before step 1 or anything else; when its PERSONA_RESULT line has no subject_sha, one that differs from the pushed head, or subject_dirty true, restore the clean pushed head and dispatch the review again once (a second miss is a rec).
 Then via GitHub MCP (owner/repo from `git remote get-url origin`):
 1. Build the PR body, repeating the commit's `Resolves:` trailer block (`docs/contracts/git-ops.yaml#resolves_trailer`; `ci.yml`'s trailer jobs close each named rec after merge). Under a heading (e.g. `## VP Compliance`), append the VP Compliance Gate's bounded table (Attempts column, NONDETERMINISTIC markers) to the PR body so the executed proof lands in the PR record (Decision 115: PR-scoped ephemeral evidence; the durable record is the bookkeeping walk's criterion closure).
 2. `mcp__github__create_pull_request(owner, repo, head=<this branch>, base="main", title="feat({slug}): {brief-description}", body=<body from step 1>)`

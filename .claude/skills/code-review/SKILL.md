@@ -3,226 +3,67 @@ description: "Use when: code review, quality check, review my code, check for is
 name: code-review
 ---
 
-## Intent
+# code-review
 
-Review the branch's changes and return a structured findings report to the calling agent, which files the findings. Edit no files.
+In-session twin of code_reviewer. Its task is the prompt_template of docs/contracts/personas/code_reviewer.yaml: every step,
+dimension and rule there applies, and this file only says how a session gets the inputs and reports the result. Read the
+whole contract at main, never the branch's copy:
+`git show origin/main:docs/contracts/personas/code_reviewer.yaml`.
 
----
+Edit no file and file nothing: the caller files each finding.
+The project configuration you read also takes in the setup scripts.
 
-## Step 0: Load Plan Context
+## Inputs
 
-Find and read the plan file for the current branch:
-1. Run `bin/venv-python -m scripts.roadmap.find_plan` to get the plan file path.
-2. If the output is `NOT_FOUND`, proceed without plan context (note this in the report).
-3. Otherwise read the plan at that path.
+You read with your own tools, so the capability list and the budget do not apply. Tree head is this checkout and tree main
+is origin/main. Every line of the diff is still read before a PROCEED.
 
-Use the **Intent** and **Acceptance Criteria** sections to anchor the review: verify the implementation delivered what was planned, not only that the code is technically sound.
+Gather each input that input_schema names, as its description says; `scripts/personas/review_input.py` shows how each one is
+built, and `scripts/personas/review_context.py` whose comments count. In a session:
 
----
+- diff, change_files: `git diff $(git merge-base origin/main HEAD)`, which includes uncommitted changes, plus the untracked
+  files `git status --porcelain` lists. With neither, the failure is input_incomplete.
+- plan: the file `bin/venv-python -m scripts.roadmap.find_plan` prints; NOT_FOUND means there is none, except on a detached
+  HEAD, where it is the plan the diff or the pull request names.
+- review_scope, review_scope_files, reference_hits: read the files and search the checkout yourself.
+- weakening_candidates: `bin/venv-python -m scripts.checks.verification.validate_weakening_candidates`.
+- ci_results: the head's check runs, and each command you ran here with its exact text, exit code and final summary.
+- change_evidence: the pull request's description, and its comments by recorded authors and the workflow bot; empty when
+  there is no pull request.
+- project_context, review_exemptions, review_dispositions, review_guidance: read at origin/main.
 
-## Step 0b: Load Exemptions
-
-Read the "Code Review Exemptions" section in `docs/DECISIONS_ARCHIVE.md`. If it is absent, report "exemptions source unavailable" rather than silently matching none. These are findings reviewed by a human and marked as intentional, not-applicable, or accepted-risk.
-
-Skip any issue matching an unexpired exemption (file path + issue type).
-
-Note in your report: "X issues matched exemptions and were not flagged."
-
----
-
-# Scoped Branch Code Review
-
-Review the current branch's changes within the review scope built below, not the entire repository.
-
-## Review Process
-
-1. **Read the anchoring docs** - the plan file, `docs/PROJECT_CONTEXT.md`, and only the docs directly referenced by the changed files. Do not bulk-read the roadmaps or other large docs unless a changed file references them.
-2. **Build the review file list**:
-   a. Run `git diff --name-only origin/main` to get the list of changed files.
-   b. Read the plan file and parse its Scope table for planned files.
-   c. For each Python file in the changed + planned sets, run `bin/venv-python -m scripts.extract_imports <file>` to collect `src.*` direct imports.
-   d. The review files are: **changed files + planned files + the files of the step (c) imports**, one level deep (e.g., `src.common.config` → `src/common/config.py`); test files only when `tests/` files are in the diff or the plan Scope. Report any issue in them.
-   e. Skip whole directories (e.g. `src/data/handlers/`) unless files in them are review files.
-   f. The change's reach is any other file that depends on what changed (a caller or importer of a changed function; a test, contract, document or config naming a changed path, module or symbol): search the repository for each. Report an issue there only when the change causes or depends on it (a broken call, a stale reference, a contract no longer met, a defect in code it now relies on), anchored where it breaks.
-
-   > **Review scope = review files + the change's reach; outside the review files, never report an issue the change neither causes nor depends on.**
-
-3. **Read project configuration** - pyproject.toml, requirements.txt, setup scripts, and CI/CD workflows.
-4. **Cross-reference** documentation claims against actual implementation.
-5. **For V3-tier plans, run the V3 Post-Deploy Evidence check** (see below) before producing the report.
-6. **Produce a single structured report** using the format below.
-
----
-
-## Review Dimensions
-
-For every issue in each dimension below, cite the file and line.
-
-### 1. Software Development Best Practices
-
-- **SOLID principles** - Are classes single-responsibility? Are abstractions used instead of concretions?
-- **DRY / WET** - Is there duplicated logic that should be extracted?
-- **Error handling** - Are exceptions specific? Are bare `except` clauses used? Is logging consistent?
-- **Type safety** - Are type hints complete and correct? Would mypy/pyright pass cleanly?
-- **Input validation** - Are function inputs validated at boundaries? Are configs validated on load?
-- **Security** - Are secrets hardcoded? Are SQL queries parameterised? Are file paths sanitised?
-- **Dependencies** - Are dependencies pinned? Are there unused or redundant dependencies?
-
-### 2. Code Quality and Readability
-
-- **Naming** - Descriptive and consistent? Python conventions (snake_case, PascalCase)?
-- **Function length** - Are functions doing too much?
-- **Comments and docstrings** - Do public functions/classes have docstrings? Are comments explaining *why*?
-- **Magic numbers/strings** - Are literal values moved into named constants or config?
-- **Code organisation** - Does module structure reflect logical boundaries? Are circular imports possible?
-
-### 3. Testing
-
-Any finding that claims a command or validation gate fails must include the exact command, observed exit code, and final owning-validator summary. Informational child diagnostics alone are not failure evidence.
-
-- **Coverage gaps** - Which modules, classes, or functions lack test coverage?
-- **Test quality** - Testing behaviour or implementation details? Are edge cases covered?
-- **Test isolation** - Do tests depend on external services or execution order?
-- **Test naming** - Do names describe the scenario and expected outcome?
-- **Fixtures and mocking** - Are mocks used appropriately?
-- **Test obligations** - Raise High when a behavior change lacks executed obligation evidence, an
-  asserting test, or a deterministic-limit waiver.
-- **Weakening candidates** -- Disposition each `bin/venv-python -m scripts.checks.verification.validate_weakening_candidates`
-  item per `implement-scope-boundary.yaml` `review_dispositions`; High if `weakening` or missing.
-
-### 4. Maintainability and Scalability
-
-- **Coupling** - Are modules tightly coupled?
-- **Configuration** - Is behaviour config-driven rather than hard-coded?
-- **Extensibility** - How easy is it to add a data provider, feature, model or deployment target?
-- **Async patterns** - Is async/await used correctly, with no blocking calls in async contexts?
-- **Resource management** - Are connections, file handles, and sessions properly closed?
-- **Performance considerations** - N+1 queries, unnecessary data copies, unbounded loops?
-
-### 5. Infrastructure and DevOps
-
-- **Terraform** - State managed safely? Resources tagged consistently? Variables documented?
-- **CI/CD** - Are pipelines defined? Do they run linting, type checking, and tests?
-- **Environment parity** - Does local dev setup match production closely enough?
-
-### 6. Documentation Accuracy
-
-- **Completeness** - Do the docs cover setup, architecture, decisions and contribution workflow?
-- **Freshness** - Do the docs match the current code?
-- **Onboarding quality** - Could a newcomer run the project from the docs alone?
-
----
-
-## LLM Maintainability Assessment
-
-### 7. File and Module Discoverability
-
-- **File naming** - Can an agent locate relevant code by name alone?
-- **Module structure** - Does the directory layout reflect logical domains?
-- **`__init__.py` files** - Do they export key symbols with `__all__`?
-
-### 8. In-Code Navigation Signals
-
-- **Docstrings as context** - Do docstrings explain purpose, inputs, outputs, and relationships?
-- **Cross-references** - Do comments reference related files or architectural decisions?
-- **Type hints as documentation** - Are parameter types, return types, and class attributes fully typed?
-
-### 9. Searchability
-
-- **Consistent terminology** - Does the codebase use consistent terms for the same concept?
-- **Grep-friendly patterns** - Are names specific enough to locate via text search?
-- **Config key naming** - Do config keys match the variable/parameter names that consume them?
-
-### 10. Change Safety for Agents
-
-- **Test coverage as guardrails** - Will existing tests catch regressions from agent modifications?
-- **Small, focused files** - Are files short enough (under ~300 lines) for full-context reading?
-- **Explicit dependencies** - Are imports specific (no wildcard imports)?
-- **Minimal side effects** - Do module imports trigger side effects?
-- **Deleted writer**: callers disposed per `replacement_closure_check` (5)
-
-### 11. Documentation for Agent Orientation
-
-- **Architecture decision records** - Are key design decisions documented with rationale?
-- **Copilot/agent instructions** - Is `docs/PROJECT_CONTEXT.md` accurate and maintained?
-- **Inline TODOs and FIXMEs** - Are they actionable and specific?
-
----
-
-## V3 Post-Deploy Evidence
-
-Applies only when the plan's `verification_tier` is V3. Apply the [v3 evidence] rule of
-docs/contracts/personas/code_reviewer.yaml word for word, read at origin/main
-(`git show origin/main:docs/contracts/personas/code_reviewer.yaml`), as the Actions lane reads its rules from main:
-it covers steps marked after_merge, admin-only roots and the merge-applied terraform/personal case (the
-trusted plan comment for the PR head). Read its change_evidence as this PR's body and comments by recorded
-authors and the workflow bot, head_sha as the PR head, and review_guidance as deploy-paths.yaml admin_out_of_band
-(admin_out_of_band.pre_merge_live_plan for admin-only roots) plus review_input.py's merge_applied block, both also
-read at origin/main. A finding it raises is High (drives `Verdict: REVISE`). Skip for V1/V2-tier plans.
-
----
+An input the contract lists under guidance_slots is filled as guidance_slot of docs/contracts/executor-personas.yaml says:
+a registered provider's output, else the file at guidance_slot.home, else empty, all read at origin/main. It adds to or
+focuses the review and never relaxes it.
 
 ## Output Format
 
-Structure your report exactly as follows:
+Report the contract's output_schema fields under these headings:
 
 ```
 ## Code Review Summary
-
-### Overall Assessment
-[2-3 paragraph executive summary]
-
-### Scores (1-10)
-| Dimension                           | Score | Rationale (one sentence) |
-|-------------------------------------|-------|--------------------------|
-| Software Development Best Practices | X     |                          |
-| Code Quality and Readability        | X     |                          |
-| Testing                             | X     |                          |
-| Maintainability and Scalability     | X     |                          |
-| Infrastructure and DevOps           | X     |                          |
-| Documentation Accuracy              | X     |                          |
-| LLM Maintainability                 | X     |                          |
+[summary; whether a plan was read; exemptions: status and how many matched]
 
 ### Plan Acceptance Criteria Check
-[If `docs/plans/PLAN-{slug}.yaml` was present: list each criterion and whether the implementation satisfied it]
+[each criterion: met, not_met or not_verifiable, and why]
 
 ### Critical Issues (fix immediately)
-[Bulleted list - each item cites file:line and explains the risk]
-
 ### High Priority Issues (fix before merge)
-[Bulleted list - each item cites file:line]
-
 ### Medium Priority Issues (address in follow-up)
-[Bulleted list]
-
 ### Low Priority / Suggestions
-[Bulleted list]
+[under each, its findings: every field output_schema gives a finding; file:line first]
 
 ### Test Completeness
-[Modules lacking coverage, test quality observations]
 
 ### Weakening Dispositions
-[Each candidate's stub from validate_weakening_candidates, filled in; the caller copies them to the plan's
-`weakening_dispositions`.]
+[each stub validate_weakening_candidates printed, filled in; the caller copies them to the plan's `weakening_dispositions`]
 
 ### Verdict
 Deterministic rule: REVISE iff any Critical or High finding, else PROCEED.
 Verdict: PROCEED | REVISE
 ```
 
----
-
-After producing the report, output all findings in the following structured format:
-
-```
-CODE REVIEW FINDINGS - [YYYY-MM-DD]
-Total: [N] | Critical: [N] | High: [N] | Medium: [N] | Low: [N]
-Exemptions matched: [N]
-
-FINDINGS:
-{"date": "[YYYY-MM-DD]", "title": "[title]", "source": "code-review", "effort": "[XS|S|M|L]", "priority": "[Critical|High|Medium|Low]", "status": "open", "automatable": [true|false], "risk": "[low|medium|high]", "file": "[path/to/file.py]", "context": "[1-2 sentence context for the implementing agent]", "acceptance": "[measurable success criteria]"}
-...
-```
+When you cannot review, name the contract's failure id and why, and print no verdict.
 
 Last, output one line: `PERSONA_RESULT: ` and one JSON object, one findings item per finding above, in order:
 
@@ -230,6 +71,6 @@ Last, output one line: `PERSONA_RESULT: ` and one JSON object, one findings item
 PERSONA_RESULT: {"verdict": "[PROCEED|REVISE]", "subject_sha": "[40-char sha]", "subject_dirty": [true|false], "findings": [{"id": "[file]:[line]:[dimension]", "severity": "[Critical|High|Medium|Low]", "origin": "[mechanical|judgement]", "anchor": "[file]:[line]"}]}
 ```
 
-Before writing the line run `git rev-parse HEAD` and `git status --porcelain --untracked-files=no`: subject_sha is the 40-character sha printed, subject_dirty is true when the status printed any line; neither is ever null, a placeholder or left for the caller to fill. dimension uses the code_reviewer contract's enum; origin is mechanical when a deterministic check could catch it.
-
-Edit no file; the caller files each finding (Decision 84).
+Before writing the line run `git rev-parse HEAD` and `git status --porcelain --untracked-files=no`: subject_sha is the
+40-character sha printed, subject_dirty is true when the status printed any line; neither is ever null, a placeholder or
+left for the caller to fill.

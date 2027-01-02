@@ -1,8 +1,9 @@
 """How fast this runner is: two fixed pieces of pure-Python work, timed (rec-7765).
 
-The reading is recorded beside a fast-tier run's elapsed time and decides nothing. The work never reads a repository
-file, so it is the same on every branch. VERSION names the work: any change to either piece of work, the repeat count or
-the timing raises it, so readings of different work are never compared.
+The reading is recorded beside a fast-tier run's elapsed time. It never decides a verdict; slowness() only words the
+message of a run that failed. The work never reads a repository file, so it is the same on every branch. VERSION names the
+work: any change to either piece of work, the repeat count or the timing raises it, so readings of different work are never
+compared, and a new version needs its own USUAL_PARSE_MS.
 """
 
 from __future__ import annotations
@@ -16,6 +17,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 VERSION = 1
+# The median fastest parse sample of 505 pr-validate readings of version 1, 2026-12-30T13:37Z to 2026-12-31T15:46Z.
+USUAL_PARSE_MS = 8.8
 _SAMPLES = 5
 _LOOP_ROUNDS = 100_000
 _LOOP_KEYS = 4096
@@ -86,3 +89,10 @@ def measure() -> dict | None:
     except Exception as exc:  # noqa: BLE001 -- Decision 55: an observability reading never decides a gate
         print(f"Runner speed: gauge failed -- loud skip (Decision 55): {exc!r}")
         return None
+
+
+def slowness(reading: dict | None) -> float | None:
+    """How many times slower than usual this runner is, by its fastest parse sample; None without a reading of VERSION."""
+    if reading is None or reading.get("version") != VERSION:
+        return None
+    return min(reading["parse_ms"]) / USUAL_PARSE_MS

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
 import networkx as nx
@@ -10,12 +11,14 @@ import pytest
 from scripts.checks import _common
 from scripts.checks.ci_guards import _package_install as guard
 from scripts.checks.deps.package_install import EXTRAS, PACKAGE
+from scripts.ci import install_python
 from scripts.paths import use_project
 from tests.fixtures.project_root import make_fixture_project
 
 MOVES = "scripts.checks.registry"
 STAYS = "scripts.ci.convergence_classify"
 E = "-e packages/ontheloop-py"
+SCRIPT = "python3 -I scripts/ci/install_python.py"
 
 
 def _job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *steps: str) -> list[str]:
@@ -57,13 +60,23 @@ def _job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *steps: str) -> list[s
         ["run: pip install -e other/packages/ontheloop-py", f"run: python -m {MOVES}"],
         [f"run: pip install {E}", "run: pip install -e other/packages/ontheloop-py", f"run: python -m {MOVES}"],
         [f"run: pip install {E}", f"{{working-directory: other, run: pip install {E}}}", f"run: python -m {MOVES}"],
+        [f"run: {SCRIPT} uv", f"run: python -m {MOVES}"],
+        [f"run: {SCRIPT} $SET", f"run: python -m {MOVES}"],
+        [f"run: {SCRIPT} --venv $DIR light", f"run: python -m {MOVES}"],
+        [f"run: {SCRIPT} --venv=.venv light", f"run: python -m {MOVES}"],
+        [f"run: {SCRIPT} light", f"run: .venv/bin/python -m venv .venv && .venv/bin/python -m {MOVES}"],
+        [f"run: {SCRIPT} --venv .venv light", f"run: python3 -m {MOVES}"],
+        ["run: python3 -I other/scripts/ci/install_python.py light", f"run: python -m {MOVES}"],
+        [f"run: python -m {MOVES}", f"run: {SCRIPT} light"],
     ],
 )
 def test_a_missing_install_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, steps: list[str]) -> None:
     (violation,) = _job(tmp_path, monkeypatch, *steps)
 
     assert ".github/workflows/w.yml::job::" in violation
-    assert "`-e packages/ontheloop-py`" in violation
+    advice = "a set other than uv with scripts/ci/install_python.py [--venv .venv], which adds packages/ontheloop-py"
+    assert advice in violation
+    assert "-e packages/ontheloop-py" not in violation
 
 
 @pytest.mark.parametrize(
@@ -87,6 +100,10 @@ def test_a_missing_install_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         [f"run: pip install {E}", f'run: "(cd other && ls)\\npython -m {MOVES}"'],
         [f"run: pip install {E}", f'run: "cd other\\ncd $GITHUB_WORKSPACE\\npython -m {MOVES}"'],
         [f"run: pip install {E}", f'{{working-directory: "${{{{ github.workspace }}}}", run: python -m {MOVES}}}'],
+        [f"run: {SCRIPT} light && python -m {MOVES}"],
+        [f"run: {SCRIPT} --venv .venv runtime", f"run: .venv/bin/python -m {MOVES}"],
+        [f"run: {SCRIPT} --venv '.venv' \"runtime\"", f"run: .venv/bin/python -m {MOVES}"],
+        [f'run: "({SCRIPT} \\\\\\n light)"', f"run: python -m {MOVES}"],
         ["uses: actions/checkout@v7"],
         ["plain text"],
     ],
@@ -278,15 +295,14 @@ def test_every_moving_entry_is_still_a_module() -> None:
     assert [name for name in guard.MOVING if guard._module_file(name) is None] == []
 
 
-def test_every_install_beside_the_requirements_files_names_both_extras() -> None:
-    lines = [
-        line.strip()
-        for path in sorted((_common.ROOT / ".github" / "workflows").glob("*.yml"))
-        for line in path.read_text(encoding="utf-8").splitlines()
-        if "pip install" in line and "-r requirements" in line and PACKAGE in line
-    ]
-    assert lines
-    assert [line for line in lines if f'-e "{PACKAGE}{EXTRAS}"' not in line] == []
+def test_every_set_with_a_requirements_file_records_what_both_extras_need() -> None:
+    project = tomllib.loads((_common.ROOT / PACKAGE / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    needs = [need for extra in EXTRAS.strip("[]").split(",") for need in project["optional-dependencies"][extra]]
+    assert needs
+    for name, chosen in install_python.SETS.items():
+        locked = "".join((_common.ROOT / file).read_text(encoding="utf-8") for file in chosen.files)
+        missing = [need for need in needs if f"\n{install_python.pinned(need, _common.ROOT)}" not in locked]
+        assert not chosen.files or missing == [], name
 
 
 def test_a_run_that_is_not_text_is_refused_by_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,8 +1,9 @@
 """Resolve each verdict persona and tier role to one model selection (T4.32 c1, plan 1 of 2).
 
-resolve and resolve_all are pure over docs/contracts/inference-provider.yaml, docs/contracts/project-configuration.yaml
-and the capability class settings load_capability reads through scripts.settings (rec-6306). No AWS, no network, no
-model call.
+load reads docs/contracts/inference-provider.yaml with the project's choices joined in: which provider and model fill
+each role, and the personas the lane serves with each one's first role, the project settings under CHOICES (rec-7810).
+resolve and resolve_all are pure over that document, docs/contracts/project-configuration.yaml and the capability class
+settings load_capability reads through scripts.settings (rec-6306). No AWS, no network, no model call.
 Refusals follow Decision 173 clause 2(a), 2(b), 2(d) and clause 4, and Decision 206 clause 3.
 
 An end_user resolution reads this repository's own tier rows only until the project settings file
@@ -34,6 +35,10 @@ _ROLES = ("primary", "warm_fetched_escape_hatch")
 _MEMBERS_ROW = "project.capability_class.members"
 _CLASSES_ROW = "project.capability_class.classes"
 _ENV_ROW_PREFIX = "ports.run_persona.litellm.api_key."  # pragma: allowlist secret
+CHOICES = "ports.run_persona.litellm"  # .model and .personas in the project settings file
+_CHOICE_NAMES = ("model", "personas")
+_CHOICE_KEYS = {"provider", "model", "billing_shape"}
+_ASSERTIONS = {"fixed_non_rollover_allowance": "remaining_allowance", "metered_marginal": "credential_liveness"}
 _LOG = logging.getLogger("ontheloop.tier_selection")
 
 
@@ -71,6 +76,72 @@ def _mapping(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _deferred(tier: dict[str, Any]) -> bool:
+    return str(tier.get("state", "")).startswith("Deferred")
+
+
+def holds_choices(contract: dict[str, Any]) -> bool:
+    """Whether the contract names the choices itself, as it did until they became project settings."""
+    formats = _mapping(contract.get("model_id_formats"))
+    selection = _mapping(formats.get("litellm_persona_selection"))
+    return "litellm_tier_models" in formats or "personas" in selection or "first_role" in selection
+
+
+def choices_in(project: dict[str, Any]) -> dict[str, Any]:
+    """The choices of a parsed project settings file, for a caller that reads one at an old commit."""
+    node: Any = project
+    for part in CHOICES.split("."):
+        node = _mapping(node).get(part)
+    return {name: node[name] for name in _CHOICE_NAMES if name in _mapping(node)}
+
+
+def join(contract: dict[str, Any], choices: dict[str, Any]) -> dict[str, Any]:
+    """The contract with the choices in it, the one shape resolve reads. A contract that holds them already is returned."""
+    if holds_choices(contract):
+        return contract
+    models = choices.get("model", {})
+    tiers = _mapping(contract.get("tier_model")).get("tiers")
+    roles = {t["role"]: t for t in tiers or [] if isinstance(t, dict) and "role" in t}
+    if not isinstance(models, dict) or (unknown := sorted(map(str, set(models) - set(roles)))):
+        found = "is not a mapping" if not isinstance(models, dict) else f"names {unknown}, not a tier role"
+        raise TierSelectionError(f"tier selection refused: {CHOICES}.model {found}")
+    personas = choices.get("personas", {})
+    if not isinstance(personas, dict) or (stray := [p for p, role in personas.items() if role not in _ROLES]):
+        found = "is not a mapping" if not isinstance(personas, dict) else f"gives {stray} a first role outside {_ROLES}"
+        raise TierSelectionError(f"tier selection refused: {CHOICES}.personas {found}")
+    shapes = _mapping(contract.get("tier_model")).get("billing_shape_vocabulary") or []
+    rows: dict[str, Any] = {}
+    filled = []
+    for role, tier in roles.items():
+        choice = models.get(role)
+        if choice is None:
+            filled.append(tier)
+            continue
+        if not isinstance(choice, dict) or set(choice) - _CHOICE_KEYS or not all(isinstance(v, str) for v in choice.values()):
+            raise TierSelectionError(f"tier selection refused: {CHOICES}.model.{role} takes text for {sorted(_CHOICE_KEYS)}")
+        shape = choice.get("billing_shape")
+        if shape not in shapes:
+            raise TierSelectionError(
+                f"tier selection refused: {CHOICES}.model.{role}.billing_shape {shape!r} is not in {shapes}"
+            )
+        assertion = "not_applicable" if _deferred(tier) else _ASSERTIONS.get(str(shape))
+        filled.append({**tier, "billing_shape": shape, "cold_start_assertion": assertion})
+        named = {"default_model": choice["model"]} if "model" in choice else {}
+        row = {"provider": choice.get("provider"), "models": list(named.values()), **named}
+        rows[str(tier.get("selection_ref")).rsplit(".", 1)[-1]] = row
+    formats = _mapping(contract.get("model_id_formats"))
+    selection = {
+        **_mapping(formats.get("litellm_persona_selection")),
+        "personas": list(personas),
+        "first_role": {persona: role for persona, role in personas.items() if role != _ROLES[0]},
+    }
+    return {
+        **contract,
+        "tier_model": {**_mapping(contract.get("tier_model")), "tiers": filled},
+        "model_id_formats": {**formats, "litellm_tier_models": rows, "litellm_persona_selection": selection},
+    }
+
+
 def _tier_row(role: str, inference_provider: dict[str, Any]) -> dict[str, Any] | None:
     tiers = _mapping(inference_provider.get("tier_model")).get("tiers")
     for row in tiers if isinstance(tiers, list) else []:
@@ -89,13 +160,14 @@ def _models_row(tier: dict[str, Any], inference_provider: dict[str, Any]) -> tup
 
 def _prefix(persona: str, role: str, inference_provider: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], str]:
     tier = _tier_row(role, inference_provider)
-    if tier is None or str(tier.get("state", "")).startswith("Deferred"):
+    if tier is None or _deferred(tier):
         raise _refuse(persona, role, "tier_not_committed", "no committed tier_model.tiers row carries this role")
     name, row = _models_row(tier, inference_provider)
     models = row.get("models")
     default = row.get("default_model")
     if not row or not isinstance(models, list) or not isinstance(default, str) or default not in models:
-        raise _refuse(persona, role, "tier_models_row", f"litellm_tier_models.{name} lacks a default_model listed in models")
+        detail = f"litellm_tier_models.{name} lacks a default_model listed in models; set {CHOICES}.model.{role}"
+        raise _refuse(persona, role, "tier_models_row", detail)
     prefixes = {m.split("/", 1)[0] for m in models if isinstance(m, str)}
     if len(prefixes) != 1:
         raise _refuse(
@@ -301,9 +373,7 @@ def resolve(
     assertion = tier.get("cold_start_assertion")
     if billing == "local":
         raise _refuse(persona, role, "local_billing_shape", "no tier role may carry billing_shape local")
-    expected = {"fixed_non_rollover_allowance": "remaining_allowance", "metered_marginal": "credential_liveness"}.get(
-        str(billing)
-    )
+    expected = _ASSERTIONS.get(str(billing))
     if assertion != expected:
         raise _refuse(
             persona,
@@ -377,8 +447,17 @@ def _load_one(path: Path) -> dict[str, Any]:
 
 
 def load(root: Path | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The provider contract joined with the project's choices, and the settings registry."""
     base = root if root is not None else _ROOT
-    return _load_one(base / _INFERENCE_PROVIDER), _load_one(base / _PROJECT_CONFIGURATION)
+    contract, registry = _load_one(base / _INFERENCE_PROVIDER), _load_one(base / _PROJECT_CONFIGURATION)
+    if holds_choices(contract):
+        raise TierSelectionError(f"{_INFERENCE_PROVIDER} names providers or personas; they are project settings, {CHOICES}")
+    try:
+        settings = load_settings(base, schema=load_schema(base))
+        choices = {name: settings.get(f"{CHOICES}.{name}").value for name in _CHOICE_NAMES}
+    except (SettingsError, ProjectRootNotFound) as exc:
+        raise TierSelectionError(f"tier selection refused: {exc}") from exc
+    return join(contract, choices), registry
 
 
 def load_capability(root: Path | None = None) -> Capability:

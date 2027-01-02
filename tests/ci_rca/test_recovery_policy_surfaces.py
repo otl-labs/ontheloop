@@ -168,7 +168,7 @@ class TestProseSurfacesPointAtTheCheck:
             ".claude/skills/planning/SKILL.md",
             ".claude/skills/overseer/SKILL.md",
             ".claude/commands/overseer.md",
-            ".claude/commands/orient.md",
+            "ontheloop/guidance/skills/orient.md",
         ):
             text = _read(rel)
             assert "red_overlap" in text or "Decision 226" in text, rel
@@ -179,7 +179,8 @@ class TestProseSurfacesPointAtTheCheck:
         assert "they block overlapping work" in skill and "Route each per the command's Section 2 row" in skill
         assert "they block other work" not in skill and "suggest a `/plan` prompt to resolve it" not in skill
         assert "If a HARD BLOCK Critical rec exists, prepend a zero-th prompt:" in skill
-        assert "fast_lane_repair" in _read(".claude/commands/orient.md")
+        assert "Route a rec as the guidance says for its priority." in _read(".claude/commands/orient.md")
+        assert "fast_lane_repair" in _read("ontheloop/guidance/skills/orient.md")
 
     def test_old_halt_phrases_are_gone(self) -> None:
         stale = (
@@ -194,6 +195,7 @@ class TestProseSurfacesPointAtTheCheck:
             ".claude/commands/overseer.md",
             ".claude/commands/orient.md",
             ".claude/skills/orient/SKILL.md",
+            "ontheloop/guidance/skills/orient.md",
             "AGENTS.md",
         ):
             text = _read(rel)

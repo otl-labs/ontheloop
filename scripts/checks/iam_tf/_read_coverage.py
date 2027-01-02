@@ -132,9 +132,8 @@ def _read_root_text(root_dir: Path) -> str:
 ROLE_APPLY = "apply"
 ROLE_PLANNER = "planner"
 ROLE_TRUSTED_PLAN = "trusted_plan"
-# T2.49 / DEP-12 (Decision 144): github_ci_plan + github_ci_drift merged into the single
-# dual-sub github_ci_planner role (c2) -- the plan-capable role set goes 3 (apply/plan/drift)
-# -> 2 (apply/planner). The coverage-parity contract is unchanged, only the role identity is.
+# T2.49 / DEP-12 (Decision 144): github_ci_plan + github_ci_drift merged into
+# github_ci_planner, now the drift-check AWS role. ROLE_PLANNER keeps the resource's name.
 _PLANNER_ROLE_POLICY_NAME = "github_ci_planner"
 _TRUSTED_PLAN_ROLE_POLICY_NAME = "github_ci_trusted_plan"
 
@@ -288,7 +287,7 @@ def _parse_managed_policy_statements(text: str, policy_resource_name: str) -> li
 
 
 def _parse_boundary_dataplane_statement(bootstrap_text: str) -> dict | None:
-    """Locate github_ci_apply_boundary's DataPlaneAllow statement. None on HCL shape drift.
+    """Locate github_ci_apply_role_boundary's DataPlaneAllow statement. None on HCL shape drift.
 
     Lives here (not in _write_coverage) because it is a policy-document parse, and it is expressed on
     the SHARED locator above so it follows the hoisted-local indirection. The previous implementation
@@ -299,7 +298,7 @@ def _parse_boundary_dataplane_statement(bootstrap_text: str) -> dict | None:
     boundary-ceiling check fails closed with "could not locate the DataPlaneAllow statement".
     Re-exported from _write_coverage so existing importers keep working.
     """
-    for stmt in _parse_managed_policy_statements(bootstrap_text, "github_ci_apply_boundary"):
+    for stmt in _parse_managed_policy_statements(bootstrap_text, "github_ci_apply_role_boundary"):
         if stmt.get("sid") == "DataPlaneAllow":
             return stmt
     return None

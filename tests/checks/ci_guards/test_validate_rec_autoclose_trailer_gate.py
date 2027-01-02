@@ -148,11 +148,12 @@ class TestAcceptanceGateAssertions:
 
     def test_evaluator_job_fails_when_it_gains_a_secret_reference(self) -> None:
         sources = _real_sources()
-        sources[_CI_WORKFLOW_PATH] = sources[_CI_WORKFLOW_PATH].replace(
-            '-e "packages/ontheloop-py[aws,github]"\n\n      - name: Download census artifact',
-            '-e "packages/ontheloop-py[aws,github]"\n          echo ${{ secrets.DUCKLAKE_WRITER_URL }}\n\n'
-            "      - name: Download census artifact",
+        sources[_CI_WORKFLOW_PATH], count = re.subn(
+            r"(        run: \|\n(?:          [^\n]+\n)+)(\n      - name: Download census artifact)",
+            r"\1          echo ${{ secrets.DUCKLAKE_WRITER_URL }}\n\2",
+            sources[_CI_WORKFLOW_PATH],
         )
+        assert count > 0
         failed = _run(sources)
         assert any("not credential-free" in item for item in failed), failed
 

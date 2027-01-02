@@ -13,8 +13,14 @@ import yaml
 
 from scripts.checks.hygiene import _repo_paths
 from scripts.checks.hygiene.validate_file_location_roots import root_sites
-from scripts.paths import CONTRACTS_REL, contract_rel, role_rel
-from scripts.roadmap import plan_decision_drafts, plan_fingerprint, roadmap_archive, scope_projection
+from scripts.paths import CONTRACTS_REL, ENV_VAR, contract_rel, role_rel
+from scripts.roadmap import (
+    plan_decision_drafts,
+    plan_fingerprint,
+    plan_wording_check,
+    roadmap_archive,
+    scope_projection,
+)
 from scripts.roadmap.find_plan import find_plan_file
 from tests.fixtures.project_root import fixture_project  # noqa: F401
 
@@ -46,6 +52,13 @@ def test_find_plan_uses_project_root(fixture_project: Path, tmp_path: Path, monk
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
     assert find_plan_file("docs/plans/PLAN-x.yaml") == plan
+
+
+def test_the_wording_check_pins_the_project_root_to_the_tree_it_runs_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(ENV_VAR, "/another/tree")
+    assert plan_wording_check.default_runner(["printenv", ENV_VAR], tmp_path, 30).stdout.strip() == str(tmp_path)
 
 
 def test_plan_tooling_holds_zero_sites() -> None:
@@ -82,7 +95,6 @@ def test_plan_audit_logs_follow_project_root(
     done = type("D", (), {"returncode": 0, "stdout": "agent/p\n"})()
     with (
         patch("scripts.roadmap.plan_audit.subprocess.run", return_value=done),
-        patch("scripts.roadmap.plan_audit.get_backend", return_value="local"),
         patch.object(sys, "argv", ["plan_audit"]),
         pytest.raises(SystemExit),
     ):

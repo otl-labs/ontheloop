@@ -133,6 +133,7 @@ def github(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GitHub:
     (tmp_path / "first").mkdir()
     monkeypatch.chdir(tmp_path / "first")
     monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
+    monkeypatch.setenv("OTL_PROJECT_ROOT", str(ROOT))
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(tmp_path / "event.json"))
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output.txt"))
     monkeypatch.setenv("GITHUB_RUN_ID", "900")

@@ -55,7 +55,7 @@ def test_planning_skill_routes_convergence_escalations_to_consult() -> None:
         "It decides once per finding",
         "any escalation after its one more round",
         "once per plan",
-        "a finding that the plan weakens verification (Decision 235 cl.1)",
+        "a finding that the plan weakens verification (otl-235#c1)",
         "`escalation_decider: consult`",
         (
             "recorded on the consult's row as `overrides_consult: true` with their `override_choice`, which then counts as "

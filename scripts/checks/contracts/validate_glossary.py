@@ -1,6 +1,6 @@
 """Glossary check (Decision 240): shape of docs/contracts/glossary.yaml, its guidance projection, and three text legs.
 
-SHAPE: the contract's keys, the fourteen terms, the relative words, the read_as pointer and the ambient pointer in
+SHAPE: the contract's keys, the reserved terms, the relative words, the read_as pointer and the ambient pointer in
 docs/AGENTS.md; and in the file of role glossary_read_as, the identifiers, the read_as rows, records, note and
 roster, and an amendment_log whose rows state a date and a summary. GUIDANCE: get_rec_write_guidance() carries the
 contract's terms and say_instead values. When both are clean, three legs run and none gates another. NOTE: each Decision
@@ -46,6 +46,11 @@ _TERM_KEYS = (
     "user",
     "project",
     "adopter_product",
+    "plan_agent",
+    "implement_agent",
+    "plan_critic",
+    "decision_scout",
+    "code_reviewer",
 )
 _TERM_FIELDS = ("written", "reserved_meaning", "do_not_use_for")
 
@@ -136,7 +141,7 @@ def _ratified(via: str, root: Path) -> list[str]:
 def _terms(terms: dict[str, Any]) -> list[str]:
     out: list[str] = []
     if set(terms) != set(_TERM_KEYS):
-        out.append(f"terms keys differ from the fourteen reserved names: {sorted(set(terms) ^ set(_TERM_KEYS))}")
+        out.append(f"terms keys differ from the reserved names: {sorted(set(terms) ^ set(_TERM_KEYS))}")
     seen: set[str] = set()
     for key, term in terms.items():
         term = term if isinstance(term, dict) else {}

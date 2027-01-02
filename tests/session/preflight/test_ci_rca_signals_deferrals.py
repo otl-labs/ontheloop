@@ -234,18 +234,25 @@ class TestOrientDeferralSurfacingContract:
         assert "**SOFT PROMPT**" in text
         assert "**HARD ALERT**" in text
         assert ">= 3" in text
-        assert "run_acceptance_probe=True" in text
-        assert "acceptance_timeout=" in text
         assert "-p no:cacheprovider" in text
-        assert "--randomly-seed=0" in text
         assert "did not complete" in text
-        assert "stamp_fixed_by_sha" in text
         assert "recent_main_commits" in text
         assert "acceptance" in text and "read-only" in text
         assert "except Section 2's CI-RCA triage rendering" in text
         assert "Sole exception: the Step 3 relevance probe" in text
         subsection = text.split("### CI-RCA Triage rendering", 1)[1]
         assert "git log" not in subsection
+
+    def test_guidance_carries_the_probe_and_the_stamp(self) -> None:
+        text = self._read("ontheloop/guidance/skills/orient.md")
+        assert "run_acceptance_probe=True" in text
+        assert "acceptance_timeout=" in text
+        assert "BOTH `-p no:cacheprovider` AND `--randomly-seed=0`" in text
+        assert "stamp_fixed_by_sha" in text
+        command = self._read(".claude/commands/orient.md")
+        assert "every other flag the guidance names" in command
+        assert "Where it gives none, surface the `acceptance` string verbatim, unprobed" in command
+        assert "Fall back to a full-file Read of `docs/ROADMAP-PLATFORM.yaml` when there is none or on error." in command
 
     def test_skill_points_at_the_command_and_restates_no_row(self) -> None:
         text = self._read(".claude/skills/orient/SKILL.md")
@@ -319,12 +326,8 @@ class TestPreflightReportWiring:
             patch("scripts.preflight.ci_rca_signals._scan_prior_deferrals", return_value={"rec-3292": canned}),
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
-            patch(
-                "scripts.preflight.session_history.read_session_history",
-                return_value={"status": "empty", "window_days": 2, "recent_sessions": [], "last_session": ""},
-            ),
             patch("scripts.preflight.context_docs.read_context_files", return_value={}),
             patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
             patch("builtins.print"),

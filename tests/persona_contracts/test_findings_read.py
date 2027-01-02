@@ -431,10 +431,9 @@ def test_one_comparison_reads_each_run_with_at_most_one_call() -> None:
 
 
 def test_no_persona_reader_loads_a_session_tree() -> None:
-    for source in (SRC, ROOT / "scripts" / "personas" / "disposition" / "packets.py"):
-        text = source.read_text(encoding="utf-8")
-        for verb in ("read_tree", "telemetry_root_sessions", "session_tree_rows", "telemetry_verify"):
-            assert verb not in text, (source.name, verb)
+    text = SRC.read_text(encoding="utf-8")
+    for verb in ("read_tree", "telemetry_root_sessions", "session_tree_rows", "telemetry_verify"):
+        assert verb not in text, verb
     named, content = _in_session_fixture()
     assert findings_read.read_in_session(named, content, DAY, DAY)
     assert {c[0] for c in named.calls} == set(findings_read._registry_keys().values())

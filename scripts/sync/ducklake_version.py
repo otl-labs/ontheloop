@@ -10,7 +10,7 @@ The floor pattern (>=<pin>) is preserved (not an exact pin) per human decision 2
 Bump cascade (Decision 99) -- all three steps, in order:
   1. edit config/lambda/ducklake/version.yaml (the SSOT)
   2. bin/venv-python -m scripts.sync.ducklake_version        # moves the requirements.in FLOOR
-  3. pip-compile --strip-extras --output-file=requirements.txt requirements.in   # moves the PIN
+  3. the pip-compile command the header of requirements.txt names       # moves the PIN
 Step 3 is not optional: the floor lives in the .in input, the pin lives in the compiled output,
 and validate_lockfile_sync fails a floor raised above its pin.
 """

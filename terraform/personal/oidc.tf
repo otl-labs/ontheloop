@@ -45,9 +45,9 @@ locals {
   ]
 
   # T2.49 c2 hardening item 3 (single-source, DEP-12 / Decision 144): the RESERVED session-name
-  # that discriminates the planner role's fail-closed convergence-write path. Referenced at
+  # that discriminates the drift-check AWS role's fail-closed convergence-write path. Referenced at
   # EXACTLY 4 coupled sites -- changing this value requires updating all four in the same commit. The
-  # numbers are the original five; 2, the planner's pull request trust statement, is retired (rec-6600):
+  # numbers are the original five; 2, that role's pull request trust statement, is retired (rec-6600):
   #   1. github_ci_planner trust: sts:RoleSessionName StringEquals
   #      (oidc_pipeline_roles.tf)
   #   3. github_ci_planner policy, ConvergenceRecordWrite: aws:userid StringLike "*:<this>"
@@ -166,8 +166,8 @@ data "aws_iam_policy_document" "ci_full_refresh_read" {
     # Terraform dependency edges onto the resources they read). Decision 35/98: enumerated,
     # never a service or path wildcard on iam: read actions. T2.49 / DEP-12 (Decision 144): the
     # four retired CI roles (plan, drift, ducklake-deploy, prod-deploy) are replaced by two
-    # merged roles -- planner (drift) and deploy (ducklake-deploy+prod-deploy) -- so this
-    # list shrinks by two entries (net -2, helps the rec-2793 headroom). planner/deploy are
+    # merged roles -- github_ci_planner (drift) and github_ci_deploy (ducklake-deploy+prod-deploy) -- so this
+    # list shrinks by two entries (net -2, helps the rec-2793 headroom). Both are
     # listed so github_ci_apply can refresh-read them once they enter terraform/personal state,
     # the same class of grant the retired roles had (rec-2688; mirrors how github-ci-drift's own
     # ARN was added here when T2.24 landed).
@@ -220,7 +220,7 @@ data "aws_iam_policy_document" "ci_full_refresh_read" {
       # Telemetry writer exec role (same refresh-read class as the maintenance-smoke entry above).
       "arn:aws:iam::${var.account_id}:role/agent-platform-ducklake-telemetry-writer",
       # Pre-staged for PLAN-telemetry-reader-and-smoke-twin's creates (the telemetry-writer precedent), so the
-      # planner's refresh reads never fail closed.
+      # drift check's refresh reads never fail closed.
       "arn:aws:iam::${var.account_id}:role/agent-platform-ducklake-telemetry-writer-smoke",
       "arn:aws:iam::${var.account_id}:role/agent-platform-ducklake-telemetry-reader",
       # T2.43 gap (same class as rec-2688 for ducklake-deploy): these prod-class execution
@@ -324,7 +324,7 @@ data "aws_iam_policy_document" "ci_full_refresh_read" {
   }
 
   statement {
-    # PLANNER-SIDE MIRROR of the apply role's SecretsManagerMetadataRead
+    # DRIFT-CHECK AWS ROLE MIRROR of the apply role's SecretsManagerMetadataRead
     # (terraform/bootstrap/github_ci_apply.tf). Without it the one-PR autonomy claim fails
     # asymmetrically: a PR adding a new agent-platform-* secret would be write- and read-covered on
     # the apply role but NOT on this plan-capable role, so the speculative plan (and the hourly

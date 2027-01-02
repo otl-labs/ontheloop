@@ -1,5 +1,5 @@
 """rec-6478 acceptance (T4.28 c6, PLAN-code-reviewer-flip): code_reviewer reads actions, /implement follows the row, the
-dual-run row is closed with its after-merge batch registered, and the roadmap, Decisions and contracts carry the words."""
+after-merge batch's records hold no claim text, and the roadmap, Decisions and contracts carry the words."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts.personas.dual_run import registration
 from scripts.session import merge_checks as mc
 
 _REPO = Path(__file__).resolve().parents[3]
@@ -17,6 +16,15 @@ _CONFIG = "docs/contracts/project-configuration.yaml"
 _IMPLEMENT = ".claude/commands/implement.md"
 _LANE = "### Actions review lane (T4.28 c6)"
 _RECORDS = "audits/dual-run/code_reviewer_sample"
+_RECORD_SPEC = {
+    "fields": [
+        *("merge_sha", "pr", "batch_start", "audit_verdict", "reviewer_verdict", "audit_run_ref", "judge_run_ref"),
+        *("findings", "audited_on", "registration_sha256"),
+    ],
+    "finding_fields": ["id", "source", "severity", "ruling", "ruled_severity", "blocked_by_reviewer", "rec"],
+    "source": ["audit", "cleared_by_explanation"],
+    "ruling": ["real", "not_real", "cannot_tell"],
+}
 
 
 def _text(rel: str) -> str:
@@ -31,10 +39,6 @@ def _row(row_id: str) -> dict:
     return next(r for r in yaml.safe_load(_text(_CONFIG))["settings"] if r["id"] == row_id)
 
 
-def _sample() -> dict:
-    return yaml.safe_load(_text(registration.PATH))["samples"]["code_reviewer"]
-
-
 def test_code_reviewer_verdict_source_reads_actions() -> None:
     sources = mc.verdict_sources(_text(_CONFIG))
     assert isinstance(sources, dict), sources
@@ -42,21 +46,6 @@ def test_code_reviewer_verdict_source_reads_actions() -> None:
     assert mc.persona_checks(sources, "code") == [mc.persona_check_name("code_reviewer")]
     assert _row("gates.code_reviewer.advisory_runs")["defaults"] == {"local": "enabled", "cloud": "enabled"}
     assert _IMPLEMENT in _row("gates.code_reviewer.verdict_source")["readers"]
-
-
-def test_dual_run_row_is_closed_and_the_audit_is_registered() -> None:
-    row = yaml.safe_load(_text(registration.PATH))["personas"]["code_reviewer"]
-    assert row["status"] == "closed" and row["n"] is None
-    sample = _sample()
-    assert sample["batch"]["size"] == 30
-    assert sample["batch"]["pause_at"] == {"critical_merges": 1, "high_merges": 2}
-    assert set(sample["batch"]["outcomes"]) == {"running", "paused", "owner_choice"}
-    for key in ("standing", "subject", "selection", "run_protocol", "starter", "judge", "run_surface", "routing"):
-        assert sample[key], key
-    assert "Decision 302" in sample["starter"] and "never T4.14 grades" in sample["standing"]
-    assert "gates nothing" in sample["standing"]
-    assert "cleared by explanation" in sample["batch"]["miss"]
-    assert sample["records"]["path"].startswith(_RECORDS + "/") and "never claim text" in sample["records"]["content"]
 
 
 def _assert_no_prose(record: dict) -> None:
@@ -68,7 +57,7 @@ def _assert_no_prose(record: dict) -> None:
 
 
 def test_audit_records_hold_ids_and_rulings_only() -> None:
-    spec = _sample()["records"]
+    spec = _RECORD_SPEC
     for path in sorted((_REPO / _RECORDS).glob("*.yaml")):
         record = yaml.safe_load(path.read_text(encoding="utf-8"))
         assert set(record) == set(spec["fields"]), path.name
@@ -123,8 +112,6 @@ def test_contracts_read_the_selected_lane() -> None:
     assert "get the code review from the lane gates.code_reviewer.verdict_source selects" in _flat(
         "docs/contracts/red-main-recovery.yaml"
     )
-    rule = yaml.safe_load(_text("docs/contracts/coordinator.yaml"))["coordinator_operations"]["persona_samples"]
-    assert "when that key's starter says" in " ".join(str(rule).split())
 
 
 def _t4_28() -> dict:

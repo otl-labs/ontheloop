@@ -1,0 +1,226 @@
+schema_version: 7
+implementation_declared: true
+slug: decisions-index-follows-the-project
+intent: >-
+  The decisions index generator, which the shipped freshness check imports, ships with it and works on the project it runs in. Today an
+  installed check would judge the package's own folder and pass or fail on files that aren't the project's (rec-6821, also the twelfth
+  group of rec-6718).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-decisions-index-follows-the-project.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6821 (ws-release-prep), follow-on of rec-6816. No tier_item is targeted and no exit
+  criterion closes.
+closes_criteria: []
+cites: [dec:104, dec:146, dec:235, dec:282, dec:292, dec:295, dec:301, dec:327]
+amends: []
+introduces: []
+scope:
+  - file: config/release/classification_rows.yaml
+    action: Modify
+    purpose: One core_engine row for scripts/decisions_index.py, in the list's order.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: >-
+      One terse amendment_log row, first in the log, that names the plan. validate_release_classification asks for such a row whenever the
+      rows file changes. No rule and no other line changes.
+  - file: scripts/decisions_index.py
+    action: Modify
+    purpose: >-
+      The module's own root and its three fixed paths go. It reads the files of decision_paths() and reads or writes index_path(), which
+      returns the path role decisions_index at call time. Its failure messages name the paths of the roles.
+  - file: scripts/checks/decisions/consolidation_inventory/_probe.py
+    action: Modify
+    purpose: _env takes the tree that a command runs in and sets OTL_PROJECT_ROOT to it, for all three commands of the probe.
+  - file: scripts/roadmap/plan_wording_check.py
+    action: Modify
+    purpose: default_runner sets OTL_PROJECT_ROOT to the tree that the command runs in.
+  - file: tests/release/test_decisions_index_ships.py
+    action: Create
+    purpose: The boundary and the bucket on the live tree.
+  - file: tests/test_decisions_index.py
+    action: Modify
+    purpose: >-
+      test_index_reads_its_own_checkout_whatever_the_active_project goes and the module-level
+      test_index_and_freshness_follow_the_active_project takes its question with the new answer. The cases that set a fixed path replace
+      index_path instead, with the same assertions.
+  - file: tests/test_decisions_index_envelope_fields.py
+    action: Modify
+    purpose: The helper replaces decision_paths instead of two fixed paths; no assertion changes.
+  - file: tests/checks/decisions/test_validate_decisions_index_freshness.py
+    action: Modify
+    purpose: The cases that set a fixed path replace index_path instead; no assertion changes.
+  - file: tests/checks/decisions/consolidation_inventory/__init__.py
+    action: Modify
+    purpose: The test repository with tools also gets scripts/paths and a settings file, which the generator needs from now on.
+  - file: tests/checks/decisions/consolidation_inventory/test__probe.py
+    action: Modify
+    purpose: One new test, with OTL_PROJECT_ROOT set to another tree, that the probe writes its worktree's index and not the other tree's.
+  - file: tests/roadmap/test_roadmap_reads_through_resolver.py
+    action: Modify
+    purpose: >-
+      One new test that the wording check's default_runner sets OTL_PROJECT_ROOT to its tree over an inherited value. It lives here
+      because tests/test_plan_wording_check.py is nine lines under its size limit.
+bundled_recommendations: [rec-6821]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A projection of the decision record into one generated file; it takes no items from a source to act on.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - scripts/decisions_index.py is core_engine, and no edge of the release boundary's list names it, as the importer or as the imported module.
+  - In another project, the index, the excerpts, the freshness check and --write use that project's decision files and that project's index file.
+  - With OTL_PROJECT_ROOT set to another tree, the consolidation probe and the wording check still run their commands on the tree they work in, and the other tree's index is not written.
+  - In this repository the generated index equals the committed docs/decisions-index.json byte for byte.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The boundary and the bucket on the live tree, the generator and the check in another project, and the two callers that run it in another tree.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/test_decisions_index.py::test_index_and_freshness_follow_the_active_project
+      tests/release/test_decisions_index_ships.py::test_no_shipped_code_imports_an_index_that_stays_here
+      tests/release/test_decisions_index_ships.py::test_the_index_generator_ships
+      tests/checks/decisions/consolidation_inventory/test__probe.py::test_index_regeneration_writes_the_worktree_and_no_inherited_project
+      tests/roadmap/test_roadmap_reads_through_resolver.py::test_the_wording_check_pins_the_project_root_to_the_tree_it_runs_in
+    expected: exit 0; red before (the five named test nodes do not exist).
+    fix_if: an edge is listed, or a command reads or writes another tree; correct the row, the read or the pin, never the check or the test
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: decisions-index-follows-the-project
+  - step: 2
+    phase: pre-deploy
+    action: Against the merge base, only the one edge into the module went and none is new, and the index here is byte for byte the committed one. Run it on the committed build, based on the fetched origin/main.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import subprocess
+
+      from scripts import decisions_index
+      from scripts.checks import _common
+      from scripts.checks.contracts import release_import_boundary as boundary
+
+
+      def git(*args):
+          return subprocess.run(["git", *args], capture_output=True, check=True, text=True, encoding="utf-8").stdout
+
+
+      base = git("merge-base", "HEAD", "origin/main").strip()
+      now, before = boundary.read_side(_common.ROOT).edges, boundary._base_side(_common.ROOT, base).edges
+      check = "scripts.checks.decisions.validate_decisions_index_freshness"
+      assert not now - before, now - before
+      assert before - now == {(check, "scripts.decisions_index")}, sorted(before - now)
+      print("only the edge into scripts.decisions_index is gone")
+      print(len(before), "edges before,", len(now), "now")
+      committed = (_common.ROOT / "docs" / "decisions-index.json").read_text(encoding="utf-8")
+      assert decisions_index.serialize_index(decisions_index.build_index()) == committed
+      EOF
+    expected: exit 0 and the first line printed; red before (no edge has gone).
+    fix_if: an edge is new or another one went, or the index differs; correct the row or the read, never the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A claim about this branch's own diff; step 1, the boundary check and the freshness check hold the result afterwards.
+  - step: 3
+    phase: pre-deploy
+    action: The suites of the generator, the decision parser, the decision checks, the two callers, the rebase that regenerates the index and the release table, and the checks that judge the table, the log, the path roles and a shipping module's paths.
+    command: |-
+      set -e
+      bin/venv-python -m pytest -q -n 4 tests/test_decisions_index.py tests/test_decisions_index_corpus.py tests/test_decisions_index_envelope_fields.py tests/decisions_md tests/checks/decisions tests/test_plan_wording_check.py tests/test_wording_check_clone.py tests/roadmap/test_roadmap_reads_through_resolver.py tests/test_session_rebase_resolve.py tests/checks/contracts/test_release_import_boundary.py tests/checks/contracts/test_validate_release_classification.py tests/checks/contracts/test_release_classification_headroom.py
+      bin/venv-python - <<'EOF'
+      from scripts.checks import registry
+
+      failed = []
+      for name in ("validate_release_classification", "validate_release_import_boundary", "validate_project_configuration", "validate_file_location_roots", "validate_tier_b_membership", "validate_contract_drift", "validate_decision_id_patterns", "validate_shipped_decision_citations", "check_source_registry", "validate_decisions_index_freshness"):
+          registry.resolve(name)(failed)
+      assert not failed, failed
+      EOF
+    expected: every command exits 0. The same suites and checks pass on main with main's own test files, because they hold what must stay true.
+    fix_if: a check or a test fails; correct the code, the row or the log row, never the assertion or the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Suites and checks that every full tier already runs.
+test_obligations:
+  - source: config/release/classification_rows.yaml
+    behavior: no edge of the release boundary has either end in the module
+    verification_step: 1
+    test_selector: tests/release/test_decisions_index_ships.py::test_no_shipped_code_imports_an_index_that_stays_here
+    red_green_expectation: red before (one edge), green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: the amendment log names the plan and stays within its limits
+    verification_step: 3
+    test_selector: tests/checks/contracts/test_validate_release_classification.py
+    waiver_reason: One terse log row that changes no behaviour. validate_release_classification in the same step fails when the rows file changes without it.
+  - source: scripts/decisions_index.py
+    behavior: the index, the excerpts, the freshness check and --write use the active project's files
+    verification_step: 1
+    test_selector: tests/test_decisions_index.py::test_index_and_freshness_follow_the_active_project
+    red_green_expectation: red before (the module reads beside its own code), green after
+  - source: scripts/checks/decisions/consolidation_inventory/_probe.py
+    behavior: the probe's index regeneration writes its own worktree whatever project root it inherits
+    verification_step: 1
+    test_selector: tests/checks/decisions/consolidation_inventory/test__probe.py::test_index_regeneration_writes_the_worktree_and_no_inherited_project
+    red_green_expectation: red before (absent; without the pin it fails once the generator follows the project), green after
+  - source: scripts/roadmap/plan_wording_check.py
+    behavior: a command of the wording check sees the tree it runs in as the project root
+    verification_step: 1
+    test_selector: tests/roadmap/test_roadmap_reads_through_resolver.py::test_the_wording_check_pins_the_project_root_to_the_tree_it_runs_in
+    red_green_expectation: red before (the inherited value passes through), green after
+weakening_dispositions:
+  - {candidate: "[test-removed] tests/test_decisions_index.py::TestLiveField::test_index_reads_its_own_checkout_whatever_the_active_project", disposition: planned-change, cite: "acceptance_criteria[1]"}
+constraints:
+  - This reverses one promise on purpose. PLAN-decision-reader-defaults-from-roles (rec-6816) kept the generator reading beside its own file and left the change to rec-6821; the one test that held it goes with it.
+  - No check is loosened (Decision 235). The freshness check still fails on an absent or stale index, now of the project it runs in.
+  - release-classification.yaml gets one terse amendment row (Decisions 282 and 327); no rule, pin or budget changes.
+  - The pins go in with the generator, in one change. Without them a command that inherits another project root would write that tree's index.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Why this one: it waits for no open change, and it ends one import of shipping code. rec-6816's consult (2026-12-23) already settled the way: move the paths onto roles and pin the two callers in the same change."
+  - "The path role decisions_index exists (scripts/paths/roles.yaml, project root), so no role changes. Everything the module imports ships already."
+  - "Who runs the generator in another tree: the consolidation probe and the wording check, the two that rec-6821 names. scripts/session/rebase_resolve.py runs it in the checkout it was started in, and nothing in the repository sets OTL_PROJECT_ROOT there; only scripts/checks/_range_legs.py and scripts/personas/run.py set it, each to the tree it works in (read 2027-01-01)."
+  - "scripts/decisions_md.py stays as it is. Its comment says that the generator runs from trees without scripts/paths, which stops being true; PR 4204 edits the same two lines and rec-6819 moves the module, so the comment goes there, not here."
+  - "Same files, open: PR 4204 (rec-7811) and PR 4245 (PLAN-code-reviewer-remove) edit both classification files, and PR 2731 the contract; whichever merges second takes main in and keeps every row. PR 4204 also moves the resolver to ontheloop.paths: the imports and the copied folder of the test repository follow whichever name main has. PLAN-approved-text-resolver (not built) edits plan_wording_check.py in other lines."
+  - "The build of rec-8078 (PLAN-north-star-shortlist-ships) adds one row to each classification file; the two builds meet only at the top of the log, in either order."
+  - "Kept as they are: the graduated shards consolidation-inventory-planted-couplings, decision-excerpts-cli, decision-prose-pins-resolve-through-supersession, decisions-index-compacted-stub-skeletons, decisions-index-envelope-borne-edges, decisions-index-freshness-pass-line-gated-on-delta, decisions-index-live-count-matches-file, decisions-index-serves-kind-band, decisions-index-slim-rows, resolver-roadmap-plan-tooling. tests/test_plan_wording_check.py kept: its test of default_runner reaches the new lines. No test they name is renamed, moved or removed."
+  - "selection_budget: breadth_waived (263 test files of 1794), because the generator and the release table are read by many tests. The scope is the smallest that closes the edge with its pins, so the breadth is declared."
+  - "Prototype: /mnt/project-files/project-config/rec-6821/PROTOTYPE.diff (outside the repository; made on 4f60086a). Steps 1 to 3 pass on it and step 2 prints 72 and 71; other merges move both numbers, so no step holds a count."
+  - "Nothing deploys: no changed path is in a Lambda manifest."
+  - "Decision-scout round 1 (ea61f70cc): NO_FLAGS. CITE dec:235, dec:282, dec:292, dec:295, dec:301, dec:327; the plan itself adds dec:104 (the check registry) and dec:146 (both decision files). Decisions triaged: 283 of 283. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.7 4/5 -- A shipped check that judges the adopter's own project, not the package's folder, is what attaching to an adopter's repository requires. It closes one import edge, not the whole boundary."
+  - "red_overlap: clear (2027-01-01). The build runs it again."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:c0c00ae5b73a2db78e47f2c2d5bfd126477a0090b3f40224da0b93cd8e8327e0"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164356898267"
+    blocking: 0
+    nits: 8
+    category_consistency: []
+    findings:
+      - {id: "5d:scope[scripts/checks/decisions/consolidation_inventory/_probe.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/decisions/consolidation_inventory/_probe.py]", subject: "_env pins to the folder each command runs in; for the graduated record that is head_root(), the checkout that started the probe, as today", disposition: build-note}
+      - {id: "5d:scope[tests/test_decisions_index.py]", severity: nit, origin: judgement, anchor: "scope[tests/test_decisions_index.py]", subject: "The _LIVE_PATH import goes too, and test_live_matches_file_provenance reads decision_paths()[:1] with its assertions unchanged", disposition: build-note}
+      - {id: "11:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "Read it as: the probe's index regeneration and the wording check's commands use their own tree, and the other tree's index is not written", disposition: build-note}
+      - {id: "12c-1:test_obligations[source=scripts/decisions_index.py]", severity: nit, origin: judgement, anchor: "test_obligations[source=scripts/decisions_index.py]", subject: "The module-level test also calls build_excerpts and runs main() with --write in the fixture project", disposition: build-note}
+      - {id: "12c-1:test_obligations[source=config/release/classification_rows.yaml]", severity: nit, origin: judgement, anchor: "test_obligations[source=config/release/classification_rows.yaml]", subject: "Record the red twice: the node is absent on main, and on the branch before the row it fails on the one edge", disposition: build-note}
+      - {id: "8:execution_steps", severity: nit, origin: judgement, anchor: "execution_steps", subject: "The graduation shard is a sanctioned path (graduated_registry_shard) and takes no scope row", disposition: build-note}
+      - {id: "10:context", severity: nit, origin: judgement, anchor: "context", subject: "Leave the comment in decisions_md.py and rebase_resolve.py as they are; PR 4204 or rec-6819 takes the comment", disposition: build-note}
+      - {id: "12n:scope[tests/test_decisions_index.py]", severity: nit, origin: mechanical, anchor: "scope[tests/test_decisions_index.py]", subject: "Measure the file with plan_obligations before the commit; if it would pass 500, move the new test to tests/test_decisions_index_corpus.py and report it as a plan defect", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Before editing: list the edges into scripts.decisions_index on the base (release_import_boundary --list), and grep for other commands that run the generator in another tree than their own. A new importer is no reason to stop; a third such command without a pin is a plan defect."
+  - "The tests first: the new file, the module-level test in tests/test_decisions_index.py, the two pin tests, and the changed patches. The test for another project uses the fixture project with one live and one archived decision whose numbers this repository doesn't have."
+  - "The pins in _probe.py and plan_wording_check.py, through scripts.paths.ENV_VAR, never the variable's name as text."
+  - "scripts/decisions_index.py as scope says; no path is built at import, and scripts/decisions_md.py stays as it is."
+  - The row for the module and the amendment row.
+  - "The graduation shard ontheloop/verification_registry/entries/decisions-index-follows-the-project.yaml: check_id and plan_slug decisions-index-follows-the-project, primitive_slot test_selector, guard_target scripts/decisions_index.py, graduated_at the build's date, graduated_by implement-agent, check_spec node_id tests/test_decisions_index.py::test_index_and_freshness_follow_the_active_project."
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-6821; read it back as closed. rec-6718 stays open for the next groups.
+  - 'Report: what was implemented, verification results, and the counts step 2 prints'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.

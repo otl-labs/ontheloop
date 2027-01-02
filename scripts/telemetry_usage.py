@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, TextIO
 
 from scripts.aws_profile import AdminProfileRefused, admin_profile_names, resolve_aws_profile
-from scripts.telemetry_verify import session_presence
+from scripts.telemetry_verify import merged_commits
 from src.common.ducklake_reader_client import ReadDeadlineExceededError, ReaderInvokeError, ResponseTooLargeError
 
 WINDOW_DAYS = 7
@@ -329,7 +329,7 @@ SUMMARIES = {"models": models, "tools": tools, "startup": startup, "trees": tree
 
 
 def _merge_entry(
-    commit: session_presence.Commit, linked: list[dict[str, Any]], usage: dict[tuple[Any, ...], dict[str, Any]]
+    commit: merged_commits.Commit, linked: list[dict[str, Any]], usage: dict[tuple[Any, ...], dict[str, Any]]
 ) -> dict[str, Any]:
     labels = set().union(*(set(r["workflows"]) for r in linked)) if linked else set()
     classes = {c: _sum(usage.get(_tree(r), {}).get(c) for r in linked) for c in _CLASSES}
@@ -455,7 +455,7 @@ def run(
     reader: Any = None,
     out: TextIO | None = None,
     err: TextIO | None = None,
-    commits: Callable[..., list[Any]] = session_presence.git_commits,
+    commits: Callable[..., list[Any]] = merged_commits.git_commits,
 ) -> int:
     out, err = out or sys.stdout, err or sys.stderr
     args = _parser().parse_args(argv)

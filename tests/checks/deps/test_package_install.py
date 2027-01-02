@@ -30,4 +30,5 @@ def test_a_missing_package_stops_with_the_remedy(
     assert stopped.value.code == 1
     message = capsys.readouterr().err
     assert "bash bin/sync-deps.sh" in message
-    assert "-e packages/ontheloop-py" in message
+    assert "a set other than uv with scripts/ci/install_python.py, which adds packages/ontheloop-py" in message
+    assert "pip install" not in message and "-e packages/ontheloop-py" not in message

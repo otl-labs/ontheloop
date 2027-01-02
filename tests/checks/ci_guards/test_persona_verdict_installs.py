@@ -11,6 +11,7 @@ import yaml
 
 from scripts.checks import _common
 from scripts.checks.ci_guards import validate_persona_verdict_chain as v
+from scripts.checks.misc import validate_persona_verdict_egress as egress
 
 ROOT = Path(_common.ROOT)
 # pip, pip3 or pip3.N, quoted or with a path before it, then any options, then the verb
@@ -60,7 +61,7 @@ def _named_in(run: str) -> list[str]:
     [
         'pip install pyyaml -c "$GITHUB_WORKSPACE/main/requirements.txt"',
         f"pip install -r {_HELD}",
-        "pip install --require-hashes -r requirements.txt",
+        "pip install --require-hashes -r requirements-fast.txt",
         "pip3.12 install pyyaml",
         "pip --quiet install pyyaml",
         "pip --timeout 5 install pyyaml",
@@ -110,3 +111,27 @@ def test_prepare_and_wake_take_one_pip_line(job: str, run: str) -> None:
     (step,) = [s for s in live["steps"] if s.get("name") == "Install dependencies"]
     step["run"] = run
     assert [p for p in v._job_problems(job, live) if "pip line" in p]
+
+
+PIP = "pip install pyyaml -c requirements.txt"
+SCRIPT = "python3 -I scripts/ci/install_python.py light"
+
+
+@pytest.mark.parametrize(("versions", "right", "wrong"), [("a==1\n", PIP, SCRIPT), ("a==1 --hash=sha256:0\n", SCRIPT, PIP)])
+def test_the_override_and_the_control_job_take_the_one_line_the_versions_call_for(
+    tmp_path: Path, versions: str, right: str, wrong: str
+) -> None:
+    """Pip's line until the compiled files carry hashes, the script's from then on; never both, never with more."""
+    for name in ("requirements.txt", "requirements-dev.txt"):
+        (tmp_path / name).write_text(versions, encoding="utf-8")
+    assert egress.light_install(tmp_path) == right
+    override = yaml.safe_load((ROOT / v.OVERRIDE).read_text(encoding="utf-8"))
+    probe = yaml.safe_load((ROOT / egress.PROBE).read_text(encoding="utf-8"))
+    steps = [step for doc in (override, probe) for job in doc["jobs"].values() for step in job["steps"]]
+    installs = [step for step in steps if step.get("id") in ("install-override-dependencies", "control-install")]
+    assert len(installs) == 2
+    for run, refused in ((right, 0), (wrong, 2), (f"{right} requests", 2)):
+        for step in installs:
+            step["run"] = run
+        found = v.override_problems(override, right) + egress._probe_problems(probe, right)
+        assert len([gap for gap in found if "only install line" in gap or "run lines drift" in gap]) == refused

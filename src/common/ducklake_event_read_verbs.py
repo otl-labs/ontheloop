@@ -19,7 +19,7 @@ MAX_TREE_ROWS = 2000
 
 # REPORT-w1-friction-classifier.md section 2 (friction-k1 (a), friction-k2 (a)): rules are data, one row per rule.
 FRICTION_RULES: Mapping[str, Any] = {
-    "classifier_version": 3,
+    "classifier_version": 4,
     "repeat_threshold": 3,
     "run_label": "repeated_tool_failure",
     "run_class": "rework",
@@ -53,7 +53,6 @@ FRICTION_RULES: Mapping[str, Any] = {
         ("r35", "process_event", "gate:validate_pre_glob_closure", None, "error", "check_failure", "exception"),
         ("r36", "process_event", "gate:validate_cc_limits", None, "error", "check_failure", "exception"),
         ("r37", "process_event", "gate:validate_prose_budget_raises", None, "error", "check_failure", "exception"),
-        ("r38", "process_event", "gate:validate_handoff_full_tier", None, "error", "check_failure", "exception"),
         ("r39", "process_event", "gate:validate_graduated_rerun_plan_readers", None, "error", "check_failure", "exception"),
         ("r50", "process_event", "precommit:detect-secrets", None, "error", "precommit_failure", "exception"),
         ("r90", "process_event", None, None, "error", "unmapped_block", "exception"),
@@ -64,7 +63,7 @@ FRICTION_RULES: Mapping[str, Any] = {
     ),
 }
 
-# Friction (REPORT-w1-friction-classifier.md section 2; classifier_version 3): facts are process_events at severity
+# Friction (REPORT-w1-friction-classifier.md section 2; classifier_version 4): facts are process_events at severity
 # error/warning/critical and tool_call closes with outcome error/blocked; one label per fact (an exact signature beats a
 # literal signature prefix, which beats the generic rule); a tool_call close at error or blocked whose own child
 # process_event at error is already a fact is absorbed, not counted twice; rework is the repeat-run rule over named closes.

@@ -59,7 +59,11 @@ def test_contract_schema_declares_generic_guidance_slot(tmp_path: Path) -> None:
     contract = ft._contract_dict()
     _declare(contract)
     assert PersonaContract.model_validate(contract).guidance_slots == [SLOT]
-    failures = _failures(_slot_tree(tmp_path))
+    root = _slot_tree(tmp_path)
+    path = root / "ontheloop/guidance/fixture_verdict" / f"{SLOT}.md"
+    path.parent.mkdir(parents=True)
+    path.write_text("Flag a bucket name written into code.\n", encoding="utf-8")
+    failures = _failures(root)
     assert len(failures) == 1 and failures[0].startswith("guidance evidence: fixture_verdict:"), failures
 
 

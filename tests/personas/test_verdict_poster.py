@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import ast
 import json
 import os
-import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -14,80 +11,24 @@ import pytest
 import yaml
 
 from scripts.personas import app_token, github_client, run, verdict_poster
+from tests.fixtures import loaded_files
 
 ROOT = Path(__file__).resolve().parents[2]
 LIST = ROOT / "scripts/personas/posting_files.yaml"
 HEAD, APP_ID = "a" * 40, 424242
 RUNNER = "scripts/personas/run.py"
-LOADED = """
-import json, runpy, sys
-opened = []
-sys.addaudithook(lambda name, args: opened.append(str(args[0])) if name == "open" else None)
-sys.argv = ["run.py", {verb!r}]
-try:
-    runpy.run_path({runner!r}, run_name="__main__")
-except SystemExit as done:
-    code = done.code
-files = [str(m.__file__) for m in sys.modules.values() if getattr(m, "__file__", None)]
-print(json.dumps([code, opened + files]))
-"""
-
-
-def _listed(verb: str) -> set[str]:
-    return set(yaml.safe_load(LIST.read_text(encoding="utf-8"))["steps"][verb])
-
-
-def _module_files(name: str) -> set[str]:
-    """The repository files importing the dotted name loads: each package's __init__ and the module; none for a library."""
-    parts, found = name.split("."), set()
-    for depth in range(1, len(parts) + 1):
-        base = Path(*parts[:depth])
-        for rel in (base / "__init__.py", base.with_suffix(".py")):
-            if (ROOT / rel).is_file():
-                found.add(rel.as_posix())
-    return found
-
-
-def _imports(rel: str) -> set[str]:
-    """Every module a file names in an import, at any depth of its code."""
-    names: set[str] = set()
-    for node in ast.walk(ast.parse((ROOT / rel).read_text(encoding="utf-8"))):
-        if isinstance(node, ast.Import):
-            names |= {alias.name for alias in node.names}
-        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            names |= {node.module} | {f"{node.module}.{alias.name}" for alias in node.names}
-    return names
-
-
-def _closure(module: str) -> set[str]:
-    seen: set[str] = set()
-    todo = _module_files(module) | {RUNNER}
-    while todo:
-        rel = todo.pop()
-        seen.add(rel)
-        todo |= set().union(*(_module_files(name) for name in _imports(rel))) - seen
-    return seen
-
-
-def _loaded(verb: str, folder: Path) -> set[str]:
-    """The repository files a real run of the verb opens or imports, caches left out."""
-    (folder / "event.json").write_text(json.dumps({"workflow_run": {"head_sha": HEAD}}), encoding="utf-8")
-    (folder / "to-post.json").write_text(json.dumps({"app_id": None, "bodies": []}), encoding="utf-8")
-    env = {"PATH": os.environ["PATH"], "GITHUB_EVENT_PATH": str(folder / "event.json"), "GITHUB_REPOSITORY": "o/r"}
-    code = LOADED.format(verb=verb, runner=str(ROOT / RUNNER))
-    done = subprocess.run(
-        [sys.executable, "-I", "-B", "-c", code], cwd=folder, env=env, capture_output=True, text=True, timeout=60, check=False
-    )
-    exit_code, files = json.loads(done.stdout.splitlines()[-1])
-    assert exit_code == 0, done.stdout + done.stderr
-    ours = {Path(f).resolve() for f in files if f.startswith(str(ROOT)) and "__pycache__" not in f}
-    return {f.relative_to(ROOT).as_posix() for f in ours if f.is_file() and ".venv" not in f.parts}
 
 
 def test_the_posting_step_loads_only_the_listed_files(tmp_path: Path) -> None:
-    listed = _listed("post")
-    assert _closure("scripts.personas." + run.VERBS["post"]) == listed
-    assert _loaded("post", tmp_path) <= listed
+    listed = set(yaml.safe_load(LIST.read_text(encoding="utf-8"))["steps"]["post"])
+    assert loaded_files.closure([RUNNER], ["scripts.personas." + run.VERBS["post"]]) == listed
+    Path(tmp_path, "event.json").write_text(json.dumps({"workflow_run": {"head_sha": HEAD}}), encoding="utf-8")
+    Path(tmp_path, "to-post.json").write_text(json.dumps({"app_id": None, "bodies": []}), encoding="utf-8")
+    env = {"PATH": os.environ["PATH"], "GITHUB_EVENT_PATH": str(tmp_path / "event.json"), "GITHUB_REPOSITORY": "o/r"}
+    code, seen, said = loaded_files.watched(
+        ROOT / RUNNER, ["post"], root=ROOT, cwd=tmp_path, env=env, report=tmp_path / "report.json"
+    )
+    assert code == 0 and seen <= listed, said
 
 
 def _body(**over: Any) -> dict[str, Any]:

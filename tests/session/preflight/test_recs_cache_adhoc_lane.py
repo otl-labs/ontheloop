@@ -181,12 +181,8 @@ def _base_main_patches() -> list:
                 "main_files_changed_since_branch": [],
             },
         ),
-        patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+        patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
         patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
-        patch(
-            "scripts.preflight.session_history.read_session_history",
-            return_value={"status": "empty", "window_days": 2, "recent_sessions": [], "last_session": ""},
-        ),
         patch(
             "scripts.preflight.context_docs.read_context_files",
             return_value={
@@ -262,6 +258,7 @@ class TestOrientAdHocLaneContract:
 
     _COMMAND = ROOT / ".claude" / "commands" / "orient.md"
     _SKILL = ROOT / ".claude" / "skills" / "orient" / "SKILL.md"
+    _GUIDANCE = ROOT / "ontheloop" / "guidance" / "skills" / "orient.md"
     _LEDGER = ROOT / "docs" / "contracts" / "exit-criteria-ledger.yaml"
 
     def test_command_carries_the_capped_lane_rule(self) -> None:
@@ -280,6 +277,8 @@ class TestOrientAdHocLaneContract:
         assert "critical recs" in text.lower()
         assert "non-blocking" in text.lower()
         marker = 'Preserve the "do NOT surface'
+        assert marker not in text
+        text = self._GUIDANCE.read_text(encoding="utf-8")
         assert text.count(marker) == 1, f"expected the restatement marker exactly once, found {text.count(marker)}"
 
     def test_ledger_contract_documents_followon_readiness(self) -> None:

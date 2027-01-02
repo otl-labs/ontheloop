@@ -181,6 +181,9 @@ def build_repo(root: Path, extra: dict[str, str] | None = None, *, with_tools: b
         (root / "scripts/__init__.py").write_text("", encoding="utf-8")
         for name in ("decisions_md.py", "decisions_index.py"):
             shutil.copy(REAL_ROOT / "scripts" / name, root / "scripts" / name)
+        shutil.copytree(REAL_ROOT / "scripts/paths", root / "scripts/paths", ignore=shutil.ignore_patterns("__pycache__"))
+        (root / "ontheloop").mkdir(exist_ok=True)
+        shutil.copy(REAL_ROOT / "ontheloop/project.yaml", root / "ontheloop/project.yaml")
     git = ["git", "-c", "user.email=t@example.invalid", "-c", "user.name=t"]
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)

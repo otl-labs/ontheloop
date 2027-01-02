@@ -1,0 +1,194 @@
+schema_version: 7
+slug: telemetry-checks-ship
+intent: >-
+  A release holds the nine check modules that its own turn capture runs to compare the stored telemetry of a session with a fresh read of
+  the transcript. Today they stay behind, so that check would fail in an adopter's copy. The scheduled monitor beside them stays in this
+  repository, and loading a check no longer loads it (rec-8070, the seventh group of rec-6718).
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V2
+plan_path: docs/plans/PLAN-telemetry-checks-ship.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8070 (ws-release-prep), split from rec-6718. No tier_item is targeted and no exit
+  criterion closes.
+closes_criteria: []
+cites: [dec:210, dec:235, dec:282, dec:292, dec:301, dec:327]
+amends: []
+introduces: []
+scope:
+  - file: config/release/classification_rows.yaml
+    action: Modify
+    purpose: >-
+      Ten core_engine rows under files, in the list's order, for scripts/telemetry_verify/ __init__.py, alarms.py, compare.py, dedupe.py,
+      derive.py, ledger.py, orphans.py, rows.py, shape.py and stored_ledger.py. No directory row, so a new monitor file stays by the
+      repository_only default of scripts/.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: >-
+      One terse amendment_log row, first in the log, that names the plan. validate_release_classification asks for such a row whenever the
+      rows file changes. No rule and no other line changes.
+  - file: scripts/telemetry_verify/__init__.py
+    action: Modify
+    purpose: >-
+      The four imports of joins, monitor, monitor_compare and silent_checks and their ten names in __all__ go, and the docstring says so.
+      The file loads the scheduled monitor today, so importing any one check loads the monitor, and the boundary check counts that as an
+      import of modules that stay. The re-exports of the checks that ship stay as they are.
+  - file: tests/release/test_telemetry_checks_ship.py
+    action: Create
+    purpose: The rec's acceptance on the live tree, the bucket of each module, and what a fresh interpreter loads with the capture check.
+bundled_recommendations: [rec-8070]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Rows of the release table and one file's re-exports change; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The package's __init__.py and its nine check modules (alarms, compare, dedupe, derive, ledger, orphans, rows, shape, stored_ledger) are core_engine; every other module of scripts/telemetry_verify/ stays repository_only.
+  - No edge of the release boundary's list names a module of scripts/telemetry_verify/, as the importer or as the imported module.
+  - The edges that go are the ones into that package; no edge is new.
+  - A fresh interpreter that imports scripts.telemetry_capture.verify loads no module of the package that stays here.
+  - No check's behaviour changes. The package's __init__.py and the new test are the only Python files that differ, and every name that a file of the repository imports from the package itself is still there.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The rec's acceptance on the live tree, the bucket of each module, and what the capture check loads.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/release/test_telemetry_checks_ship.py::test_no_shipped_code_imports_a_telemetry_module_that_stays_here
+      tests/release/test_telemetry_checks_ship.py::test_the_capture_check_loads_no_module_that_stays_here
+      tests/release/test_telemetry_checks_ship.py::test_the_check_ships
+      tests/release/test_telemetry_checks_ship.py::test_the_monitor_stays
+      tests/release/test_telemetry_checks_ship.py::test_the_two_lists_name_every_module_of_the_package
+    expected: exit 0; red before (no such file; with the file put on main's tree, the boundary case, the load case and every ships case fail; the stays cases and the case that the two lists name every file pass).
+    fix_if: an edge is listed or a monitor module is loaded; free that import, never change the check or the lists in the test
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: telemetry-checks-ship
+  - step: 2
+    phase: pre-deploy
+    action: Against the merge base, only the edges into the package went and none is new, and the package's __init__.py and the new test are the only Python files that differ. Run it on the committed build, after a fetch of origin/main.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import subprocess
+
+      from scripts.checks import _common
+      from scripts.checks.contracts import release_import_boundary as boundary
+
+
+      def git(*args):
+          return subprocess.run(["git", *args], capture_output=True, check=True, text=True, encoding="utf-8").stdout
+
+
+      base = git("merge-base", "HEAD", "origin/main").strip()
+      now, before = boundary.read_side(_common.ROOT).edges, boundary._base_side(_common.ROOT, base).edges
+      assert not now - before, now - before
+      into = {edge for edge in before if edge[1].startswith("scripts.telemetry_verify")}
+      assert before - now == into != set(), sorted(before - now)
+      assert git("diff", "--name-only", base, "HEAD", "--", "*.py").split() == ["scripts/telemetry_verify/__init__.py", "tests/release/test_telemetry_checks_ship.py"]
+      print("only the edges into scripts.telemetry_verify are gone")
+      print(len(before), "edges before,", len(now), "now")
+      EOF
+    expected: exit 0 and the first line printed; red before (no edge has gone).
+    fix_if: an edge is new or another one went; correct the rows or __init__.py, never the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A claim about this branch's own diff; step 1 and the registered boundary check hold the result afterwards.
+  - step: 3
+    phase: pre-deploy
+    action: The suites of the package, of the capture that runs it, of the release table and of the shipped text, and the checks that judge the table, the log, the shipped decisions and a shipping module's paths.
+    command: |-
+      set -e
+      bin/venv-python -m pytest -q -n 4 tests/telemetry_verify tests/telemetry_capture tests/common/test_ducklake_event_verification_verbs.py tests/lambdas/ducklake_telemetry_content_reader/test_session_reassembly.py tests/checks/contracts/test_release_import_boundary.py tests/checks/contracts/test_validate_release_classification.py tests/checks/contracts/test_release_classification_headroom.py tests/release/test_shipped_contract_form.py --deselect tests/telemetry_verify/test_real_transcript_checks.py::test_real_trees_report_counts_and_alarm_on_no_alarm_class_finding
+      bin/venv-python - <<'EOF'
+      from scripts.checks import registry
+
+      failed = []
+      for name in ("validate_release_classification", "validate_release_import_boundary", "validate_file_location_roots", "validate_tier_b_membership", "validate_contract_drift", "validate_decision_id_patterns", "validate_telemetry_lexicon_tables"):
+          registry.resolve(name)(failed)
+      assert not failed, failed
+      EOF
+    expected: every command exits 0. It passes before the build too, because it holds what must stay true.
+    fix_if: a check or a test fails; correct the rows, the log row or __init__.py, never the assertion or the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Suites and checks that every full tier already runs.
+test_obligations:
+  - source: config/release/classification_rows.yaml
+    behavior: no edge of the release boundary has either end in the package
+    verification_step: 1
+    test_selector: tests/release/test_telemetry_checks_ship.py::test_no_shipped_code_imports_a_telemetry_module_that_stays_here
+    red_green_expectation: red before (eight edges), green after
+  - source: scripts/telemetry_verify/__init__.py
+    behavior: loading the capture check loads no module of the package that stays here
+    verification_step: 1
+    test_selector: tests/release/test_telemetry_checks_ship.py::test_the_capture_check_loads_no_module_that_stays_here
+    red_green_expectation: red before (the monitor and four modules that serve it are loaded), green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: the amendment log names the plan and stays within its limits
+    verification_step: 3
+    test_selector: tests/checks/contracts/test_validate_release_classification.py
+    waiver_reason: One terse log row that changes no behaviour. validate_release_classification in the same step fails when the rows file changes without it.
+constraints:
+  - Nothing is loosened (Decision 235). The boundary check and its counts stay as they are, and no existing test changes.
+  - release-classification.yaml gets one terse amendment row (Decisions 282 and 327); no rule, pin or budget changes.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Why this group: on c736ab838 shipping code holds 85 imports of modules that stay. These eight are the largest set that waits for no open change; 77 are left. The build measures again; no step holds a count."
+  - "The eight edges: scripts.telemetry_capture.verify imports alarms, compare, ledger, rows, shape and stored_ledger, and scripts.telemetry_capture.capture_warning imports alarms, and scripts.checks.contracts.validate_telemetry_lexicon_tables imports orphans: six, one and one, each to a module of scripts.telemetry_verify. The boundary check counts an import inside a function."
+  - "Why nine ship: orphans needs derive, and orphans, rows and derive need dedupe. The nine import only code that ships (scripts.rec_episode, scripts.paths, src.common, src.telemetry, src.turn_capture)."
+  - "Settled by a blind consult (2026-12-31): file rows for the nine, the monitor stays, and __init__.py stops importing it. The consult emptied that file; keeping its re-exports of the nine does the same for the boundary and edits none of the five test files that use them, one of which needs an owner's review. Refused: shipping the monitor too (audit row K09 keeps it here until an adopter has a warehouse to watch), moving the nine into telemetry_capture (the independent check would sit inside the code it checks, outside the scan of tests/telemetry_verify/test_package_boundary.py), and a guarded import (still an edge)."
+  - "Not decided here: whether an adopter's capture should check itself at all. It ships today (telemetry_capture/ has a core_engine row, and the shipped source registry names verify.py) and ends quietly without credentials. This plan makes what ships complete; a later no would take the check out with verify.py."
+  - "No file imports one of the ten names from the package itself; every user of them names their module. The two hooks that start capture load only scripts.telemetry_capture."
+  - "The shipped source registry still lists commands of the monitor, which stays; rec-6926 owns that."
+  - "tests/telemetry_verify/test_real_transcript_checks.py reads the transcripts of the machine it runs on and fails on main too where a tool result is a list (rec-6824), so step 3 leaves out its one test. CI has no transcripts."
+  - "Kept as they are: the graduated shards that name a test file or module in scope. They name node ids in those files; no test is renamed, moved or removed."
+  - "Same files, open: PR 4204 (rec-7811) edits both classification files. No line is shared but the top of the log; whichever merges second takes main in and keeps every row."
+  - "Six unbuilt plans on main edit release-classification.yaml too, optional-contracts-by-role and path-resolver-into-package its rows file as well; they share only the top of the log and the list, and whichever builds second takes main in."
+  - "selection_budget (2026-12-31): breadth_waived, declared here. 94 test files are selected, because telemetry_verify is imported widely and two release files feed many checks. red_overlap: clear."
+  - "Prototype: /mnt/project-files/project-config/rec-8070/PROTOTYPE.diff (outside the repository; made on c736ab838). Steps 1 to 3 pass on it, step 2 prints 85 and 77, and validate --pre finds nothing in it. On main 12 cases of the new test file fail and 10 pass."
+  - "Nothing deploys: no changed path is in a Lambda manifest."
+  - "Decision-scout round 1 (3ebfe37a4): NO_FLAGS. CITE dec:235, dec:282, dec:292, dec:301, dec:327. Decisions triaged: 283 of 283. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.7 3/5 -- The core an adopter runs holds the check its own capture calls, instead of failing on missing modules. It closes one gap in the shipped set and adds no new adopter capability."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:1d779d94cd0c8ec9a856c663483e4334ac918ad943c4d4e7b2ca8c29d966f98d"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164267000014"
+    blocking: 0
+    nits: 4
+    category_consistency: []
+    findings:
+      - {id: "5d:execution_steps[1]", severity: nit, origin: judgement, anchor: "execution_steps[1]", subject: "name all nine staying modules in the new test (derive_usage, joins and quiet too) and assert that the two lists cover every file of the package", disposition: fixed}
+      - {id: "5d:context[1]", severity: nit, origin: judgement, anchor: "context[1]", subject: "capture_warning.py holds one edge, to alarms; the eight are six from verify.py, that one, and orphans from the lexicon check", disposition: fixed}
+      - {id: "5d:test_obligations[0]", severity: nit, origin: judgement, anchor: "test_obligations[0]", subject: "the acceptance test asserts that no edge has either end in the package, so it holds both directions", disposition: fixed}
+      - {id: "5d:context[12]", severity: nit, origin: judgement, anchor: "context[12]", subject: "step 1 holds no count of cases any more; the prototype's counts are background and measured again with nine staying modules", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164277026080"
+    blocking: 0
+    nits: 2
+    category_consistency: []
+    findings:
+      - {id: "5d:context[1]", severity: nit, origin: judgement, anchor: "context[1]", subject: "stop only on an edge into a module of the package that stays here; an edge that names the package itself goes with the __init__.py edit", disposition: build-note}
+      - {id: "12c:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "also run validate_shipped_decision_citations and check_source_registry on the build and report their results", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Before editing: list the edges into scripts.telemetry_verify on the base (release_import_boundary --list) and compare them with the eight in context. A new importer of one of the nine is no reason to stop; an edge into another module of the package is a plan defect."
+  - "The new test file first. Two lists: the nine modules that ship, and the nine that stay (__main__, derive_usage, joins, monitor, monitor_capacity, monitor_compare, quiet, session_presence, silent_checks). Five tests, named as step 1 names them: each of __init__ and the first nine is core_engine, each of the other nine is repository_only, the two lists and __init__ name every Python file of the package, no edge has either end in the package while scripts.telemetry_capture.verify still imports compare, ledger, rows, shape and stored_ledger, and a fresh interpreter that imports scripts.telemetry_capture.verify holds compare and nothing of the package outside the nine."
+  - The ten rows and the amendment row.
+  - "scripts/telemetry_verify/__init__.py: remove the four import statements (joins, monitor, monitor_compare, silent_checks) and their ten names from __all__ (JOINS_PATH, Budget, MonitorIncomplete, MonitorReport, check_trees, compare_orphans, compare_session, compare_window, load_telemetry_joins, run_monitor); the docstring says that the file re-exports the checks that ship and that the monitor's modules are imported directly."
+  - "The graduation shard ontheloop/verification_registry/entries/telemetry-checks-ship.yaml: check_id and plan_slug telemetry-checks-ship, primitive_slot test_selector, guard_target config/release/classification_rows.yaml, graduated_at the build's date, graduated_by implement-agent, check_spec node_id the acceptance test."
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-8070; read it back as closed. rec-6718 stays open for the next groups.
+  - 'Report: what was implemented, verification results, and the counts step 2 prints'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.

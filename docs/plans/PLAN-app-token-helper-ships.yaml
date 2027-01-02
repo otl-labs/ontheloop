@@ -1,0 +1,176 @@
+schema_version: 7
+slug: app-token-helper-ships
+intent: >-
+  A release holds the GitHub App token helper, which mints and revokes the token that the shipped verdict adapter posts its check with.
+  Today the helper stays behind, so that adapter would fail on import in an adopter's copy. The Lambda handlers beside it stay in this
+  repository (rec-8072, the eighth group of rec-6718).
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V2
+plan_path: docs/plans/PLAN-app-token-helper-ships.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8072 (ws-release-prep), split from rec-6718. No tier_item is targeted and no exit
+  criterion closes.
+closes_criteria: []
+cites: [dec:235, dec:282, dec:292, dec:301, dec:323, dec:327]
+amends: []
+introduces: []
+scope:
+  - file: config/release/classification_rows.yaml
+    action: Modify
+    purpose: >-
+      One core_engine row under files, in the list's order, for src/data/handlers/github_app_token.py. The directory row of src/data/ stays
+      as it is, so every other file of that folder stays by it.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: >-
+      One terse amendment_log row, first in the log, that names the plan. validate_release_classification asks for such a row whenever the
+      rows file changes. No rule and no other line changes.
+  - file: tests/release/test_app_token_helper_ships.py
+    action: Create
+    purpose: The rec's acceptance on the live tree, and the buckets of the helper and of the Lambda handler beside it.
+  - file: tests/checks/contracts/test__path_roles.py
+    action: Modify
+    purpose: >-
+      Two cases of test_classification_outcomes. src/data/ was its example of a folder that stays whole, which a project role may cover;
+      it now holds a file that ships, so its case expects a finding, and terraform/ becomes the example of a folder that stays whole.
+bundled_recommendations: [rec-8072]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One row of the release table changes; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - src/data/handlers/github_app_token.py is core_engine, and src/data/handlers/workflow_dispatcher_handler.py stays repository_only.
+  - No edge of the release boundary's list names the helper, as the importer or as the imported module, while scripts.personas.app_token still imports it.
+  - The one edge that goes is the one into the helper; no edge is new.
+  - The new test and tests/checks/contracts/test__path_roles.py are the only Python files that differ.
+  - A project role over src/data/ is refused, because a file there ships, and one over a folder that stays whole still passes.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The rec's acceptance on the live tree, and the buckets of the helper and of the handler beside it.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/release/test_app_token_helper_ships.py::test_no_shipped_code_imports_the_token_helper_from_code_that_stays
+      tests/release/test_app_token_helper_ships.py::test_the_helper_ships_and_the_lambda_handler_beside_it_stays
+    expected: exit 0; red before (no such file; with the file put on main's tree, both tests fail).
+    fix_if: an edge is listed or a bucket is wrong; correct the row, never the check or the test
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: app-token-helper-ships
+  - step: 2
+    phase: pre-deploy
+    action: Against the merge base, only the edge into the helper went and none is new, and the two test files are the only Python files that differ. Run it on the committed build, after a fetch of origin/main.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import subprocess
+
+      from scripts.checks import _common
+      from scripts.checks.contracts import release_import_boundary as boundary
+
+
+      def git(*args):
+          return subprocess.run(["git", *args], capture_output=True, check=True, text=True, encoding="utf-8").stdout
+
+
+      base = git("merge-base", "HEAD", "origin/main").strip()
+      now, before = boundary.read_side(_common.ROOT).edges, boundary._base_side(_common.ROOT, base).edges
+      assert not now - before, now - before
+      into = {edge for edge in before if edge[1] == "src.data.handlers.github_app_token"}
+      assert before - now == into != set(), sorted(before - now)
+      assert git("diff", "--name-only", base, "HEAD", "--", "*.py").split() == ["tests/checks/contracts/test__path_roles.py", "tests/release/test_app_token_helper_ships.py"]
+      print("only the edge into the token helper is gone")
+      print(len(before), "edges before,", len(now), "now")
+      EOF
+    expected: exit 0 and the first line printed; red before (no edge has gone).
+    fix_if: an edge is new or another one went; correct the row, never the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A claim about this branch's own diff; step 1 and the registered boundary check hold the result afterwards.
+  - step: 3
+    phase: pre-deploy
+    action: The suites of the helper, of the adapter that imports it, of the release table and of the shipped text, and the checks that judge the table, the log, the path roles, the shipped decisions and a shipping module's paths.
+    command: |-
+      set -e
+      bin/venv-python -m pytest -q -n 4 tests/personas/test_app_token.py tests/personas/test_post_verdict_app_token.py tests/personas/test_verdict_poster.py tests/data/handlers/test_github_app_token.py tests/data/handlers/test_workflow_dispatcher_handler.py tests/checks/contracts/test__path_roles.py tests/checks/contracts/test_release_import_boundary.py tests/checks/contracts/test_validate_release_classification.py tests/checks/contracts/test_release_classification_headroom.py tests/release/test_shipped_contract_form.py
+      bin/venv-python - <<'EOF'
+      from scripts.checks import registry
+
+      failed = []
+      for name in ("validate_release_classification", "validate_release_import_boundary", "validate_project_configuration", "validate_file_location_roots", "validate_tier_b_membership", "validate_contract_drift", "validate_decision_id_patterns", "validate_shipped_decision_citations", "check_source_registry"):
+          registry.resolve(name)(failed)
+      assert not failed, failed
+      EOF
+    expected: every command exits 0. On main it passes too, with the test files as they are there; the src/data/ case fails without the row.
+    fix_if: a check or a test fails; correct the row or the log row, never the assertion or the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Suites and checks that every full tier already runs.
+test_obligations:
+  - source: config/release/classification_rows.yaml
+    behavior: no edge of the release boundary has either end in the token helper
+    verification_step: 1
+    test_selector: tests/release/test_app_token_helper_ships.py::test_no_shipped_code_imports_the_token_helper_from_code_that_stays
+    red_green_expectation: red before (one edge), green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: the amendment log names the plan and stays within its limits
+    verification_step: 3
+    test_selector: tests/checks/contracts/test_validate_release_classification.py
+    waiver_reason: One terse log row that changes no behaviour. validate_release_classification in the same step fails when the rows file changes without it.
+constraints:
+  - Nothing is loosened (Decision 235). The boundary check and its counts stay as they are. In test__path_roles.py one case turns from passes to refused and one that passes is added; no case goes and the rule it tests does not change.
+  - release-classification.yaml gets one terse amendment row (Decisions 282 and 327); no rule, pin or budget changes.
+  - The helper is neither edited nor moved. It is on the list of code the merge gate loads (scripts/personas/posting_files.yaml, Decision 323), and that list stays as it is.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Why this one: it needs one row and waits for no open change. On 38adb72a shipping code holds 85 imports of modules that stay, and this is one of them. PR 4245 (rec-8070) takes eight others, so the build measures again; no step holds a count."
+  - "The edge: scripts/personas/app_token.py, by the row of scripts/personas/ part of the shipped verdict plane, imports the helper at its top. Its two other importers stay here: the workflow dispatcher's handler and scripts/session/workflow_dispatcher_probe.py."
+  - "The helper imports the standard library and, inside one function, PyJWT, which app_token.py needs already. src/data/__init__.py and src/data/handlers/__init__.py hold a docstring only, so the boundary check makes no edge from above of them."
+  - "Settled by a blind consult (2026-12-31): an exact row for the file where it is. Refused: moving it to a folder that ships (the merge gate loads it and the dispatcher's Lambda packages it, so a move costs an owner's review and a deploy for no change in behaviour), and leaving it (scripts/personas/ ships and mints its token with it)."
+  - "The release audit's row K13 (audits/release-boundary-79f93f087.yaml) keeps the src/data handlers here. This file is a helper that a handler and the verdict adapter share, not a handler, and the directory's row stays."
+  - "Tried and left out: the same rows for scripts/verifiers/ (rec-8073). The path role verifiers makes that folder a project's own, and validate_project_configuration refuses rows that ship under it. That check is in step 3 for this reason."
+  - "The helper's User-Agent text names this repository's dispatcher. It is no setting; changing it edits code the merge gate loads, so it stays."
+  - "Same files, open: PR 4204 (rec-7811) and PR 4245 (rec-8070) edit both classification files, and PR 2731 the contract. No line is shared but the top of the log; whichever merges second takes main in and keeps every row."
+  - "Unbuilt plans on main that edit release-classification.yaml or its rows file share only the top of the log and the list; whichever builds second takes main in."
+  - "Prototype: /mnt/project-files/project-config/rec-8072/PROTOTYPE.diff (outside the repository; made on 38adb72a). Steps 1 to 3 pass on it, step 2 prints 85 and 84, and validate --pre finds nothing in it. With the new test file alone on main, both its tests fail."
+  - "Nothing deploys: no packaged file changes."
+  - "Kept as it is: the graduated shard resolver-migration-seam, which names tests/checks/contracts/test__path_roles.py. No test there is renamed, moved or removed; one case id changes and one is added."
+  - "Decision 292 clause 5: shipping code moves into the package one folder at a time. This row says that the helper ships; the move is later work, and the graduated test then follows the new path."
+  - "Decision-scout round 1 (41c9f0983): NO_FLAGS. CITE dec:235, dec:282, dec:292, dec:301, dec:323, dec:327. Decisions triaged: 283 of 283. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.7 3/5 -- An adopter runs the governed loop through the public adapters only if the shipped verdict adapter imports cleanly. This closes one of the 85 edges the plan counts from shipping code into code that stays, so it is a real but small step."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:877b3a15d123bb1136acd3ca5f06720336523641a2b1a19dc6d2e3ef72a040b2"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164298959066"
+    blocking: 0
+    nits: 7
+    category_consistency: []
+    findings:
+      - {id: "5d:context[0]", severity: nit, origin: judgement, anchor: "context[0]", subject: "the plan depends on no open change; three open PRs do touch the same two files, and whichever merges second takes main in", disposition: build-note}
+      - {id: "5d:verification_plan[2].expected", severity: nit, origin: mechanical, anchor: "verification_plan[2].expected", subject: "step 3 passes on main only for the files that main has: the suites and checks it names, with main's test__path_roles.py", disposition: build-note}
+      - {id: "12c:verification_plan[1]", severity: nit, origin: mechanical, anchor: "verification_plan[1]", subject: "the new test reads _common.ROOT and never patches it, or validate_file_location_roots fails in step 3", disposition: build-note}
+      - {id: "10:context", severity: nit, origin: mechanical, anchor: "context", subject: "run red_overlap at the start of the build and record its line; it was clear on 2026-12-31, selection_budget within_budget", disposition: build-note}
+      - {id: "11:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "that criterion is a scope claim which step 2 holds; it asks for nothing more", disposition: build-note}
+      - {id: "5b:plan_obligations", severity: nit, origin: mechanical, anchor: "plan_obligations", subject: "run plan_obligations on the build head and report what it finds", disposition: build-note}
+      - {id: "12o:verification_plan[3].graduation_waiver_reason", severity: nit, origin: judgement, anchor: "verification_plan[3].graduation_waiver_reason", subject: "after the merge the full tier and the registered release-boundary and path-role checks hold step 3's result", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Before editing: list the edges into src.data.handlers.github_app_token on the base (release_import_boundary --list). A new importer of the helper is no reason to stop; an edge into another module of src/data/handlers/ is a plan defect."
+  - "The new test file first, with two tests named as step 1 names them: scripts.personas.app_token still imports the helper and no edge has either end in it; and the helper is core_engine while workflow_dispatcher_handler.py beside it is repository_only."
+  - "The row and the amendment row, then the two cases in tests/checks/contracts/test__path_roles.py: src/data/ expects a finding (False) and terraform/ with True is added below it."
+  - "The graduation shard ontheloop/verification_registry/entries/app-token-helper-ships.yaml: check_id and plan_slug app-token-helper-ships, primitive_slot test_selector, guard_target config/release/classification_rows.yaml, graduated_at the build's date, graduated_by implement-agent, check_spec node_id the acceptance test."
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-8072; read it back as closed. rec-6718 stays open for the next groups.
+  - 'Report: what was implemented, verification results, and the counts step 2 prints'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.

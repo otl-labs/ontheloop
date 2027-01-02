@@ -1,10 +1,10 @@
-"""Why a skill or command classified as shipping cannot ship (rec-7850).
+"""Why a skill, command or agent file classified as shipping cannot ship (rec-7850).
 
-unshippable_prose(table, listed) judges each tracked file under .claude/skills/ and .claude/commands/ whose row is
-release_schema_defaults, paragraph by paragraph: the names shipped_contract.own_names refuses, a citation of a decision
-that is no otl id, and the path of a tracked file outside ontheloop/ that does not ship and is no shipped role's default
-place. `bin/venv-python -m <module>` passes where the module ships (Decision 292 cl.5 moves those calls when otl has the
-verb). A folder, a placeholder path and a file named without its folder are not judged.
+unshippable_prose(table, listed) judges each tracked file under .claude/skills/, .claude/commands/ and .claude/agents/
+whose row is release_schema_defaults, paragraph by paragraph: the names shipped_contract.own_names refuses, a citation
+of a decision that is no otl id, and the path of a tracked file outside ontheloop/ that does not ship and is no shipped
+role's default place. `bin/venv-python -m <module>` passes where the module ships (Decision 292 cl.5 moves those calls
+when otl has the verb). A folder, a placeholder path and a file named without its folder are not judged.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from scripts.paths import ProjectPaths, current
 from scripts.paths.roles import shipped_roles
 from scripts.release import shipped_contract
 
-PROSE_DIRS = (".claude/skills/", ".claude/commands/")
+PROSE_DIRS = (".claude/skills/", ".claude/commands/", ".claude/agents/")
 GUIDANCE_NAMED = re.compile(r"\bontheloop/guidance/skills/[\w-]+\.md\b")
 _SHIPS = "release_schema_defaults"
 _MODULE_CALL = re.compile(r"(?<![\w./-])bin/venv-python -m ([\w.]+\w)")
@@ -90,7 +90,7 @@ def _judged(name: str, text: str, table: release_table.Table, own: list[str], pa
 
 
 def unshippable_prose(table: release_table.Table, listed: Iterable[str], paths: ProjectPaths | None = None) -> list[str]:
-    """Why each skill and command classified as shipping cannot, one line per place. Never skips a file it cannot read."""
+    """Why each file of PROSE_DIRS classified as shipping cannot, one line per place. Never skips a file it cannot read."""
     tracked = list(listed)
     judged = [path for path in tracked if path.startswith(PROSE_DIRS) and _ships(table, path)]
     if not judged:

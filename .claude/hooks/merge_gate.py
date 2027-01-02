@@ -407,6 +407,7 @@ class _Call:
 
 
 _SCOUT_RESERVE = 10.0
+_SCOUT_START = 3.0
 _SCOUT_STALE_MSG = (
     "merge-gate: scout-inputs: STALE: main changed what the decision scout read for {plans} since this PR's base. "
     "Update the branch (mcp__github__update_pull_request_branch) and `git pull --ff-only` the updated head; "
@@ -415,18 +416,31 @@ _SCOUT_STALE_MSG = (
 )
 
 
+def _scout_inputs(root: Path, ref: str, merge_base: str, dl: _Deadline) -> tuple[str, str]:
+    """(CLEAR, STALE or UNAVAILABLE, reason) of the plan check, which runs as its own program."""
+    budget = max(dl.left("scout inputs") - _SCOUT_RESERVE, 0.0)
+    argv = [sys.executable, "-E", "-s", "-m", "scripts.session.merge_scout_inputs", "--root", str(root)]
+    argv += ["--head-ref", ref, "--base-ref", "refs/remotes/origin/main", "--merge-base", merge_base]
+    try:
+        done = _exec([*argv, "--timeout", f"{budget:.1f}"], root, budget + _SCOUT_START)
+    except subprocess.TimeoutExpired as exc:
+        raise _Unavailable("deadline spent (scout inputs)") from exc
+    said, _, reason = done.stdout.strip().partition(" reason=")
+    kind = {0: "CLEAR", 1: "STALE"}.get(done.returncode, "UNAVAILABLE")
+    if not said.startswith(f"MERGE-SCOUT-INPUTS {kind} "):
+        return "UNAVAILABLE", f"the check exited {done.returncode} without a verdict"
+    return kind, reason
+
+
 def _scout_inputs_denial(root: Path, ref: str, merge_base: str, dl: _Deadline) -> int | None:
     """Decision 288: refuse a plan whose scout inputs main moved. None means clear."""
-    from scripts.session import merge_scout_inputs  # noqa: PLC0415
-
-    budget = max(dl.left("scout inputs") - _SCOUT_RESERVE, 0.0)
-    verdict = merge_scout_inputs.judge(root, ref, "refs/remotes/origin/main", merge_base, budget)
-    if verdict.kind == merge_scout_inputs.CLEAR:
+    kind, reason = _scout_inputs(root, ref, merge_base, dl)
+    if kind == "CLEAR":
         return None
-    if verdict.kind == merge_scout_inputs.STALE:
-        sys.stderr.write(_SCOUT_STALE_MSG.format(plans=verdict.reason) + "\n")
+    if kind == "STALE":
+        sys.stderr.write(_SCOUT_STALE_MSG.format(plans=reason) + "\n")
         return 2
-    return _deny(f"scout-inputs: UNAVAILABLE: {verdict.reason}; retry later, or the operator merges in the GitHub UI")
+    return _deny(f"scout-inputs: UNAVAILABLE: {reason}; retry later, or the operator merges in the GitHub UI")
 
 
 def _judge(root: Path, call: _Call, dl: _Deadline) -> int:

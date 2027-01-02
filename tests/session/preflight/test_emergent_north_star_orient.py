@@ -14,6 +14,7 @@ def _text(rel: str) -> str:
 
 COMMAND = _text(".claude/commands/orient.md")
 SKILL = _text(".claude/skills/orient/SKILL.md")
+GUIDANCE = _text("ontheloop/guidance/skills/orient.md")
 
 
 def test_command_intent_names_the_advisory_section() -> None:
@@ -30,8 +31,16 @@ def test_command_step3_lists_seven_sections() -> None:
 
 
 def test_command_section7_rule_carries_its_clauses() -> None:
-    for phrase in ("DEGRADED", "UNCOVERED", "cleared by serves", "+N more clusters", "CD.47-r3", "do not re-sort"):
+    for phrase in (
+        "DEGRADED",
+        "UNCOVERED",
+        "cleared by serves",
+        "+N more clusters",
+        "never a stored metric",
+        "do not re-sort",
+    ):
         assert phrase in COMMAND, phrase
+    assert "CD.47-r3" in GUIDANCE
 
 
 def test_skill_points_to_the_command_and_keeps_one_home() -> None:

@@ -1,24 +1,24 @@
-"""Planner secret-value-read isolation and Neon key handling (plan neon-key-out-of-pr-plans, rec-4618).
+"""Drift-check AWS role secret-value-read isolation and Neon key handling (plan neon-key-out-of-pr-plans, rec-4618).
 
 STATIC-TEXT STANDING CHECK (family-matches validate_convergence_writer_isolation.py): parses
 terraform/personal's aws_iam_policy_document blocks -- resolving source_policy_documents the same way the
 refresh-read coverage checks do -- plus the personal-root workflows and the terraform-init-retry composite,
 and asserts the Neon key never reaches a PR-triggered plan:
 
-  (1) no Allow statement in the planner's resolved policy can return a Secrets Manager value (GetSecretValue,
+  (1) no Allow statement in the drift-check AWS role's resolved policy can return a Secrets Manager value (GetSecretValue,
       BatchGetSecretValue or a covering wildcard), conditioned or not (Decision 237: the nine secrets are retired).
       A NotAction Allow fails closed, and so does an Allow whose actions are not a list of string literals. A
-      policy document resolved for the planner that uses override_policy_documents, source_json, override_json or
+      policy document resolved for that role that uses override_policy_documents, source_json, override_json or
       a source_policy_documents element that is not a data.aws_iam_policy_document.<name>.json reference, and an
       inline_policy or managed_policy_arns on aws_iam_role.github_ci_planner, fail closed.
-  (2) exactly one aws_iam_role_policy and zero aws_iam_role_policy_attachment resources target the planner role.
+  (2) exactly one aws_iam_role_policy and zero aws_iam_role_policy_attachment resources target that role.
   (3) the reserved session name is a role-session-name value in terraform-drift.yml only.
   (4) -refresh=false appears on no personal-root terraform plan, and every personal-root terraform plan or apply
       runs through `neon_api_key.sh run --` (the trusted plan wraps it in trusted_plan_env.sh and quiet_run.sh).
   (5) no aws_secretsmanager_secret_version data source exists under terraform/personal.
   (6) every job that runs `neon_api_key.sh run --` also uses the terraform-init-retry composite, which carries
       the neon_api_key_check.sh delegate step, and the delegate execs `neon_api_key.sh check`.
-  (7) exactly one planner Allow covers ssm:GetParameter (literal, ssm:GetParameter*, ssm:Get*, ssm:* or *), lists
+  (7) exactly one Allow of that role covers ssm:GetParameter (literal, ssm:GetParameter*, ssm:Get*, ssm:* or *), lists
       both the Neon key and the catalog DSN /secret/ parameter ARNs as string literals, under the reserved-session
       condition (the drift run fails only after deploy without it).
 
@@ -226,7 +226,7 @@ def _check_policy(text: str, key: str, failed: list[str]) -> None:
     bad = [s for s in allows if _can_return_value(s)]
     if bad:
         failed.append(
-            f"{key} {_PLANNER} has Secrets Manager value read(s) (sid(s): {_sids(bad)}) -- no Allow on the planner may "
+            f"{key} {_PLANNER} has Secrets Manager value read(s) (sid(s): {_sids(bad)}) -- no Allow on this role may "
             "grant a Secrets Manager value verb, conditioned or not (Decision 237: read the SSM parameter instead)"
         )
 
@@ -270,7 +270,7 @@ def _check_policy(text: str, key: str, failed: list[str]) -> None:
                         attachments += 1
     if policies != 1 or attachments != 0:
         failed.append(
-            f"{key} the planner role must have exactly one aws_iam_role_policy and no policy attachment "
+            f"{key} the drift-check AWS role must have exactly one aws_iam_role_policy and no policy attachment "
             f"(found {policies} inline, {attachments} attachment) -- a second grant path would bypass the audit"
         )
 
@@ -376,7 +376,7 @@ def _check_action(root: Path, key: str, failed: list[str]) -> None:
 @registry.register("validate_planner_secret_value_reads", owner="platform")
 def validate_planner_secret_value_reads(failed: list[str]) -> None:
     """See module docstring for assertions (1)-(7)."""
-    print("\n=== Planner secret-value reads and Neon key handling (rec-4618) ===")
+    print("\n=== Drift-check AWS role secret-value reads and Neon key handling (rec-4618) ===")
     key = "planner-secret-value-reads:"
     root = _common.ROOT
     personal_dir = root / _vir._PERSONAL_DIR_REL
@@ -396,7 +396,7 @@ def validate_planner_secret_value_reads(failed: list[str]) -> None:
     _check_action(root, key, failed)
     registry.examined(examined, unit="terraform_commands")
     if len(failed) == before:
-        print("  PASS: planner holds no unconditioned value read; Neon key reaches trusted terraform runs only.")
+        print("  PASS: drift-check AWS role holds no unconditioned value read; Neon key reaches trusted terraform runs only.")
     else:
         for finding in failed[before:]:
             print(f"  FAIL: {finding}")

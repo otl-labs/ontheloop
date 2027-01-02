@@ -72,7 +72,7 @@ def validate_ci_refresh_read_coverage(failed: list[str]) -> None:
     READ half (unchanged behaviour; T2.49 / DEP-12 collapsed the role identity 3->2): every
     grant-requiring resource across terraform/personal/*.tf must be refresh-read-covered in
     BOTH plan-capable role policies -- github_ci_apply (terraform/bootstrap/github_ci_apply.tf)
-    + github_ci_planner, the merged plan+drift role (terraform/personal/oidc.tf). A resource of
+    + github_ci_planner, the drift-check AWS role (terraform/personal/oidc.tf). A resource of
     a type this module does not classify FAILS LOUD.
 
     WRITE half (Decision 144 / T2.48 c5, DEP-01): github_ci_apply's inline policy must WRITE-cover
@@ -130,7 +130,7 @@ def validate_ci_refresh_read_coverage(failed: list[str]) -> None:
     planner_statements = _resolve_role_statements(personal_text)
     if planner_statements is None:
         failed.append(f"{key} could not resolve github_ci_planner role policy under {personal_dir}")
-        print("  FAIL: could not resolve the planner role policy document -- has the HCL shape changed?")
+        print("  FAIL: could not resolve the drift-check AWS role's policy document -- has the HCL shape changed?")
         return
 
     role_statements: dict[str, list[dict]] = {ROLE_APPLY: apply_statements, **planner_statements}
@@ -162,7 +162,7 @@ def validate_ci_refresh_read_coverage(failed: list[str]) -> None:
 
     if not any(f.startswith(key) for f in failed):
         print(
-            f"  PASS: all {checked} grant-requiring resources are refresh-read-covered in apply/planner, "
+            f"  PASS: all {checked} grant-requiring resources are refresh-read-covered in apply and drift-check, "
             f"and github_ci_apply write-covers all {write_types} apply-role-written managed types."
         )
 

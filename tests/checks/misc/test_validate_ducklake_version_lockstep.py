@@ -177,6 +177,14 @@ class TestCompiledPinSatisfiesFloor:
         failed = self._run(tmp_path, _sdv_inner._expected_floor_line("1.5.4") + "\n", "duckdb-engine==0.1.0\nduckdb==1.5.4\n")
         assert failed == [], failed
 
+    @pytest.mark.parametrize(("pinned", "problem"), [("1.5.4", None), ("1.5.3", "pins duckdb==1.5.3")])
+    def test_a_pin_with_hashes_is_read(self, tmp_path: Path, pinned: str, problem: str | None) -> None:
+        import scripts.sync.ducklake_version as _sdv_inner  # noqa: PLC0415
+
+        pin = f"duckdb=={pinned} \\\n    --hash=sha256:{'0' * 64}\n"
+        failed = self._run(tmp_path, _sdv_inner._expected_floor_line("1.5.4") + "\n", pin)
+        assert (not failed) if problem is None else any(problem in f for f in failed), failed
+
 
 class TestCompiledPinMatchesSsot:
     """rec-3840: a pin raised alone satisfies the floor but is not the version production runs."""

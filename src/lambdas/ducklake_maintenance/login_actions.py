@@ -160,7 +160,7 @@ def _read_only_attach(login: logins.Login, scoped: dict[str, str]) -> dict[str, 
     try:
         con = rt.open_connection(
             dsn=scoped,
-            data_path=logins.DATA_PATHS[login.schema],
+            data_path=rt.own_data_path(logins.DATA_PREFIXES[login.schema]),
             meta_schema=login.schema,
             extension_directory=EXTENSION_DIRECTORY,
             read_only=True,

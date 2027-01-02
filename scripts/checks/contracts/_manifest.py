@@ -348,6 +348,10 @@ ENTRIES: tuple[Entry, ...] = (
             "role:decisions_index",
             "docs/contracts/executor-personas.yaml",
             "scripts/personas/persona_index.py",
+            "scripts/session/merge_checks.py",
+            "scripts/ci/push_scope.py",
+            "scripts/ops_portal/__init__.py",
+            "scripts/ops_portal/trailer_closure_gate.py",
             "ontheloop/*.yaml",
             "docs/contracts/ports.yaml",
             "scripts/CLAUDE.md",
@@ -475,6 +479,12 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         name="validate_persona_contract_binding",
         module="scripts.checks.contracts.validate_persona_contract_binding",
+        pre=True,
+        full_segment="full_after_lint",
+    ),
+    Entry(
+        name="validate_persona_contract_guidance",
+        module="scripts.checks.contracts.validate_persona_contract_guidance",
         pre=True,
         full_segment="full_after_lint",
     ),

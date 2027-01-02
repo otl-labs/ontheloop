@@ -110,7 +110,10 @@ def test_gauge_reads_through_the_common_event_reader_seam(monkeypatch: pytest.Mo
     assert gauge["tables"] == dict.fromkeys(TABLES) and ops.named.call_count == 0
 
 
-def _run_main(tmp_path: Path, *, creds: str, reader: MagicMock) -> tuple[dict, MagicMock]:
+def _run_main(tmp_path: Path, *, creds: str, telemetry: MagicMock) -> tuple[dict, MagicMock]:
+    """Run preflight start-up; the second value is the telemetry reader factory it must not call."""
+    ops, built = MagicMock(), MagicMock(return_value=telemetry)
+    ops.named.return_value = []
     freshness = {
         "status": "ok",
         "fetched_at": "2026-06-15T00:00:00+00:00",
@@ -120,58 +123,51 @@ def _run_main(tmp_path: Path, *, creds: str, reader: MagicMock) -> tuple[dict, M
     }
     report_path = _preflight.report_path()
     patches = [
-        patch("scripts.preflight._common._make_reader", return_value=reader),
-        patch("scripts.preflight._common._make_event_reader", return_value=reader),
+        patch("scripts.preflight._common._make_reader", return_value=ops),
+        patch("scripts.preflight._common._make_event_reader", new=built),
         patch("scripts.preflight.env_git.check_venv", return_value=True),
         patch("scripts.preflight.env_git.get_git_status", return_value=("agent/test", False, [])),
         patch("scripts.preflight.env_git.check_main_freshness", return_value=freshness),
         patch("scripts.preflight.env_git._get_recent_main_commits", return_value=[]),
-        patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+        patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
         patch("scripts.preflight.aws_infra.check_credentials", return_value=creds),
         patch("scripts.preflight.aws_infra._handle_credentials_startup", return_value=creds),
-        patch(
-            "scripts.preflight.session_history.read_session_history",
-            return_value={"status": "empty", "window_days": 2, "recent_sessions": [], "last_session": ""},
-        ),
-        patch("scripts.preflight.context_docs.print_data_quality_health"),
+        patch("scripts.preflight.data_quality.print_data_quality_health"),
         patch("scripts.preflight.context_docs.read_context_files", return_value=_CONTEXT),
-        patch("scripts.preflight.context_docs.check_data_quality_coverage", return_value={}),
-        patch("scripts.preflight.context_docs._check_endstate_drift", return_value={}),
+        patch("scripts.preflight.data_quality.check_data_quality_coverage", return_value={}),
+        patch("scripts.preflight.endstate_drift._check_endstate_drift", return_value={}),
         patch("scripts.preflight.context_docs._scan_provisional_contracts", return_value=[]),
         patch("scripts.preflight.decision_conditions.preflight_bucket", return_value={}),
         patch("scripts.preflight.decision_conditions.print_decision_conditions"),
         patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
         patch("scripts.preflight.ci_rca_signals._check_convergence_sensor_liveness", return_value=None),
-        patch("session_preflight.platform_roadmap.compute_state_dict", new=live_state_dict),
+        patch("scripts.roadmap.platform_roadmap.compute_state_dict", new=live_state_dict),
         patch("builtins.print"),
     ]
     with contextlib.ExitStack() as stack:
         for entry in patches:
             stack.enter_context(entry)
         _preflight.main()
-    return json.loads(report_path.read_text(encoding="utf-8")), reader
+    return json.loads(report_path.read_text(encoding="utf-8")), built
 
 
-def test_preflight_main_writes_telemetry_health_once(tmp_path: Path) -> None:
-    reader = _reader(_all(telemetry_sessions=2))
-    report, reader = _run_main(tmp_path, creds="ok", reader=reader)
-    health_calls = [c for c in reader.named.call_args_list if c.args and c.args[0] == "telemetry_health_count"]
-    assert len(health_calls) == 1
-    assert report["telemetry_health"]["status"] == "pass" and report["telemetry_health"]["catalog"] == _CATALOG
-
-
-def test_no_reader_call_without_credentials(tmp_path: Path) -> None:
-    report, reader = _run_main(tmp_path, creds="unavailable", reader=_reader(_all(telemetry_sessions=2)))
-    assert not [c for c in reader.named.call_args_list if c.args and c.args[0] == "telemetry_health_count"]
-    assert report["telemetry_health"]["status"] == "unavailable"
-    assert report["telemetry_health"]["tables"] == dict.fromkeys(TABLES)
+@pytest.mark.parametrize("creds", ["ok", "unavailable"])
+def test_preflight_start_makes_no_telemetry_read(tmp_path: Path, creds: str) -> None:
+    telemetry = _reader(_all(telemetry_sessions=2))
+    with patch("scripts.telemetry_capture.read_route.make_routed_reader", return_value=telemetry) as routed:
+        report, built = _run_main(tmp_path, creds=creds, telemetry=telemetry)
+    built.assert_not_called()
+    routed.assert_not_called()
+    telemetry.named.assert_not_called()
+    assert not {"telemetry_health", "session_history", "last_session"} & report.keys()
+    assert "recent_sessions" not in report["context"]
 
 
 def test_health_flag_prints_the_telemetry_gauge(capsys: pytest.CaptureFixture) -> None:
     gauge = {"status": "pass", "catalog": _CATALOG, "tables": dict.fromkeys(TABLES, 1)}
     with (
         patch.object(th, "check_telemetry_health", return_value=gauge),
-        patch("scripts.preflight.context_docs.print_data_quality_health"),
+        patch("scripts.preflight.data_quality.print_data_quality_health"),
         patch.object(sys, "argv", ["preflight", "--health"]),
         pytest.raises(SystemExit) as exit_info,
     ):

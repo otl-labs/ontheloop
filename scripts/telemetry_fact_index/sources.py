@@ -8,17 +8,21 @@ from typing import Any
 
 import yaml
 
-from scripts.paths import role_rel
-from scripts.telemetry_fact_index.contracts import FactRow, Serving, condition_of, parse_address, tokens
+from scripts.paths import contract_rel, current
+from scripts.telemetry_fact_index.contracts import (
+    LEXICON,
+    FactRow,
+    Serving,
+    condition_of,
+    contract_path,
+    parse_address,
+    project_file,
+    tokens,
+)
 
 _SERVED_KINDS = ("stored", "unproduced", "retired", "payload_key", "metadata_key")
-_REGISTRY_REL = "docs/contracts/telemetry-metadata-keys.yaml"
-_LEXICON_REL = "docs/contracts/telemetry-lexicon.yaml"
-_JOINS_REL = "docs/contracts/_joins.yaml"
-
-
-def _parser_versions_rel() -> str:
-    return role_rel("parser_versions")
+_REGISTRY = "telemetry-metadata-keys.yaml"
+_JOINS = "_joins.yaml"
 
 
 def _read_yaml(path: Path) -> Any:
@@ -32,9 +36,9 @@ def _line_of(path: Path, needle: str) -> int:
     return 0
 
 
-def add_joins(root: Path, rows: list[FactRow]) -> None:
+def add_joins(root: Path | None, rows: list[FactRow]) -> None:
     """Attach every telemetry join id to the rows of its two end columns; add one row per ref_links entry."""
-    path = root / _JOINS_REL
+    path = contract_path(_JOINS, root)
     data = _read_yaml(path) or {}
     by_address = {r.address: r for r in rows}
     for join_id, spec in (data.get("joins") or {}).items():
@@ -52,7 +56,7 @@ def add_joins(root: Path, rows: list[FactRow]) -> None:
                 link_from=str(spec.get("from") or ""),
                 link_to=str(spec.get("to") or ""),
                 owner=str(spec.get("grammar_owner") or ""),
-                source=f"{_JOINS_REL}:{_line_of(path, link_id + ':')}",
+                source=f"{contract_rel(_JOINS)}:{_line_of(path, link_id + ':')}",
             )
         )
 
@@ -64,9 +68,9 @@ def _copy_of(base: FactRow, address: str, kind: str, condition: str) -> FactRow:
     return row
 
 
-def add_lexicon_facts(root: Path, rows: list[FactRow], lexicon: dict[str, Any] | None) -> None:
+def add_lexicon_facts(root: Path | None, rows: list[FactRow], lexicon: dict[str, Any] | None) -> None:
     """Attach each term's words to the rows its facts name; a facts address with no row of its own gets one."""
-    data = lexicon if lexicon is not None else _read_yaml(root / _LEXICON_REL)
+    data = lexicon if lexicon is not None else _read_yaml(contract_path(LEXICON, root))
     terms = ((data or {}).get("lexicon") or {}).get("terms") or []
     index = {r.address: r for r in rows}
     for term in terms:
@@ -86,14 +90,19 @@ def add_lexicon_facts(root: Path, rows: list[FactRow], lexicon: dict[str, Any] |
             row.concept_words = sorted(set(row.concept_words) | set(words))
 
 
-def _golden_keys(root: Path) -> dict[tuple[str, str, str, str], None]:
-    versions = _read_yaml(root / _parser_versions_rel())
+def _golden_keys(root: Path | None) -> dict[tuple[str, str, str, str], None]:
+    """Keys seen in the producers' golden corpora, which are test files: a project without them has none."""
+    registry = project_file("parser_versions", root)
+    if registry is None:
+        return {}
+    base = current().project_root if root is None else root
+    versions = _read_yaml(registry)
     seen: dict[tuple[str, str, str, str], None] = {}
     for producer, spec in (versions.get("producers") or {}).items():
         index_rel = (spec or {}).get("golden_index")
         if not index_rel:
             continue
-        index_path = root / index_rel
+        index_path = base / index_rel
         index = json.loads(index_path.read_text(encoding="utf-8"))
         for case in index["cases"]:
             body = json.loads((index_path.parent / case).read_text(encoding="utf-8"))
@@ -112,7 +121,7 @@ def _metadata_address(key: str, event_kind: str, observation_type: str) -> tuple
     return f"telemetry_observations.metadata#{key}" + (f"[{cond}]" if cond else ""), cond
 
 
-def add_metadata_keys(root: Path, rows: list[FactRow]) -> None:
+def add_metadata_keys(root: Path | None, rows: list[FactRow]) -> None:
     """Metadata keys from the golden corpora (undeclared) and, when it exists, the key registry (declared)."""
     meta_base = next((r for r in rows if r.address == "telemetry_observations.metadata"), None)
     found: dict[str, FactRow] = {}
@@ -128,13 +137,13 @@ def add_metadata_keys(root: Path, rows: list[FactRow]) -> None:
             found[address] = row
         return row
 
-    registry_path = root / _REGISTRY_REL
+    registry_path = contract_path(_REGISTRY, root)
     if registry_path.is_file():
         for entry in (_read_yaml(registry_path) or {}).get("keys") or []:
             row = row_for(str(entry["key"]), str(entry.get("event_kind") or ""), str(entry.get("observation_type") or ""))
             row.declared = True
             row.description = " ".join(str(entry.get("meaning") or "").split()) or row.description
-            row.source = _REGISTRY_REL
+            row.source = contract_rel(_REGISTRY)
             if entry.get("producer") and entry["producer"] not in row.producers:
                 row.producers.append(str(entry["producer"]))
     for producer, key, event_kind, observation_type in _golden_keys(root):
@@ -186,7 +195,9 @@ def add_serving(rows: list[FactRow], outputs: dict[str, Any]) -> None:
             rows.append(extra)
 
 
-def add_sources(root: Path, rows: list[FactRow], lexicon: dict[str, Any] | None, outputs: dict[str, Any]) -> list[FactRow]:
+def add_sources(
+    root: Path | None, rows: list[FactRow], lexicon: dict[str, Any] | None, outputs: dict[str, Any]
+) -> list[FactRow]:
     add_joins(root, rows)
     add_lexicon_facts(root, rows, lexicon)
     add_metadata_keys(root, rows)

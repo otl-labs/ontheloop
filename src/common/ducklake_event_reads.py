@@ -116,7 +116,7 @@ def telemetry_pin() -> tuple[str, str]:
 def require_production_pin() -> tuple[str, str]:
     """Refuse every event verb unless the pin names the production telemetry catalog (Decision 200 cl.2, Decision 236)."""
     meta_schema, data_path = telemetry_pin()
-    if meta_schema != rt.TELEMETRY_PROD_META_SCHEMA or data_path.rstrip("/") != rt.TELEMETRY_PROD_DATA_PATH.rstrip("/"):
+    if meta_schema != rt.TELEMETRY_PROD_META_SCHEMA or not rt.is_data_path(data_path, rt.TELEMETRY_PROD_DATA_PREFIX):
         raise rt.DuckLakeRuntimeError(
             "event-journal reads are refused unless TELEMETRY_META_SCHEMA and TELEMETRY_DATA_PATH name the production "
             "telemetry catalog"

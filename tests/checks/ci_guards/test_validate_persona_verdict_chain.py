@@ -40,6 +40,8 @@ def _tree(tmp_path: Path, edit: Callable[[Docs], None] | None) -> Path:
         target = tmp_path / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    for name in ("requirements.txt", "requirements-dev.txt"):
+        (tmp_path / name).write_bytes((_common.ROOT / name).read_bytes())
     return tmp_path
 
 
@@ -320,26 +322,26 @@ RED = [
     ),
     _red(
         "override-sixth-input",
-        "five string inputs",
+        "six string inputs",
         lambda d: _on(d[3])["workflow_dispatch"]["inputs"].update({"extra": {"type": "string"}}),
     ),
     _red("override-extra-trigger", "not exactly workflow_dispatch", lambda d: _on(d[3]).update({"push": {}})),
     _red("override-render-condition", "render condition", lambda d: _ojobs(d)["render"].update({"if": "true"})),
     _red(
         "override-other-verb",
-        "three pinned lines",
+        "pinned lines",
         lambda d: _ostep(d, "override-render").update({"run": "python3 -I scripts/personas/run.py post"}),
     ),
     _red(
         "override-other-pip",
-        "only pip line",
+        "only install line",
         lambda d: _ostep(d, "install-override-dependencies").update(
             {"run": "pip install pyyaml requests -c requirements.txt"}
         ),
     ),
     _red(
         "override-pip-in-approve",
-        "approve job has a pip line",
+        "approve job has an install line",
         lambda d: _ojobs(d)["approve"]["steps"].append({"id": "p", "run": "pip install x"}),
     ),
     _red(

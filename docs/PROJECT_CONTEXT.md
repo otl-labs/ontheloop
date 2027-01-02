@@ -87,7 +87,7 @@ T2.18 DuckLake maintenance
   -> T3.2 telemetry causal-chain verifier
   -> T3.3 telemetry cloud analysis
   -> T3.4 control-plane loop closure
-  -> T4.19-21 then T4.1 (definition, guard, SFN host)
+  -> T4.21 guard (T4.1 on hold)
   -> T4.2 Lambda Durable Function agent personas
 ```
 
@@ -96,9 +96,10 @@ Persona path (Decision 229: personas land before any loop host; the T4.2 umbrell
 ```text
 T4.32 persona foundation
   -> T4.28-T4.30 verdict personas on Actions
-T4.19-21 + T4.32
+T4.21 + T4.32
   -> T4.15 implement_agent on Fargate
   -> T4.31 plan_agent on Fargate
+  -> T4.42 the small job
 ```
 
 Parallel governance path:
@@ -123,7 +124,7 @@ Current constraints are telemetry blindness before T2.36/T3.2/T3.3, the queue pr
 
 ### Source of truth
 
-Warehouse state is authoritative. The decisions JSONL under `logs/` is a read cache, never a write source; recommendations have no local cache (Decision 215). Recommendations, decisions, priority queue, and execution plans use DuckLake-on-Neon. Session log retired (T3.20 c6); preflight reads recent sessions from telemetry; telemetry re-lands as the T2.36 four-table DuckLake model.
+Warehouse state is authoritative. The decisions JSONL under `logs/` is a read cache, never a write source; recommendations have no local cache (Decision 215). Recommendations, decisions, priority queue, and execution plans use DuckLake-on-Neon. Session log retired (T3.20 c6); preflight reads no telemetry at start-up; telemetry re-lands as the T2.36 four-table DuckLake model.
 
 ### Portal discipline
 

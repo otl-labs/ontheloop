@@ -1,0 +1,185 @@
+schema_version: 7
+slug: rec-helpers-ship
+intent: >-
+  A release holds the three small modules that its own merge step, checks and implement workflow use to work with recs: the reader of the
+  Resolves trailer, the lookup of a monitor's one open rec, and the judgement whether a rec still applies. Today they stay behind, so the
+  code that imports them would fail in an adopter's copy. Only the release table changes (rec-8060, the fifth group of rec-6718).
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V2
+plan_path: docs/plans/PLAN-rec-helpers-ship.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8060 (ws-release-prep), split from rec-6718. No tier_item is targeted and no exit
+  criterion closes.
+closes_criteria: []
+cites: [dec:235, dec:282, dec:292, dec:301, dec:327]
+amends: []
+introduces: []
+scope:
+  - file: config/release/classification_rows.yaml
+    action: Modify
+    purpose: >-
+      Three core_engine rows under files, in the list's order, for scripts/rec_episode.py, scripts/rec_relevance.py and
+      scripts/rec_trailer.py. Without a row each falls to the repository_only default of scripts/.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: >-
+      One terse amendment_log row, first in the log, that names the plan. validate_release_classification asks for such a row whenever the
+      rows file changes. No rule and no other line changes.
+  - file: tests/release/test_rec_helpers_ship.py
+    action: Create
+    purpose: The rec's acceptance on the live tree, and the bucket of each of the three modules.
+  - file: tests/release/test_shipped_contract_form.py
+    action: Modify
+    purpose: >-
+      One parameter row of test_a_name_only_this_repository_has_is_found uses scripts.rec_relevance.probe as its example of a dotted name
+      in code that does not ship. The example becomes scripts.cost_reconciliation.probe, a module that stays; the form it tests and the
+      expected finding stay the same.
+bundled_recommendations: [rec-8060]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Rows of the release table change; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - scripts/rec_episode.py, scripts/rec_relevance.py and scripts/rec_trailer.py are core_engine.
+  - No edge of the release boundary's list names one of the three, as the importer or as the imported module.
+  - The edges that go are the ones into these three modules; no edge is new.
+  - No Python file outside tests/release/ changes, and the shipped-text test still finds a dotted name in code that does not ship.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The rec's acceptance on the live tree, and the bucket of each of the three modules.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/release/test_rec_helpers_ship.py::test_no_shipped_code_imports_a_helper_that_stays_here
+      tests/release/test_rec_helpers_ship.py::test_the_helper_ships
+    expected: exit 0; red before (no such file; with the file put on main's tree, all four cases fail).
+    fix_if: an edge is listed; free that import, never change the check
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: rec-helpers-ship
+  - step: 2
+    phase: pre-deploy
+    action: Against the merge base, only the edges into the three modules went, none is new, and two test files are the only Python files that differ. Run it on the committed build.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import subprocess
+
+      from scripts.checks import _common
+      from scripts.checks.contracts import release_import_boundary as boundary
+
+
+      def git(*args):
+          return subprocess.run(["git", *args], capture_output=True, check=True, text=True, encoding="utf-8").stdout
+
+
+      helpers = {"scripts.rec_episode", "scripts.rec_relevance", "scripts.rec_trailer"}
+      base = git("merge-base", "HEAD", "origin/main").strip()
+      now, before = boundary.read_side(_common.ROOT).edges, boundary._base_side(_common.ROOT, base).edges
+      assert not now - before, now - before
+      into = {edge for edge in before if edge[1] in helpers}
+      assert before - now == into != set(), sorted(before - now)
+      assert git("diff", "--name-only", base, "HEAD", "--", "*.py").split() == ["tests/release/test_rec_helpers_ship.py", "tests/release/test_shipped_contract_form.py"]
+      print("only the edges into the three helpers are gone, and no module changed")
+      print(len(before), "edges before,", len(now), "now")
+      EOF
+    expected: exit 0 and the first line printed; red before (no edge has gone).
+    fix_if: an edge is new or another one went; correct the rows, never the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A claim about this branch's own diff; step 1 and the registered boundary check hold the result afterwards.
+  - step: 3
+    phase: pre-deploy
+    action: The suites of the release table, the boundary, the shipped text and the three modules, and the checks that judge the table, the log, the shipped decisions and a shipping module's paths.
+    command: |-
+      set -e
+      bin/venv-python -m pytest -q tests/checks/contracts/test_release_import_boundary.py tests/checks/contracts/test_validate_release_classification.py tests/checks/contracts/test_release_classification_headroom.py tests/release/test_shipped_contract_form.py tests/test_rec_episode.py tests/test_rec_relevance.py tests/test_rec_trailer.py
+      bin/venv-python - <<'EOF'
+      from scripts.checks import registry
+
+      failed = []
+      for name in ("validate_release_classification", "validate_release_import_boundary", "validate_file_location_roots", "validate_tier_b_membership", "validate_contract_drift"):
+          registry.resolve(name)(failed)
+      assert not failed, failed
+      EOF
+    expected: every command exits 0. It passes before the build too, because it holds what must stay true.
+    fix_if: a check or a test fails; correct the rows or the log row, never the assertion or the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Suites and checks that every full tier already runs.
+test_obligations:
+  - source: config/release/classification_rows.yaml
+    behavior: no import crosses the release boundary into or out of the three modules
+    verification_step: 1
+    test_selector: tests/release/test_rec_helpers_ship.py::test_no_shipped_code_imports_a_helper_that_stays_here
+    red_green_expectation: red before (six edges), green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: the amendment log names the plan and stays within its limits
+    verification_step: 3
+    test_selector: tests/checks/contracts/test_validate_release_classification.py
+    waiver_reason: One terse log row that changes no behaviour. validate_release_classification in the same step fails when the rows file changes without it.
+constraints:
+  - Nothing is loosened (Decision 235). The boundary check and its counts stay as they are; one test case gets another example of the same form, and its assertion stays.
+  - release-classification.yaml gets one terse amendment row (Decisions 282 and 327); no rule, pin or budget changes.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Why this group: on ec2a0f9a shipping code holds 91 imports of modules that stay. These six go with rows alone, which leaves 85. The build measures again after PR 4204; steps 1 and 2 hold no count."
+  - "The six edges: rec_episode from scripts.checks._budget_recs and scripts.checks.hygiene.derived_list_recs; rec_relevance from scripts.checks.ops_governance.validate_rec_relevance_contract; rec_trailer from scripts.session.merge_step and scripts.checks.verification._implementation_merge and .validate_merge_step. scripts/checks/decisions/append_only_census_recs.py imports rec_episode too and is no edge: its own row makes it repository_only."
+  - "Why they ship. rec_trailer.py is a parser that uses only re; scripts/session/merge_step.py and two merge checks read trailers with it. rec_episode.py is used by scripts/checks/_budget_recs.py; it reaches only the portal, its closing gates and the reader client, all shipped. rec_relevance.py is the evaluator of docs/contracts/recommendation-relevance.yaml, which ships with the check that holds the two together."
+  - "None of the three holds a gated repository path or finds a root from its own file (the counters' own functions, run on the prototype). Their docstrings tell this repository's history and name monitors that stay here; that is prose, and no module file is edited for it."
+  - "Not in this group: scripts/rec_trailer_acceptance.py and rec_trailer_acceptance_junit.py import modules that stay, and scripts/ci/push_scope.py has three importers of its own, one of them a file of the merge gate (rec-8061, after PR 4204)."
+  - "Four graduated shards name tests/release/test_shipped_contract_form.py and are kept as they are: deployed-names-found-in-longer-names, prefixed-code-paths-found-in-shipped-contracts, shipped-contract-reads-declared-source-roots and timestamps-in-shipped-rules-found. Each names another test of that file."
+  - "What the boundary check reads: import statements, inside a function included, and not a module loaded by name. rec_relevance.py loads the portal and the reader client by name; both ship."
+  - "Same files, open: PR 4204 (rec-7811) edits both classification files. No line is shared but the top of the log; the build merges after it on the coordinator's word, takes main in and keeps every row."
+  - "Prototype: /mnt/project-files/project-config/rec-8060/PROTOTYPE.diff (outside the repository; made on ec2a0f9a). Steps 1 to 3 pass on it, step 2 prints 91 and 85, and validate --pre finds nothing in it. On main steps 1 and 2 fail because the change is missing, and step 3 passes."
+  - "Nothing deploys: no changed path is in a Lambda manifest."
+  - "Decision-scout round 1 (c53a39508): NO_FLAGS. CITE dec:235, dec:282, dec:292, dec:301, dec:327. Decisions triaged: 283 of 283. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.7 3/5 -- The core an adopter owns must run in the adopter's own copy, and shipped code importing modules that stay here would fail there. This removes six of those imports; it is an enabling step, not a new capability."
+  - "red_overlap: clear (2026-12-31). selection_budget: within_budget."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:571e0957a7b8e3b7bf762df66d57039a24ff1959aa9cfba5bc40d8f3f89f47c1"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164203720927"
+    blocking: 1
+    nits: 3
+    category_consistency: []
+    findings:
+      - {id: "5d:context[0]", severity: blocking, origin: mechanical, anchor: "context[0]", subject: "measured again: six edges, since the seventh importer, append_only_census_recs.py, has a repository_only row; the plan now names all six and the build no longer stops on the count", disposition: fixed}
+      - {id: "12n:scope[3].purpose", severity: nit, origin: mechanical, anchor: "scope[3].purpose", subject: "test_shipped_contract_form.py is near its size limit; the build measures it first and keeps the edit to one line", disposition: fixed}
+      - {id: "5d:intent", severity: nit, origin: judgement, anchor: "intent", subject: "read 'only the release table changes' as: the rows, their log row and two files under tests/release/ change, and no module does", disposition: build-note}
+      - {id: "10:context[7]", severity: nit, origin: judgement, anchor: "context[7]", subject: "the counts are measured again after PR 4204; push_scope.py's three importers are named as three", disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164210412336"
+    blocking: 0
+    nits: 6
+    category_consistency: []
+    findings:
+      - {id: "5d:intent", severity: nit, origin: judgement, anchor: "intent", subject: "read 'only the release table changes' as the rows, their log row and two files under tests/release/; no module changes", disposition: build-note}
+      - {id: "12n:tests/release/test_shipped_contract_form.py", severity: nit, origin: mechanical, anchor: "scope[3].purpose", subject: "report that file's lines of code before and after the one-line edit; if the edit would add a line, stop and shorten it", disposition: build-note}
+      - {id: "5d:verification_plan[0].expected", severity: nit, origin: mechanical, anchor: "verification_plan[0].expected", subject: "keep the new test at two functions, the bucket one over the three module names, so that four cases run", disposition: build-note}
+      - {id: "12c:verification_plan[2].command", severity: nit, origin: judgement, anchor: "verification_plan[2].command", subject: "also run validate_decision_id_patterns on the build, since it now reads the three modules, and report its result", disposition: build-note}
+      - {id: "5d:context[0]", severity: nit, origin: judgement, anchor: "context[0]", subject: "report the edge counts before and after that step 2 prints", disposition: build-note}
+      - {id: "5c:verification_plan[1].command", severity: nit, origin: mechanical, anchor: "verification_plan[1].command", subject: "fetch origin/main before step 2; a merge-base failure is the environment's fault, not an edge", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Before editing: list the edges into the three modules on the base (release_import_boundary --list) and compare them with the six in context. The rows remove whatever edges go into the three, so another set is no reason to stop: report it with step 2's counts."
+  - The new test file first; its four cases fail.
+  - The three rows and the amendment row; then the example in test_shipped_contract_form.py, whose one case fails on the new rows until it names a module that stays. That file is near its size limit (489 of 500 lines of code), so measure it at the start, keep the edit to the one line, and never raise the budget.
+  - "The graduation shard ontheloop/verification_registry/entries/rec-helpers-ship.yaml: check_id and plan_slug rec-helpers-ship, primitive_slot test_selector, guard_target config/release/classification_rows.yaml, graduated_at the build's date, graduated_by implement-agent, check_spec node_id the acceptance test."
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-8060; read it back as closed. rec-6718 stays open for the next groups.
+  - 'Report: what was implemented, verification results, and the counts step 2 prints'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.

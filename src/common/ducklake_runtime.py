@@ -27,6 +27,7 @@ the sub-modules; none of them import it back (Decision 80 acyclic-import discipl
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from typing import Any, Callable
@@ -42,8 +43,10 @@ from src.common.ducklake_control_tables import (  # noqa: F401 -- re-exported fa
 )
 from src.common.ducklake_metrics import (  # noqa: F401 -- re-exported facade surface (PLAN-sloc-ducklake-layer)
     CLOUDWATCH_NAMESPACE,
+    connect_step,
     emit_metric,
     make_metric_sink,
+    record_connect,
 )
 from src.common.ducklake_named_reads import read_version  # noqa: F401 -- re-exported for the reader handler's per-verb stamp
 from src.common.ducklake_reads import (  # noqa: F401 -- re-exported facade surface (PLAN-sloc-ducklake-layer)
@@ -141,13 +144,19 @@ SMOKE_META_SCHEMA = "ducklake_smoke"
 TELEMETRY_CATALOG_ALIAS = "telemetry_catalog"
 OPS_SLOT = "ops"
 
-# Representative SCD2 smoke-table pair (real ops_* business schema is T2.19).
-SMOKE_DATA_PATH = "s3://agent-platform-data-lake/ducklake-neon-smoke/"
+# PROD's data-lake bucket, then SIT's. One package runs in both accounts, so a check compares a configured path with these,
+# never a setting with itself. terraform/personal/account_names.tf names the buckets; a test holds the two equal.
+DATA_LAKE_BUCKETS = ("agent-platform-data-lake", "agent-platform-data-lake-sit")
+SMOKE_DATA_PREFIX = "ducklake-neon-smoke/"
+TELEMETRY_PROD_DATA_PREFIX = "ducklake-telemetry/"
+
+# SMOKE_DATA_PATH and TELEMETRY_PROD_DATA_PATH are PROD's, for scripts. A packaged function uses is_data_path or own_data_path.
+SMOKE_DATA_PATH = f"s3://{DATA_LAKE_BUCKETS[0]}/{SMOKE_DATA_PREFIX}"
 
 # Production telemetry is its own catalog. Its data prefix is a SIBLING of ducklake/, never inside it, so the ops catalog's
 # catalog-wide orphan cleanup never sees telemetry Parquet.
 TELEMETRY_PROD_META_SCHEMA = "ducklake_telemetry"
-TELEMETRY_PROD_DATA_PATH = "s3://agent-platform-data-lake/ducklake-telemetry/"
+TELEMETRY_PROD_DATA_PATH = f"s3://{DATA_LAKE_BUCKETS[0]}/{TELEMETRY_PROD_DATA_PREFIX}"
 
 # Baked extensions in the Lambda layer: (LOAD/INSTALL name, on-disk file stem). DuckDB publishes
 # the Postgres extension binary as `postgres_scanner.duckdb_extension` even though it INSTALLs and
@@ -212,15 +221,18 @@ def fetch_dsn(parameter_name: str = DSN_PARAMETER_NAME, *, profile: str | None =
     to require). Raises RuntimeError if the document is missing a required key, and ValueError for a
     name outside /secret/ (a stale Secrets Manager id fails loudly). Store errors propagate unwrapped.
     """
-    import boto3  # noqa: PLC0415
+    with connect_step("import_boto3"):
+        import boto3  # noqa: PLC0415
 
     from scripts.aws_profile import resolve_aws_profile  # noqa: PLC0415
 
     if not parameter_name.startswith("/secret/"):
         raise ValueError(f"DSN parameter name {parameter_name!r} is not under /secret/")
-    session = boto3.Session(profile_name=resolve_aws_profile(profile))
-    client = session.client("ssm")
-    resp = client.get_parameter(Name=parameter_name, WithDecryption=True)
+    with connect_step("dsn_client"):
+        session = boto3.Session(profile_name=resolve_aws_profile(profile))
+        client = session.client("ssm")
+    with connect_step("dsn_fetch"):
+        resp = client.get_parameter(Name=parameter_name, WithDecryption=True)
     payload = _parse_dsn_document(resp["Parameter"]["Value"])
     missing = [k for k in ("host", "dbname", "username", "password") if not payload.get(k)]
     if missing:
@@ -256,6 +268,20 @@ def _libpq_options(dsn: dict[str, str]) -> str:
     return f"sslmode={dsn.get('sslmode') or 'require'} connect_timeout={timeout}{binding}"
 
 
+def is_data_path(data_path: str, prefix: str) -> bool:
+    """Whether data_path is exactly prefix (one trailing slash aside) in one of the known data-lake buckets."""
+    return data_path.removesuffix("/") in {f"s3://{bucket}/{prefix.removesuffix('/')}" for bucket in DATA_LAKE_BUCKETS}
+
+
+def own_data_path(prefix: str) -> str:
+    """The path under prefix in this function's own bucket, which DUCKLAKE_DATA_PATH names; any other bucket is refused."""
+    scheme, _, rest = os.environ.get("DUCKLAKE_DATA_PATH", "").partition("://")
+    bucket = rest.split("/", 1)[0]
+    if scheme != "s3" or bucket not in DATA_LAKE_BUCKETS:
+        raise DuckLakeRuntimeError("DUCKLAKE_DATA_PATH does not name a known data-lake bucket")
+    return f"s3://{bucket}/{prefix}"
+
+
 # ---------------------------------------------------------------------------
 # Connection authority -- the single ATTACH (dev INSTALL vs Lambda baked layer)
 # ---------------------------------------------------------------------------
@@ -264,7 +290,7 @@ def _libpq_options(dsn: dict[str, str]) -> str:
 def open_connection(
     *,
     dsn: dict[str, str],
-    data_path: str = SMOKE_DATA_PATH,
+    data_path: str = "",
     meta_schema: str = META_SCHEMA,
     extension_directory: str | None = None,
     profile: str | None = None,
@@ -292,9 +318,13 @@ def open_connection(
     Parquet is written immediately for ALL tables (EC11 / smoke #921). The ATTACH targets the Neon
     DIRECT endpoint over TLS (sslmode=require, enforced by _libpq_options), signed in through a DuckDB postgres secret.
     """
-    duckdb = ducklake_spike._require_duckdb()
+    if not data_path:
+        raise DuckLakeRuntimeError("no data_path given: is DUCKLAKE_DATA_PATH set?")
+    with connect_step("import_duckdb"):
+        duckdb = ducklake_spike._require_duckdb()
     engine_version = assert_duckdb_version(duckdb)
-    con = duckdb.connect()
+    with connect_step("start_engine"):
+        con = duckdb.connect()
     # Limit DuckDB's internal thread pool to 1. The churn gate runs 8 Python threads, each with its
     # own connection; DuckDB's background parallelism compounds vCPU starvation on constrained Lambda
     # allocations. Our caller provides the concurrency -- DuckDB does not need to add its own.
@@ -306,7 +336,8 @@ def open_connection(
         con.execute("SET autoload_known_extensions=false")
         con.execute("SET custom_extension_repository=''")
         for load_name, _stem in BAKED_EXTENSIONS:
-            con.execute(f"LOAD {load_name}")
+            with connect_step(f"load_{load_name}"):
+                con.execute(f"LOAD {load_name}")
     else:
         for load_name, _stem in BAKED_EXTENSIONS:
             con.execute(f"INSTALL {load_name}; LOAD {load_name}")
@@ -319,7 +350,8 @@ def open_connection(
         if tok:
             con.execute(f"SET s3_session_token={ducklake_spike._sql_str_literal(tok)}")
     else:
-        ducklake_spike._set_s3_credentials(con, profile=profile)
+        with connect_step("s3_credentials"):
+            ducklake_spike._set_s3_credentials(con, profile=profile)
 
     # Inlining off for ALL tables (CD.34 / EC11): write S3 Parquet immediately, never inline rows.
     con.execute("SET ducklake_default_data_inlining_row_limit=0")
@@ -336,10 +368,11 @@ def open_connection(
         [dsn["host"], dsn["dbname"], dsn["username"], dsn["password"]],
     )
     read_only_option = ", READ_ONLY" if read_only else ""
-    con.execute(
-        f"ATTACH 'ducklake:postgres:{_libpq_options(dsn)}' AS {alias} "
-        f"(DATA_PATH '{data_path}', META_SCHEMA '{meta_schema}'{read_only_option}{attach_format_option(engine_version)})"
-    )
+    with connect_step("attach_catalog"):
+        con.execute(
+            f"ATTACH 'ducklake:postgres:{_libpq_options(dsn)}' AS {alias} "
+            f"(DATA_PATH '{data_path}', META_SCHEMA '{meta_schema}'{read_only_option}{attach_format_option(engine_version)})"
+        )
     return con
 
 
@@ -430,7 +463,7 @@ def get_warm_connection(
     dsn: dict[str, str] | None = None,
     dsn_factory: Callable[[], dict[str, str]] | None = None,
     opener: Callable[[], Any] | None = None,
-    data_path: str = SMOKE_DATA_PATH,
+    data_path: str = "",
     meta_schema: str = META_SCHEMA,
     extension_directory: str | None = None,
     profile: str | None = None,
@@ -484,21 +517,22 @@ def get_warm_connection(
             store.pop("key", None)
 
         t0 = time.perf_counter()
-        if opener is not None:
-            con = opener()
-        else:
-            resolved_dsn = dsn if dsn is not None else (dsn_factory() if dsn_factory is not None else None)
-            if resolved_dsn is None:
-                raise DuckLakeRuntimeError("get_warm_connection requires a dsn, dsn_factory, or opener")
-            con = open_connection(
-                dsn=resolved_dsn,
-                data_path=data_path,
-                meta_schema=meta_schema,
-                extension_directory=extension_directory,
-                profile=profile,
-                alias=alias,
-                _creds=_creds,
-            )
+        with record_connect(slot):
+            if opener is not None:
+                con = opener()
+            else:
+                resolved_dsn = dsn if dsn is not None else (dsn_factory() if dsn_factory is not None else None)
+                if resolved_dsn is None:
+                    raise DuckLakeRuntimeError("get_warm_connection requires a dsn, dsn_factory, or opener")
+                con = open_connection(
+                    dsn=resolved_dsn,
+                    data_path=data_path,
+                    meta_schema=meta_schema,
+                    extension_directory=extension_directory,
+                    profile=profile,
+                    alias=alias,
+                    _creds=_creds,
+                )
         connect_ms = (time.perf_counter() - t0) * 1000.0
         store["con"] = con
         store["key"] = key

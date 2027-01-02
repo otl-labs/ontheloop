@@ -42,7 +42,7 @@ resource "aws_iam_role_policy" "github_ci_apply" {
 """
 
 _BOUNDARY_FULL = """
-resource "aws_iam_policy" "github_ci_apply_boundary" {
+resource "aws_iam_policy" "github_ci_apply_role_boundary" {
   name = "test-apply-boundary"
 
   policy = jsonencode({
@@ -63,7 +63,7 @@ resource "aws_iam_policy" "github_ci_apply_boundary" {
 """
 
 _BOUNDARY_WITHOUT_INSTANCE_PROFILE_VERBS = """
-resource "aws_iam_policy" "github_ci_apply_boundary" {
+resource "aws_iam_policy" "github_ci_apply_role_boundary" {
   name = "test-apply-boundary"
 
   policy = jsonencode({
@@ -92,7 +92,7 @@ def _write_bootstrap_split(tmp_path: Path, identity_body: str, boundary_body: st
     bootstrap_dir.mkdir(parents=True, exist_ok=True)
     (bootstrap_dir / "github_ci_apply.tf").write_text("# retained role/trust only -- no policy here\n", encoding="utf-8")
     (bootstrap_dir / "github_ci_apply_policy.tf").write_text(identity_body, encoding="utf-8")
-    (bootstrap_dir / "github_ci_apply_boundary.tf").write_text(boundary_body, encoding="utf-8")
+    (bootstrap_dir / "github_ci_apply_role_boundary.tf").write_text(boundary_body, encoding="utf-8")
     if decoy_body:
         (bootstrap_dir / "zz_decoy.tf").write_text(decoy_body, encoding="utf-8")
 
@@ -168,7 +168,7 @@ resource "aws_iam_policy" "some_other_boundary" {
         check_lifecycle_companions(stmts, failed, "k:")
         assert failed == [], (
             "a decoy aws_iam_policy resource named 'some_other_boundary' must never satisfy the "
-            "github_ci_apply_boundary lookup, and its own DataPlaneAllow-named Sid must not be "
+            "github_ci_apply_role_boundary lookup, and its own DataPlaneAllow-named Sid must not be "
             "mistaken for the real ceiling"
         )
 

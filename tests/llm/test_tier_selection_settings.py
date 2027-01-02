@@ -16,7 +16,6 @@ import yaml
 
 from scripts.llm import litellm_cold_start, litellm_transport, tier_selection
 from scripts.paths import resolve
-from scripts.personas.dual_run import count, registration
 from scripts.settings import load as load_settings
 from scripts.settings.schema import load_schema
 from tests.fixtures import litellm_capture as cap
@@ -112,14 +111,8 @@ def test_the_key_smoke_reads_its_own_checkout_from_any_folder(tmp_path: Path) ->
     assert (done.returncode, done.stdout.split()) == (0, [want.model, str(want.thinking), str(want.effort)]), done.stderr
 
 
-def test_a_read_at_a_commit_still_resolves_the_built_in_defaults() -> None:
-    chosen = cap.selection("plan_critic", root=ROOT)
-    git = registration.make_git(ROOT)
-    assert count.selection_at(git, "HEAD", "plan_critic") == f"{chosen.thinking}/{chosen.effort}"
-
-
 def _consult_command() -> str:
-    text = (ROOT / ".claude/skills/consult/SKILL.md").read_text(encoding="utf-8")
+    text = (ROOT / "ontheloop/guidance/skills/consult.md").read_text(encoding="utf-8")
     return next(c for c in re.findall(r"`(bin/venv-python -c [^`]+)`", text) if CLASSES in c)
 
 

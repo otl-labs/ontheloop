@@ -52,6 +52,8 @@ import yaml
 from scripts import dependency_graph
 from scripts.checks import registry
 from scripts.checks.ci_guards import _workflow_shell_bodies
+from scripts.ci.install_python import FLOORS, SETS
+from scripts.ci.recorded_versions import INSTALLER_RE, set_name
 
 _M1_MARKER = "apparmor_restrict_unprivileged_userns=0"
 _BACKLOG_HEALTH_PACKAGE = "scripts.backlog_health"
@@ -65,9 +67,14 @@ _FAILURE_TEMPLATE = (
     "sandbox / executes a rec-authored acceptance command) but has no requirements-fast.txt "
     "install in the same job at or before this step -- pytest-shaped acceptance commands cannot "
     "be decided without it (pyproject.toml addopts reject a bare pytest-only install with "
-    "'unrecognized arguments'). Add `pip install -r requirements.txt -r requirements-fast.txt` "
+    "'unrecognized arguments'). Add `python3 -I scripts/ci/install_python.py --venv .venv acceptance` "
     "(or an equivalent combined install) at or before this step."
 )
+
+
+def _installs_fast(text: str) -> bool:
+    sets = (SETS.get(set_name(call["set"])) for call in INSTALLER_RE.finditer(text))
+    return bool(_INSTALL_FAST_RE.search(text)) or any(chosen and FLOORS in chosen.files for chosen in sets)
 
 
 def _strip_shell_comments(text: str) -> str:
@@ -178,7 +185,7 @@ def check_sandbox_runner_test_deps() -> tuple[list[str], int]:
             continue
 
         examined_jobs += 1
-        installed = any(_INSTALL_FAST_RE.search(scan_text) for _identity, scan_text in scanned[: marker_index + 1])
+        installed = any(_installs_fast(scan_text) for _identity, scan_text in scanned[: marker_index + 1])
         if not installed:
             key = f"{rel_path}::{job_id}::{scanned[marker_index][0]}"
             violations.append(_FAILURE_TEMPLATE.format(key=key, marker=marker_label))

@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from typing import Any
 
 API = "https://api.github.com"
@@ -26,6 +28,25 @@ def request(
     finally:
         if method == "GET" and status not in (200, 404):
             FAILED_READS.append(url)
+
+
+def get_json(path: str, token: str | None, ask: Callable[..., tuple[int, bytes]] | None = None) -> Any:
+    status, raw = (ask or request)("GET", path, token)
+    if status != 200:
+        raise RuntimeError(f"GET {path} returned {status}")
+    return json.loads(raw)
+
+
+def raw_text(
+    repo: str, path: str, ref: str, token: str | None, ask: Callable[..., tuple[int, bytes]] | None = None
+) -> str | None:
+    """A file's text at ref, or None when it cannot be read."""
+    url = f"/repos/{repo}/contents/{urllib.parse.quote(path)}?ref={ref}"
+    status, raw = (ask or request)("GET", url, token, accept="application/vnd.github.raw+json")
+    try:
+        return raw.decode("utf-8") if status == 200 else None
+    except UnicodeDecodeError:
+        return None
 
 
 def _answer(method: str, url: str, token: str | None, body: Any, accept: str) -> tuple[int, bytes]:

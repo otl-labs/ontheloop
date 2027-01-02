@@ -453,9 +453,12 @@ class TestRunScopeDriftAudit:
         out = capsys.readouterr().out
         assert "No plan file found" in out
 
-    @pytest.mark.parametrize("backend", ["s3", "local"])
-    def test_scope_drift_clean_run(self, tmp_path: Path, capsys: pytest.CaptureFixture[str], backend: str) -> None:
-        """Clean run with matching scope reports no drift and records it once, in the configured store."""
+    @pytest.mark.parametrize("bucket", ["a-bucket", ""], ids=["s3", "local"])
+    def test_scope_drift_clean_run(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, bucket: str
+    ) -> None:
+        """Clean run with matching scope reports no drift and records it once in the clone's log, bucket or not."""
+        monkeypatch.setenv("S3_LOG_BUCKET", bucket)
         plan_file = tmp_path / "PLAN-test.md"
         plan_file.write_text(
             "## Scope\n| File | Action |\n|------|--------|\n| `src/app.py` | Modify |\n",
@@ -483,8 +486,6 @@ class TestRunScopeDriftAudit:
                     mock_branch,
                 ],
             ),
-            patch("scripts.roadmap.plan_audit.get_backend", return_value=backend),
-            patch("scripts.roadmap.plan_audit.append_jsonl") as store,
             patch("scripts.roadmap.plan_audit.append_line") as local,
             pytest.raises(SystemExit) as exc_info,
         ):
@@ -493,9 +494,8 @@ class TestRunScopeDriftAudit:
         out = capsys.readouterr().out
         assert "=== Plan Audit Report ===" in out
         assert "No drift detected" in out
-        assert [store.call_count, local.call_count] == ([1, 0] if backend == "s3" else [0, 1])
-        target = store.call_args.args[0] if backend == "s3" else local.call_args.args[0].name
-        assert target == ".plan-audit-log.jsonl"
+        assert local.call_count == 1
+        assert local.call_args.args[0].name == ".plan-audit-log.jsonl"
 
 
 class TestParseScope:

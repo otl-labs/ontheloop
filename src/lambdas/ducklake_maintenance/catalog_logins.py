@@ -19,8 +19,8 @@ from src.common import ducklake_runtime as rt
 OWNER_ROLES: Mapping[str, str] = MappingProxyType(
     {rt.SMOKE_META_SCHEMA: "ducklake_smoke_owner", rt.TELEMETRY_PROD_META_SCHEMA: "ducklake_telemetry_owner"}
 )
-DATA_PATHS: Mapping[str, str] = MappingProxyType(
-    {rt.SMOKE_META_SCHEMA: rt.SMOKE_DATA_PATH, rt.TELEMETRY_PROD_META_SCHEMA: rt.TELEMETRY_PROD_DATA_PATH}
+DATA_PREFIXES: Mapping[str, str] = MappingProxyType(
+    {rt.SMOKE_META_SCHEMA: rt.SMOKE_DATA_PREFIX, rt.TELEMETRY_PROD_META_SCHEMA: rt.TELEMETRY_PROD_DATA_PREFIX}
 )
 OWNER_MODES = ("adopt", "release")
 

@@ -18,10 +18,6 @@ from scripts.verify_ci_workflow import (
     _check_validate_single_source,
 )
 
-_COMPILED_CACHE_KEY = (
-    "pip-${{ hashFiles('requirements.in', 'requirements-dev.in', 'requirements.txt', 'requirements-dev.txt') }}"
-)
-
 _VALID_CI_DATA: dict[str, Any] = {
     "jobs": {
         "pr-validate": {
@@ -38,11 +34,7 @@ _VALID_CI_DATA: dict[str, Any] = {
             "runs-on": "ubuntu-latest",
             "steps": [
                 {"uses": "actions/checkout@v4", "with": {"fetch-depth": 0}},
-                {
-                    "uses": "actions/cache@v6",
-                    "with": {"key": _COMPILED_CACHE_KEY},
-                },
-                {"run": "pip install -r requirements.txt\npip install -r requirements-dev.txt"},
+                {"run": "python3 -I scripts/ci/install_python.py full"},
                 {"run": "bin/venv-python -m scripts.validate"},
             ],
         },

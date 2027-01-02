@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from datetime import datetime, timezone
 
 # A PR this old has outlived any plausible "CI is still running" explanation -- two dependabot
@@ -134,3 +135,28 @@ def check_stranded_prs() -> dict | None:
         "stranded": stranded,
         "quota_saturated": sorted(eco for eco, count in by_ecosystem.items() if count >= ECOSYSTEM_PR_LIMIT),
     }
+
+
+def print_stranded_alert(alert: dict | None) -> None:
+    """Print the stranded-dependabot-PR alert (see check_stranded_prs).
+
+    Silent on a None signal (gh unavailable -- the cache key already records UNKNOWN) and on a
+    clean backlog; a saturated ecosystem is called out by name because it, not the individual
+    stranded PR, is what stops Dependabot opening anything new."""
+    if not alert:
+        return
+    stranded = alert.get("stranded") or []
+    quota_saturated = alert.get("quota_saturated") or []
+    if not stranded and not quota_saturated:
+        return
+    quota_note = (
+        f" Quota saturated: {', '.join(quota_saturated)} -- Dependabot opens nothing new for those ecosystems."
+        if quota_saturated
+        else ""
+    )
+    print(
+        f"Dependabot backlog alert: {len(stranded)} of {alert.get('open_total', 0)} open dependabot PR(s) "
+        f"stranded (aged past the sweep threshold, or DIRTY/BLOCKED).{quota_note}"
+        " Dispatch the dependabot-stranded sweep to clear them.",
+        file=sys.stderr,
+    )

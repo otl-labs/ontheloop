@@ -10,15 +10,27 @@ from typing import Any
 import yaml
 
 from scripts.contracts import load_contract, resolve_refs
-from scripts.paths.roots import CONTRACTS_REL
+from scripts.paths import contract_rel, contract_schema, current, role_rel
+
+LEXICON = "telemetry-lexicon.yaml"
+
+
+def contract_path(name: str, root: Path | None) -> Path:
+    """A contract as the release holds it, or the copy in a given tree."""
+    return contract_schema(name) if root is None else root / contract_rel(name)  # type: ignore[return-value]
+
+
+def project_file(role: str, root: Path | None) -> Path | None:
+    """A file that the project, or a given tree, may lack."""
+    path = (current().project_root if root is None else root) / role_rel(role)
+    return path if path.is_file() else None
 
 
 def tables(root: Path | None = None) -> tuple[str, ...]:
     """The telemetry contract tables: the lexicon registry plus the persona-findings contract outside the event journals."""
     from scripts.checks.contracts.validate_telemetry_field_realization import canonical_tables  # noqa: PLC0415 -- loads scripts.checks lazily
 
-    registered = canonical_tables() if root is None else canonical_tables(root / CONTRACTS_REL)
-    return (*registered, "telemetry_persona_findings")
+    return (*canonical_tables(contract_path(LEXICON, root).parent), "telemetry_persona_findings")
 
 
 _ADDRESS_RE = re.compile(
@@ -125,13 +137,15 @@ def _required_when_address(table: str, name: str, required_when: dict[str, Any])
     return f"{table}.{name}[" + ",".join(f"{k}={'|'.join(str(v) for v in required_when[k])}" for k in keys) + "]"
 
 
-def project_contracts(root: Path, registered_verbs: set[str]) -> list[FactRow]:
+def project_contracts(root: Path | None, registered_verbs: set[str]) -> list[FactRow]:
     """Rows for the five telemetry contracts; `registered_verbs` decides when a read-derived fact counts as served."""
-    contracts_dir = root / "docs" / "contracts"
+    contracts_dir = contract_path(LEXICON, root).parent
     rows: list[FactRow] = []
     from scripts.checks.contracts import _telemetry_field_owners as field_owners  # noqa: PLC0415 -- loads scripts.checks lazily
 
-    owners = field_owners.load_owners(root)
+    # Who owns an unwritten column is the project's own record: without one, the row names no owner.
+    has_owners = project_file(field_owners.ROLE, root) is not None
+    owners = field_owners.load_owners(current().project_root if root is None else root) if has_owners else {}
     for table in tables(root):
         path = contracts_dir / f"{table}.yaml"
         doc = load_contract(path)
@@ -140,7 +154,7 @@ def project_contracts(root: Path, registered_verbs: set[str]) -> list[FactRow]:
         raw_fields = raw.get("fields") or {}
         realization = field_owners.owned_block(table, raw.get("realization") or {}, owners)
         lines = _field_lines(path)
-        rel = f"docs/contracts/{table}.yaml"
+        rel = contract_rel(f"{table}.yaml")
         for name, spec in resolved.items():
             kind, owner, producers, derived_by = _kind_of(table, name, raw_fields.get(name) or {}, realization, spec)
             base = FactRow(

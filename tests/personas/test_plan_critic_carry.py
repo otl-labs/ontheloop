@@ -15,6 +15,7 @@ import yaml
 from scripts.personas import (
     critique_coupling,
     gate_check,
+    github_client,
     override,
     plan_critic_carry,
     plan_input,
@@ -59,6 +60,7 @@ class Api:
         self.checks: dict[str, list[dict[str, Any]]] = {}
         self.fail = ""
         monkeypatch.setattr(resolve_pr, "request", self.request)
+        monkeypatch.setattr(github_client, "request", self.request)
         monkeypatch.setattr(override, "app_id", lambda: APP_ID)
 
     def request(self, method: str, url: str, token: str | None, body: Any = None, accept: str = "") -> tuple[int, bytes]:
@@ -227,13 +229,16 @@ def test_a_carried_title_never_releases_a_standing_revise(main: Path) -> None:
     assert plan_critic_carry.merge_checks.standing([held, carry]) is held
 
 
-def test_the_gate_check_concludes_on_a_carried_head(tmp_path: Path, main: Path, api: Api) -> None:
+def test_the_gate_check_concludes_on_a_carried_head(
+    tmp_path: Path, main: Path, api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
     api.checks[A] = [_check(main)]
     body = post_verdict._carried_body(ROOT, RES, _decide(main, _plan())[1][0], "o/r", "t")
     work = tmp_path / "work"
     (work / "prepared").mkdir(parents=True)
     (work / "prepared" / "resolution.json").write_text(json.dumps(RES))
-    gate = {"applicable": [CRITIC], "awaited": [], "refusal": None}
+    gate = {"routes": [CRITIC], "changed": []}
+    monkeypatch.setattr(gate_check.merge_checks, "verdict_app_id", lambda text: APP_ID)
     (work / "prepared" / gate_check.GATE_FILE).write_text(json.dumps(gate))
     assert gate_check.planned(work, "o/r", "t", []) is None
     out = gate_check.planned(work, "o/r", "t", [body])

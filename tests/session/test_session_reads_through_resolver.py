@@ -8,8 +8,10 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+import yaml
 
 from scripts.checks.hygiene import _repo_paths, validate_file_location_roots
+from scripts.paths import contract_schema
 from scripts.session import (
     decision_renumber,
     file_router,
@@ -144,12 +146,14 @@ def test_dispatcher_probe_reads_the_project_region_and_cwd(outside: Path) -> Non
 
 
 def test_telemetry_facts_reads_the_lexicon_of_its_root(outside: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With no root given, the lexicon is the release's own, whatever the project holds under the same name (Decision 301)."""
     other = tmp_path / "other"
-    for root, term in ((outside, "resolved"), (other, "explicit")):
+    for root, term in ((outside, "project"), (other, "explicit")):
         lexicon = root / "docs/contracts/telemetry-lexicon.yaml"
         lexicon.parent.mkdir(parents=True)
         lexicon.write_text(f"planted: {term}\n", encoding="utf-8")
-    seen: list[tuple[Path, Any]] = []
+    seen: list[tuple[Path | None, Any]] = []
     monkeypatch.setattr(telemetry_facts, "project", lambda root, lexicon: seen.append((root, lexicon)) or [])
     assert (telemetry_facts.main(["zz"]), telemetry_facts.main(["zz"], root=other)) == (1, 1)
-    assert seen == [(outside, {"planted": "resolved"}), (other, {"planted": "explicit"})]
+    shipped = yaml.safe_load(contract_schema("telemetry-lexicon.yaml").read_text(encoding="utf-8"))
+    assert seen == [(None, shipped), (other, {"planted": "explicit"})]

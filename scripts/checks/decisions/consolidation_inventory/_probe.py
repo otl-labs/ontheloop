@@ -25,7 +25,7 @@ from scripts.checks.decisions.consolidation_inventory._model import (
     with_probe,
 )
 from scripts.checks.decisions.validate_supersession_annotations import extract_supersession_edges
-from scripts.paths import ProjectRootNotFound
+from scripts.paths import ENV_VAR, ProjectRootNotFound
 
 NODE_TIMEOUT_S = 900
 GIT_TIMEOUT_S = 120
@@ -84,8 +84,8 @@ def _run_group(cmd: list[str], cwd: Path, env: dict[str, str], timeout: float) -
     return False, out or "", err or "", proc.returncode
 
 
-def _env(extra_path: str | None = None) -> dict[str, str]:
-    env = {**os.environ, "OTL_VENV_PYTHON": sys.executable}
+def _env(tree: Path, extra_path: str | None = None) -> dict[str, str]:
+    env = {**os.environ, "OTL_VENV_PYTHON": sys.executable, ENV_VAR: str(tree)}
     if extra_path:
         env["PATH"] = extra_path + os.pathsep + env.get("PATH", "")
     return env
@@ -148,7 +148,8 @@ def _regenerate_index(wt: Path, info: dict[str, Any]) -> None:
     if not (wt / "scripts" / "decisions_index.py").exists():
         info["notes"].append("worktree has no scripts/decisions_index.py: index regeneration skipped")
         return
-    timed_out, _, err, rc = _run_group([sys.executable, "-m", "scripts.decisions_index", "--write"], wt, _env(), GIT_TIMEOUT_S)
+    command = [sys.executable, "-m", "scripts.decisions_index", "--write"]
+    timed_out, _, err, rc = _run_group(command, wt, _env(wt), GIT_TIMEOUT_S)
     if timed_out:
         raise ProbeError("scripts.decisions_index --write timed out")
     if rc != 0:
@@ -181,7 +182,7 @@ def _junit(wt: Path, targets: list[str], scratch: Path, tag: str) -> dict[str, b
         "-o",
         f"cache_dir={scratch / (tag + '-cache')}",
     ]
-    timed_out, _, _, _ = _run_group(cmd, wt, _env(), NODE_TIMEOUT_S)
+    timed_out, _, _, _ = _run_group(cmd, wt, _env(wt), NODE_TIMEOUT_S)
     if timed_out:
         raise ProbeError(f"the test-node pytest run timed out after {NODE_TIMEOUT_S} s")
     try:
@@ -210,7 +211,7 @@ def _run_record(wt: Path, check_id: str, stub_dir: str) -> bool:
         cwd = rerun.head_root()
     except ProjectRootNotFound as exc:
         raise ProbeError(f"record {check_id} has no project to run from: {exc}") from exc
-    timed_out, out, _, _ = _run_group(cmd, cwd, _env(stub_dir), rerun.RECORD_TIMEOUT_S)
+    timed_out, out, _, _ = _run_group(cmd, cwd, _env(cwd, stub_dir), rerun.RECORD_TIMEOUT_S)
     if timed_out:
         raise ProbeError(f"record {check_id} timed out after {rerun.RECORD_TIMEOUT_S} s")
     try:

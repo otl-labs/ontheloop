@@ -1,0 +1,221 @@
+schema_version: 7
+slug: telemetry-fact-index-ships
+intent: >-
+  A release holds the index behind the telemetry fact lookup, the command that our shipped modeling standard sends a reader to before
+  proposing a new telemetry field, and the lookup answers in a project that has none of this repository's files. Today the index stays
+  behind, and it reads contracts from the project that only a release has (rec-8075, the ninth group of rec-6718).
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V2
+plan_path: docs/plans/PLAN-telemetry-fact-index-ships.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8075 (ws-release-prep), split from rec-6718. No tier_item is targeted and no exit
+  criterion closes.
+closes_criteria: []
+cites: [dec:235, dec:282, dec:292, dec:301, dec:327]
+amends: []
+introduces: []
+scope:
+  - file: config/release/classification_rows.yaml
+    action: Modify
+    purpose: >-
+      One core_engine row for the folder scripts/telemetry_fact_index/, in the list's order. All four files of it serve the lookup, so no
+      file needs a row of its own.
+  - file: docs/contracts/release-classification.yaml
+    action: Modify
+    purpose: >-
+      One terse amendment_log row, first in the log, that names the plan. validate_release_classification asks for such a row whenever the
+      rows file changes. No rule and no other line changes.
+  - file: scripts/telemetry_fact_index/contracts.py
+    action: Modify
+    purpose: >-
+      Two small helpers, contract_path (the release's contract when no root is given, else the copy in the given tree) and project_file (a
+      project's file by role, or nothing when it is absent). The five telemetry contracts and the table list are read with the first; the
+      file of column owners is read only when it is there, and without it an unwritten column names no owner.
+  - file: scripts/telemetry_fact_index/sources.py
+    action: Modify
+    purpose: >-
+      The joins, the lexicon and the metadata-key registry are read with contract_path. The golden corpora are read only when the project
+      has the parser version registry that names them.
+  - file: scripts/telemetry_fact_index/__init__.py
+    action: Modify
+    purpose: project() takes a root or none, and its docstring says what each means.
+  - file: scripts/session/telemetry_facts.py
+    action: Modify
+    purpose: >-
+      With no root given, main() reads the release's lexicon and calls project() with none, in place of the project's root. render() prints
+      an owner line only for a row that has an owner.
+  - file: tests/release/test_telemetry_fact_index_ships.py
+    action: Create
+    purpose: The boundary on the live tree, equal answers in this repository, and the rows and the lookup in a project without our files.
+  - file: tests/session/test_session_reads_through_resolver.py
+    action: Modify
+    purpose: >-
+      test_telemetry_facts_reads_the_lexicon_of_its_root. With no root given it expects the release's lexicon, though the project holds
+      another under the same name; the case with a given root stays.
+bundled_recommendations: [rec-8075]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: A lookup that reads contracts and prints what matches; it takes no items from a source to act on.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - Every module of scripts/telemetry_fact_index/ is core_engine, and no edge of the release boundary's list names the package, as the importer or as the imported module.
+  - In this repository the index gives the same rows, field by field, with no root and with this repository as the root.
+  - In a project that has no docs/ and no tests/, the index gives every row that it gives here, except the metadata keys that only a golden corpus shows; the unwritten columns name no owner, and the lookup prints no owner line for them.
+  - In that project scripts.session.telemetry_facts finds the stored digest of a tool input, and exits 0.
+  - With no root given, the lookup reads the release's lexicon even where the project holds a file of the same name; with a root given, it reads that tree's.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The boundary and the buckets on the live tree, equal rows in this repository, and the rows and the lookup in a project without our files.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/release/test_telemetry_fact_index_ships.py::test_every_module_of_the_index_ships
+      tests/release/test_telemetry_fact_index_ships.py::test_no_shipped_code_imports_an_index_that_stays_here
+      tests/release/test_telemetry_fact_index_ships.py::test_in_this_repository_the_release_and_the_tree_give_the_same_rows
+      tests/release/test_telemetry_fact_index_ships.py::test_a_project_without_our_files_gets_every_declared_fact
+      tests/release/test_telemetry_fact_index_ships.py::test_the_lookup_answers_there
+      tests/session/test_session_reads_through_resolver.py::test_telemetry_facts_reads_the_lexicon_of_its_root
+    expected: exit 0; red before (the first file is absent; with both test files put on main's tree, all six tests fail).
+    fix_if: an edge is listed, a row is missing or a read still goes to the project; correct the read or the row, never the check or the test
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: telemetry-fact-index-ships
+  - step: 2
+    phase: pre-deploy
+    action: Against the merge base, only the edges into the package went and none is new. Run it on the committed build, after a fetch of origin/main.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import subprocess
+
+      from scripts.checks import _common
+      from scripts.checks.contracts import release_import_boundary as boundary
+
+
+      def git(*args):
+          return subprocess.run(["git", *args], capture_output=True, check=True, text=True, encoding="utf-8").stdout
+
+
+      base = git("merge-base", "HEAD", "origin/main").strip()
+      now, before = boundary.read_side(_common.ROOT).edges, boundary._base_side(_common.ROOT, base).edges
+      assert not now - before, now - before
+      into = {edge for edge in before if edge[1].startswith("scripts.telemetry_fact_index")}
+      assert before - now == into != set(), sorted(before - now)
+      print("only the edges into scripts.telemetry_fact_index are gone")
+      print(len(before), "edges before,", len(now), "now")
+      EOF
+    expected: exit 0 and the first line printed; red before (no edge has gone).
+    fix_if: an edge is new or another one went; correct the row or the import, never the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A claim about this branch's own diff; step 1 and the registered boundary check hold the result afterwards.
+  - step: 3
+    phase: pre-deploy
+    action: The suites of the index, the lookup, the session commands, the release table and the shipped text, and the checks that judge the table, the log, the path roles, a shipping module's paths, the shipped decisions and the telemetry contracts.
+    command: |-
+      set -e
+      bin/venv-python -m pytest -q -n 4 tests/telemetry_fact_index tests/test_session_telemetry_facts.py tests/session/test_session_reads_through_resolver.py tests/checks/hygiene/test_config_role_reads.py tests/checks/contracts/test_release_import_boundary.py tests/checks/contracts/test_validate_release_classification.py tests/checks/contracts/test_release_classification_headroom.py tests/release/test_shipped_contract_form.py
+      bin/venv-python - <<'EOF'
+      from scripts.checks import registry
+
+      failed = []
+      for name in ("validate_release_classification", "validate_release_import_boundary", "validate_project_configuration", "validate_file_location_roots", "validate_tier_b_membership", "validate_contract_drift", "validate_decision_id_patterns", "validate_shipped_decision_citations", "check_source_registry", "validate_telemetry_lexicon_tables", "validate_telemetry_field_realization"):
+          registry.resolve(name)(failed)
+      assert not failed, failed
+      EOF
+    expected: every command exits 0. The same suites and checks pass on main with main's own test files, because they hold what must stay true.
+    fix_if: a check or a test fails; correct the code, the row or the log row, never the assertion or the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Suites and checks that every full tier already runs.
+test_obligations:
+  - source: config/release/classification_rows.yaml
+    behavior: no edge of the release boundary has either end in the package
+    verification_step: 1
+    test_selector: tests/release/test_telemetry_fact_index_ships.py::test_no_shipped_code_imports_an_index_that_stays_here
+    red_green_expectation: red before (two edges), green after
+  - source: docs/contracts/release-classification.yaml
+    behavior: the amendment log names the plan and stays within its limits
+    verification_step: 3
+    test_selector: tests/checks/contracts/test_validate_release_classification.py
+    waiver_reason: One terse log row that changes no behaviour. validate_release_classification in the same step fails when the rows file changes without it.
+  - source: scripts/telemetry_fact_index/contracts.py
+    behavior: a project without our files gets every field of the five contracts from the release, with no owner named
+    verification_step: 1
+    test_selector: tests/release/test_telemetry_fact_index_ships.py::test_a_project_without_our_files_gets_every_declared_fact
+    red_green_expectation: red before (project() needs a root), green after
+  - source: scripts/telemetry_fact_index/sources.py
+    behavior: joins, lexicon facts and declared metadata keys come from the release, and absent golden corpora add no row and no error
+    verification_step: 1
+    test_selector: tests/release/test_telemetry_fact_index_ships.py::test_a_project_without_our_files_gets_every_declared_fact
+    red_green_expectation: red before (project() needs a root), green after
+  - source: scripts/telemetry_fact_index/__init__.py
+    behavior: no root gives the same rows as this repository's root, here
+    verification_step: 1
+    test_selector: tests/release/test_telemetry_fact_index_ships.py::test_in_this_repository_the_release_and_the_tree_give_the_same_rows
+    red_green_expectation: red before (project() needs a root), green after
+  - source: scripts/session/telemetry_facts.py
+    behavior: the lookup answers in a project without our files
+    verification_step: 1
+    test_selector: tests/release/test_telemetry_fact_index_ships.py::test_the_lookup_answers_there
+    red_green_expectation: red before (the lexicon is not in the project), green after
+weakening_dispositions:
+  - {candidate: "[assertion-changed] tests/session/test_session_reads_through_resolver.py::test_telemetry_facts_reads_the_lexicon_of_its_root", disposition: planned-change, cite: "acceptance_criteria[4]"}
+constraints:
+  - Nothing is loosened (Decision 235). The boundary check stays as it is. The one changed assertion still compares the whole call, with the release's lexicon in place of the project's.
+  - release-classification.yaml gets one terse amendment row (Decisions 282 and 327); no rule, pin or budget changes.
+  - A given root still means one tree for everything, as every existing test of the index uses it. What the lookup prints in this repository does not change.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Why this one: it waits for no open change. On dfaf8e7e shipping code holds 77 imports of modules that stay, and these are two. The build of PLAN-app-token-helper-ships takes one other, so the build measures again; no step holds a count."
+  - "The two edges: scripts.session.telemetry_facts imports the package, and scripts.checks.contracts.validate_telemetry_lexicon_tables imports parse_address from its contracts module. What the package imports ships already."
+  - "Settled by a blind consult (2026-12-31): ship the folder and read each shipped contract from the release (Decision 301), with the corpora optional. Refused: the row alone (the lookup would still fail in an adopter's copy), and keeping the lookup here (data-modeling-standard.yaml and telemetry-lexicon.yaml ship and name it). Audit row K09 did not read this folder."
+  - "The contracts the index reads are all release_schema_defaults. Two other inputs are a project's: role telemetry_field_owners (who owns a column that nothing writes) and role parser_versions, whose golden_index paths point into tests/."
+  - "Left as they are: the two shipped checks of the telemetry contracts (field realization, lexicon tables) judge the contracts in the project's tree, where they are edited."
+  - "Related and not part of it: rec-7098 (report owner gaps), rec-6648 and rec-6500 (the source line of a moved field). They edit contracts.py in other places."
+  - "Kept as they are: the graduated shards telemetry-fact-index-golden, telemetry-verb-outputs-declared, transcript-last-rows-unit, transcript-search-unit, transcript-slice-unit and session-reads-through-resolver, which name files in scope. No test they name is renamed, moved or removed."
+  - "Same files, open: PR 4204 (rec-7811) and PR 4245 (PLAN-code-reviewer-remove) edit both classification files, PR 2731 the contract, and the build of rec-8072 will edit both. They share only the top of the log and the list; whichever merges second takes main in and keeps every row. PR 4204 also moves scripts.paths; the import lines here follow whichever name main has."
+  - "Prototype: /mnt/project-files/project-config/rec-8075/PROTOTYPE.diff (outside the repository; made on dfaf8e7e). Steps 1 to 3 pass on it and step 2 prints 77 and 75. All 473 rows are the same, field by field, as on main. validate --pre finds only the changed assertion, which weakening_dispositions records."
+  - "tests/test_session_telemetry_facts.py kept: its queries, ranking and render cases reach the changed lines and must pass as they are."
+  - "selection_budget (2027-01-01): breadth_waived, declared here. 256 test files are selected, because telemetry_facts.py and the two release files feed many checks. red_overlap: clear; the build runs it again."
+  - "Nothing deploys: no changed path is in a Lambda manifest."
+  - "Decision 301 cl.2: the contract's destinations ledger sends config/session_capture/parser_versions.yaml to the release. The index reads it as a project file, because its role is project-rooted today; the change that moves it (rec-6115, T4.40 c47) re-points that read."
+  - "Decision-scout round 1 (885e2999a): FLAGS_FOUND, one NOTE, accepted as it is and answered by the line above. CITE dec:235, dec:282, dec:292, dec:301, dec:327. Decisions triaged: 283 of 283. Roadmap items intersected: 2; CONFLICT: 0; RELATED: 2. Serves: NS.7 3/5 -- A shipped command that the shipped modeling standard names will work in an adopter's own project, without this repository's files. It is an enabling step: no scale or data-plane boundary moves."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:efde03423cc5acb3f571df9df19f9f785079f6127b68785d3830da8c70e45657"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164313122698"
+    blocking: 0
+    nits: 5
+    category_consistency: []
+    findings:
+      - {id: "5d:scope[scripts/session/telemetry_facts.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/session/telemetry_facts.py].purpose", subject: "render() decides the owner line on row.owner, not on the composed label, which is never empty", disposition: build-note}
+      - {id: "5d:execution_steps", severity: nit, origin: judgement, anchor: "execution_steps", subject: "with no root, _golden_keys joins golden_index paths onto the project's root, where the parser version registry was found", disposition: build-note}
+      - {id: "11:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "that test compares addresses, less the corpus-only keys, and expects no owner on unwritten columns; whole rows are compared only for criterion 2", disposition: build-note}
+      - {id: "5d:verification_plan[step=3]", severity: nit, origin: judgement, anchor: "verification_plan[step=3]", subject: "the log row has four keys and a summary under 160 characters that names the plan; no older row changes", disposition: build-note}
+      - {id: "5d:context[Prototype]", severity: nit, origin: judgement, anchor: "context[Prototype]", subject: "the counts 77 and 75 are a past measurement; report what step 2 prints", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Before editing: list the edges into scripts.telemetry_fact_index on the base (release_import_boundary --list) and compare them with the two in context. A new importer is no reason to stop; a new import from the package to a module that stays is a plan defect."
+  - "The new test file first, with the five tests that step 1 names, and the changed expectation in tests/session/test_session_reads_through_resolver.py: a lexicon planted in the project is not read when no root is given. The new file reads _common.ROOT and never patches it, and takes this repository's path from its own location, because the fixture project changes what _common.ROOT returns."
+  - "scripts/telemetry_fact_index/contracts.py: LEXICON, contract_path and project_file; tables() and project_contracts() read the folder that contract_path(LEXICON, root) lies in; owners are {} when project_file finds no owners file."
+  - "scripts/telemetry_fact_index/sources.py: the three contract paths become names read with contract_path, and contract_rel gives the source labels, so no label changes; _golden_keys returns nothing when project_file finds no parser version registry, and a registry that names a missing corpus still raises."
+  - "scripts/telemetry_fact_index/__init__.py and scripts/session/telemetry_facts.py: the root may be none and is passed on as it is; render() prints the owner line only when the row has an owner."
+  - The row for the folder and the amendment row.
+  - "The graduation shard ontheloop/verification_registry/entries/telemetry-fact-index-ships.yaml: check_id and plan_slug telemetry-fact-index-ships, primitive_slot test_selector, guard_target scripts/telemetry_fact_index/contracts.py, graduated_at the build's date, graduated_by implement-agent, check_spec node_id the acceptance test."
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-8075; read it back as closed. rec-6718 stays open for the next groups.
+  - 'Report: what was implemented, verification results, and the counts step 2 prints'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.

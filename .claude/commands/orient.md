@@ -9,10 +9,12 @@ model: opus[1m]
 
 *Note: For the full orientation methodology (read-only contract, deliverable shape, overlap matrix spec, keystone sequencing, status-trusted-never-inferred rule), invoke your `orient` skill via the Skill tool.*
 
+Before Step 1, read the skill's guidance (`ontheloop/guidance/skills/orient.md`) as the skill says; it applies to this command as well.
+
 ## Step 1: Confirm Preflight Cache
 
 Check whether `ontheloop/.local/logs/.preflight-report.json` exists, is recent (< 2 hours old), and contains a
-`platform_roadmap.gate_evaluations` key. If any condition fails, refresh with the full projection:
+`platform_roadmap.gate_evaluations` key (or names `platform_roadmap` in `repository_sections.not_provided`). If any condition fails, refresh with the full projection:
 `bin/venv-python -m scripts.session.preflight --roadmap-detail full`.
 
 Full cache-only constraint, input-field semantics, and the in_progress field contract live in the
@@ -20,9 +22,15 @@ Full cache-only constraint, input-field semantics, and the in_progress field con
 
 ## Step 2: Load Inputs
 
+Read the report's `repository_sections` first. A key that its `unavailable` list names, or that the report lacks, is
+UNAVAILABLE, also where null otherwise means clear, and the rules for unavailable signals apply. The one exception is a key
+that its `not_provided` list names and `unavailable` does not: no section of the project provides that signal, so leave its
+row out and say so once; it is never a hard block. With no `repository_sections` key the report is old: re-run preflight
+once, and if the key is still missing, treat every absent signal as UNAVAILABLE.
+
 Read from the preflight cache (Step 1's file): `platform_roadmap.next_eligible`,
 `strategic_pending`, `in_progress` (field semantics in the skill's Inputs > In_progress entry
-fields), `blocked_on_cd`, `gate_evaluations`, `ratifiable_cds`, `realized_but_pending_cds`; `ci_rca_unresolved_recs`
+fields), `blocked_on_cd`, `gate_evaluations`; `ci_rca_unresolved_recs`
 (each entry carries `prior_deferrals`),
 `ci_rca_likely_resolved_recs`, `ci_rca_liveness_alert`, `forward_fix_recursion_alert`,
 `recent_main_commits`; and the Best-Practices signals `convergence_health`, `data_quality`,
@@ -42,17 +50,13 @@ bin/venv-python -m scripts.roadmap.priority_blockers <rec ids>
 ```
 
 For Section 7: `emergent_north_star`, the advisory bucket preflight computes from committed files
-only (Decision 243 clause 8).
+only (otl-243#c8).
 
-For `files_in_scope` (overlap matrix) and `depends_on` (keystone computation), use the typed-loader
-projection -- pure-local `scripts.roadmap.platform_roadmap.load()` import, no warehouse I/O, distinct from
-the banned `-m scripts.roadmap.platform_roadmap` module entrypoint. Keystone fan-out is a reverse query, so
+For `files_in_scope` (overlap matrix) and `depends_on` (keystone computation), run the typed-loader
+projection the guidance gives -- pure-local, no warehouse I/O. Keystone fan-out is a reverse query, so
 the extraction also emits a roadmap-wide `{id: depends_on}` index (cheap) alongside the
-candidate-scoped projection -- forward-only visibility over the ~9 candidates cannot answer it.
-Fall back to a full-file Read of `docs/ROADMAP-PLATFORM.yaml` on error:
-```bash
-bin/venv-python -c "import json; from scripts.roadmap.platform_roadmap import load; data=load('docs/ROADMAP-PLATFORM.yaml'); ids={i['id'] for k in ('next_eligible','in_progress','blocked_on_cd') for i in json.load(open('ontheloop/.local/logs/.preflight-report.json')).get('platform_roadmap',{}).get(k,[])}; proj=[t.model_dump(include={'id','files_in_scope','depends_on','related_candidate_decisions'}) for t in data.tier_items if t.id in ids]; depends_index={t.id: t.depends_on for t in data.tier_items}; print(json.dumps({'candidates': proj, 'depends_index': depends_index}))"
-```
+candidate-scoped projection -- forward-only visibility over the candidates cannot answer it.
+Fall back to a full-file Read of `docs/ROADMAP-PLATFORM.yaml` when there is none or on error.
 
 ## Step 3: Invoke the Orient Skill and Emit the Deliverable
 
@@ -72,8 +76,8 @@ See the skill's Deliverable Shape section for the full spec of each, except Sect
 | Preflight signal | Classification | Operator action |
 |---|---|---|
 | `ci_rca_unresolved_recs` null (`recs_read_status` != `ok`) | **HARD BLOCK -- UNAVAILABLE** | Print "CI-RCA UNAVAILABLE"; never render it as clear or zero. The next `/plan` blocks at commitment unless the human overrides. |
-| `ci_rca_unresolved_recs` non-empty | **HARD BLOCK** | List each rec (id, priority, title, its `prior_deferrals` line -- see below). The next `/plan` blocks overlapping work, and all work once a red is past its SLO (`scripts.ci_rca.red_overlap`, Decision 226); orient surfaces it. A High rec is Track A: route it to `docs/contracts/red-main-recovery.yaml` `procedure.fast_lane_repair`, never a zero-th `/plan` prompt. |
-| `ci_rca_likely_resolved_recs` non-empty | **SOFT PROMPT** | "LIKELY RESOLVED -- verify and close." Close-then-stamp: `bin/venv-python -m scripts.ops_data_portal --update-rec <id> --status closed --resolution '...' --closure-verdict satisfied --closure-approval-ref <operator approval ref>`, then `bin/venv-python -c "from scripts.ops_portal.ci_rca_lifecycle import stamp_fixed_by_sha; stamp_fixed_by_sha('<id>', '<merge-sha>')"` per `docs/contracts/ci-rca-lifecycle.yaml` `closure_dependency.manual_route`. |
+| `ci_rca_unresolved_recs` non-empty | **HARD BLOCK** | List each rec (id, priority, title, its `prior_deferrals` line -- see below). The next `/plan` blocks overlapping work, and all work once a red is past its SLO; orient surfaces it. Route a rec as the guidance says for its priority. |
+| `ci_rca_likely_resolved_recs` non-empty | **SOFT PROMPT** | "LIKELY RESOLVED -- verify and close." Close-then-stamp: `bin/venv-python -m scripts.ops_data_portal --update-rec <id> --status closed --resolution '...' --closure-verdict satisfied --closure-approval-ref <operator approval ref>`, then the stamp the guidance gives, if any. |
 | `ci_rca_liveness_alert` non-null | **HARD ALERT** | Main CI red >30 min with no rec. Triage immediately. |
 | `forward_fix_recursion_alert` non-null | **HARD ALERT** | 3+ ci-rca recs targeting same file in 24h. Triage immediately. |
 
@@ -83,27 +87,11 @@ If HARD BLOCK recs exist, note them prominently at the top of this section.
 
 **N >= 3 close-or-plan trigger**: once a rec's `prior_deferrals.count` reaches 3 or more, it has been deferred at least three times without closure -- do not defer it again by reflex.
 
-1. Side-effect guard clause, checked BEFORE anything runs: read the rec's `acceptance` string from its `ci_rca_unresolved_recs[].acceptance` preflight-report entry; it is probeable only when that `acceptance` string is read-only -- a grep, a read-only inspection, or a pytest selector. A pytest selector is read-only only after BOTH `-p no:cacheprovider` AND `--randomly-seed=0` are appended to its pytest segment: `pyproject.toml`'s `addopts` carries `--randomly-seed=last`, and pytest-randomly asserts the cacheprovider plugin is present (`hasattr(config, "cache")`) whenever the seed resolves to the literal string `last` -- so `-p no:cacheprovider` alone hard-errors (`INTERNALERROR`) on every pytest acceptance command in this repo. Overriding the seed to a concrete value sidesteps that assertion (pytest-randomly only touches `config.cache` when the option equals `last`) while the run still writes no `.pytest_cache`. Anything else is surfaced verbatim, unprobed, with the /plan prompt below.
-2. The bounded, timed probe (commits sourced from the preflight cache's `recent_main_commits` -- cache only, no fresh shell command):
-   ```
-   bin/venv-python -c "
-   import json, time
-   from scripts.rec_relevance import evaluate_rec_relevance
-   report = json.load(open('ontheloop/.local/logs/.preflight-report.json'))
-   rec = <the rec dict from ci_rca_unresolved_recs, acceptance taken from the report entry>
-   start = time.monotonic()
-   verdict, evidence = evaluate_rec_relevance(
-       rec, run_acceptance_probe=True, acceptance_timeout=120,
-       recent_commits=report['recent_main_commits'],
-   )
-   elapsed = time.monotonic() - start
-   timed_out = elapsed >= 0.95 * 120
-   print(verdict, evidence, elapsed, timed_out)
-   "
-   ```
+1. Side-effect guard clause, checked BEFORE anything runs: read the rec's `acceptance` string from its `ci_rca_unresolved_recs[].acceptance` preflight-report entry; it is probeable only when that `acceptance` string is read-only -- a grep, a read-only inspection, or a pytest selector. A pytest selector is read-only only after `-p no:cacheprovider` and every other flag the guidance names are appended to its pytest segment. Anything else is surfaced verbatim, unprobed, with the /plan prompt below.
+2. The bounded, timed probe the guidance gives, with commits sourced from the preflight cache's `recent_main_commits` -- cache only, no fresh shell command. Where it gives none, surface the `acceptance` string verbatim, unprobed, with the /plan prompt below.
 3. Three-way routing rule on the printed result:
-   - `verdict == "satisfied"` -> the SOFT PROMPT close-then-stamp route above, naming `stamp_fixed_by_sha`.
-   - `timed_out` true -> report "relevance probe did not complete (timed out at 120s)"; this is NOT evidence the rec is still unresolved -- surface the `acceptance` string verbatim and emit the /plan prompt marked inconclusive.
+   - `verdict == "satisfied"` -> the SOFT PROMPT close-then-stamp route above.
+   - `timed_out` true -> report "relevance probe did not complete (timed out at <limit>s)"; this is NOT evidence the rec is still unresolved -- surface the `acceptance` string verbatim and emit the /plan prompt marked inconclusive.
    - any other verdict -> name the verdict and emit the /plan prompt.
 
 ### Ad-hoc lane rendering (deliverable Section 6, trailing subsection)
@@ -111,11 +99,10 @@ If HARD BLOCK recs exist, note them prominently at the top of this section.
 Rendered AFTER the in_progress follow-on prompts, the eligible-item prompts and the overlap
 matrix (Section 6's own spec, in the skill) -- additive to and NEVER consuming the five roadmap
 `/plan` prompt slots. The ad-hoc prompts sit OUTSIDE the overlap matrix and the keystone ranking:
-they are rec-grain and carry no `files_in_scope`/`depends_on` to project (Decision 90; audit
-B1-R4 (b) "never competing for the five roadmap slots"). The lane renders id/title/parent only --
+they are rec-grain and carry no `files_in_scope`/`depends_on` to project (otl-090). The lane renders id/title/parent only --
 relevance is judged by `/plan`'s Recommendation Relevance Gate
 (`docs/contracts/recommendation-relevance.yaml#planning_gate_protocol`) when a prompt is RUN; no
-relevance verdict is computed or cached at preflight (Decision 55 surfacing-only, Decision 103).
+relevance verdict is computed or cached at preflight (otl-055 surfacing-only, otl-103).
 
 Cache-only: render from this Step's `followon_recs`, `open_critical_recs` and `priority_queue`
 plus `recs_read_status` -- never a rec-cache read or a DuckLake reader call. An absent key means
@@ -125,7 +112,7 @@ the preflight cache predates this lane -- say so and recommend re-running prefli
 and `priority_queue` are all empty AND `recs_read_status` is `ok`. When `recs_read_status` is
 anything else, render the subsection as DEGRADED naming that status instead of omitting it --
 mirroring the skill's `decision_conditions` degradation clause: a degraded read must never present
-as an empty lane (Decision 55). This DEGRADED guarantee covers the two REC keys only. The queue
+as an empty lane (otl-055). This DEGRADED guarantee covers the two REC keys only. The queue
 bucket is a declared residual: the preflight report carries no independent queue-read status
 (`priority_queue_source` derives from `creds_status` alone), so a failed per-table
 `ops_priority_queue` warm pull renders as an empty queue, indistinguishable from a genuinely empty
@@ -151,19 +138,19 @@ Render (within the total cap of 3):
 
 The one home of this rendering. Put the output of the Step 2 read at the top of Section 5: due pauses not yet raised
 and open blockers first, then the other paused recs and the raised-due count line. A read that exits non-zero renders
-as **UNAVAILABLE**, never as "no pauses" or "no blockers" (Decision 215).
+as **UNAVAILABLE**, never as "no pauses" or "no blockers" (otl-215).
 
-Call bound (Decision 88): one `recs_by_tag` page per 100 paused recs, read once more only when the pages came back
+Call bound (otl-088): one `recs_by_tag` page per 100 paused recs, read once more only when the pages came back
 short, plus one `recs_by_ids` call per 50 for their reasons, and one `recs_by_ids` call per 50 recs per level of the walk. This read is the one exception to the
 cache-only rule; it writes nothing, so "Write nothing" below is unchanged.
 
 ### Emergent North Stars rendering (deliverable Section 7)
 
-Advisory only (Decision 243 clause 8): the section shows where live Decisions may be converging on
+Advisory only (otl-243#c8): the section shows where live Decisions may be converging on
 an intent no north star records yet. It promotes, files and edits nothing; an entry changes only by
-the operator's confirmation (Decision 243 clause 6). Render from the cache's `emergent_north_star`
+the operator's confirmation (otl-243#c6). Render from the cache's `emergent_north_star`
 bucket only -- never recompute it, never read the decision files for it, and never copy one of its
-numbers into a rec, a Decision or a file (CD.47-r3: never a stored metric). An absent key means the
+numbers into a rec, a Decision or a file (never a stored metric). An absent key means the
 cache predates the section: say so and recommend re-running preflight. A bucket carrying `error`
 renders as one DEGRADED line naming it, never as "no candidates".
 

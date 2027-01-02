@@ -1,6 +1,6 @@
 # Metric filters + alarms of the platform-security-* IAM-change detector (rec-4044, Decision 202).
 #
-# Seven filter/alarm pairs on the trail's log group, all targeting the EXISTING agent-platform-alerts
+# Twelve filter/alarm pairs on the trail's log group, all targeting the EXISTING agent-platform-alerts
 # topic (Decision 39; the topic stays in terraform/personal and is referenced by ARN template only).
 #
 # Pattern rules (TestPlatformRoleIamChangeDetector enforces each):
@@ -21,7 +21,7 @@ locals {
     # policy attached to them (policy-version verbs carry no roleName). A denied call carries
     # requestParameters null, so it is matched on the role CloudTrail names in errorMessage
     # ("... on resource: role <name> because ...", or the older ":role/<name> ..." ARN form).
-    "platform-security-platform-role-iam-change" = "{ ($.eventSource = \"iam.amazonaws.com\") && ($.readOnly IS FALSE) && (($.requestParameters.roleName = %^[Pp][Ll][Aa][Tt][Ff][Oo][Rr][Mm][Dd][Ee][Vv]$|^[Pp][Ll][Aa][Tt][Ff][Oo][Rr][Mm][Aa][Dd][Mm][Ii][Nn]$%) || ($.errorMessage = %role.[Pp][Ll][Aa][Tt][Ff][Oo][Rr][Mm][Dd][Ee][Vv]\\s|role.[Pp][Ll][Aa][Tt][Ff][Oo][Rr][Mm][Aa][Dd][Mm][Ii][Nn]\\s%) || ((($.eventName = \"CreatePolicyVersion\") || ($.eventName = \"SetDefaultPolicyVersion\") || ($.eventName = \"DeletePolicyVersion\") || ($.eventName = \"DeletePolicy\")) && (($.requestParameters.policyArn = \"*:policy/agent-platform-github-ci-apply-boundary\") || ($.requestParameters.policyArn = \"*:policy/platform-security-detector-admin\")))) }"
+    "platform-security-platform-role-iam-change" = "{ ($.eventSource = \"iam.amazonaws.com\") && ($.readOnly IS FALSE) && (($.requestParameters.roleName = %^[Pp][Ll][Aa][Tt][Ff][Oo][Rr][Mm][Dd][Ee][Vv]$|^[Pp][Ll][Aa][Tt][Ff][Oo][Rr][Mm][Aa][Dd][Mm][Ii][Nn]$%) || ($.errorMessage = %role.[Pp][Ll][Aa][Tt][Ff][Oo][Rr][Mm][Dd][Ee][Vv]\\s|role.[Pp][Ll][Aa][Tt][Ff][Oo][Rr][Mm][Aa][Dd][Mm][Ii][Nn]\\s%) || ((($.eventName = \"CreatePolicyVersion\") || ($.eventName = \"SetDefaultPolicyVersion\") || ($.eventName = \"DeletePolicyVersion\") || ($.eventName = \"DeletePolicy\")) && (($.requestParameters.policyArn = \"*:policy/agent-platform-github-ci-apply-boundary\") || ($.requestParameters.policyArn = \"*:policy/agent-platform-github-ci-apply-role-boundary\") || ($.requestParameters.policyArn = \"*:policy/platform-security-detector-admin\")))) }"
 
     # Any denied IAM write, any role.
     "platform-security-denied-iam-write" = "{ ($.eventSource = \"iam.amazonaws.com\") && ($.readOnly IS FALSE) && ($.errorCode = \"AccessDenied*\") }"
@@ -63,6 +63,18 @@ locals {
     # global-event path every other alarm depends on is alive without depending on unrelated CI or
     # organic IAM traffic.
     "platform-security-iam-event-heartbeat" = "{ $.eventSource = \"iam.amazonaws.com\" }"
+
+    # Same pattern as agent-platform-org-security-admin-role-assumed in terraform/organization/trail.tf.
+    "platform-security-admin-role-assumed" = "{ (($.eventSource = \"sts.amazonaws.com\") && ($.eventName = \"AssumeRole\") && ($.requestParameters.roleArn = \"*:role/OrganizationAdmin\")) || (($.eventSource = \"signin.amazonaws.com\") && ($.eventName = \"SwitchRole\") && ($.additionalEventData.SwitchTo = \"*:role/OrganizationAdmin\")) }"
+
+    # Same pattern as agent-platform-org-security-signin-anomaly in terraform/organization/trail.tf.
+    "platform-security-signin-anomaly" = "{ (($.eventSource = \"signin.amazonaws.com\") && ($.eventName = \"ConsoleLogin\") && (($.responseElements.ConsoleLogin = \"Failure\") || ($.additionalEventData.MFAUsed != \"Yes\"))) || (($.userIdentity.type = \"IAMUser\") && ($.userIdentity.userName = \"org-admin-operator\") && ($.readOnly IS FALSE) && ($.eventSource != \"signin.amazonaws.com\") && ($.eventName != \"AssumeRole\")) }"
+
+    # Same pattern as agent-platform-org-security-policy-change in terraform/organization/trail.tf.
+    "platform-security-policy-change" = "{ (($.eventSource = \"iam.amazonaws.com\") && (($.eventName = \"PutRolePolicy\") || ($.eventName = \"PutUserPolicy\") || ($.eventName = \"PutGroupPolicy\") || ($.eventName = \"AttachRolePolicy\") || ($.eventName = \"AttachUserPolicy\") || ($.eventName = \"AttachGroupPolicy\") || ($.eventName = \"AddUserToGroup\") || ($.eventName = \"CreateAccessKey\") || ($.eventName = \"CreateRole\") || ($.eventName = \"UpdateAssumeRolePolicy\"))) || (($.eventSource = \"organizations.amazonaws.com\") && (($.eventName = \"AttachPolicy\") || ($.eventName = \"DetachPolicy\") || ($.eventName = \"UpdatePolicy\") || ($.eventName = \"DisablePolicyType\"))) }"
+
+    # Same pattern as agent-platform-org-security-root-activity in terraform/organization/trail.tf.
+    "platform-security-root-activity" = "{ ($.userIdentity.type = \"Root\") && ($.userIdentity.invokedBy NOT EXISTS) && ($.eventType != \"AwsServiceEvent\") }"
   }
 
   platform_security_metric_names = {
@@ -74,6 +86,10 @@ locals {
     "platform-security-ducklake-api-change"      = "DuckLakeApiChange"
     "platform-security-agent-session-iam-change" = "AgentSessionIamChange"
     "platform-security-telemetry-content-change" = "TelemetryContentChange"
+    "platform-security-admin-role-assumed"       = "AdminRoleAssumed"
+    "platform-security-signin-anomaly"           = "SigninAnomaly"
+    "platform-security-policy-change"            = "PolicyChange"
+    "platform-security-root-activity"            = "RootActivity"
   }
 
   platform_security_alarm_triage = "Read who changed what: CloudWatch Logs Insights on log group platform-security-cloudtrail -- fields eventTime, userIdentity.arn, eventName, requestParameters.roleName, errorCode, errorMessage, eventID | sort eventTime desc | limit 50. Console: https://${var.aws_region}.console.aws.amazon.com/cloudwatch/home?region=${var.aws_region}#logsV2:logs-insights"
@@ -188,6 +204,66 @@ resource "aws_cloudwatch_metric_alarm" "platform_security_telemetry_content_chan
   alarm_description   = "An IAM write named a telemetry-content-* role, or any identity (the approved telemetry-content-deploy job included) wrote the content reader function, or either was denied (Decision 270 cl.3). ${local.platform_security_alarm_triage}"
   namespace           = "PlatformSecurity"
   metric_name         = aws_cloudwatch_log_metric_filter.platform_security["platform-security-telemetry-content-change"].metric_transformation[0].name
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [local.platform_security_alerts_topic_arn]
+  ok_actions          = [local.platform_security_alerts_topic_arn]
+}
+
+resource "aws_cloudwatch_metric_alarm" "platform_security_admin_role_assumed" {
+  alarm_name          = "platform-security-admin-role-assumed"
+  alarm_description   = "OrganizationAdmin was assumed or switched to (every operator sitting alarms by design). ${local.platform_security_alarm_triage}"
+  namespace           = "PlatformSecurity"
+  metric_name         = aws_cloudwatch_log_metric_filter.platform_security["platform-security-admin-role-assumed"].metric_transformation[0].name
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [local.platform_security_alerts_topic_arn]
+  ok_actions          = [local.platform_security_alerts_topic_arn]
+}
+
+resource "aws_cloudwatch_metric_alarm" "platform_security_signin_anomaly" {
+  alarm_name          = "platform-security-signin-anomaly"
+  alarm_description   = "A failed or MFA-less console sign-in, or a non-read call by org-admin-operator outside sign-in other than AssumeRole. ${local.platform_security_alarm_triage}"
+  namespace           = "PlatformSecurity"
+  metric_name         = aws_cloudwatch_log_metric_filter.platform_security["platform-security-signin-anomaly"].metric_transformation[0].name
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [local.platform_security_alerts_topic_arn]
+  ok_actions          = [local.platform_security_alerts_topic_arn]
+}
+
+resource "aws_cloudwatch_metric_alarm" "platform_security_policy_change" {
+  alarm_name          = "platform-security-policy-change"
+  alarm_description   = "An IAM or Organizations policy change by any principal, denied attempts included. ${local.platform_security_alarm_triage}"
+  namespace           = "PlatformSecurity"
+  metric_name         = aws_cloudwatch_log_metric_filter.platform_security["platform-security-policy-change"].metric_transformation[0].name
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [local.platform_security_alerts_topic_arn]
+  ok_actions          = [local.platform_security_alerts_topic_arn]
+}
+
+resource "aws_cloudwatch_metric_alarm" "platform_security_root_activity" {
+  alarm_name          = "platform-security-root-activity"
+  alarm_description   = "Root user activity in this account outside AWS service events. ${local.platform_security_alarm_triage}"
+  namespace           = "PlatformSecurity"
+  metric_name         = aws_cloudwatch_log_metric_filter.platform_security["platform-security-root-activity"].metric_transformation[0].name
   statistic           = "Sum"
   period              = 300
   evaluation_periods  = 1

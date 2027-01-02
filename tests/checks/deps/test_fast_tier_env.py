@@ -7,7 +7,6 @@ TestConsoleScriptsRunFromFinalPath, which creates a real (offline) venv.
 from __future__ import annotations
 
 import os
-import re
 import runpy
 import subprocess
 import sys
@@ -24,6 +23,8 @@ import yaml
 from scripts.checks.deps import fast_tier_env as fte
 from scripts.checks.deps.fast_tier_harness_support import requirement_rels
 from scripts.checks.deps.package_install import EXTRAS, PACKAGE
+from scripts.ci.install_python import DEV, RUNTIME, SETS
+from scripts.ci.recorded_versions import INSTALLER_RE
 from scripts.paths import release_root
 from tests.fixtures.project_root import fixture_project  # noqa: F401
 
@@ -296,13 +297,17 @@ class TestEnvBuild:
     def test_pip_fallback_path(self, repo: Path, cache: Path, no_uv: None) -> None:
         runner = FakeRunner()
 
+        (repo / "requirements-dev.txt").write_text("ruff==1 \\\n    --hash=sha256:aa \\\n    --hash=sha256:bb\n    # via x\n")
+
         python, fp = _ensure(repo, cache, runner)
 
+        env = cache / fp
         assert runner.commands == [
-            [sys.executable, "-m", "venv", str(cache / fp)],
-            [str(python), "-m", "pip", "install", "-r", str(repo / "requirements-fast.txt"), *_recorded(repo)],
-            [str(python), "-m", "pip", "install", "-r", str(repo / "requirements-dev.txt"), *_recorded(repo)],
+            [sys.executable, "-m", "venv", str(env)],
+            [str(python), "-m", "pip", "install", "-r", str(env / "requirements-fast.txt"), *_recorded(env)],
+            [str(python), "-m", "pip", "install", "-r", str(env / "requirements-dev.txt"), *_recorded(env)],
         ]
+        assert (env / "requirements-dev.txt").read_text(encoding="utf-8") == "ruff==1\n    # via x\n"
 
     def test_reuses_a_matching_ready_stamp(self, repo: Path, cache: Path, use_uv: None) -> None:
         first = _ensure(repo, cache, FakeRunner())
@@ -497,13 +502,9 @@ class TestInstallSequenceMatchesCi:
         steps = workflow["jobs"]["pr-validate"]["steps"]
         step = next(s for s in steps if s.get("name") == "Install fast-tier dependencies only")
 
-        installed = [
-            m.group(1) for line in step["run"].splitlines() if "pip install" in line for m in re.finditer(r"-r\s+(\S+)", line)
-        ]
-
-        assert installed == list(requirement_rels())
-        assert re.findall(r"-c\s+(\S+)", step["run"]) == list(fte.constraint_rels())
-        assert re.findall(r"-e\s+\"(\S+)\"", step["run"]) == [PACKAGE + EXTRAS]
+        (call,) = INSTALLER_RE.finditer(step["run"])
+        assert SETS[call["set"]].files == requirement_rels()
+        assert (RUNTIME, DEV) == fte.constraint_rels()
 
     @pytest.mark.parametrize("uv", [True, False])
     def test_the_package_is_installed_last_from_its_own_checkout(
@@ -517,7 +518,8 @@ class TestInstallSequenceMatchesCi:
 
         fte.ensure_env(repo, cache_root=cache, runner=runner, today=DAY)
 
-        assert runner.commands[-1][-6:] == ["-e", f"{package}{EXTRAS}", *_recorded(repo)]
+        files = repo if uv else Path(runner.commands[0][-1])
+        assert runner.commands[-1][-6:] == ["-e", f"{package}{EXTRAS}", *_recorded(files)]
         assert "install" in runner.commands[-1]
         assert "-r" not in runner.commands[-1]
 

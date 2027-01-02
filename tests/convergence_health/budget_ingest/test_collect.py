@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import pytest
 
+from scripts.checks.deps import runner_speed
 from scripts.convergence_health import budget_ingest as bi
 
 from .conftest import _artifact, _budget_block, _caller_for, _fetcher_for
@@ -169,3 +170,16 @@ def test_collect_and_ingest_query_the_ci_repository(monkeypatch: pytest.MonkeyPa
     bi.ingest_budget_breaches(gh_caller=_capture, artifact_fetcher=archives, open_recs=[], resolved_recs=[], dry_run=True)
     assert len(captured) == 2
     assert all("repos/example-org/example-repo/" in url for url in captured)
+
+
+def test_each_episode_carries_its_runs_sample_or_none() -> None:
+    timed = {**_budget_block(), "test_s": 20.0, "escalation_s": 0.0}
+    timed["runner_speed"] = {"version": runner_speed.VERSION, "parse_ms": [runner_speed.USUAL_PARSE_MS * 2]}
+
+    scan = bi.collect_budget_episodes(
+        gh_caller=_caller_for([_artifact(1), _artifact(2)]),
+        artifact_fetcher=_fetcher_for({1: {"budget": timed}, 2: {"budget": _budget_block()}}),
+    )
+
+    first, second = (episode["sample"] for episode in scan["episodes"])
+    assert (first.kind, first.seconds, second) == ("code", 200.0, None)

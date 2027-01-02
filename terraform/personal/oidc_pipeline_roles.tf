@@ -1,9 +1,9 @@
-# GitHub Actions OIDC pipeline roles (planner, drift detection only + governed
+# GitHub Actions OIDC pipeline roles (drift-check AWS role + governed
 # Lambda deploy) -- split from oidc.tf (Decision 166 terraform-class grandfather drain,
 # PLAN-terraform-decompose-oidc-rename).
 #
 # ---------------------------------------------------------------------------
-# Planner role (scheduled drift detection, Decision 144; Decision 238 cl.6): one identity with ONE trust
+# Drift-check AWS role, github_ci_planner (Decision 144; Decision 238 cl.6): one identity with ONE trust
 # statement, the drift workflow on main. The PR-time plan runs under oidc_trusted_plan_role.tf and the
 # DuckLake artifact build under github_ci_pr.
 #

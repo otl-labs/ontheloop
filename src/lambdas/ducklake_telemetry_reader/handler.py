@@ -54,7 +54,7 @@ def _dsn_parameter() -> str:
 
 
 def _is_smoke(data_path: str) -> bool:
-    return data_path.rstrip("/") == rt.SMOKE_DATA_PATH.rstrip("/")
+    return rt.is_data_path(data_path, rt.SMOKE_DATA_PREFIX)
 
 
 def _no_ops_slot(force_reopen: bool = False) -> tuple[Any, dict[str, Any]]:

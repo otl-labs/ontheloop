@@ -60,7 +60,7 @@ def test_record_needs_deploy_and_installs_before_it_assumes() -> None:
     record = _doc()["jobs"]["record"]
     assert record["needs"] == ["gate", "build", "deploy"] and record["if"] == "needs.deploy.result == 'success'"
     steps = record["steps"]
-    install = next(i for i, s in enumerate(steps) if "pip install" in str(s.get("run", "")))
+    install = next(i for i, s in enumerate(steps) if "install_python.py" in str(s.get("run", "")))
     assume = next(
         i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("aws-actions/configure-aws-credentials@")
     )

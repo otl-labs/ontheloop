@@ -92,8 +92,9 @@ def build_stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, read_all: bo
     data = {SMOKE: tmp_path / "smoke-data", TELEMETRY: tmp_path / "telemetry-data"}
     data_paths = {schema: f"{path}/" for schema, path in data.items()}
     monkeypatch.setenv("PGPORT", str(port))
-    monkeypatch.setattr(rt, "TELEMETRY_PROD_DATA_PATH", data_paths[TELEMETRY])
-    monkeypatch.setattr(cl, "DATA_PATHS", {SMOKE: data_paths[SMOKE], TELEMETRY: data_paths[TELEMETRY]})
+    monkeypatch.setattr(
+        rt, "own_data_path", {cl.DATA_PREFIXES[schema]: path for schema, path in data_paths.items()}.__getitem__
+    )
     monkeypatch.setattr(ca, "EXTENSION_DIRECTORY", None)
     monkeypatch.setattr(la, "EXTENSION_DIRECTORY", None)
     monkeypatch.setattr(rt.ducklake_spike, "_set_s3_credentials", lambda con, profile=None: None)
@@ -126,7 +127,7 @@ def build_stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, read_all: bo
 
     def telemetry_catalog() -> dict[str, Any]:
         return ca.action_provision_telemetry_catalog(
-            {"meta_schema": TELEMETRY, "confirm": TELEMETRY, "data_path": rt.TELEMETRY_PROD_DATA_PATH}, None
+            {"meta_schema": TELEMETRY, "confirm": TELEMETRY, "data_path": data_paths[TELEMETRY]}, None
         )
 
     stage = SimpleNamespace(

@@ -1,0 +1,185 @@
+schema_version: 7
+implementation_declared: true
+slug: session-records-without-log-store
+intent: >-
+  The session metrics and the plan audit, two commands that a release ships, run without the S3 log store, which stays in this
+  repository. Each keeps its record in the clone's own log, with or without a configured bucket (rec-8077, the tenth group of rec-6718).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-session-records-without-log-store.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8077 (ws-release-prep), split from rec-6718. No tier_item is targeted and no exit
+  criterion closes.
+closes_criteria: []
+cites: [dec:235, dec:292, dec:295, dec:299]
+amends: []
+introduces: []
+scope:
+  - file: scripts/session/metrics.py
+    action: Modify
+    purpose: >-
+      The import of the log store and the append_jsonl function that chose between S3 and the clone go; main() writes the record with
+      append_line. The docstring says that a failed write of the record raises.
+  - file: scripts/roadmap/plan_audit.py
+    action: Modify
+    purpose: >-
+      The import of the log store and the S3 branch go; the scope-drift record is written with append_line. The docstring no longer says
+      that the command always exits 0, because a failed write of the record raises (rec-7081).
+  - file: tests/release/test_session_commands_without_log_store.py
+    action: Create
+    purpose: On the live tree no shipped module imports the log store, both commands ship and the store stays.
+  - file: tests/test_session_metrics.py
+    action: Modify
+    purpose: >-
+      test_a_configured_bucket_takes_the_record_under_the_same_key is replaced by
+      test_a_configured_bucket_leaves_the_record_in_the_clone, which runs main() with a bucket set.
+  - file: tests/test_plan_audit.py
+    action: Modify
+    purpose: >-
+      test_scope_drift_clean_run sets or clears S3_LOG_BUCKET in place of a patched backend. Both cases keep their ids and now expect the
+      one local write.
+  - file: tests/roadmap/test_roadmap_reads_through_resolver.py
+    action: Modify
+    purpose: One patch of the removed get_backend name goes; no assertion changes.
+bundled_recommendations: [rec-8077, rec-7081]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Two commands that each write one record about the session; neither takes items from a source to act on.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - No edge of the release boundary's list names scripts.s3_log_store; both commands stay core_engine and the store stays repository_only.
+  - With S3_LOG_BUCKET set, scripts.session.metrics writes its record once to the clone's session metrics log, and sends nothing to the store.
+  - With S3_LOG_BUCKET set or empty, the scope-drift run of scripts.roadmap.plan_audit writes its record once to the clone's plan audit log.
+  - The docstrings of both commands say that a failed write of the record raises and that the command then exits non-zero.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The boundary and the buckets on the live tree, and both commands' records with a bucket configured.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/release/test_session_commands_without_log_store.py::test_no_shipped_code_imports_the_log_store
+      tests/release/test_session_commands_without_log_store.py::test_the_commands_ship_and_the_store_stays
+      tests/test_session_metrics.py::test_a_configured_bucket_leaves_the_record_in_the_clone
+      tests/test_plan_audit.py::TestRunScopeDriftAudit::test_scope_drift_clean_run
+    expected: exit 0; red before (two named test nodes do not exist, and with the new test files on main's code the boundary test and both bucket cases fail).
+    fix_if: an edge is listed or a record is missing or sent to the store; correct the command, never the check or the test
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: session-records-without-log-store
+  - step: 2
+    phase: pre-deploy
+    action: Against the merge base, only the two edges into the log store went and none is new. Run it on the committed build, after a fetch of origin/main.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import subprocess
+
+      from scripts.checks import _common
+      from scripts.checks.contracts import release_import_boundary as boundary
+
+
+      def git(*args):
+          return subprocess.run(["git", *args], capture_output=True, check=True, text=True, encoding="utf-8").stdout
+
+
+      base = git("merge-base", "HEAD", "origin/main").strip()
+      now, before = boundary.read_side(_common.ROOT).edges, boundary._base_side(_common.ROOT, base).edges
+      store = "scripts.s3_log_store"
+      assert not now - before, now - before
+      assert before - now == {("scripts.session.metrics", store), ("scripts.roadmap.plan_audit", store)}, sorted(before - now)
+      print("only the two edges into scripts.s3_log_store are gone")
+      print(len(before), "edges before,", len(now), "now")
+      EOF
+    expected: exit 0 and the first line printed; red before (no edge has gone).
+    fix_if: an edge is new or another one went; correct the import, never the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A claim about this branch's own diff; step 1 and the registered boundary check hold the result afterwards.
+  - step: 3
+    phase: pre-deploy
+    action: The suites of both commands, their logs, the postflight that starts them and the log store, the two rules about the docstrings, and the checks that judge a shipping module's paths, the boundary and the log storage contract.
+    command: |-
+      set -e
+      bin/venv-python -m pytest -q -n 4 tests/test_session_metrics.py tests/test_plan_audit.py tests/test_session_session_logs.py tests/roadmap/test_roadmap_reads_through_resolver.py tests/session/postflight tests/test_session_postflight_decomposition.py tests/s3_log_store tests/checks/contracts/test_release_import_boundary.py
+      test "$(grep -lE 'a failed write of the (scope-drift )?record' scripts/session/metrics.py scripts/roadmap/plan_audit.py | wc -l)" -eq 2
+      ! grep -niE 'always exits? 0|exits 0 always' scripts/session/metrics.py scripts/roadmap/plan_audit.py
+      bin/venv-python - <<'EOF'
+      from scripts.checks import registry
+
+      failed = []
+      for name in ("validate_release_classification", "validate_release_import_boundary", "validate_project_configuration", "validate_file_location_roots", "validate_log_storage_registry", "validate_rec_write_paths"):
+          registry.resolve(name)(failed)
+      assert not failed, failed
+      EOF
+    expected: every command exits 0. On main the two docstring lines fail; the suites and the checks pass there with main's own test files, because they hold what must stay true.
+    fix_if: a check or a test fails; correct the code or the docstring, never the assertion or the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Suites and checks that every full tier already runs, and two wording claims about this diff.
+test_obligations:
+  - source: scripts/session/metrics.py
+    behavior: with a bucket configured the record is written once to the clone's log and nothing goes to the store
+    verification_step: 1
+    test_selector: tests/test_session_metrics.py::test_a_configured_bucket_leaves_the_record_in_the_clone
+    red_green_expectation: red before (the record goes to the store), green after
+  - source: scripts/roadmap/plan_audit.py
+    behavior: with a bucket configured or not, the scope-drift record is written once to the clone's log
+    verification_step: 1
+    test_selector: tests/test_plan_audit.py::TestRunScopeDriftAudit::test_scope_drift_clean_run
+    red_green_expectation: red before (the case with a bucket makes no local write), green after
+weakening_dispositions:
+  - {candidate: "[assertion-changed] tests/test_plan_audit.py::TestRunScopeDriftAudit::test_scope_drift_clean_run", disposition: planned-change, cite: "acceptance_criteria[2]"}
+  - {candidate: "[test-removed] tests/test_session_metrics.py::test_a_configured_bucket_takes_the_record_under_the_same_key", disposition: planned-change, cite: "acceptance_criteria[1]"}
+constraints:
+  - This reverses one promise on purpose. PLAN-session-logs-under-runtime-root (rec-6938) kept the same S3 keys for both records when a bucket is configured; from this build on, a configured bucket changes nothing for these two commands.
+  - No check is loosened (Decision 235). The two tests that held the S3 branch keep their question, where a record goes when a bucket is set, and expect the new answer.
+  - scripts/s3_log_store.py does not change. It is packed in a Lambda, and session preflight still reads through it.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Why this one: it waits for no open change, and no open pull request edits a file in scope (read 2027-01-01). No classification row changes, so it needs no turn on those files."
+  - "Settled by a blind consult (2027-01-01): both commands always write the clone's own log. Refused: shipping the store (release audit K12 keeps it here, its region is fixed in code, and it only logs a failed write, where append_line raises), an optional import (the boundary counts it), and a port (nobody reads either log)."
+  - "Nothing in the repository sets S3_LOG_BUCKET for these commands: session preflight sets it for its own process, and the workflows that set it run CI root-cause steps. It is unset in a cloud session (read 2027-01-01). UNPROVEN: whether a person sets it by hand elsewhere."
+  - "No code reads either log but the pruning of the local copies (scripts/postflight/housekeeping.py)."
+  - "rec-6716 stays open and separate: postflight starts metrics.py by path, so it fails at import there, and its fix or retirement waits for the operator. This plan helps neither way and blocks neither."
+  - "rec-7059 and rec-7075 stay open: the first is about the store's own fallback, which no command appends through after this build; the second owns the transport line of docs/contracts/log-storage.yaml, whose S3 half no local command uses after this build."
+  - "Kept as they are: the graduated shards preflight-report-under-runtime-root, resolver-roadmap-plan-tooling and session-reads-through-resolver, which name test files in scope. No test they name is renamed, moved or removed."
+  - "Prototype: /mnt/project-files/project-config/rec-8077/PROTOTYPE.diff (outside the repository; made on b3e94037). Steps 1 to 3 pass on it and step 2 prints 76 and 74. The build of rec-8075 takes two other edges, so the build measures again; no step holds a count."
+  - "Nothing deploys: no changed path is in a Lambda manifest."
+  - "Decision-scout round 1 (eddb1f911): NO_FLAGS. CITE dec:235, dec:292, dec:295. Decisions triaged: 283 of 283. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.1 2/5 -- Two shipped commands stop reaching a vendor store directly, so they run on any adopter's clone. It removes a coupling but adds or proves no port."
+  - "red_overlap: clear; selection_budget: within_budget, 16 test files (2027-01-01). The build runs red_overlap again."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:004c55b6f13cd30b67b668efe821cf2aab25a93e58d1d2d47701ab3832cc0558"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/164328507653"
+    blocking: 0
+    nits: 7
+    category_consistency: []
+    findings:
+      - {id: "5d:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "Both docstrings say that a failed write of the record raises and that the command exits non-zero; step 3's grep reads only the first half", disposition: build-note}
+      - {id: "5d:verification_plan[3].command", severity: nit, origin: mechanical, anchor: "verification_plan[3].command", subject: "Before merge measure the coverage of both commands against ontheloop/checks/coverage_baseline.yaml; on a drop add assertions, never touch the baseline", disposition: build-note}
+      - {id: "5d:weakening_dispositions[1]", severity: nit, origin: mechanical, anchor: "weakening_dispositions[1]", subject: "Keep at least three asserts in test_scope_drift_clean_run, so that its candidate stays assertion-changed", disposition: build-note}
+      - {id: "10:verification_plan[2].command", severity: nit, origin: judgement, anchor: "verification_plan[2].command", subject: "Base the branch on the fetched origin/main before step 2, so that a merged build of rec-8075 isn't counted", disposition: build-note}
+      - {id: "6:context[5]", severity: nit, origin: judgement, anchor: "context[5]", subject: "The transport line that rec-7075 owns is the locally_produced one in docs/contracts/log-storage.yaml; leave it", disposition: build-note}
+      - {id: "5d:scope[4].purpose", severity: nit, origin: judgement, anchor: "scope[4].purpose", subject: "The test keeps its node id and both cases run; the case ids may change with the parameter values", disposition: build-note}
+      - {id: "5d:cites", severity: nit, origin: judgement, anchor: "cites", subject: "Decision 299 is cited by the plan itself and belongs in cites; the scout's line names the three it added", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Before editing: list the edges into scripts.s3_log_store on the base (release_import_boundary --list) and compare them with the two that step 2 names. If another shipping module imports the store by then, stop: that is a plan defect."
+  - "The tests first: the new file with its two tests, the replaced test in tests/test_session_metrics.py, the changed cases in tests/test_plan_audit.py, and the one patch line in tests/roadmap/test_roadmap_reads_through_resolver.py. The metrics test stubs the store's _append_jsonl_s3 with a recorder, so it never reaches AWS, and runs main() in a fixture project."
+  - "scripts/session/metrics.py and scripts/roadmap/plan_audit.py as scope says. The import of scripts.session.session_logs stays as it is."
+  - "The graduation shard ontheloop/verification_registry/entries/session-records-without-log-store.yaml: check_id and plan_slug session-records-without-log-store, primitive_slot test_selector, guard_target scripts/session/metrics.py, graduated_at the build's date, graduated_by implement-agent, check_spec node_id tests/release/test_session_commands_without_log_store.py::test_no_shipped_code_imports_the_log_store."
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-8077 and rec-7081; read both back as closed. rec-6718 stays open for the next groups.
+  - 'Report: what was implemented, verification results, and the counts step 2 prints'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.

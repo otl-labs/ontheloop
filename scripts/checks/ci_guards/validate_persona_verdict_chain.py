@@ -38,6 +38,7 @@ from scripts.checks.ci_guards._persona_verdict_keyed import (
 )
 from scripts.checks.ci_guards._persona_verdict_post import CONDITION, FALLBACK_RESULTS, RUN_RESULTS, post_problems
 from scripts.checks.ci_guards._shared import is_sha_pinned
+from scripts.checks.misc.validate_persona_verdict_egress import LIGHT_INSTALL, light_install
 
 TRIGGER = ".github/workflows/persona-verdict-trigger.yml"
 VERDICT = ".github/workflows/persona-verdict.yml"
@@ -54,6 +55,7 @@ VERBS = frozenset(
         "review-context",
         "materialise",
         "work-out",
+        "gate",
         "post",
         "wake",
         "inference-smoke",
@@ -106,7 +108,7 @@ OVERRIDE_RUN_NAME = (
     "persona-verdict-override ${{ inputs.pr }} ${{ inputs.head_sha }} ${{ inputs.route }} "
     "${{ inputs.check_run_id }} ${{ inputs.ids_digest }}"
 )
-OVERRIDE_INPUTS = frozenset({"pr", "head_sha", "route", "check_run_id", "ids_digest"})
+OVERRIDE_INPUTS = frozenset({"pr", "head_sha", "route", "check_run_id", "ids_digest", "review_rec"})
 OVERRIDE_ENV = "persona-verdict-override"
 OVERRIDE_PERMISSIONS: dict[str, dict[str, str]] = {
     "render": {"contents": "read", "actions": "read", "checks": "read", "pull-requests": "read"},
@@ -116,10 +118,10 @@ OVERRIDE_RENDER_IF = (
     "(github.event_name != 'workflow_dispatch' || github.actor != 'otl-workflow-dispatcher[bot]') && "
     "(github.ref == 'refs/heads/main')"
 )
-OVERRIDE_PIP = "pip install pyyaml -c requirements.txt"
 _PREFLIGHT = "python3 -I scripts/ci/environment_reviewer_preflight.py "
 OVERRIDE_PYTHON = frozenset(
     {
+        LIGHT_INSTALL,
         _PREFLIGHT + "environment --environment persona-verdict-override --require-no-admin-bypass",
         _PREFLIGHT + "approvals --environment persona-verdict-override",
         "python3 -I scripts/personas/run.py override-render",
@@ -127,6 +129,7 @@ OVERRIDE_PYTHON = frozenset(
 )
 OVERRIDE_TOKEN_STEPS = frozenset({"reviewers-preflight", "approvals-preflight", "override-render"})
 POST_CONDITION = CONDITION
+_INSTALLS = re.compile(r"\bpip3?\s+install\b|install_python\.py")
 PYTHON_CMD = re.compile(r"(?:^|[\s;&|(`])(?:\S*/)?python[0-9.]*(?=$|[\s;&|)`])")
 TOKEN_REF = re.compile(
     r"github\s*(?:\.\s*token|\[\s*['\"]\s*token)|secrets\s*(?:\.\s*github_token|\[\s*['\"]\s*github_token)|"
@@ -379,16 +382,16 @@ def verdict_problems(
     return out
 
 
-def _override_step_problems(name: str, job: dict[str, Any]) -> list[str]:
+def _override_step_problems(name: str, job: dict[str, Any], install: str) -> list[str]:
     out: list[str] = []
-    pips = [str(s.get("run", "")).strip() for s in _steps(job) if "pip install" in str(s.get("run", ""))]
-    if name == "approve" and pips:
-        out.append(f"{OVERRIDE}: the approve job has a pip line")
-    if name == "render" and pips != [OVERRIDE_PIP]:
-        out.append(f"{OVERRIDE}: the render job's only pip line is not exactly {OVERRIDE_PIP!r}")
+    installs = [run for s in _steps(job) if _INSTALLS.search(run := str(s.get("run", "")).strip())]
+    if name == "approve" and installs:
+        out.append(f"{OVERRIDE}: the approve job has an install line")
+    if name == "render" and installs != [install]:
+        out.append(f"{OVERRIDE}: the render job's only install line is not exactly {install!r}")
     for step in _python_steps(job):
         if str(step.get("run", "")).strip() not in OVERRIDE_PYTHON:
-            out.append(f"{OVERRIDE}: job {name} python step {step.get('run')!r} is not one of the three pinned lines")
+            out.append(f"{OVERRIDE}: job {name} python step {step.get('run')!r} is not one of the pinned lines")
     for step in _steps(job):
         allowed = step.get("id") in OVERRIDE_TOKEN_STEPS
         for field in ("env", "with"):
@@ -401,7 +404,7 @@ def _override_step_problems(name: str, job: dict[str, Any]) -> list[str]:
     return out
 
 
-def override_problems(doc: dict[str, Any]) -> list[str]:
+def override_problems(doc: dict[str, Any], install: str) -> list[str]:
     out = _common_problems(OVERRIDE, doc, frozenset({"approve"}))
     on = _on(doc)
     if not (isinstance(on, dict) and set(on) == {"workflow_dispatch"}):
@@ -409,7 +412,7 @@ def override_problems(doc: dict[str, Any]) -> list[str]:
     else:
         inputs = _map(_map(on["workflow_dispatch"]).get("inputs"))
         if set(inputs) != OVERRIDE_INPUTS or any(_map(v).get("type") != "string" for v in inputs.values()):
-            out.append(f"{OVERRIDE}: the inputs are not exactly the five string inputs")
+            out.append(f"{OVERRIDE}: the inputs are not exactly the six string inputs")
     if doc.get("run-name") != OVERRIDE_RUN_NAME:
         out.append(f"{OVERRIDE}: run-name is not {OVERRIDE_RUN_NAME!r}")
     if doc.get("permissions") != {}:
@@ -426,7 +429,7 @@ def override_problems(doc: dict[str, Any]) -> list[str]:
         job = jobs[name]
         if job.get("permissions") != OVERRIDE_PERMISSIONS[name]:
             out.append(f"{OVERRIDE}: job {name} permissions differ from {OVERRIDE_PERMISSIONS[name]}")
-        out.extend(_override_step_problems(name, job))
+        out.extend(_override_step_problems(name, job, install))
     if "render" in jobs:
         if "environment" in jobs["render"]:
             out.append(f"{OVERRIDE}: the render job names an Environment")
@@ -511,7 +514,7 @@ def check_tree(root: Path) -> tuple[list[str], int]:
     for rel, fn in (
         (TRIGGER, lambda d: trigger_problems(d)),
         (VERDICT, lambda d: verdict_problems(d, evidence, workflows)),
-        (OVERRIDE, lambda d: override_problems(d)),
+        (OVERRIDE, lambda d: override_problems(d, light_install(root))),
     ):
         doc, err = _load(root, rel)
         if err:

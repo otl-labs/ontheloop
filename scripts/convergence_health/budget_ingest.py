@@ -77,6 +77,7 @@ from typing import Any, Callable, Optional, cast
 
 from scripts import repo_identity
 from scripts.checks._budget_recs import _find_open_budget_breach_rec, breach_acceptance
+from scripts.convergence_health import non_test_growth
 from scripts.convergence_health.approvals import _make_github_caller
 from scripts.convergence_health.budget_episode import episode_from, from_fork
 from scripts.rec_episode import find_recs
@@ -217,7 +218,7 @@ def collect_budget_episodes(
     warning was printed), `expired` (retention lapsed -- never downloaded), `fork` (the run came from
     another repository -- printed, never downloaded), `without_budget`
     (pre-#968 manifests), `unreadable` (corrupt archive or malformed JSON, reported loudly and
-    skipped) and `episodes`.
+    skipped) and `episodes`, each with its `sample` (None when the block holds no usable speed reading).
     """
     token = os.environ.get("GH_TOKEN", "") or os.environ.get("GITHUB_TOKEN", "")
     caller = gh_caller or _make_github_caller(token)
@@ -252,7 +253,7 @@ def collect_budget_episodes(
         if episode is None:
             without_budget += 1
             continue
-        episodes.append(episode)
+        episodes.append({**episode, "sample": non_test_growth.sample_from(budget or {}, artifact)})
 
     downloadable = scanned - expired - fork
     if downloadable and unreadable == downloadable:
@@ -542,6 +543,8 @@ def ingest_budget_breaches(
     )
     groups = sorted(_group_episodes(scan["episodes"]), key=lambda g: (g["branch"], g["dominant_phase"]))
 
+    samples = [episode.get("sample") for episode in scan["episodes"]]
+
     actions: list[dict[str, Any]] = []
     if groups and open_recs is None:
         open_recs = find_recs("budget_breach", profile=profile)
@@ -584,4 +587,5 @@ def ingest_budget_breaches(
         "groups": len(groups),
         "dry_run": dry_run,
         "actions": actions,
+        "growth": non_test_growth.warn(samples, portal_caller, open_recs, resolved_recs, profile, dry_run),
     }

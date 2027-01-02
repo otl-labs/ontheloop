@@ -12,12 +12,14 @@ import subprocess
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from scripts.decisions_md import decision_rels
+from scripts.paths import current, role, role_rel
+
 _DECISION_ID_RE = re.compile(r"^## Decision (\d+):", re.MULTILINE)
-_DECISION_FILES = ("docs/DECISIONS.md", "docs/DECISIONS_ARCHIVE.md")
 
 
-def index_bytes(path: str | Path = "docs/decisions-index.json") -> int:
-    return Path(path).stat().st_size
+def index_bytes(path: str | Path | None = None) -> int:
+    return (role("decisions_index") if path is None else Path(path)).stat().st_size
 
 
 def _git(root: Path, *args: str) -> str:
@@ -35,7 +37,7 @@ def _commit_before(root: Path, day: date) -> str:
 
 def _decision_ids(root: Path, rev: str) -> set[int]:
     ids: set[int] = set()
-    for rel in _DECISION_FILES:
+    for rel in decision_rels():
         proc = subprocess.run(
             ["git", "show", f"{rev}:{rel}"],
             cwd=root,
@@ -50,9 +52,9 @@ def _decision_ids(root: Path, rev: str) -> set[int]:
     return ids
 
 
-def entries_per_plan(window_days: int, as_of: date | None = None, root: str | Path = ".") -> tuple[int, int]:
+def entries_per_plan(window_days: int, as_of: date | None = None, root: str | Path | None = None) -> tuple[int, int]:
     """(new Decision entries, plan files added) over the first-parent window ending at as_of, inclusive."""
-    repo = Path(root)
+    repo = current().project_root if root is None else Path(root)
     anchor = as_of if as_of is not None else datetime.now(timezone.utc).date()
     start = anchor - timedelta(days=window_days) + timedelta(days=1)
     window = f"{start.isoformat()}..{anchor.isoformat()}"
@@ -70,7 +72,7 @@ def entries_per_plan(window_days: int, as_of: date | None = None, root: str | Pa
         "--pretty=format:",
         f"{base}..{end}",
         "--",
-        "docs/plans/PLAN-*.yaml",
+        f"{role_rel('plans')}PLAN-*.yaml",
     )
     plans = len({line for line in added.splitlines() if line.strip()})
     if plans == 0:

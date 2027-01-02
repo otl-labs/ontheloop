@@ -1,0 +1,208 @@
+schema_version: 7
+slug: override-clears-plan-critic
+intent: >-
+  The operator's existing GitHub override can clear a wrong REVISE from the plan critic (rec-6673), as rare break glass: each
+  use needs its own recommendation that reviews why it was needed, filed before the operator is asked, and the approval page
+  shows that review and how many overrides came before. Today no code names the plan critic's blocking findings, so its check
+  carries no record to override and the operator's only way past a wrong REVISE is a merge in the GitHub UI.
+plan_type: IMPLEMENTATION
+implementation_declared: true
+verification_tier: V3
+plan_path: docs/plans/PLAN-override-clears-plan-critic.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-6673 (Medium, ws-agents-in-github). It closes no roadmap criterion: T4.32's c6,
+  already met, is where the override came from.
+closes_criteria: []
+cites: ["dec:264", "dec:287", "dec:310", "dec:312"]
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/override.py
+    action: Modify
+    purpose: >-
+      EXTRACTORS holds plan_critic -> _fixture_extract, whose rule is the critic's too: the ids of the blocking findings of a
+      REVISE, else none. So post_verdict writes the verdict record on a critic REVISE and the override accepts it. render also
+      refuses a request whose INPUT_REVIEW_REC is not rec-NNNN, so its run never reaches the approval, and its page shows that
+      rec and earlier(): how many override runs of the route have succeeded. origin, approval, lookup, parse_title,
+      overridable and every title stay as they are.
+  - file: scripts/personas/override_request.py
+    action: Create
+    purpose: >-
+      The asking side, outside the code the gate loads; it only reads. --repo, --pr, --route and --review print the one gh api
+      dispatch command for the verdict that merge_checks.standing picks on the head, proved by origin(). It refuses unless the
+      review rec is open, tagged critic-override and names the head commit, so a rec filed for another head is refused, and when the head has no check, no record or no blocking id.
+    new_imports: [scripts.personas.override, scripts.session.merge_checks, src.common.ducklake_reader_client]
+  - file: .github/workflows/persona-verdict-override.yml
+    action: Modify
+    purpose: A sixth required string input, review_rec, handed to the render step as INPUT_REVIEW_REC. run-name, jobs, permissions and the Environment stay.
+  - file: scripts/checks/ci_guards/validate_persona_verdict_chain.py
+    action: Modify
+    purpose: OVERRIDE_INPUTS gains review_rec and its message says six
+  - file: docs/contracts/environment-reads.yaml
+    action: Modify
+    purpose: INPUT_REVIEW_REC's provider row, its entry on override.py::render, and a new amendment_log entry for both (field_add); one older entry compacted by scripts.checks.contracts.amendment_compact --write --rows 1 when it selects one (Decision 282)
+  - file: .claude/commands/plan.md
+    action: Modify
+    purpose: >-
+      One break-glass bullet in the Actions critique lane: an override needs the finding disputed with evidence, the consult's
+      answer (Decision 287), the operator's own words and an open review rec of its own, what that rec says and when it closes,
+      how to ask, and that only a reviewer of the Environment can approve, for that head only.
+  - file: tests/personas/test_override.py
+    action: Modify
+    purpose: >-
+      New node test_plan_critic_revise_has_a_registered_extractor (decision_scout and code_reviewer still have none). The shared
+      environment gains a review rec, the render test asserts it and the count, and two refusal cases lack a review.
+  - file: tests/personas/test_override_request.py
+    action: Create
+    purpose: >-
+      The path from the verdict job's own check to the cleared one (request, printed command, approval page, override body,
+      standing() moving to it), and the refusals: no review of its own, nothing to override; and the workflow's render step gets each field a request holds.
+    new_imports: [scripts.personas.override, scripts.personas.override_request, scripts.personas.post_verdict, scripts.personas.resolve_pr, scripts.session.merge_checks]
+  - file: tests/checks/ci_guards/test_validate_persona_verdict_chain.py
+    action: Modify
+    purpose: the extra-input case expects the message's six
+bundled_recommendations: [rec-6673]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - rec-6673's acceptance passes
+  - "Covers: a plan_critic REVISE posted after this build merges, on the pull request's current head. Not covered: a REVISE posted before it (its check holds no record), a decision_scout or code_reviewer verdict, a run that ended without a verdict."
+  - No override run reaches the approval without a review_rec of the form rec-NNNN, however it was dispatched, and the approval page shows it with the count of earlier overrides
+  - "The printed command is built only from an open rec tagged critic-override that names the head commit. Not covered (rec-8102): a hand-written dispatch naming a rec that is not such a review; the render job cannot read recommendations, so the operator sees the number."
+  - No Environment, approval check, job permission, merge rule or check title changes
+  - On a throwaway draft plan PR, the operator's approval turns a real plan_critic REVISE into a success check and the persona gate into a pass, while GitHub reports that the agent account cannot approve the run
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-6673's acceptance (its one node is the first below) and the whole path from the critic's REVISE to the cleared check
+    command: >-
+      bin/venv-python -m pytest "tests/personas/test_override.py::test_plan_critic_revise_has_a_registered_extractor"
+      "tests/personas/test_override.py::test_render_refusals"
+      "tests/personas/test_override_request.py::test_a_plan_critic_revise_is_asked_for_shown_and_cleared"
+      "tests/personas/test_override_request.py::test_no_override_is_asked_for_without_its_own_review"
+      "tests/personas/test_override_request.py::test_a_request_refuses_a_head_with_nothing_to_override"
+      "tests/personas/test_override_request.py::test_the_workflow_hands_render_each_field_a_request_holds" -q
+    expected: all pass; red before the change (the request module does not exist and plan_critic has no extractor)
+    expected_literals: [" passed"]
+    fix_if: a node fails; fix the module it exercises (override.py or override_request.py) or the workflow, never the test
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: plan-critic-revise-can-be-overridden
+  - step: 2
+    phase: pre-deploy
+    action: fast tier
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails; fix on the branch
+    hermetic: false
+    graduation: not-applicable
+  - step: 3
+    phase: post-deploy
+    action: >-
+      The build session (agent account; public GitHub reads, the DuckLake reader through the agent_platform profile, recs through the
+      ops portal) does one real override on a throwaway draft plan PR whose plan holds a planted defect: once its head reads
+      REVISE, file a review rec for it tagged critic-override that names the head and says it is a drill, run the command below and the command it prints, read the
+      waiting run's pending_deployments, ask the operator, who alone can approve it, then read the head's checks. Close the PR unmerged and
+      the drill's rec.
+    command: bin/venv-python -m scripts.personas.override_request --repo otl-labs/ontheloop --pr "$TEST_PR" --route plan_critic --review "$REVIEW_REC"
+    expected: >-
+      it prints one dispatch command; the waiting run's pending_deployments reads current_user_can_approve false for the agent
+      account and names the operator as its only reviewer, and its summary shows the review rec and the count; after the approval the head's newest persona-verdict/plan_critic
+      check is a success titled "REVISE overridden by" the operator, and persona-verdict-gate is a success
+    fix_if: >-
+      a refusal names the check that failed, so fix that; current_user_can_approve true means an agent could approve, so reject
+      the run, revert the build PR and tell the operator
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_due_days: 14
+    after_merge_reason: the verdict chain and the override workflow run main's code, so a real check carries the record only after the merge
+test_obligations:
+  - source: scripts/personas/override.py
+    behavior: a plan_critic REVISE yields its blocking ids
+    verification_step: 1
+    test_selector: tests/personas/test_override.py::test_plan_critic_revise_has_a_registered_extractor
+    red_green_expectation: red before (no extractor), green after
+  - source: scripts/personas/override.py
+    behavior: a request without a review rec is refused before the approval
+    verification_step: 1
+    test_selector: tests/personas/test_override.py::test_render_refusals
+    red_green_expectation: red before (the two cases without a review render), green after
+  - source: scripts/personas/override_request.py
+    behavior: a standing REVISE can be asked for with its own review, and is cleared by an approved override
+    verification_step: 1
+    test_selector: tests/personas/test_override_request.py::test_a_plan_critic_revise_is_asked_for_shown_and_cleared
+    red_green_expectation: red before (no such module), green after
+  - source: .github/workflows/persona-verdict-override.yml
+    behavior: the render step gets every field a request holds, the review rec included, each from its own input
+    verification_step: 1
+    test_selector: tests/personas/test_override_request.py::test_the_workflow_hands_render_each_field_a_request_holds
+    red_green_expectation: red before (no review_rec input), green after
+  - source: scripts/checks/ci_guards/validate_persona_verdict_chain.py
+    behavior: an override workflow whose inputs are not the six is refused
+    verification_step: 2
+    command: bin/venv-python -m scripts.validate --pre
+    red_green_expectation: test_red_fixture_is_refused[override-sixth-input] is red before (the message says five), green after
+  - source: docs/contracts/environment-reads.yaml
+    behavior: the new INPUT_REVIEW_REC read is declared with its provider and its reader
+    verification_step: 2
+    command: bin/venv-python -m scripts.validate --pre
+    red_green_expectation: validate_environment_reads is red while render reads an undeclared INPUT_REVIEW_REC, green once both rows are in
+constraints:
+  - Only the operator can approve; the persona-verdict-override Environment, its preflight, and the workflow's jobs, permissions and run-name are not edited
+  - scripts/personas/{scout_input,route,materialise,keyed_run,rescout,post_verdict}.py, scripts/persona_contracts/findings.py, config/persona_image.yaml and docs/contracts/personas/decision_scout.yaml are not edited
+  - The build PR needs the operator's GitHub approval (a workflow and security code) and does not merge while the decision scout's test window is open; the coordinator announces both ends
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Boundary agreed 2026-12-31 with the thread planning the scout's switch (rec-8063): the scout gets no override (rec-5758 records that choice), so rec-6673 closes on the plan critic alone. rec-6517 relies on standing() reading _override_form's titles, so they stay."
+  - "Cause (rec-6673): EXTRACTORS is empty, so post_verdict.overridable_output returns None for plan_critic and its check has no record. T4.32 c6's workflow has run four times, all on the fixture's predecessor (run 44350086050, 2026-11-18, approved by the operator)."
+  - "Who can approve, read 2026-12-31: that run's preflight printed reviewers=1 admin_bypass=false; the agent account holds push but not admin or maintain, and on a waiting run of the sibling approved-text Environment, same reviewer variable, GitHub answers current_user_can_approve false with the operator as the only reviewer. Every override run repeats the preflight before it waits. UNPROVEN for this Environment until step 3 (its settings API is closed to sessions)."
+  - "Operator, 2027-01-01, after choosing the approach: 'it should be a rare break glass with a review of why it had to be used every time it's utilised. we can't make it commonplace'. Hence the review rec, the count and the plan.md bullet."
+  - "Prototype on main at ce1574d3: /mnt/project-files/override-clears-plan-critic-rec-6673/prototype.patch; --pre ran on it (322 test modules, test half 448 s, non-test 165 s) with three failures, each since fixed in the patch and passed again on its own; no held file edited. e2e_real_revise.py there feeds a real critic reply (run 53021626136, PR 4228) through post, request, render and override: the persona gate goes from failed to passed. earlier() on GitHub today: 0 for plan_critic, 1 for the fixture."
+  - "Measured 2026-12-31 on the 45 newest plan PRs: 38 REVISE checks, 63 blocking ids, each REVISE with at least one."
+  - "Known and unchanged: rec-6535 (a re-run that repeats overridden ids re-posts the approval on that head)."
+  - "Overlap: PLAN-persona-chain-onto-resolver (unbuilt) also edits override.py and its test. The outdated-recs judge's build (PR 4194) edits route, materialise, post_verdict and findings, which this plan leaves alone; Release Prep's rec-7597 build (PR 4229) edits the install line of persona-verdict-override.yml, a line this plan leaves alone. The scout's switch (rec-8063) may edit the same plan.md lane. Whoever merges second brings main in."
+  - "Graduated shards unchanged (their files gain nodes, and the one edited case only expects six): persona-revise-override-and-titles kept, persona-verdict-fixture-run-units kept, persona-verdict-chain-shape kept, persona-verdict-wake-shape kept."
+  - "red_overlap 2026-12-31: clear. Selection: breach, test half predicted 314-1199 s against 1110 s (Decision 208), 212-807 s of it from validate_persona_verdict_chain.py, which pins the workflow's inputs and so cannot land apart from them; declared on the measured 448 s (Prototype line). BUILD NOTE: if CI's measured test half passes the allowance, stop and report to this plan's owner."
+  - "Decision-scout round 2 FLAGS_FOUND on dd2b0139; CITE dec:264, dec:287, dec:310, dec:312. Decisions triaged: 283 of 283. Roadmap items intersected: 5; CONFLICT: 0; RELATED: 5. Serves: NS.9 4/5. Its one NOTE (Decision 181, two gaps in 'each use needs its own review') is settled: a rec must name the head commit, and the hand-written dispatch is a declared residual (rec-8102). Moving override.py's approval reader onto the human_approval port stays rec-6265 (Decision 310 cl.6); earlier() is display only. An override is never carried to a later head (Decision 313 cl.3), so the deferral is recorded before asking."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:2ad2ef5a385086b1e3d5c8ce2107b59fbbae24403ae80b942ac681c917cbe258"}
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, scout_input_fingerprint: "v1:36e41741e7c0683d57f6458231dd6302accf2f535d8b658c75fef1e776d64cd7"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/164592077058
+    blocking: 1
+    nits: 5
+    findings:
+      - {id: "12n:scope[tests/checks/ci_guards/test_validate_persona_verdict_chain.py]", severity: blocking, origin: mechanical, anchor: "scope[tests/checks/ci_guards/test_validate_persona_verdict_chain.py]", subject: two near-cap files had no step for a crossing, disposition: fixed}
+      - {id: "12c-1:test_obligations[0]", severity: nit, origin: mechanical, anchor: "test_obligations[0]", subject: one row for two behaviors, disposition: fixed}
+      - {id: "12c-1:test_obligations[2]", severity: nit, origin: judgement, anchor: "test_obligations[2]", subject: nothing pinned the render step's value for the new input, disposition: fixed}
+      - {id: "5c:verification_plan[step=3]", severity: nit, origin: judgement, anchor: "verification_plan[step=3]", subject: the live step did not say who runs it, disposition: fixed}
+      - {id: "5d:verification_plan[step=1]", severity: nit, origin: judgement, anchor: "verification_plan[step=1]", subject: the step did not say which node is the rec's acceptance, disposition: fixed}
+      - {id: "12l:closes_criteria", severity: nit, origin: judgement, anchor: closes_criteria, subject: the phase read as a claim on T4.32, disposition: fixed}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/164597711719
+    blocking: 0
+    nits: 5
+    findings:
+      - {id: "12o:verification_plan[step=2]", severity: nit, origin: judgement, anchor: "verification_plan[step=2]", subject: "step 2 is the fast tier itself, diff-aware against origin/main, so it can never be a graduated record; read its label as a waiver", disposition: build-note}
+      - {id: "5d:verification_plan[step=3]", severity: nit, origin: judgement, anchor: "verification_plan[step=3]", subject: "record two facts in the proof: rec-6673's acceptance string (one node, test_plan_critic_revise_has_a_registered_extractor, when planned) and the waiting run's current_user_can_approve", disposition: build-note}
+      - {id: "5d:scope[scripts/personas/override_request.py]", severity: nit, origin: judgement, anchor: "scope[scripts/personas/override_request.py]", subject: "the code refuses a rec filed for another head; a rec whose text names two heads would pass for both, which is accepted", disposition: applied-wording}
+      - {id: "5d:verification_plan[step=1]", severity: nit, origin: judgement, anchor: "verification_plan[step=1]", subject: "when a step 1 node fails, fix the module it exercises (override.py or override_request.py) or the workflow, never the test", disposition: applied-wording}
+      - {id: "10:context[red_overlap 2026-12-31]", severity: nit, origin: judgement, anchor: "context[red_overlap 2026-12-31]", subject: "the prototype's test half measured 448 s of 1110 s; if CI's still passes the allowance, the stop is the decided outcome and the plan's owner picks the relief", disposition: build-note}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Measure on the build base with plan_obligations --plan: validate_persona_verdict_chain.py (484 of 500 SLOC when planned) and its test (498). The edits to both keep the line count, so a crossing comes from main: stop and report it to this plan's owner, never raise a budget"
+  - "Apply the scope edits (prototype: see context)"
+  - "Execute Verification Plan steps 1-2 -- loop until pass; on unrecoverable failure stop and RCA (Decision 55)"
+  - "Set implementation_declared: true in this plan in the build PR. No Resolves trailer on the build PR (proof-gated plan)"
+  - "After the merge run step 3 and open the proof PR, whose merge carries Resolves: rec-6673"
+rollback: Revert the build PR; the critic's check then carries no record and the override refuses it, as today.

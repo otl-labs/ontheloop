@@ -32,6 +32,7 @@ contract:
 
 amendment_log:
   - {date: "2026-12-30", semantic_break: false, change_class: correction, summary: "PLAN-applies-wait-for-approval (Decision 329)"}
+  - {date: "2026-12-27", semantic_break: false, change_class: prose_improvement, summary: "PLAN-clear-role-and-agent-titles (rec-7435): github_ci_planner is written drift-check AWS role; no value changes."}
   - {date: "2026-12-26", semantic_break: true, change_class: correction, summary: "PLAN-drift-check-reads-plan (rec-4255, rec-4631): only acting drift turns the record red; unexpected_drift_alert added."}
   - {date: "2026-12-25", semantic_break: false, change_class: correction, summary: "PLAN-pull-request-package-prefix (rec-6662): a pull request's packages go to lambda-packages/pr/; only main's jobs write the keys an apply reads."}
   - {date: "2026-12-24", semantic_break: false, change_class: correction, summary: "PLAN-planner-drift-session-only (rec-6600): github_ci_planner is trusted by the drift workflow on main alone."}
@@ -131,7 +132,7 @@ speculative_plan_and_apply_the_saved_plan:
   tfplan_s3_prefix: >-
     `s3://agent-platform-data-lake/tfplan/personal/<pr>/<pr-head-sha>.bin` -- written by the trusted plan job under agent-platform-github-ci-trusted-plan (Decision 238). Read is `github_ci_apply` via its existing `DataLakeObjectIO` bucket-wide grant.
   capability_split: >-
-    (github_ci_pr vs the planner role) `github_ci_pr`: convergence record
+    (github_ci_pr vs the drift-check AWS role) `github_ci_pr`: convergence record
     read, provider-mirror read, DuckLake build inputs read, PutObject on that build's own object names under lambda-packages/pr/ (rec-6598, rec-6662; the ducklake-artifacts job runs under it since rec-6599), DuckLake invoke. No tfstate read (fork-safe;
     simulate-principal-policy returns implicitDeny on s3:GetObject tfstate/...). `github_ci_planner`:
     the drift workflow on main alone (see planner_main_sub_iam below); no pull request subject since rec-6600 (Decision 238 cl.6).
@@ -143,7 +144,7 @@ speculative_plan_and_apply_the_saved_plan:
     `github_ci_plan` + `github_ci_drift`) is IAM-sensitive -- the guard exits 2 and routes to the
     `tf-gated-apply` Environment (Decision 92; approve in GitHub Actions). Slice E's T2.48
     inversion made gated `iam:CreateRole` executable for a new boundary-carrying
-    `agent-platform-*` role -- planner + deploy both declare the mandatory boundary in HCL, so
+    `agent-platform-*` role -- github_ci_planner + github_ci_deploy both declare the mandatory boundary in HCL, so
     the gated create succeeds with no admin-apply detour. The drift workflow's
     `continue-on-error` on the assume-role step covers any residual bootstrap window; the trusted plan job has none.
 
@@ -162,7 +163,7 @@ alarm_only_scheduled_drift_detection:
       Any other exit 1 is a genuine error: the run fails loudly; no rec is filed and no red flip
       occurs (drift != error).
   native_lock_coexistence: >-
-    The drift plan runs -lock=true -lock-timeout=120s. The planner role's main-sub statement has
+    The drift plan runs -lock=true -lock-timeout=120s. The drift-check AWS role's policy has
     s3:PutObject + s3:DeleteObject scoped to the EXACT lock object key
     tfstate/personal/sandbox/terraform.tfstate.tflock (terraform's conditional-put acquire +
     delete release), and NO write on the state object terraform.tfstate itself. Serialisation
@@ -184,7 +185,7 @@ alarm_only_scheduled_drift_detection:
     difference; no log may print them, because a digest can confirm a guess at a value. The metric
     AgentPlatform/ConvergenceHealth UnexpectedDriftFound drives the alarm agent-platform-unexpected-drift-found
     (terraform/personal/unexpected_drift_alarm.tf), put with the branch CI role; the list is written with the drift
-    job's own planner credentials.
+    job's own drift-check AWS role credentials.
   drift_never_writes_green: >-
     Green is written solely by a converged apply (terraform-apply-sandbox), so a clean drift
     cycle can never mask a prior apply-failure red. The convergence writer set is now
@@ -219,7 +220,7 @@ convergence_anchor:
     the CI roles -- T2.49 / DEP-12 merged the former github_ci_drift writer into
     github_ci_planner's main-sub statement, enforced in oidc.tf /
     terraform/bootstrap/github_ci_apply.tf by ConvergenceRecordWrite on each writer (apply:
-    Wave 1; planner: T2.49, fail-closed), the explicit DenyConvergenceRecordWrite on
+    Wave 1; drift-check AWS role: T2.49, fail-closed), the explicit DenyConvergenceRecordWrite on
     github_ci_branch (the branch role keeps read, never writes/deletes the record), and the PR
     role's read-only S3ReadConvergenceRecord. This is the integrity anchor -- a commit status
     alone is spoofable. (The residual admin / platform_breakglass write path is not yet
@@ -230,7 +231,7 @@ convergence_anchor:
     local.convergence_writer_session_name) IS human-gate-protected (a trust edit is
     IAM-sensitive, and the CI apply role may not make it on this role: an admin split-apply,
     Decision 223 cl.4). BUT
-    ConvergenceRecordWrite's aws:userid condition lives in the planner's INLINE policy -- an
+    ConvergenceRecordWrite's aws:userid condition lives in that role's INLINE policy -- an
     in-budget UPDATE on a boundary-carrying role passes the guard (T2.25), so NO second approval
     asks about it. Its real protection is the standing check
     scripts/checks/iam_tf/validate_convergence_writer_isolation.py (validate --pre/full), which

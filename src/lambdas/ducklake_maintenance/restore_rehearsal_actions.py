@@ -25,8 +25,7 @@ EPHEMERAL_SUFFIX = "-restore-rehearsal-ephemeral"
 META_SCHEMA = "ducklake_ops"
 STEPS = ("restore", "rewrite", "verify", "prod_checksum", "duckdb_copy", "write_probe", "teardown_scratch")
 _RUN_ID_RE = re.compile(r"^[a-z0-9_]{1,64}$")
-_BUCKET = rt.SMOKE_DATA_PATH.split("/")[2]
-_PROD_OPS_DATA_PATH = f"s3://{_BUCKET}/ducklake/"
+_OPS_DATA_PREFIX = "ducklake/"
 _PATH_TABLES = ("ducklake_schema", "ducklake_table", "ducklake_data_file", "ducklake_delete_file")
 
 
@@ -35,7 +34,7 @@ class RestoreRehearsalRefused(RuntimeError):
 
 
 def scratch_prefix(run_id: str) -> str:
-    return f"{rt.SMOKE_DATA_PATH}restore-rehearsal/{run_id}/"
+    return rt.own_data_path(f"{rt.SMOKE_DATA_PREFIX}restore-rehearsal/{run_id}/")
 
 
 def parse_target_dsn(uri: str) -> dict[str, str]:
@@ -224,9 +223,9 @@ def _catalog_tables(dsn: dict[str, str]) -> list[tuple[str, str]]:
 def _scratch_keys(prefix_path: str) -> set[str]:
     import boto3  # noqa: PLC0415
 
-    key_prefix = prefix_path.split("/", 3)[3]
+    bucket, key_prefix = prefix_path.split("/", 3)[2:]
     keys: set[str] = set()
-    for page in boto3.client("s3").get_paginator("list_objects_v2").paginate(Bucket=_BUCKET, Prefix=key_prefix):
+    for page in boto3.client("s3").get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=key_prefix):
         keys.update(obj["Key"] for obj in page.get("Contents", []))
     return keys
 
@@ -273,7 +272,7 @@ def _step_prod_checksum(event: dict[str, Any]) -> dict[str, Any]:
     tables = [(str(s), str(t)) for s, t in event.get("tables", [])]
     con = rt.open_connection(
         dsn=rt.fetch_dsn(),
-        data_path=_PROD_OPS_DATA_PATH,
+        data_path=rt.own_data_path(_OPS_DATA_PREFIX),
         meta_schema=META_SCHEMA,
         extension_directory=EXTENSION_DIRECTORY,
         read_only=True,
@@ -315,7 +314,8 @@ def _step_write_probe(event: dict[str, Any], dsn: dict[str, str], prefix: str) -
     relative = path[len(data_path) :] if path.startswith(data_path) else None
     exists = False
     if in_scratch:
-        found = boto3.client("s3").list_objects_v2(Bucket=_BUCKET, Prefix=path.split("/", 3)[3], MaxKeys=1)
+        bucket, key = path.split("/", 3)[2:]
+        found = boto3.client("s3").list_objects_v2(Bucket=bucket, Prefix=key, MaxKeys=1)
         exists = found.get("KeyCount", 0) > 0
     conn = _connect(dsn)
     try:
@@ -336,10 +336,11 @@ def _step_teardown_scratch(prefix: str) -> dict[str, Any]:
     import boto3  # noqa: PLC0415
 
     client, deleted = boto3.client("s3"), 0
-    for page in client.get_paginator("list_objects_v2").paginate(Bucket=_BUCKET, Prefix=prefix.split("/", 3)[3]):
+    bucket, key_prefix = prefix.split("/", 3)[2:]
+    for page in client.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=key_prefix):
         batch = [{"Key": o["Key"]} for o in page.get("Contents", [])]
         if batch:
-            client.delete_objects(Bucket=_BUCKET, Delete={"Objects": batch, "Quiet": True})
+            client.delete_objects(Bucket=bucket, Delete={"Objects": batch, "Quiet": True})
             deleted += len(batch)
     return {"deleted_objects": deleted}
 

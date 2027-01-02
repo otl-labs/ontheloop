@@ -190,26 +190,29 @@ def _commits(repo: str, token: str | None, number: int) -> list[str]:
 
 
 def prior(repo: str, token: str | None, number: int, route_id: str, head_sha: str) -> Prior | str:
-    """(input record, v1 record or None, finding titles, check run id) of the last verdict-App check, or a reason."""
+    """(input record, v1 record or None, finding titles, run id) of the check deciding the last checked head, or a reason."""
     try:
         app = override.app_id()
         shas = _commits(repo, token, number)
         if not shas or shas[0] != head_sha:
             return "unreadable"
         for sha in shas[:SCAN_COMMITS]:
-            query = f"check_name={urllib.parse.quote(f'persona-verdict/{route_id}', safe='')}&per_page=100"
+            query = f"check_name={urllib.parse.quote(f'persona-verdict/{route_id}', safe='')}&filter=all&per_page=100"
             listed = resolve_pr.get_json(f"/repos/{repo}/commits/{sha}/check-runs?{query}", token)
-            rows = listed.get("check_runs") if isinstance(listed, dict) else None
+            rows = listed["check_runs"]
+            if listed["total_count"] > len(rows):
+                return "unreadable"
             mine = [
                 r
-                for r in rows or []
+                for r in rows
                 if isinstance(r, dict)
                 and r.get("name") == f"persona-verdict/{route_id}"
                 and isinstance(r.get("id"), int)
                 and (r.get("app") or {}).get("id") == app
             ]
-            if mine:
-                return _read_prior(max(mine, key=lambda r: r["id"]), route_id, sha)
+            decides = merge_checks.standing(mine)
+            if decides is not None:
+                return _read_prior(dict(decides), route_id, sha)
     except Exception:  # noqa: BLE001 - every API or contract error routes the persona
         return "unreadable"
     return "missing"

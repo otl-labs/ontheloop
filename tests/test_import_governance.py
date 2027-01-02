@@ -221,6 +221,14 @@ class TestCheckLockfileSync:
         assert not in_sync
         assert "mcp<2,>=1.28.0 rejects 2.0.0" in msg
 
+    @pytest.mark.parametrize(("pin", "expected"), [("1.29.0", "pins all"), ("2.0.0", "mcp<2,>=1.28.0 rejects 2.0.0")])
+    def test_pins_with_hashes_are_read(self, tmp_path: Path, pin: str, expected: str) -> None:
+        """pip-compile --generate-hashes ends the pin's line with a backslash and lists the hashes below it."""
+        pins = f"mcp=={pin} \\\n    --hash=sha256:aa \\\n    --hash=sha256:bb\n    # via x\n"
+        in_sync, msg = self._gate(tmp_path, "mcp>=1.28.0,<2\n", pins)
+        assert in_sync == (expected == "pins all")
+        assert expected in msg
+
     def test_constraint_option_line_is_not_a_declaration(self, tmp_path: Path) -> None:
         """requirements-dev.in's leading `-c requirements.txt` is an option, never a floor."""
         in_sync, msg = self._gate(
@@ -249,7 +257,7 @@ class TestCheckLockfileSync:
         pin_line = next(
             line for line in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines() if line.startswith("mcp==")
         )
-        pin = Version(pin_line.split("==")[1].strip())
+        pin = Version(pin_line.split("==")[1].strip(" \\"))
         assert pin in Requirement(declaration).specifier, f"declared floor {declaration!r} rejects compiled pin {pin}"
 
     @pytest.mark.parametrize("requirements_file", ["requirements.in", "requirements-fast.txt"])
@@ -263,7 +271,7 @@ class TestCheckLockfileSync:
         pin_line = next(
             line for line in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines() if line.startswith("mcp==")
         )
-        pin = Version(pin_line.split("==")[1].strip())
+        pin = Version(pin_line.split("==")[1].strip(" \\"))
         assert Version(f"{pin.major + 1}.0.0") not in Requirement(declaration).specifier
 
     def test_pytz_is_a_direct_requirement_not_a_transitive_survivor(self) -> None:
@@ -288,10 +296,11 @@ class TestCheckLockfileSync:
 
         compiled = (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
         pin_index = next(i for i, line in enumerate(compiled) if line.startswith("pytz=="))
-        pinned = Version(compiled[pin_index].split("==")[1].strip())
+        pinned = Version(compiled[pin_index].split("==")[1].strip(" \\"))
         assert pinned in specifier, f"compiled pin {pinned} does not satisfy requirements.in {specifier}"
-        assert compiled[pin_index + 1].strip() == "# via -r requirements.in", (
-            f"pytz must be pinned as a direct requirement, not a transitive survivor: got {compiled[pin_index + 1]!r}"
+        source = next(line for line in compiled[pin_index + 1 :] if "--hash=" not in line)
+        assert source.strip() == "# via -r requirements.in", (
+            f"pytz must be pinned as a direct requirement, not a transitive survivor: got {source!r}"
         )
 
     def test_comments_and_blanks_skipped(self, tmp_path: Path) -> None:

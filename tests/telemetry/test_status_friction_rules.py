@@ -16,6 +16,7 @@ _STAMP = "2026-09-25T10:00:00+00:00"
 _RULES_DIGESTS = {
     2: "1b7014d3626527369a6e48ac54ff413b3080585ced3e8d3ea0aa664b1b415b93",  # pragma: allowlist secret
     3: "6e464c7f4fc3ed25d23e5620d9b040cd663a017d680898ffc8f62181074c74c3",  # pragma: allowlist secret
+    4: "e1df4b44ae6e4842709dc4705f5de3470095f664d35f8371fd3031c2fe176bc8",  # pragma: allowlist secret
 }
 
 

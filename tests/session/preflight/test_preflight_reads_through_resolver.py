@@ -4,14 +4,28 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
+
+import pytest
 
 from scripts import paths
 from scripts.checks.hygiene._repo_paths import gated_counter
 from scripts.checks.hygiene.validate_file_location_roots import root_sites
-from scripts.preflight import _common, awaiting_proof, context_docs, prose_context
+from scripts.decisions_md import decision_rels
+from scripts.preflight import (
+    _common,
+    _repository_predicates,
+    awaiting_proof,
+    context_docs,
+    corpus_measures,
+    decision_conditions,
+    emergent_north_star,
+    prose_context,
+)
 from tests.fixtures.session_preflight_module import preflight as _preflight
 
 _CHECKOUT = Path(__file__).resolve().parents[3]
@@ -113,3 +127,26 @@ def test_report_path_outside_any_project_fails_loudly(tmp_path: Path) -> None:
     run = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8")
     assert run.returncode != 0
     assert "ProjectRootNotFound" in run.stderr
+
+
+def test_preflight_cwd_defaults_follow_project_root(tmp_path: Path, monkeypatch) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    planted = {"decisions_index": '{"decisions": []}', "port_build_status": "coupling_findings: [{status: open}]\n"}
+    for name, text in planted.items():
+        _plant(paths.role(name), text)
+    for name in ("roadmap", "roadmap_archive"):
+        shutil.copyfile(_CHECKOUT / paths.role_rel(name), _plant(paths.role(name), ""))
+    for rel in decision_rels():
+        _plant(_project() / rel, "")
+    assert corpus_measures.index_bytes() == len(planted["decisions_index"])
+    assert _repository_predicates.decision_index_bytes_exceed(1) is True
+    assert _repository_predicates.roadmap_items_complete(["T4.22"]) is False
+    assert decision_conditions.ports_open_coupling_findings_exceed(0) is True
+    assert emergent_north_star.load_entries() == []
+    asked: list[Path] = []
+    monkeypatch.setattr(corpus_measures, "_git", lambda root, *args: asked.append(root) or "")
+    with pytest.raises(ValueError, match="no base commit"):
+        corpus_measures.entries_per_plan(1, date(2026, 12, 1))
+    assert asked and set(asked) == {_project()}
