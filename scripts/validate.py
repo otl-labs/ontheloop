@@ -437,7 +437,8 @@ def _entrypoint() -> None:
     from scripts.checks.deps import fast_tier_env  # noqa: PLC0415
 
     fast_tier_env.reexec_pre_if_needed(sys.argv, os.environ)
-    main()
+    with fast_tier_env.collector_off_for_pre(sys.argv):
+        main()
 
 
 if __name__ == "__main__":
