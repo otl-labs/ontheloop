@@ -413,7 +413,7 @@ def test_preflight_never_commits_log_files() -> None:
         patch("scripts.preflight.context_docs.read_context_files", return_value={}),
         patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
         patch("scripts.preflight.ci_rca_signals._check_convergence_sensor_liveness", return_value=None),
-        patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
+        patch("scripts.roadmap.platform_roadmap.compute_state_dict", return_value={}),
         patch("builtins.print"),
     ):
         _preflight.main()
