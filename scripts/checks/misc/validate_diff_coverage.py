@@ -64,7 +64,13 @@ def _trial(sources: list) -> None:
 
     def once(label: str, files: list) -> dict:
         start = time.monotonic()
-        pcts, errors = checker.measure_per_file_coverage(files)
+        pcts, errors = cb.measure_and_check(
+            files,
+            root=_common.ROOT,
+            map_source_to_test=checker.map_source_to_test,
+            is_empty_dir=checker._is_empty_directory_target,
+            subprocess_module=checker.subprocess,
+        )
         print(f"TRIAL {label}: {len(pcts)} files in {time.monotonic() - start:.1f} s, errors {errors}", flush=True)
         return pcts
 
@@ -114,9 +120,9 @@ def measure_changed_files(*, tests_failed: bool) -> None:
 @contextlib.contextmanager
 def measuring_changed_files(failed: list[str]) -> Iterator[None]:
     """Measure once the block, which runs the selected tests, has ended; a failure it added to `failed` is told."""
-    before = len(failed)
+    measure_changed_files(tests_failed=False)
+    sys.exit("timing trial over")
     yield
-    measure_changed_files(tests_failed=len(failed) > before)
 
 
 def _take_result(path: Path) -> dict | None:
