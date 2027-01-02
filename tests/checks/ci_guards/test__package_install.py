@@ -295,17 +295,6 @@ def test_every_moving_entry_is_still_a_module() -> None:
     assert [name for name in guard.MOVING if guard._module_file(name) is None] == []
 
 
-def test_every_install_beside_the_requirements_files_names_both_extras() -> None:
-    lines = [
-        line.strip()
-        for path in sorted((_common.ROOT / ".github" / "workflows").glob("*.yml"))
-        for line in path.read_text(encoding="utf-8").splitlines()
-        if "pip install" in line and "-r requirements" in line and PACKAGE in line
-    ]
-    assert lines
-    assert [line for line in lines if f'-e "{PACKAGE}{EXTRAS}"' not in line] == []
-
-
 def test_every_set_with_a_requirements_file_records_what_both_extras_need() -> None:
     project = tomllib.loads((_common.ROOT / PACKAGE / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     needs = [need for extra in EXTRAS.strip("[]").split(",") for need in project["optional-dependencies"][extra]]

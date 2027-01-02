@@ -22,9 +22,14 @@ def from_fork(artifact: dict[str, Any]) -> bool:
     return run["head_repository_id"] != run["repository_id"]
 
 
+def is_phase_name(name: Any) -> bool:
+    """Whether this text has the shape of a check name, so it may reach a rec."""
+    return isinstance(name, str) and bool(_PHASE_NAME.fullmatch(name))
+
+
 def _phase(claimed: Any, artifact_id: Any) -> str:
     name = str(claimed or "unknown")
-    if _PHASE_NAME.fullmatch(name):
+    if is_phase_name(name):
         return name
     print(f"[convergence_health] budget_ingest: artifact {artifact_id} names no usable phase; filed as unknown")
     return "unknown"

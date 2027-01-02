@@ -13,9 +13,7 @@ import yaml
 
 from scripts.llm import tier_selection as ts
 from scripts.paths import resolve
-from scripts.paths.roots import files
 from scripts.personas import keyed_run
-from scripts.personas.dual_run import count
 from tests.fixtures import litellm_capture as cap
 from tests.fixtures import provider_choices
 
@@ -132,28 +130,3 @@ def _commit(root: Path, message: str) -> str:
     subprocess.run([*git, "add", "-A"], check=True)
     subprocess.run([*git, "commit", "-qm", message, "--no-verify"], check=True)
     return subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
-
-
-def test_the_dual_run_count_reads_commits_in_both_forms(tmp_path: Path) -> None:
-    root = cap.contracts_copy(tmp_path)
-    contract, project = root / provider_choices.FILES[0], root / provider_choices.FILES[2]
-    new = contract.read_text(encoding="utf-8"), project.read_text(encoding="utf-8")
-    subprocess.run(["git", "init", "-q", str(root)], check=True)
-    contract.write_text(yaml.safe_dump(ts.load(root)[0]), encoding="utf-8")
-    project.write_text("schema_version: 1\n", encoding="utf-8")
-    old_sha = _commit(root, "old form")
-    contract.write_text(new[0], encoding="utf-8")
-    project.write_text(new[1], encoding="utf-8")
-    new_sha = _commit(root, "new form")
-    provider_choices.set_choices(root, {**ts.choices_in(yaml.safe_load(new[1])), "personas": {}})
-    gone_sha = _commit(root, "no personas")
-
-    def git(*args: str) -> str:
-        return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout
-
-    personas = ts.load(ROOT)[0]["model_id_formats"]["litellm_persona_selection"]["personas"]
-    before = {p: count.selection_at(git, old_sha, p) for p in personas}
-    assert before["decision_scout"] == "enabled/low" and "selection_error" not in before.values()
-    assert {p: count.selection_at(git, new_sha, p) for p in personas} == before
-    assert count.selection_at(git, gone_sha, "decision_scout") == "selection_error"
-    assert count.PROJECT == files().project_file and count.PROJECT in count.WATCHED

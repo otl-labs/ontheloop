@@ -7,7 +7,7 @@ started_at, id, app slug, output title); `total_count` is the forge's count of r
 
 The persona leg (T4.32 c5, Decision 264 cl.4-5) is the same kind of pure function: verdict_sources reads the
 gates.<persona>.verdict_source rows from a config text, pr_class sorts a changed-path set into plan or code,
-persona_class adds proof (every path a post-merge proof file, which no persona serves),
+persona_class adds proof (every path a post-merge proof file, which no persona serves) and closing_list (every path a list),
 persona_checks names the persona checks an actions row adds for that class, and switch_backs names the personas a
 change returns from actions to in_session. No I/O, no pull request number.
 """
@@ -27,9 +27,18 @@ CLEAR = "CLEAR"
 REFUSE = "REFUSE"
 UNAVAILABLE = "UNAVAILABLE"
 APP = "github-actions"
-PERSONA_CLASSES = {"code_reviewer": "code", "decision_scout": "plan", "plan_critic": "plan"}
+PERSONA_CLASSES = {
+    "closing_list_reviewer": "closing_list",
+    "code_reviewer": "code",
+    "decision_scout": "plan",
+    "plan_critic": "plan",
+}
 FINGERPRINT_PERSONAS = frozenset({"decision_scout"})
 TRIGGER_KEYED_PERSONAS = frozenset({"decision_scout", "plan_critic"})
+SOLO_KEYED_PERSONAS = frozenset({"closing_list_reviewer"})
+# No gates row yet: the gates of main and of older checkouts refuse a row that names a persona their code does not know.
+ROWLESS_PERSONAS = frozenset({"closing_list_reviewer"})
+CLOSING_LIST_RE = re.compile(r"docs/plans/closing-lists/(\d{4}-\d{2}-\d{2})[.]yaml", re.ASCII)
 SOURCES = ("in_session", "actions")
 ADVISORY_STATES = ("enabled", "disabled")
 VERDICT_APP_ROW = "gates.verdict_app.app_id"
@@ -160,10 +169,10 @@ def verdict_sources(config_text: str) -> dict[str, str] | str:
             return f"gates.{persona}.verdict_source names no verdict persona"
         if len(rows[persona]) > 1:
             return f"gates.{persona}.verdict_source appears more than once"
-    for persona in sorted(PERSONA_CLASSES):
+    for persona in sorted(PERSONA_CLASSES.keys() - ROWLESS_PERSONAS):
         if persona not in rows:
             return f"gates.{persona}.verdict_source has no row"
-    found: dict[str, str] = {}
+    found: dict[str, str] = dict.fromkeys(ROWLESS_PERSONAS, "in_session")
     for persona, (defaults,) in sorted(rows.items()):
         local = defaults.get("local") if isinstance(defaults, dict) else None
         cloud = defaults.get("cloud") if isinstance(defaults, dict) else None
@@ -183,6 +192,8 @@ def persona_class(changed: Iterable[str] | None) -> str:
     paths = set(changed) if changed else set()
     if paths and all(trailer_closure_gate.PROOF_PATH_RE.fullmatch(path) for path in paths):
         return "proof"
+    if paths and all(CLOSING_LIST_RE.fullmatch(path) for path in paths):
+        return "closing_list"
     return pr_class(changed)
 
 

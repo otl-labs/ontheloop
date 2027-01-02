@@ -316,7 +316,7 @@ class TestAccountingDeclaration:
         assert failed
 
     def test_pass_branch_prints_a_distinct_message_and_declares_examined(self, tmp_path: Path, capsys) -> None:
-        steps = _step("Install deps", "pip install pyyaml -c requirements.txt -e packages/ontheloop-py") + _step(
+        steps = _step("Install deps", "python3 -I scripts/ci/install_python.py light") + _step(
             "Run probe", f"python -m {_NEEDS_INSTALL}"
         )
         _write_workflow(tmp_path, "w.yml", _workflow(steps))
@@ -366,24 +366,25 @@ def test_a_job_that_imports_the_package_without_installing_it_fails(
     fixture_project: Path,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """rec-6815: the registered check itself refuses the job, and passes once the install names the package."""
+    """rec-6815: the registered check itself refuses the job, and passes once the install is of its own checkout."""
     run = _step("run", "python -m scripts.needs_package")
     _write_recorded_versions(fixture_project)
     declare_source_roots(fixture_project)
     (fixture_project / "scripts").mkdir()
     (fixture_project / "scripts" / "needs_package.py").write_text("import ontheloop.paths\n", encoding="utf-8")
     monkeypatch.setattr(_package_install, "_imports", _package_install._imports.__wrapped__)
-    recorded = "pip install pyyaml -c requirements.txt"
+    elsewhere = "python3 -I other/scripts/ci/install_python.py light"
+    installed = "python3 -I scripts/ci/install_python.py light"
     results = {}
-    for install in (recorded, f"{recorded} -e packages/ontheloop-py"):
+    for install in (elsewhere, installed):
         _write_workflow(fixture_project, "w.yml", _workflow(_step("install", install) + run))
         failed: list[str] = []
         validate_workflow_dependency_install(failed)
         results[install] = failed
 
-    assert "imports the ontheloop package" in results[recorded][0]
-    assert len(results[recorded]) == 1
-    assert results[f"{recorded} -e packages/ontheloop-py"] == []
+    assert "imports the ontheloop package" in results[elsewhere][0]
+    assert len(results[elsewhere]) == 1
+    assert results[installed] == []
 
 
 _COUNT_RE = re.compile(r"recorded package versions: enforced over (\d+) pip install\(s\)")
@@ -401,16 +402,19 @@ _ACTION = "runs:\n  using: composite\n  steps:\n    - shell: bash\n      run: {i
 )
 def test_an_install_at_an_unrecorded_version_fails_the_check(
     fixture_project: Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     path: str,
     text: str,
 ) -> None:
     """rec-7594: the registered check names the file and the package, on each surface, and passes the recorded form."""
     _write_recorded_versions(fixture_project)
+    declare_source_roots(fixture_project)
+    monkeypatch.setattr(_package_install, "_imports", _package_install._imports.__wrapped__)
     (fixture_project / ".github" / "workflows").mkdir(parents=True)
     (fixture_project / path).parent.mkdir(parents=True, exist_ok=True)
     results = {}
-    for install in ("pip install requests", "pip install pyyaml -c requirements.txt"):
+    for install in ("pip install requests", "python3 -I scripts/ci/install_python.py light"):
         (fixture_project / path).write_text(text.format(install=install), encoding="utf-8")
         failed: list[str] = []
         validate_workflow_dependency_install(failed)
@@ -419,7 +423,7 @@ def test_an_install_at_an_unrecorded_version_fails_the_check(
 
     (violation,) = results["pip install requests"]
     assert violation.startswith(f"recorded package versions: {path}") and ": requests " in violation
-    assert results["pip install pyyaml -c requirements.txt"] == []
+    assert results["python3 -I scripts/ci/install_python.py light"] == []
 
 
 _RECORD = "Name the package with == in a requirements file"
@@ -497,12 +501,22 @@ def test_the_telemetry_content_record_job_installs_the_package() -> None:
     """rec-7469: two merges crossed and this job lacked the install; its script reaches the package through imports."""
     path = Path(__file__).resolve().parents[3] / ".github" / "workflows" / "deploy-telemetry-content.yml"
     steps = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["record"]["steps"]
-    installs = [step["run"] for step in steps if "pip install" in step.get("run", "")]
-
-    assert any("-e packages/ontheloop-py" in run for run in installs)
+    assert any(step.get("run") == "python3 -I scripts/ci/install_python.py light" for step in steps)
 
 
 def test_every_pull_request_runs_the_check() -> None:
     """It follows imports through all of scripts/, so any script's new import can make a job need the package."""
     entry = next(e for e in _manifest.ENTRIES if e.name == "validate_workflow_dependency_install")
     assert entry.pre and entry.pre_globs is None
+
+
+def test_ci_jobs_use_the_reviewed_installer() -> None:
+    """rec-7473: uv installs every CI job's packages, through one script; only the verdict jobs keep their own pip line."""
+    root = Path(__file__).resolve().parents[3]
+    files = [*(root / ".github").glob("workflows/*.yml"), *(root / ".github" / "actions").rglob("action.yml")]
+    text = {path.relative_to(root).as_posix(): path.read_text(encoding="utf-8") for path in files}
+    pip_line = r"^[^#\n]*\bpip(?:3(?:\.\d+)?)?\s+install\b"
+    assert {name for name, body in text.items() if re.search(pip_line, body, re.M)} == {
+        ".github/workflows/persona-verdict.yml"
+    }
+    assert sum(body.count("scripts/ci/install_python.py") for body in text.values()) > 50

@@ -91,7 +91,7 @@ def test_t4_29_records_the_discretion_flip() -> None:
     roadmap = yaml.safe_load(_text("docs/ROADMAP-PLATFORM.yaml"))
     item = next(i for i in _items(roadmap) if i.get("id") == "T4.29")
     crit = {c["id"]: c for c in item["exit_criteria"]}
-    assert item["status"] == "in_progress"
+    assert item["status"] == "complete"
     for cid in ("c1", "c2", "c4", "c5"):
         assert crit[cid]["status"] == "met" and crit[cid]["met_by"] == "plan-critic-flip", cid
     if _turn_budget_proof_is_all_pass():
