@@ -1,0 +1,111 @@
+schema_version: 7
+slug: "github-settings-daily-check"
+intent: >-
+  The repository's GitHub settings are declared in terraform/github, and a check says once a day whether GitHub still
+  matches them (rec-4530). The read-only preview job that terraform-github-apply.yml already has also runs on a schedule
+  register row (Decision 297), in a check mode that never reaches the apply job. It fails when Terraform would change
+  something, the rule every Terraform root shares (operator, 2026-12-21). The same run reads two things a plan does not
+  compare: the branches each Environment admits (rec-5001), and four settings the coverage list keeps by hand that a
+  read-only token can read. Settings GitHub does not let a read-only token read stay uncovered, and the check's header
+  names them. The model is terraform/bootstrap's daily check (rec-3358). No role, trust, token, permission or GitHub setting changes, and
+  every apply still waits for the operator's approval (Decision 248).
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-github-settings-daily-check.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category; no tier_item claimed): rec-4530. Closes no roadmap criterion.
+closes_criteria: []
+cites: [dec:248, dec:297, dec:277, dec:238, dec:235, dec:257, dec:283]
+amends: []
+introduces: []
+scope:
+  - file: .github/workflows/terraform-github-apply.yml
+    action: Modify
+    purpose: >-
+      on gains schedule with one cron, "33 */24 * * *", the register row's. A scheduled run, or a dispatch with both inputs
+      empty, is a check: the preview job alone runs. The preview job's if keeps refs/heads/main and drops the
+      dispatcher-bot clause, which a register workflow may not hold. The apply job's if admits only a push or a dispatch
+      with gate_change or approval_probe_run_id filled in, and still needs has_changes. The concurrency group moves from
+      the workflow to the apply job, so a check neither queues behind an apply that waits for approval nor replaces one. A
+      step after the gate step runs the live reads on check runs, also when the gate step failed. The header says
+      what a check run is, and that an apply by hand names each address in gate_change.
+  - file: scripts/ci/terraform_github_apply_gate.py
+    action: Modify
+    purpose: >-
+      preview gains the check mode: NO_CHANGES and VISIBILITY_GATED_ONLY pass and say so; any other row fails, is listed by
+      address as out_of_band (also in resource_drift) or unapplied, and names the way back (undo the hand edit, or a
+      dispatch that names the address). has_changes is always false. Push runs and dispatches with an input stay as they are.
+  - file: scripts/ci/github_settings_live.py
+    action: Create
+    purpose: >-
+      Standard library only. Takes the plan JSON. For each Environment the plan declares with custom branch policies, it
+      reads the live list and fails unless it equals the declared one. Then it reads the four by-hand settings against the
+      value their row in config/change_surface/github/settings_coverage.yaml says to keep - private_vulnerability_reporting,
+      pull_request_creation_policy, ruleset.dismissal_restriction and
+      ruleset.require_extra_approval_for_unattributed_changes. An unreadable or cut-off answer fails. It prints setting
+      names and counts only, never a value.
+  - file: scripts/checks/ci_guards/validate_github_settings_apply.py
+    action: Modify
+    purpose: >-
+      Rule (b) admits the one schedule, equal to the register row's cron. A new rule holds the apply job's if to the one
+      allowed expression, the concurrency group to the apply job, and the live-read step to the preview job's check runs.
+  - file: config/lambda/scheduled_workflow_dispatcher/schedules.yaml
+    action: Modify
+    purpose: New row terraform-github-apply, shaped as terraform-bootstrap-apply's.
+  - file: terraform/personal/scheduled_workflow_dispatch_daily.tf
+    action: Modify
+    purpose: The row's event rule, target, Lambda permission and not-fired alarm, as literals. No IAM role or policy.
+  - file: .github/workflows/deploy-prod-lambdas.yml
+    action: Modify
+    purpose: The dispatcher smoke step's list of register names gains terraform-github-apply.
+  - file: ontheloop/ci_rca/taxonomy.yaml
+    action: Modify
+    purpose: The terraform-github-apply row stays excluded; its rationale says who hears of a red daily check.
+  - file: tests/test_terraform_github_drift.py
+    action: Create
+    purpose: rec-4530's four acceptance nodes and the check mode's other cases.
+  - file: tests/test_github_settings_live.py
+    action: Create
+    purpose: The branch comparison's cases, the four settings' cases, and a test that each of the four is a by_hand row of the coverage list.
+  - file: tests/checks/ci_guards/test_validate_github_settings_apply.py
+    action: Modify
+    purpose: Red cases for the schedule, the apply job's reach, the concurrency group and the live-read step.
+bundled_recommendations: [rec-4530, rec-5001]
+acceptance_criteria:
+  - A scheduled run, or a dispatch with no input, runs only the preview job, and fails when terraform/github's plan holds a change Terraform would make.
+  - A plan whose only rows are drift with no planned change, or a field the read-only App cannot read, passes.
+  - The same run fails when an Environment's live branch policies differ from the declared ones, or one of the four by-hand settings differs from the value its row keeps.
+  - "Covers: managed settings of terraform/github a plan would change; the branch policies of each Environment declared with custom policies; the four named by-hand settings. Not covered: every other by_hand row, the ruleset's bypass_actors, organisation and App settings, and an object made by hand that terraform/github does not declare."
+  - A push run, and a dispatch with an input, behave as before; every apply waits for the operator's approval.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run the check mode's tests, rec-4530's acceptance.
+    command: >-
+      bin/venv-python -m pytest tests/test_terraform_github_drift.py::test_drift_only_plan_passes
+      tests/test_terraform_github_drift.py::test_visibility_gated_only_plan_passes
+      tests/test_terraform_github_drift.py::test_planned_change_fails
+      tests/test_terraform_github_drift.py::test_real_tree_runs_a_daily_check -q
+    expected: The four nodes pass; red before, because the file does not exist.
+    expected_literals: ["4 passed"]
+    fix_if: A planned change exits 0 - fix the gate, never the case.
+    hermetic: true
+test_obligations: []
+constraints:
+  - No GitHub setting, IAM role, trust, token or permission changes, and no new workflow or job.
+  - The check prints names and counts only (Decision 238 cl.4).
+  - Agents never run terraform apply (Decision 283).
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "DRAFT for the decision scout; the verification plan and test obligations are completed after the operator's sign-off."
+  - "Drift rule: operator ruling 2026-12-21 13:05Z, every Terraform root fails only on changes Terraform would make."
+  - "rec-4966 is the same work and is superseded by rec-4530. rec-4965 (the apply job's own Environment) is a separate plan after this one: it changes an AWS role's trust."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Completed after the operator's sign-off.
