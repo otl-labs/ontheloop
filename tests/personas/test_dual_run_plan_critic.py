@@ -204,10 +204,6 @@ def test_the_trial_subsection_the_row_names_exists_and_hashes() -> None:
         text = (ROOT / section.path).read_text(encoding="utf-8")
         assert count.subsection_sha(text, section.heading) is not None
     assert PLAN_MD.index(TRIAL) > PLAN_MD.index("## Step 9") and PLAN_MD.index(TRIAL) < PLAN_MD.index("## Step 10")
-    body = PLAN_MD.split(TRIAL, 1)[1].split("\n#", 1)[0]
-    assert "git fetch origin main" in body and "personas.plan_critic" in body and "unparseable" in body
-    assert "clean pushed head" in body and "write nothing in the checkout" in body and "subject_dirty" in body
-    assert "Dual-run blindness (T4.29 c4, T4.30 c4)" in body and "persona-verdict/plan_critic" in body
 
 
 def _row(**over: Any) -> Any:

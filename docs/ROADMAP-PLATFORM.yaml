@@ -2608,25 +2608,44 @@ tier_items:
   - id: T1.10
     tier: T1
     name: Agent SDK idempotency + retry contract
-    intent: |
-      Define how agent_sdk handles network failure / 5xx / throttle. Idempotency-key-on-client-supplied-dedup-key
-      so retry never produces duplicate appends. Retry policy with exponential backoff and explicit max-attempts.
-      Typed exceptions on terminal failure (DqValidationError, StatefulInvariantError, InfraError, IdempotencyError).
+    intent: "Safe retries for operational writes: realized in the recs portal's transport and the DuckLake writer (Decision 84), not in an agent_sdk client; a repeated update's extra history row is rec-4121's."
     depends_on: [T0.8, T1.3]
-    files_in_scope:
-      - scripts/agent_sdk/client.py
-      - scripts/agent_sdk/errors.py
-      - scripts/agent_sdk/retry.py    # new
-      - tests/agent_sdk/    # new
+    files_in_scope: []
     exit_criteria:
-      - "Client supplies an optional idempotency_key on every write verb; Lambdas accept and dedup on it"
-      - "Retry policy with exponential backoff, max-attempts=3, jitter; 4xx errors do NOT retry"
-      - "Typed exceptions cover the canonical error vocabulary"
-      - "Unit + integration tests exercise: happy retry, 4xx no-retry, idempotency-key collision behaviour"
+      - id: c1
+        text: >-
+          A create through the recs portal carries a caller-minted idempotency_ulid that the writer checks
+          inside its transaction, so a repeated request returns the id first allocated; a repeated update
+          converges on one current row but can add a history row (rec-4121); a write_ops call carries no key and
+          the transport never retries it
+        status: met
+        met_by: "0eaa9fff387989247bdf57b16cefd9366c9293bc"  # pragma: allowlist secret -- git commit sha, not a credential
+      - id: c2
+        text: >-
+          The writer transport (scripts/ops_portal/writer_transport.py) makes at most three attempts with rising
+          waits (2 s, then 5 s, no jitter), only for a lost connection or a 502, 503 or 504, and only when the
+          call is safe to repeat; 4xx answers and an exhausted commit retry budget are never retried
+        status: met
+        met_by: "0eaa9fff387989247bdf57b16cefd9366c9293bc"  # pragma: allowlist secret -- git commit sha, not a credential
+      - id: c3
+        text: >-
+          Writer refusals reach the caller as distinct errors: 422 as ValueError, 409 as a named referential
+          RuntimeError, a refused closing record as the close gate's own exceptions; reader failures have typed
+          exceptions in scripts/agent_sdk/errors.py
+        status: met
+        met_by: closing-rule-shared-module
+      - id: c4
+        text: >-
+          Tests exercise a retried safe call, no retry without a key, the 409 and 422 mappings, the stop after
+          three attempts, and a replayed create returning its first id
+          (tests/ops_data_portal/test_writer_transport.py, tests/common/test_ducklake_writes.py)
+        status: met
+        met_by: "0eaa9fff387989247bdf57b16cefd9366c9293bc"  # pragma: allowlist secret -- git commit sha, not a credential
     related_candidate_decisions: [CD.10]
     effort: S
     strategic: false
-    status: not_started
+    status: complete
+    completed_at: "2027-01-01"
   - id: T1.11
     tier: T1
     name: PLAN-*.md to PLAN-*.yaml migration with Pydantic schema
@@ -3212,22 +3231,9 @@ tier_items:
   - id: T1.17
     tier: T1
     name: Decision-log premise-integrity audit follow-ups
-    intent: >-
-      Residual hardening + content-hygiene items deferred by the decision-log-premise-integrity audit
-      (audits/decision-log-premise-integrity-8fb581e), driven to completion via the /overseer run whose
-      ledger is docs/plans/reports/OVERSEER-decision-log-premise-integrity.yaml. The three implementation
-      waves landed the victim-side supersession annotations, canonical dec-NNN Warehouse IDs,
-      duplicate-Decision-26 resolution, archive-header promotion, archival moves + a numbered
-      archival-policy Decision, and the mechanical validate_supersession_annotations guard. The four
-      sub-items below were scoped OUT of those waves (they either postdate the guard or are broad citation
-      sweeps) and are carried here as tier_item work -- not recommendations -- per the run's no-new-recs
-      constraint. (Filing was deferred one cycle: at closeout the roadmap was at its Decision 114 line
-      ceiling; landed after the operator's roadmap trim freed headroom.)
+    intent: "Residual hardening and content hygiene left by the decision-log premise-integrity audit (audits/decision-log-premise-integrity-8fb581e)."
     depends_on: []
-    files_in_scope:
-      - scripts/checks/decisions/validate_supersession_annotations.py
-      - docs/DECISIONS.md
-      - docs/DECISIONS_ARCHIVE.md
+    files_in_scope: []
     exit_criteria:
       - id: c1
         text: >-
@@ -3272,31 +3278,19 @@ tier_items:
         met_by: "7b67e21d70f733f7137875195a16e71f59822a9c"  # pragma: allowlist secret -- git commit sha, not a credential
       - id: c4
         text: >-
-          Wave-3 guard hardening: the 5 validate_supersession_annotations code-review findings are
-          resolved -- the _is_annotated substring-prefix false-positive (DORMANT today: all live green
-          superseders are >= 50, so no numeric-prefix collision), the edge-extractor verb-variant gaps
-          (plural/participle forms), and the 3 Low findings.
-        status: open
+          Wave-3 guard hardening: validate_supersession_annotations matches whole decision numbers in
+          _is_annotated, enumerates the plural lists decision-entry.yaml title_relation_continuation admits (a
+          sentence-final bare-number continuation is a documented limit; participle and gerund forms are not
+          edges, by the helper's whole-word anchor), and fixes three re-derived Lows (unreachable header branch,
+          orphan waivers now FAIL, malformed waiver entries FAIL cleanly); the original three Lows are not
+          recoverable from the repo or PR #684
+        status: met
+        met_by: t1-17-c4-supersession-guard-hardening
     related_decisions: [122]
     effort: M
     strategic: false
-    status: in_progress
-    progress_note: |
-      - 2026-10-02: c2 met by realized-differently re-grounding (PLAN-t1-17-c2-archived-citation-resolution, operator-approved option A). Original wording: "Wave-2 citation sweep: bare in-file citations of the 6 archived decisions are annotated '(superseded by NN)'. Related pre-existing open recs of overlapping scope (rec-2057/2058/2059/2496) are consolidated into this sweep and closed via its Resolves trailer where satisfied, not re-filed." files_in_scope and decomposition_hints still name docs/DECISIONS*.md for c2; no remaining criterion edits them.
-      - 2026-10-02: c3 met -- its host docs were retired by the Decision 178 cleanse (7b67e21d); evidence in PLAN-t1-17-c3-d40-surface-retired.
-      - 2026-10-02: c1 met by realized-differently re-grounding (PLAN-t1-17-c1-dpi06-absorption, operator-approved default). Original wording: "DPI-06: ops_data_portal grows a --reconcile orphan-report mode that lists supersession edges (via validate_supersession_annotations.extract_supersession_edges) lacking a victim-side annotation, as an advisory report -- not a gate." c1 postdates the supersession guard, so the absorber of record is DCG-03 (met_by dcg-compaction-lifecycle); the edge half is PLAN-decisions-supersession-guard. Residuals r1-r3: that plan's constraints.
-    decomposition_hints:
-      splits: 4
-      basis: >-
-        Four independent sub-scopes with disjoint files: (1) DPI-06 tooling [absorbed by DCG-03; c1
-        met], (2) Wave-2 DECISIONS-content citation sweep [docs/DECISIONS*.md],
-        (3) D40 reconciliation [host doc retired by Decision 178; c3 met], (4) guard code
-        hardening [scripts/checks/decisions/]. Each is separately plannable; split per exit_criterion.
-    note: >-
-      Provenance: /overseer decision-log-premise-integrity run (ledger
-      docs/plans/reports/OVERSEER-decision-log-premise-integrity.yaml -- closeout.tier_item_filing).
-      Non-urgent: the DORMANT _is_annotated finding has no live collision, and the citation sweeps are
-      hygiene rather than correctness.
+    status: complete
+    completed_at: "2027-01-01"
   - id: T2.1
     tier: T2
     name: Full Terraform re-deploy in personal account (STRATEGIC)
@@ -3807,47 +3801,59 @@ tier_items:
           All ops_recommendations writes go through the DuckLake writer via ops_data_portal; Decision 69
           Single-Portal invariant preserved (full-cutover criterion 'ALL ops writes' re-homed to T2.26 per the
           2026-06-08 recs-first rescope -- audit F-018)
-        status: open
+        status: met
+        met_by: "c20bfea4f945bbfe978e1f933b2bf236bd0174e7"  # pragma: allowlist secret -- git commit sha, not a credential
       - id: c2
         text: >-
           The legacy DuckDB reader replaced by the DuckLake reader for the recs operational read paths
           (deferred tables migrate at T2.26)
-        status: open
+        status: met
+        met_by: "0eaa9fff387989247bdf57b16cefd9366c9293bc"  # pragma: allowlist secret -- git commit sha, not a credential
       - id: c3
         text: >-
-          SCD2 schema reproduced in DuckLake (current_state field); CDC / time-travel optional extension
-          documented
-        status: open
+          SCD2 schema reproduced in DuckLake: a history and a current table per entity, with current_state; the
+          optional CDC / time-travel extension is documented in Decision 78 clause 5 and not built
+        status: met
+        met_by: "c20bfea4f945bbfe978e1f933b2bf236bd0174e7"  # pragma: allowlist secret -- git commit sha, not a credential
       - id: c4
-        text: "OQ.7 resolved: large-scan relief-valve strategy after DuckLake adoption documented + tested"
-        status: open
+        text: >-
+          OQ.7 resolved (CD.34): no second query engine; large reads stay behind ducklake_reader's named verbs,
+          an answer over the size cap fails as a typed 413 response_too_large (tested), and reader compute is
+          scaled if memory binds
+        status: met
+        met_by: recs-full-cache-retirement
       - id: c5
         text: >-
           OQ.10 resolved: writer-concurrency = bounded application-level OCC retry (backoff+jitter, loud-fail
           on exhaustion) in ducklake_writer + ducklake_maintenance singleton; reserved-concurrency=1 and SQS
           FIFO rejected as over-serialising (CD.33 clause 2)
-        status: open
+        status: met
+        met_by: "c20bfea4f945bbfe978e1f933b2bf236bd0174e7"  # pragma: allowlist secret -- git commit sha, not a credential
       - id: c6
         text: "Decision 69 Single-Portal invariant verified: no recs write path bypasses ops_data_portal"
-        status: open
+        status: met
+        met_by: "0eaa9fff387989247bdf57b16cefd9366c9293bc"  # pragma: allowlist secret -- git commit sha, not a credential
       - id: c7
         text: ducklake_writer owns the schema-enforcement gate; no write path bypasses it (CD.33 clause 4)
-        status: open
+        status: met
+        met_by: "c20bfea4f945bbfe978e1f933b2bf236bd0174e7"  # pragma: allowlist secret -- git commit sha, not a credential
       - id: c8
         text: >-
           Closed boundary verified for recs: every ops_recommendations read transits ducklake_reader, every
           write ducklake_writer; no out-of-band DuckLake access; audited PlatformAdmin break-glass reads the
-          Neon catalog credential (Secrets Manager) + S3 (CD.33 clause 6 / OQ.7 / H2 / O-1; CD.34).
-          [2026-09-26] Sanctioned exception: the ducklake_maintenance function's row-preserving
-          partition-layout rewrite (Decision 204), human-directed ADMIN-agent only.
-        status: open
+          Neon catalog credential (an SSM SecureString parameter, Decision 237) + S3 (CD.33 clause 6 / OQ.7 / H2
+          / O-1; CD.34). [2026-09-26] Sanctioned exception: the ducklake_maintenance function's row-preserving
+          partition-layout rewrite (Decision 204), human-directed ADMIN-agent only, and its scheduled
+          current-table compaction (Decision 266).
+        status: met
+        met_by: t2-19-c10-recs-read-topology-guard
       - id: c9
         text: >-
-          [OPEN -- added 2026-06-09, audit F-003] sync_ops recs cache-pull/rebuild loud-fails (or skips with
-          a warning) on a DuckLakeReader failure instead of silently falling back to a stale legacy view;
-          no legacy fallback path remains. Evidence at audit time:
-          scripts/sync/ops.py _pull_single_table and _rebuild_local_cache fell back unconditionally
-        status: open
+          Met by removal (Decision 215): no sync path pulls or rebuilds a recs cache, no legacy fallback path
+          remains, and a reader failure fails loudly (typed reader errors; preflight's recs_read_status reads
+          null, never an empty list)
+        status: met
+        met_by: recs-full-cache-retirement
       - id: c10
         text: >-
           [OPEN -- added 2026-06-09, audit F-004] validate.py carries a recs-topology guard: asserts the recs
@@ -3866,17 +3872,20 @@ tier_items:
           current write-through projection live: reads hit current; each write is one DuckLake txn (INSERT
           history + MERGE current from in-hand delta); read-your-write verified in smoke test (CD.33 clause 7
           / R-4 / C-1)
-        status: open
+        status: met
+        met_by: "c20bfea4f945bbfe978e1f933b2bf236bd0174e7"  # pragma: allowlist secret -- git commit sha, not a credential
       - id: c13
         text: >-
           SCD2 DQ checks enforce ULID uniqueness on history, current-version uniqueness via the current MERGE
           key on rec_id, and in-transaction update_rec referential existence (CD.33 clause 8 / C-3 / D-5)
-        status: open
+        status: met
+        met_by: "c20bfea4f945bbfe978e1f933b2bf236bd0174e7"  # pragma: allowlist secret -- git commit sha, not a credential
       - id: c14
         text: >-
           Per-Lambda build + deploy + smoke-test for ducklake_writer and ducklake_reader (V3 tier per CD.16;
           Decision 67 Lambda-deploy clause lifted by Decision 79)
-        status: open
+        status: met
+        met_by: ducklake-governed-deploy-channel
       - id: c15
         text: >-
           [Re-homed to T2.26 start gate -- audit F-018] [Closed 2026-09-22 (PLAN-t2-26-retire-ops-session-log bookkeeping): forced consistency repair, not scope creep -- see that plan's
@@ -3931,6 +3940,9 @@ tier_items:
         loud-fail property c9 wanted now holds via the reader's typed 413 response_too_large and the fail-closed
         preflight (recs_read_status; null, never [], when the reader is unreachable). The closeout plan may mark
         c9 met by removal. No status flip here.
+      - 2027-01-01 (PLAN-roadmap-records-what-landed): c1 to c9 and c12 to c14 recorded met on what landed in
+        June and October 2026; original wording at ba9ee561. c11 stays open: no recorded result of the
+        production-shaped concurrency re-drill exists.
 
   - id: T2.20
     tier: T2
@@ -4412,6 +4424,8 @@ tier_items:
           (agent-platform-ducklake-telemetry-reader) on the production catalog ducklake_telemetry; the shared reader serves
           no event verb.] Preflight telemetry health check re-enabled against the ducklake_reader boundary;
           telemetry-store preflight reports PASS when tables are populated
+          [Annotated 2027-01-01, PLAN-fewer-telemetry-calls: the check runs on demand, as preflight --health; start-up
+          makes no telemetry read.]
         status: met
         met_by: telemetry-reader-verbs
       - id: c4
@@ -5439,32 +5453,18 @@ tier_items:
   - id: T3.10
     tier: T3
     name: Retire legacy verification projection writes (CD.29 enforcement side)
-    intent: |
-      T0.12.5 ratified the CONTRACT-level absorption of the executor's advisory `verification` projection
-      into the `acceptance` typed-checks structure (CD.29), but recorded an explicit field-shape-early /
-      enforcement-late skew: the executor (scripts/executor/jsonl_store.py, step_runner.py) still writes and
-      reads the standalone `verification` projection, and no tier_item owns the enforcement-side retirement.
-      This item owns it: once the typed-checks kernel (T3.1) and hermeticity (T3.6) land, flip the executor
-      to consume `acceptance[]` typed checks as the sole per-rec check surface, stop writing the standalone
-      `verification` projection for active recs, and migrate / read historical values through a
-      compatibility adapter. Executor machinery files -> automatable: false (Decision 44); lands via
-      /plan -> /implement, never the executor self-modifying.
+    intent: "RESERVED (2027-01-01): the executor that wrote the verification projection is deleted (T5.6); typed checks for its successor are in personas/implement_agent.yaml; the recs contract keeps verification for checks acceptance cannot hold."
     depends_on: [T0.12.5, T3.1, T3.6]
     files_in_scope:
       - docs/contracts/executor-loop-definition.yaml    # T4.19-owned Life-2 surface; criterion 1 (no executor path writes a standalone verification projection) is discharged by the trace schema there
       - docs/contracts/personas/implement_agent.yaml    # T4.10a-owned; criterion 4 (the executor reads acceptance[] typed checks as the sole check surface) is discharged by the persona contract
       - docs/contracts/ops_recommendations.yaml    # record the projection retirement (acceptance typed-checks shape already ratified at T0.12.5)
       - scripts/validate.py    # reject new references treating verification as canonical
-    exit_criteria:
-      - "No new executor path writes `verification` as a standalone projection for active recs"
-      - "Existing verification values are migrated into acceptance[] typed checks or read through a read-only compatibility adapter"
-      - "validate.py rejects new references that treat `verification` as the canonical per-rec check surface"
-      - "The executor reads acceptance[] typed checks as the sole canonical per-rec check surface"
-      - "Recs touching executor machinery are filed automatable: false (Decision 44); the change lands via /plan -> /implement"
+    exit_criteria: []
     related_candidate_decisions: [CD.29]
     effort: M
     strategic: false
-    status: not_started
+    status: reserved
     progress_note: >-
       [Reactivated 2026-07-03, VF-14, audit f80508b]: the reactivation trigger named below ("T3.1 +
       T3.6 complete") is now satisfied -- T3.6 complete 2026-06-25 (PLAN-t3-6-hermeticity-closeout),
@@ -5637,41 +5637,9 @@ tier_items:
   - id: T3.20
     tier: T3
     name: Agent-turn telemetry capture (hooks + turn-grain observations + credential scrub)
-    intent: |
-      Surviving build intent extracted from the retired T-1.9 session-log-architecture audit
-      document (REPORT-ONLY; docs/plans/PLAN-session-log-audit.md was its companion planning
-      artefact, not the source of this content), reconciled onto the canonical DuckLake
-      telemetry model (Decisions 95/96/97) rather than the document's original legacy-substrate /
-      bespoke-Lambda design:
-      SessionStart/Stop hooks emit per-turn events; turn-grain rows land on the canonical
-      telemetry_observations + telemetry_transcripts tables (Decision 95), written via the
-      DuckLake writer boundary (Decision 84) -- NOT a new telemetry_agent_turns /
-      telemetry_agent_turn_transcripts table pair and NOT a bespoke 7th Lambda. Pre-write
-      credential scrub (AWS keys, Anthropic keys, GitHub PATs, Bearer tokens) is a launch
-      criterion, not post-hoc polish. Fallback session-id derivation covers hook-ordering edge
-      cases (SessionStart loss modes). [Re-grounded 2026-09-24, PLAN-telemetry-event-journal-contracts:
-      hook-side write durability is a resumable CURSOR over the session's own transcript
-      (replaying from the last successfully-written record on restart), superseding the
-      per-purpose staging-subdir pattern the retired legacy outbox convention once implied -- a
-      hook has no long-lived process to drain a subdir from.]
-      Coordinates ops_session_log retirement with T2.26 and docs/SESSION_LOG.md retirement (archive to
-      docs/SESSION_LOG_ARCHIVE.md, readers rewired to a query-Lambda verb) [Re-grounded 2026-10-28, PLAN-telemetry-session-log-retirement: retired by deletion per Decisions 127/174, provenance in git; SESSION_LOG_ARCHIVE.md unchanged]. The aggregate
-      ops_sessions table stays deferred (CD.40's 3-condition structural trigger) [Re-grounded 2026-11-03, PLAN-ratify-cd40-agent-turn-capture: CD.40 is ratified onto Decision 199, whose derived-read-too-costly condition replaces that trigger; rec-4833 watches it]. Build start is
-      gated by c8's smoke-first check (the turn-capture write path proven end-to-end against a
-      live catalog before hooks land broadly) -- NOT the retired blanket executor/"Lambda-deploy
-      freeze" language.
+    intent: "Agent-turn telemetry capture: session hooks write scrubbed turn-grain rows to the DuckLake telemetry tables (Decisions 95, 199, 305); coverage residuals rec-4439."
     depends_on: [T2.36, T1.10]    # verifier consumes the pipeline; gate kept as c8, not a completion dependency
-    files_in_scope:
-      - config/ops_verbs/field_semantics.yaml    # turn-grain telemetry_observations/telemetry_transcripts entries
-      - .claude/hooks/session_start_log_turn.sh    # new
-      - .claude/hooks/stop_log_turn.py    # new
-      - config/agent/data_quality/ops.yaml    # orphan/coverage DQ check (turn-observation <-> transcript join)
-      - docs/contracts/telemetry_observations.yaml    # turn-grain field additions
-      - docs/contracts/telemetry_transcripts.yaml    # turn-grain field additions
-      - docs/SESSION_LOG.md    # [Re-grounded 2026-10-28, PLAN-telemetry-session-log-retirement: retired by deletion per Decisions 127/174, provenance in git; SESSION_LOG_ARCHIVE.md unchanged]
-      - scripts/session/preflight.py    # reader rewire (recent_sessions via query-Lambda verb)
-      - config/telemetry/capture.yaml    # c9: allow-listed CI workflows (rec-4415)
-      - .github/workflows/ci-rca.yml    # c9: final capture pass after the agent (rec-4415)
+    files_in_scope: []
     exit_criteria:
       - id: c1
         text: >-
@@ -5723,6 +5691,8 @@ tier_items:
         text: >-
           docs/SESSION_LOG.md retired to docs/SESSION_LOG_ARCHIVE.md with readers rewired
           (session_preflight.recent_sessions via a query-Lambda verb) [Re-grounded 2026-10-28, PLAN-telemetry-session-log-retirement: retired by deletion per Decisions 127/174, provenance in git; SESSION_LOG_ARCHIVE.md unchanged]
+          [Re-grounded 2027-01-01, PLAN-fewer-telemetry-calls: preflight drops the recent-session list and reads no telemetry
+          at start-up.]
         status: met
         met_by: telemetry-session-log-retirement
       - id: c7
@@ -5750,36 +5720,8 @@ tier_items:
     related_decisions: [199, 200, 305]
     effort: L
     strategic: false
-    status: in_progress
-    progress_note: |
-      2026-12-10 (PLAN-agent-capture-decision): c9 met -- realized differently, by Decision 305 and config/agents.yaml. Original wording: "[Added 2026-10-17 on Benjamin's word, rec-4415.] The Claude Code agents that run unattended in GitHub Actions (ci-rca, subagent-plan-review) are captured through the claude_code producer under a committed allow-list of named workflows, each session marked with its workflow and run in the top-level agent run shape (T3.22 c5), so it never mixes with interactive sessions; claude.yml (operator first-party, no AWS credentials) stays uncaptured". All criteria now met; completion is the operator's word (T3.20 depends_on T1.10, not_started).
-      2026-11-03 (PLAN-ratify-cd40-agent-turn-capture): CD.40 is ratified onto Decision 199 (its dated update maps each clause), so T3.20's
-      completion waits only on c9.
-      2026-10-28 (PLAN-telemetry-session-log-retirement): c6 met -- docs/SESSION_LOG.md is deleted (provenance in git, Decisions 127/174;
-      SESSION_LOG_ARCHIVE.md unchanged) and preflight reads last_session and recent_sessions from telemetry through the reader's
-      sessions_window verb. c9 is open.
-      2026-10-25 (PLAN-telemetry-field-realization): c7 met -- every stored column of the four telemetry contracts is credited in a
-      realization block to the producer or write boundary that writes it, or to the owner of its absence, and
-      validate_telemetry_field_realization keeps the block, the golden corpus, the writer projection and the roadmap in step. c6 and c9 are open.
-      2026-10-18 (PLAN-telemetry-verification-monitor, slice 4): c3 met -- the daily telemetry-verification workflow alarms on orphans in
-      quiescent trees through the reader's telemetry_orphan_counts verb (rec-4101) beside the in-session source check and the completeness
-      counts; its coverage residuals are owned by rec-4439. c6, c7 and c9 are open outside slice 4.
-      2026-10-15 (PLAN-telemetry-capture-hooks, slice 3b plan P-C): c8 met -- scripts.telemetry_capture.smoke drove the real Stop and
-      SessionEnd hooks against the live smoke catalog and read back every table (PC_SMOKE PASS; replay inserted 0). The hooks land
-      switched off (config/telemetry/capture.yaml enabled: false); c1 and c2 flip after enablement and a real session's read-back. c3,
-      c6 and c7 are open outside slice 3b.
-      2026-10-14 (PLAN-telemetry-parser-v3, slice 3b plan P-B): c4 met -- the four telemetry contracts carry the realized turn/tool_call
-      field set and the v3 producer conforms to every enforced rule (local kernel gate). Remaining: c1, c2 and c8 with P-C (hooks and transport,
-      rec-4026 its carrier); c3, c6 and c7 are open outside slice 3b.
-      2026-09-24 (PLAN-telemetry-event-journal-contracts, Decision 199): c4's shared surface --
-      the telemetry-event-envelope.yaml fields and the event-journal shape both
-      telemetry_observations.yaml and telemetry_transcripts.yaml now carry -- landed as part of
-      the event-journal re-model. c4 stays open: the turn/tool_call-SPECIFIC field additions this
-      criterion names are this item's own build, not satisfied by the shared re-model alone.
-      2026-09-10 (rec-3579, roadmap-liveness-t2-t3-core-drain): c5 rehomed to T2.26 -- the
-      migrate-or-retire disposition CD.40 records is decided (retire), and T2.26 is the doer that
-      owns and executes the ops_session_log retirement itself; this item's own build (c1-c4, c6-c7)
-      is untouched and this is not progress on T3.20's own scope.
+    status: complete
+    completed_at: "2027-01-01"
 
   - id: T3.21
     tier: T3
@@ -7383,22 +7325,17 @@ tier_items:
         status: open
       - id: c3
         text: >-
-          config/agent/executor/instructions/executor-supervisor-rules.instructions.md and
-          executor-supervisor-workflow.instructions.md are DELETED rather than repaired -- both
-          bodies instruct an agent to work on main, activate a venv and call bare python, commit
-          directly to main, and hand-edit logs/.recommendations-log.jsonl, describing a Windows-local
-          agent-branch workflow superseded by Decision 76 (CC-web workflow migration) and frozen by
-          Decision 67; deletion is the cleaner disposition for instructions describing a retired
-          workflow, not a repair target
-        status: open
+          The two executor-supervisor instruction files under config/agent/executor/instructions/ are deleted
+          rather than repaired, because they described a retired Windows-local workflow (Decisions 67, 76)
+        status: met
+        met_by: delete-retired-executor
       - id: c4
         text: >-
-          [Discharged by deletion 2026-08-26, platform-only cleanse] The 14-entry divergence between
-          config/agent/executor/capabilities.yaml's boundary_patterns (Decision 117 SSOT) and the
-          standalone automatable classifier's duplicate boundary list is gone: the standalone
-          classifier was removed from the repository, leaving capabilities.yaml as the sole list.
-          Any future consumer reads capabilities.yaml directly rather than hand-syncing a copy
-        status: open
+          One boundary list exists: config/agent/executor/capabilities.yaml's boundary_patterns (Decision 117).
+          The standalone classifier that held a second copy was removed by the repository cleanse of 2026-08-26
+          (Decision 178), and consumers read the one list
+        status: met
+        met_by: "7b67e21d70f733f7137875195a16e71f59822a9c"  # pragma: allowlist secret -- git commit sha, not a credential
       - id: c5
         text: >-
           The 12 open, automatable=true recommendations targeting AGENTS.md are re-derived through
@@ -7409,21 +7346,23 @@ tier_items:
         status: open
       - id: c6
         text: >-
-          Whether .claude/skills/ and .claude/commands/ are boundary classes in general is decided.
-          PLAN-executor-boundary-pattern-repair named only the three specific live files
-          (develop-executor, executor-rca, executor/capabilities.yaml) that were measured at zero
-          blast radius; the general class question for the two directories remains open
-        status: open
+          Decided: .claude/skills/ and .claude/commands/ are boundary classes as whole directories, on
+          boundary_patterns and pinned by test_skills_and_commands_are_boundary_paths
+        status: met
+        met_by: instruction-surface-boundary
       - id: c7
         text: >-
-          The three surviving references to the deleted .github/prompts/develop-executor.prompt.md
-          path inside the docs/INTENT-* retiring set (Decision 86 clause 3) are reconciled through
-          each document's own per-doc drift-reconciliation process
-        status: open
+          No docs/INTENT document names the deleted develop-executor prompt: the documents were deleted with
+          their references by the repository cleanse of 2026-08-26 (Decision 178)
+        status: met
+        met_by: "7b67e21d70f733f7137875195a16e71f59822a9c"  # pragma: allowlist secret -- git commit sha, not a credential
     related_decisions: [55, 67, 76, 86, 117]
     effort: L
     strategic: false
-    status: not_started
+    status: in_progress
+    progress_note: >-
+      2027-01-01 (PLAN-roadmap-records-what-landed): c3, c4, c6 and c7 recorded met on what landed; c1 and c2
+      wait on T4.15, and c5 on open automatable recs that target boundary paths. Original wording at ba9ee561.
     note: >-
       Created by PLAN-executor-boundary-pattern-repair. Substrate-neutral: it names no compute
       substrate and survives whichever way the T4.15 layer-2 comparative spike rules.
@@ -7787,8 +7726,8 @@ tier_items:
         met_by: T4.30
       - id: c2
         text: "/plan marks the plan PR ready and loops on the plan-critique check run (revision commits re-trigger it) in place of the in-session critique gate"
-        status: rehomed
-        met_by: T4.29
+        status: met
+        met_by: plan-critic-flip
       - id: c3
         text: "/implement's code-review gate reads the code-review check run on its draft PR"
         status: rehomed
@@ -8063,13 +8002,14 @@ tier_items:
         met_by: plan-critic-flip
       - id: c6
         text: "REMOVE -- the dual-run comparison and the routine in-session critique dispatch leave /plan; the in-session subagent survives only as c5's outage fallback [Amendment 2026-12-15, PLAN-plan-critic-flip, rec-6253: the routine in-session critique dispatch is gone at c5; the post-merge sample (persona-dual-run.yaml samples.plan_critic) runs until this criterion's remove plan, which ends it or carries it on under a Decision of its own.]"
-        status: open
+        status: met
+        met_by: plan-critic-remove
     related_candidate_decisions: [CD.12]
     related_decisions: [205, 224, 229]
     effort: M
     strategic: false
     status: in_progress
-    progress_note: "2026-12-24 (rec-6254, Decision 313): a plan PR head that only records a plan-critique row now carries the PROCEED with no model run, proven on a real head. 2026-12-24 (rec-6285): plan_critic step 5d checks a plan against itself, proven on a live run. 2026-12-26 (PLAN-persona-proxy-cut-answer, rec-6437): a model answer cut part way now fails and is retried, proven on live persona runs; closes no criterion."
+    progress_note: "2026-12-24 (rec-6254, Decision 313): a plan PR head that only records a plan-critique row now carries the PROCEED with no model run, proven on a real head. 2026-12-24 (rec-6285): plan_critic step 5d checks a plan against itself, proven on a live run. 2026-12-26 (PLAN-persona-proxy-cut-answer, rec-6437): a model answer cut part way now fails and is retried, proven on live persona runs; closes no criterion. 2027-01-01 (rec-8047): the operator ended the after-merge audits after two batches of 30 (12 and 8 plans with a real miss); their rules, tool and trial text are gone, so c6 is met."
     decomposition_hints:
       split_by: phase
       atomic_plans:
@@ -8077,8 +8017,8 @@ tier_items:
         - "PLAN-plan-critic-read-tree -- the read_tree wording for the critic's contract (rec-5761, with rec-5398 and rec-5140; after PLAN-plan-critic-add)"
         - "PLAN-plan-critic-add-dual-run -- the pre-registered measure and the flag-conditional /plan Step 9 text (c2 and c4, rec-5762, built as PLAN-plan-critic-dual-run, then rec-5805 after rec-5761 and rec-5766; audit WP-15; after PLAN-plan-critic-read-tree and PLAN-decision-scout-add-dual-run)"
         - "PLAN-plan-critic-flip -- the flag default to actions on the operator's discretion (c5; audit WP-19; after PLAN-plan-critic-add-dual-run; the scout flip no longer precedes it)"
-        - "PLAN-plan-pr-personas-remove -- the dual-run comparisons and the routine in-session scout and critique dispatch leave /plan (c6 and T4.30 c6; audit WP-20; after PLAN-decision-scout-flip and PLAN-plan-critic-flip)"
-      rationale: "Decision 229's strangler steps; the remove step serves both plan-PR personas, so it lives here and closes T4.30 c6 too. The add and dual-run steps follow the scout's matching steps (audit WP-15 and WP-20), because the critic's 're-scout required' coupling reads the scout's verdict and both personas edit /plan; T4.32 holds the shared mechanism, so no persona waits on another's strangler cycle for it."
+        - "PLAN-plan-critic-remove -- the critic's dual-run text and after-merge sample leave /plan (c6, rec-8047; audit WP-20; after PLAN-plan-critic-flip); T4.30 c6 has its own plan (rec-8048, after the scout flip)"
+      rationale: "Decision 229's strangler steps; each plan-PR persona has its own remove plan, and T4.30's also takes the shared comparison code (rec-8048). The add and dual-run steps follow the scout's matching steps (audit WP-15 and WP-20), because the critic's 're-scout required' coupling reads the scout's verdict and both personas edit /plan; T4.32 holds the shared mechanism, so no persona waits on another's strangler cycle for it."
 
   - id: T4.30
     tier: T4
@@ -8097,20 +8037,24 @@ tier_items:
       - docs/contracts/project-alignment.yaml    # touch -- c5 makes the pr_flow carrier live
     exit_criteria:
       - id: c1
-        text: "SCOUT TRIGGER -- consumes T4.32's plan-PR routing (c4): the scout runs on draft plan-PR pushes and on any push, draft or ready, whose scout-input fingerprint differs from the last scouted one, each verdict on the head SHA (Decision 229 clause 4, Decision 205 clause 1); plan-critique (T4.29) takes over from ready_for_review [Amendment 2026-11-30, PLAN-plan-critic-dual-run, rec-5762, operator 2026-11-30: the critic runs on every plan-PR head, draft or ready, the scout's triggers unchanged] [Amendment 2026-12-22, PLAN-plan-critic-verdict-carry, rec-6254, operator 2026-12-22: every head SHA of a plan PR carries a plan_critic verdict, from a run on that head or a PROCEED carried from an earlier head whose critic inputs are equal (Decision 313); the scout's triggers are unchanged.]"
-        status: open
+        text: "SCOUT TRIGGER -- consumes T4.32's plan-PR routing (c4): the scout runs on draft plan-PR pushes and on any push, draft or ready, whose scout-input fingerprint differs from the last scouted one, each verdict on the head SHA (Decision 229 clause 4, Decision 205 clause 1); plan-critique (T4.29) takes over from ready_for_review [Amendment 2026-11-30, PLAN-plan-critic-dual-run, rec-5762, operator 2026-11-30: the critic runs on every plan-PR head, draft or ready, the scout's triggers unchanged] [Amendment 2026-12-22, PLAN-plan-critic-verdict-carry, rec-6254, operator 2026-12-22: every head SHA of a plan PR carries a plan_critic verdict, from a run on that head or a PROCEED carried from an earlier head whose critic inputs are equal (Decision 313); the scout's triggers are unchanged.] [Amendment 2027-01-01, PLAN-decision-scout-flip, rec-8063: met: the scout runs on every plan-PR push whose fingerprint moved, and an equal fingerprint carries its verdict to the new head (scripts/personas/rescout.py, rec-5653, closed).]"
+        status: met
+        met_by: decision-scout-flip
       - id: c2
-        text: "CAPTURE FROM DAY ONE -- rec-4433 (persona key and definition hash) and rec-4416 (surface) are closed before the add step's first run, and rec-4434 (per-finding rows) before dual-run starts; discharges T4.2 c3 for decision_scout [Amendment 2026-11-09, PLAN-verdict-persona-roadmap-regrounding, VPA-08: rec-4028 (the litellm run's model_call rows, with provider, model, persona_backend and billing_shape) is closed before the add step's first run too; it lands with T4.32's run_persona backend]"
-        status: open
+        text: "CAPTURE FROM DAY ONE -- rec-4433 (persona key and definition hash) and rec-4416 (surface) are closed before the add step's first run, and rec-4434 (per-finding rows) before dual-run starts; discharges T4.2 c3 for decision_scout [Amendment 2026-11-09, PLAN-verdict-persona-roadmap-regrounding, VPA-08: rec-4028 (the litellm run's model_call rows, with provider, model, persona_backend and billing_shape) is closed before the add step's first run too; it lands with T4.32's run_persona backend] [Amendment 2027-01-01, PLAN-decision-scout-flip, rec-8063: met: rec-4433, rec-4416 and rec-4434 are closed, and rec-5396 carries superseded rec-4028's acceptance.]"
+        status: met
+        met_by: decision-scout-flip
       - id: c3
-        text: "ADD -- the decision-scout verdict job posts an advisory check run on every head SHA of a draft plan PR"
+        text: "ADD -- the decision-scout verdict job posts an advisory check run on every head SHA of a draft plan PR [Amendment 2027-01-01, PLAN-decision-scout-flip, rec-8063: the ADD job is live and its check gates from c5; the provisional budget measure (docs/contracts/personas/decision_scout.yaml budget.provisional.until) is still owed, so this criterion stays open and rec-8065 is its only closer.]"
         status: open
       - id: c4
-        text: "DUAL-RUN -- the check run stays advisory (CD.12 alarm-not-gate) while the in-session decision-scout subagent still gates /plan; the flip waits for N consecutive PRs of verdict agreement read from rec-4434 rows, N at least 20, with the exact N and the agreement measure pre-registered in the dual-run plan before its first run [Amendment 2026-11-09, PLAN-verdict-persona-roadmap-regrounding, VPA-12/VPA-05: the consecutive count restarts on any change to the persona's definition hash (rec-4433) or to the served model string recorded per run; the dual-run plan also pre-registers the disposition of each disagreement (a miss by either lane) and a window-validity rule -- the window counts only if it holds at least a pre-registered number of non-passing in-session verdicts -- and the flip plan cites the comparison tool's read-back of the measure, N, the reset events and the count] [Amendment 2026-11-30, PLAN-decision-scout-dual-run, rec-5760 (operator sign-off 2026-11-30): the pre-registration is the decision_scout row of docs/contracts/persona-dual-run.yaml, read from main, its sha256 in every read-back; a pair is the Actions run on a plan PR head and the in-session scout round recorded on the plan at that head over the same scout-input fingerprint; the count is of consecutive merged or closed plan PRs on which the Actions lane misses no BLOCK the in-session lane reports, not verdict agreement; a missed WARN or roadmap CONFLICT is tracked and capped; N is fixed after an uncounted calibration that waits on the scout's read_tree opt-in and before the first counted PR; window validity counts in-session BLOCK pairs, seeds included; the dual-run starts at the first counted pair] [Amendment 2026-12-18, PLAN-scout-pairing-judged-head, rec-6350 (split of rec-6243, operator direction 2026-12-14 and card 2026-12-18): a pair is the Actions run on a plan PR head and the in-session scout round that judged that same clean head; the head is stale when main changed its scout inputs between the two]"
-        status: open
+        text: "DUAL-RUN -- the check run stays advisory (CD.12 alarm-not-gate) while the in-session decision-scout subagent still gates /plan; the flip waits for N consecutive PRs of verdict agreement read from rec-4434 rows, N at least 20, with the exact N and the agreement measure pre-registered in the dual-run plan before its first run [Amendment 2026-11-09, PLAN-verdict-persona-roadmap-regrounding, VPA-12/VPA-05: the consecutive count restarts on any change to the persona's definition hash (rec-4433) or to the served model string recorded per run; the dual-run plan also pre-registers the disposition of each disagreement (a miss by either lane) and a window-validity rule -- the window counts only if it holds at least a pre-registered number of non-passing in-session verdicts -- and the flip plan cites the comparison tool's read-back of the measure, N, the reset events and the count] [Amendment 2026-11-30, PLAN-decision-scout-dual-run, rec-5760 (operator sign-off 2026-11-30): the pre-registration is the decision_scout row of docs/contracts/persona-dual-run.yaml, read from main, its sha256 in every read-back; a pair is the Actions run on a plan PR head and the in-session scout round recorded on the plan at that head over the same scout-input fingerprint; the count is of consecutive merged or closed plan PRs on which the Actions lane misses no BLOCK the in-session lane reports, not verdict agreement; a missed WARN or roadmap CONFLICT is tracked and capped; N is fixed after an uncounted calibration that waits on the scout's read_tree opt-in and before the first counted PR; window validity counts in-session BLOCK pairs, seeds included; the dual-run starts at the first counted pair] [Amendment 2026-12-18, PLAN-scout-pairing-judged-head, rec-6350 (split of rec-6243, operator direction 2026-12-14 and card 2026-12-18): a pair is the Actions run on a plan PR head and the in-session scout round that judged that same clean head; the head is stale when main changed its scout inputs between the two] [Amendment 2027-01-01, PLAN-decision-scout-flip, rec-8063: operator 2026-12-31, operator discretion: the flip is made on a seeded test in place of the count of N; no count ran (rec-5809 and rec-6245 superseded; the row never reads counting). The nine seed plans of rec-5808 each ran twice through the GitHub scout alone, on the persona image pinned on 2027-01-01. The rule was that any plan planted to be blocked and not blocked stops the flip. One of the 12 such runs was not: it named the right Decision and fix but graded them WARN. The operator flipped anyway on 2027-01-01, because a warning is enough for the planner to correct the plan and CI still stands behind it; rec-8107 tightens the severity rule. The totals are in audits/dual-run/decision_scout_seed_test/. Counter-evidence kept in view: on 272 plan PRs opened 2026-12-26 to 2026-12-31 the GitHub scout flagged 189 of 538 fresh heads, while the in-session scout's recorded rounds on plans added in that period flagged 257 of 385, so fewer notes are expected.]"
+        status: met
+        met_by: decision-scout-flip
       - id: c5
-        text: "FLIP (T4.25 c1's successor) -- /plan opens a draft plan PR after Step 6b and reads the decision-scout check run on the head SHA instead of dispatching an in-session scout subagent; a per-persona flag with a docs/contracts/project-configuration.yaml row (Decision 224) rolls back to the in-session subagent, which is also the fallback for an unavailable verdict (T4.25 c4), entered visibly and never a skipped gate [Amendment 2026-10-24, PLAN-project-alignment: this supersedes the original 'after Step 6b' ordering. Step 6b is now project alignment's sign-off (docs/contracts/project-alignment.yaml); in the PR flow project alignment begins when /plan opens the draft plan PR, where the scout runs on its draft pushes, and completes at ready_for_review.] [Amendment 2026-11-09, PLAN-verdict-persona-roadmap-regrounding, rec-4945: the gate consumers this flip changes read the flag through T4.32 c5, so the flip changes only its row's default]"
-        status: open
+        text: "FLIP (T4.25 c1's successor) -- /plan opens a draft plan PR after Step 6b and reads the decision-scout check run on the head SHA instead of dispatching an in-session scout subagent; a per-persona flag with a docs/contracts/project-configuration.yaml row (Decision 224) rolls back to the in-session subagent, which is also the fallback for an unavailable verdict (T4.25 c4), entered visibly and never a skipped gate [Amendment 2026-10-24, PLAN-project-alignment: this supersedes the original 'after Step 6b' ordering. Step 6b is now project alignment's sign-off (docs/contracts/project-alignment.yaml); in the PR flow project alignment begins when /plan opens the draft plan PR, where the scout runs on its draft pushes, and completes at ready_for_review.] [Amendment 2026-11-09, PLAN-verdict-persona-roadmap-regrounding, rec-4945: the gate consumers this flip changes read the flag through T4.32 c5, so the flip changes only its row's default] [Amendment 2027-01-01, PLAN-decision-scout-flip, rec-8063: the lane is .claude/commands/plan.md Step 6's Actions scout lane, which reads gates.decision_scout.verdict_source, so the row alone rolls back; the sign-off waits on the check, and the scout still runs on every later push that moves its inputs. The override run does not replace the operator's merge as the release valve (Decision 262).]"
+        status: met
+        met_by: decision-scout-flip
       - id: c6
         text: "REMOVE -- the dual-run comparison and the routine in-session scout dispatch leave /plan; the in-session subagent survives only as c5's outage fallback"
         status: open
@@ -8118,8 +8062,10 @@ tier_items:
     related_decisions: [205, 217, 224, 229]
     effort: M
     strategic: false
-    status: not_started
+    status: in_progress
     progress_note: >-
+      - 2027-01-01 (rec-8063): the scout's verdict comes from GitHub from this change on; c3 (budget measure, rec-8065) and
+        c6 (remove, rec-8048) are open.
       - 2026-11-02 (PLAN-coordination-model, Decision 241 cl.7): the scout's input later gains the item's in-flight
         neighbours (items whose locks, paths or criteria overlap), so a verdict covers a sibling solving the same
         problem as well as a contradicted Decision. Forward intent only: no criterion is added while this item is
@@ -8128,7 +8074,7 @@ tier_items:
       split_by: phase
       atomic_plans:
         - "PLAN-decision-scout-add-dual-run -- the advisory check on draft plan PRs and fingerprint changes, the pre-registered measure and the flag-conditional /plan Step 6 text (c1-c4; audit WP-14; after PLAN-scout-input-fingerprint, PLAN-run-persona-litellm-backend, PLAN-persona-verdict-fixture-run, PLAN-persona-verdict-override, PLAN-persona-verdict-rescout, PLAN-gate-consumers-flag-aware, rec-4433 and rec-4434)"
-        - "PLAN-decision-scout-flip -- the flag default to actions after N agreements and project-alignment's pr_flow carrier live (c5; audit WP-17; after PLAN-decision-scout-add-dual-run and PLAN-plan-critic-add-dual-run)"
+        - "PLAN-decision-scout-flip -- the flag default to actions on the seeded test (operator discretion, c4) and project-alignment's pr_flow carrier live (c5; audit WP-17; after PLAN-decision-scout-add-dual-run and PLAN-plan-critic-add-dual-run)"
       rationale: "Decision 229's strangler steps; c6 is removed together with plan_critic's dispatch by T4.29's remove plan, since both leave /plan in one edit. The flip follows PLAN-plan-critic-add-dual-run (audit WP-17 depends on WP-15), whose 're-scout required' coupling keeps the critic off a head with no scout verdict once this persona's verdict comes from Actions; T4.32 holds the shared mechanism, so no persona waits on another's strangler cycle for it."
 
   - id: T4.31
@@ -8630,7 +8576,7 @@ tier_items:
       - {id: c15, status: met, met_by: gate-config-assumption, text: "The merge gate's read of the settings registry at origin/main is a structural assumption row (rec-5134)"}
       - {id: c16, status: open, text: "The friction classifier's repository-specific rules are a structural assumption row (rec-5405)"}
       - {id: c17, status: open, text: "scripts/roadmap/ reads plans, decisions and the branch prefix through the resolver (rec-5574)"}
-      - {id: c18, status: open, text: "The core and profile check domains read through resolver roles, the contracts and decisions domains first (rec-5575)"}
+      - {id: c18, status: met, met_by: small-check-domains-onto-resolver, text: "The core and profile check domains read through resolver roles, the contracts and decisions domains first (rec-5575)"}
       - {id: c19, status: met, met_by: hooks-read-project-dir, text: "Session, preflight and hook path reads go through the resolver (rec-5576)"}
       - {id: c20, status: open, text: "The ops portal, sync, llm and persona readers and the persona host read through the resolver (rec-5577)"}
       - {id: c21, status: open, text: "Shipped mechanisms carry typed enforces and why edges, and Tier B membership is generated from them (rec-5578)"}
@@ -8725,38 +8671,30 @@ tier_items:
   - id: T5.1
     tier: T5
     name: Windows VM decommission
-    intent: After T0-T4 prove stable for >=14 days, the corporate Windows VM is no longer needed for daily development.
+    intent: "RESERVED (2027-01-01): overtaken, the Windows machine is retired (operator, 2027-01-01); sessions run on Claude Code on the web (Decision 76)."
     depends_on: [T0, T4.2]
     files_in_scope: []
-    exit_criteria:
-      - "14 consecutive days of CC-on-web sessions without falling back to VM"
-      - "Decommission confirmation filed via log-decision"
+    exit_criteria: []
     related_candidate_decisions: [CD.2]
     effort: XS
     strategic: false
-    status: deferred_post_mvp
-    progress_note: "Parked deferred_post_mvp (Decision 93; MVP-triage audit 7d57a0d / RMAP-26): G.9-gated on T4.2 stable +14d, i.e. it becomes actionable at the moment the MVP boundary is crossed -- post-MVP by its own gate. XS user action; parking removes eligibility noise without hiding cost (unlike T5.2). Transitive active dependents: none. Deferral valid; its depends_on edges to live T0/T4.2 items are permitted dormant edges. Reactivate when G.9 fires (T4.2 complete +14d)."
+    status: reserved
     user_action_required: true
   - id: T5.2
     tier: T5
     name: Former-employer AWS account teardown (30d grace)
-    intent: |
-      After the MIGRATION subset of T2 completes (T2.1 re-deploy, T2.2 data import, T2.3 reference
-      sweep) and 30d grace is observed, tear down old account resources to halt billing. Terraform
-      destroy or AWS console. [Deps re-pointed 2026-06-09, audit F-027: the prior depends_on [T2]
-      held the cost-bearing teardown hostage to the ENTIRE growing T2 tier -- the CD.35 CI/CD program
-      (T2.20-25), the DuckLake program (T2.16-19) and absorbers were appended after this item was
-      authored and are irrelevant to old-account teardown. G.10 rewritten to match.]
+    intent: "Teardown of the old AWS account after the migration part of T2: the account is shut down and bills nothing (operator, 2027-01-01)."
     depends_on: [T2.1, T2.2, T2.3]
     files_in_scope: []
     exit_criteria:
-      - {id: c1, status: open, text: "30 days elapsed since T2.1 + T2.2 completion (both completed 2026-05-28/29; grace elapses ~2026-06-28)"}
-      - {id: c2, status: open, text: "Old account S3 buckets / data tables / DynamoDB tables removed or marked for retention if needed"}
-      - {id: c3, status: open, text: "Cost-report confirms zero billing in old account post-teardown"}
+      - {id: c1, status: met, met_by: roadmap-records-what-landed, text: "More than 30 days have passed since T2.1 and T2.2 completed (2026-05-28 and 2026-05-29)"}
+      - {id: c2, status: met, met_by: roadmap-records-what-landed, text: "The old account is shut down and nothing remains in it (operator, 2027-01-01)"}
+      - {id: c3, status: met, met_by: roadmap-records-what-landed, text: "Nothing is billed in the old account (operator, 2027-01-01)"}
     related_candidate_decisions: [CD.6]
     effort: XS
     strategic: false
-    status: not_started
+    status: complete
+    completed_at: "2027-01-01"
     user_action_required: true
   - id: T5.3
     tier: T5
@@ -8783,53 +8721,39 @@ tier_items:
   - id: T5.5
     tier: T5
     name: INTENT-* document extraction and retirement
-    intent: |
-      Per Decision 86 (supersedes CD.14's demote-and-keep model). Extract content from each
-      docs/INTENT-*.md into the canonical machine-parseable surfaces (tier_items, Decisions,
-      docs/contracts/*.yaml) and delete the prose, wave by wave.
-      CD.14's demotion approach is retired; all 18 INTENT docs were scheduled for extract-and-delete.
-      The validate.py intent-doc-freeze guard (WAVE-0 enforcement) prevents new INTENT docs from being
-      added.
-      [Re-grounded 2026-08-26, platform-only cleanse]: the remaining prose corpus and its migration
-      manifest were deleted wholesale rather than wave by wave, because the surviving forward intent
-      was already carried by tier_items, Decisions and contracts, and the residue was legacy
-      design text for retired substrates. The delete half of this item is therefore discharged;
-      what stays open is the citation sweep -- live-code and contract citations of the deleted
-      paths must resolve to their owning Decision or contract instead.
+    intent: "Retire the docs/INTENT prose (Decision 86): wanted intent moved to tier_items, Decisions and contracts, the documents deleted (Decision 178)."
     depends_on: [T-1.1, T-1.5]
-    files_in_scope:
-      - scripts/validate.py    # intent-doc-freeze guard (WAVE-0, already wired)
+    files_in_scope: []
     exit_criteria:
       - id: c1
         text: >-
-          All docs/INTENT-*.md files deleted [substance discharged 2026-08-26 by the platform-only
-          cleanse; flip to met with that commit's sha at the next roadmap-bookkeeping pass]
-        status: open
+          All docs/INTENT-*.md files are deleted
+        status: met
+        met_by: "7b67e21d70f733f7137875195a16e71f59822a9c"  # pragma: allowlist secret -- git commit sha, not a credential
       - id: c2
-        text: Every extracted block landed in a tier_item, Decision, or docs/contracts/*.yaml target
-        status: open
+        text: >-
+          Forward intent still wanted from the deleted documents is carried by tier_items, Decisions and
+          contracts; the rest was design text for retired substrates and went with the documents (git keeps it)
+        status: met
+        met_by: "7b67e21d70f733f7137875195a16e71f59822a9c"  # pragma: allowlist secret -- git commit sha, not a credential
       - id: c4
         text: >-
-          grep -rn 'INTENT-' --include='*.md' --include='*.py' --include='*.tf' --include='*.yaml' docs/
-          scripts/ src/ terraform/ tests/ returns only SESSION_LOG_ARCHIVE.md historical mentions
-        status: open
+          No contract, script, source, config, workflow or Terraform file points a reader at a deleted
+          docs/INTENT document; the roadmap, decision logs, session archive, plans, audits and test fixtures
+          keep historical mentions
+        status: met
+        met_by: roadmap-records-what-landed
       - id: c5
-        text: "validate.py intent-doc-freeze guard stays wired (WAVE-0 condition: not regressed)"
-        status: open
+        text: >-
+          A new docs/INTENT-*.md is refused by both general checks, validate_placement's docs-root allowlist and
+          validate_prose_allowlist (Decision 127); the special guard was deleted with the documents
+        status: met
+        met_by: roadmap-records-what-landed
     related_candidate_decisions: [CD.14]
-    note: "CD.14 superseded by Decision 86; this item executed the extract-and-retire model. WAVE-0 enforcement (validate.py guard + skill/command updates) shipped in PLAN-intent-migration-wave0-enforcement."
     effort: L
     strategic: false
-    status: deferred_post_mvp
-    progress_note: |
-      - 2026-06-12: WAVE-0 enforcement shipped: validate.py intent-doc-freeze guard wired, skills/AGENTS.md updated, CD.14 superseded.
-      - 2026-06-18: WAVE-1 pilot shipped: bazel-feasibility INTENT doc retired (feasibility_graduated archetype, Decision 86). 1 of 18 docs retired.
-      - 2026-06-29: WAVE-1 second doc retired: ops-pipeline-consolidation INTENT doc deleted (feasibility_graduated archetype, Decision 84 primary pointer, Decision 78 interim). 2 of 18 docs retired.
-      - 2026-06-30: WAVE-1 complete: ducklake-consolidation INTENT doc deleted (feasibility_graduated archetype, Decision 84 primary pointer; Phase-4 forward content carried by new T2.36; Phase-3 demolition carried by T2.26). 3 of 18 docs retired. WAVE-1 all three docs done.
-      - 2026-07-04: WAVE-2 first doc retired: session-log-architecture INTENT doc deleted (tier_item_deliverable archetype; surviving intent reconciled onto the canonical DuckLake telemetry model and extracted to new tier_item T3.20 + candidate_decision CD.40). 4 of 18 docs retired.
-      - 2026-07-04: WAVE-2 second doc retired: terraform-cicd-agent-native INTENT doc deleted (tier_item_deliverable archetype; forward content already fully extracted -- Section-8 waves to tier_items T2.20-T2.25 + T2.35, CD.NN placeholder ratified as Decision 92 / dec-092 -- so delete-plus-pointer only). 5 of 18 docs retired.
-      - 2026-07-06: Parked deferred_post_mvp (Decision 93; MVP-triage audit 7d57a0d / RMAP-27): INTENT extraction (16 of 18 docs remaining) is context-hygiene with real long-run agent value but no loop-closure contribution; L effort. Wave momentum can resume post-MVP; the intent-doc-freeze guard already prevents regression meanwhile. Transitive active dependents: none. Deferral valid.
-      - 2026-08-26: platform-only cleanse deleted the remaining prose corpus and its migration manifest in one change (c1 discharged, c3 removed with the manifest). The residual scope is the citation sweep (c2/c4) plus keeping the freeze guard wired (c5).
+    status: complete
+    completed_at: "2027-01-01"
   - id: T5.6
     tier: T5
     name: Frozen executor decommission / disposition

@@ -123,7 +123,7 @@ Current constraints are telemetry blindness before T2.36/T3.2/T3.3, the queue pr
 
 ### Source of truth
 
-Warehouse state is authoritative. The decisions JSONL under `logs/` is a read cache, never a write source; recommendations have no local cache (Decision 215). Recommendations, decisions, priority queue, and execution plans use DuckLake-on-Neon. Session log retired (T3.20 c6); preflight reads recent sessions from telemetry; telemetry re-lands as the T2.36 four-table DuckLake model.
+Warehouse state is authoritative. The decisions JSONL under `logs/` is a read cache, never a write source; recommendations have no local cache (Decision 215). Recommendations, decisions, priority queue, and execution plans use DuckLake-on-Neon. Session log retired (T3.20 c6); preflight reads no telemetry at start-up; telemetry re-lands as the T2.36 four-table DuckLake model.
 
 ### Portal discipline
 

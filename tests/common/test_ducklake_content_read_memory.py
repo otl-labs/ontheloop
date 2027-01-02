@@ -18,6 +18,7 @@ duckdb = pytest.importorskip("duckdb", reason="env: duckdb is not installed in t
 
 from fsspec.implementations.local import LocalFileSystem  # noqa: E402
 
+from scripts.telemetry_content import PAGE_ROWS  # noqa: E402
 from src.common import ducklake_content_read_verbs as cv  # noqa: E402
 from src.common import ducklake_event_reads as ev  # noqa: E402
 from src.common import ducklake_runtime as rt  # noqa: E402
@@ -116,9 +117,9 @@ def _read(con: Any, verb: str, **params: Any) -> list[dict[str, Any]]:
 
 
 def test_a_session_tree_read_of_a_busy_day_fits(reader_con: Any) -> None:
-    for offset in (0, 200):
-        rows = _read(reader_con, "session_transcript_masked", offset=offset, max_rows=200)
-        assert len(rows) == 200 and rows[0]["total_rows"] == _ROOT_ROWS
+    for offset in (0, PAGE_ROWS):
+        rows = _read(reader_con, "session_transcript_masked", offset=offset, max_rows=PAGE_ROWS)
+        assert len(rows) == PAGE_ROWS and rows[0]["total_rows"] == _ROOT_ROWS
         assert all(len(r["content"]) == _TEXT_BYTES for r in rows)
 
 
@@ -197,7 +198,7 @@ def test_reads_of_a_day_of_large_rows_fit_the_limit(tmp_path: Path, monkeypatch:
     reads = (
         ("transcript_slice_masked", {"last_steps": 1, "purposes": list(cv.DEFAULT_PURPOSES)}),
         ("transcript_search_masked", {"purposes": list(cv.DEFAULT_PURPOSES), "from_row": 0, "pattern": "abc"}),
-        ("session_transcript_masked", {"offset": 0, "max_rows": 200}),
+        ("session_transcript_masked", {"offset": 0, "max_rows": PAGE_ROWS}),
     )
     for verb, params in reads:
         con = _reader(day, tmp_path, monkeypatch)
@@ -248,7 +249,7 @@ def test_a_repeat_read_of_a_day_downloads_no_file_again(
 
     search = {"purposes": list(cv.DEFAULT_PURPOSES), "from_row": 0, "pattern": "abc"}
     slice_ = {"purposes": list(cv.DEFAULT_PURPOSES), "last_steps": 1}
-    tree = {"offset": 0, "max_rows": 200}
+    tree = {"offset": 0, "max_rows": PAGE_ROWS}
     text = 1_000_000
     try:
         assert fetched("transcript_slice_masked", True, **slice_) > text

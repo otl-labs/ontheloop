@@ -28,11 +28,10 @@ def _oldest_first_sort_key(row: dict) -> tuple[int, datetime, str]:
 def _landed_followon_rec_ids(plans_dir: Path | None = None) -> dict[str, str]:
     """Map each rec id named in a LANDED plan's `followon_recs` to that plan's slug.
 
-    Walks docs/plans/PLAN-*.yaml under the T-1.23 substring gate (scripts/platform_roadmap_state.py
-    ::compute_followon_state precedent): a document whose text never mentions the key cannot
-    declare one, so it is skipped before parse_yaml (libyaml) ever runs -- zero reader call (Decision 88
-    invariant ii). Only a plan carrying `implementation_declared: true` contributes (Fork 1: this
-    is a DELIBERATE NARROWING of the adjudicated remedy text, pinned by Decision 148's
+    Walks the PLAN-*.yaml files of the plans folder behind a substring gate: a document whose text
+    never mentions the key cannot declare one, so it is skipped before parse_yaml (libyaml) ever runs
+    -- zero reader call (Decision 88 invariant ii). Only a plan carrying `implementation_declared: true`
+    contributes (Fork 1: this is a DELIBERATE NARROWING of the adjudicated remedy text, pinned by Decision 148's
     implementation_declared resolution signal) -- a plan whose implementation has not landed marks
     its half not-yet-ready, so its rec ids are withheld from the map entirely.
 
