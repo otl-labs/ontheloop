@@ -6,7 +6,8 @@ A leg of validate_file_location_roots: per changed .py file, at head and at the 
 count may only fall. So there is no list of files still to move: each file is held to its own base, and a file with none,
 a new one included, stays at none. move_imports.py rewrites a file with the same `sites`.
 
-Blind spots: a relative import, and an old name built from parts at run time.
+Blind spots: a relative import, an old name built from parts at run time, and `import scripts` followed by attribute access
+on the moved module.
 """
 
 from __future__ import annotations
@@ -49,7 +50,8 @@ def _used(node: ast.AST) -> list[str]:
 
 
 def sites(text: str, moves: Sequence[Move] | None = None) -> list[tuple[int, Move]]:
-    """(line, move) per import statement or whole dotted-name string that uses an old name."""
+    """(line, move) per import statement or whole dotted-name string that uses an old name; `import scripts` then
+    attribute access is not seen."""
     moves = MOVES if moves is None else moves
     text = text.removeprefix("\ufeff")
     # an escape or a compatibility character spells a name that the text does not hold as written
