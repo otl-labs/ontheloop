@@ -346,7 +346,7 @@ def _action_granted_on_marker(action: str, marker: str, statements: list[dict]) 
 
 
 def _load_boundary_actions(failed: list[str], key: str) -> tuple[str, ...] | None:
-    """Parse the github_ci_apply_boundary DataPlaneAllow ceiling. Appends + returns None on failure.
+    """Parse the github_ci_apply_role_boundary DataPlaneAllow ceiling. Appends + returns None on failure.
 
     The orchestrator facade passes only the identity/reads apply_statements, never the boundary
     document, so every boundary assertion re-reads the whole terraform/bootstrap root. That re-read
@@ -362,7 +362,7 @@ def _load_boundary_actions(failed: list[str], key: str) -> tuple[str, ...] | Non
     boundary_stmt = _parse_boundary_dataplane_statement(bootstrap_text)
     if boundary_stmt is None:
         failed.append(
-            f"{key} could not locate the github_ci_apply_boundary DataPlaneAllow statement under "
+            f"{key} could not locate the github_ci_apply_role_boundary DataPlaneAllow statement under "
             f"{bootstrap_dir} -- has the boundary HCL shape changed?"
         )
         return None
@@ -439,7 +439,7 @@ def check_lifecycle_companions(apply_statements: list[dict], failed: list[str], 
                 if not _action_matches(boundary_actions, [action]):
                     failed.append(
                         f"{key} {rtype} {phase} declares the companion {action!r}, but the "
-                        "github_ci_apply_boundary DataPlaneAllow ceiling does not grant it (or a covering "
+                        "github_ci_apply_role_boundary DataPlaneAllow ceiling does not grant it (or a covering "
                         "pattern) -- a grant absent from the ceiling is silently denied by the "
                         "identity/boundary intersection"
                     )
@@ -524,7 +524,7 @@ def check_identity_iam_actions_subset_of_boundary(apply_statements: list[dict], 
         if not _action_matches(boundary_actions, [action]):
             failed.append(
                 f"{key} identity policy grants {action!r} (Effect=Allow) but the "
-                "github_ci_apply_boundary DataPlaneAllow ceiling does not grant it (or a covering "
+                "github_ci_apply_role_boundary DataPlaneAllow ceiling does not grant it (or a covering "
                 "pattern) -- a grant absent from the ceiling is silently denied by the "
                 "identity/boundary intersection"
             )

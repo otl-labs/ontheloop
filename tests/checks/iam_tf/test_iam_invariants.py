@@ -42,7 +42,8 @@ EXPECTED: dict[str, Any] = json.loads(
         ]
     },
     "ceilings": [
-        "agent-platform-github-ci-apply-boundary"
+        "agent-platform-github-ci-apply-boundary",
+        "agent-platform-github-ci-apply-role-boundary"
     ],
     "classes": [
         {
@@ -176,6 +177,7 @@ EXPECTED: dict[str, Any] = json.loads(
                     ],
                     "resources": [
                         "arn:aws:iam::{account}:policy/agent-platform-github-ci-apply-boundary",
+                        "arn:aws:iam::{account}:policy/agent-platform-github-ci-apply-role-boundary",
                         "arn:aws:iam::{account}:policy/agent-platform-session-*",
                         "arn:aws:iam::{account}:policy/bootstrap-*",
                         "arn:aws:iam::{account}:policy/platform-security-*"
@@ -232,8 +234,8 @@ PLACEHOLDERS = {"account", "region"}
 
 def pin_problems(parsed: dict[str, Any]) -> list[str]:
     problems = [] if parsed == EXPECTED else ["the invariants file differs from the pinned mapping"]
-    if parsed.get("ceilings") != [classify.BOUNDARY_NAME]:
-        problems.append("ceilings must be exactly the classifier's boundary name")
+    if parsed.get("ceilings") != sorted(classify.BOUNDARY_NAMES):
+        problems.append("ceilings must be exactly the classifier's boundary names")
     return problems
 
 
