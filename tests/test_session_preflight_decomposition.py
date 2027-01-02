@@ -231,7 +231,6 @@ FROZEN_EXPORTS = frozenset(
         "_scan_provisional_contracts",
         # facade-resident
         "main",
-        "_slim_roadmap_state",
         "_format_preflight_summary",
         "report_path",
         # back-compat dead re-import (rec-2210) -- must keep resolving even though nothing calls it
@@ -239,11 +238,13 @@ FROZEN_EXPORTS = frozenset(
     }
 )
 
+# Names of this repository's own sections, each frozen in the module that holds it: the entry ships without them.
+SECTION_EXPORTS = {"scripts.preflight.roadmap_state": ("_slim_roadmap_state",)}
+
 # Symbols that MOVED into the scripts/preflight package (excludes facade-resident names and the
 # back-compat dead re-import, which never had a "new home" to migrate to).
 _MOVED_SYMBOLS = FROZEN_EXPORTS - {
     "main",
-    "_slim_roadmap_state",
     "report_path",
     "_sync_ops_pull",
 }
@@ -396,6 +397,11 @@ class TestFacadeCompleteness:
         mod = importlib.import_module("scripts.session.preflight")
         missing = [n for n in sorted(FROZEN_EXPORTS) if not hasattr(mod, n)]
         assert not missing, f"names not resolvable via `from scripts.session.preflight import <name>`: {missing}"
+
+
+@pytest.mark.parametrize(("module", "name"), [(module, name) for module, names in SECTION_EXPORTS.items() for name in names])
+def test_every_name_of_a_section_resolves_in_its_own_module(module: str, name: str) -> None:
+    assert hasattr(importlib.import_module(module), name), f"{name} missing from {module}"
 
 
 class TestMockInterceptionThroughFacade:

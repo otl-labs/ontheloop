@@ -145,7 +145,6 @@ from scripts.preflight.recs_cache import (  # noqa: F401
 )
 from scripts.preflight.recs_signals_source import RecsSignalInputs, ci_rca_open_total, fetch_recs_signal_inputs  # noqa: F401
 from scripts.preflight.summary import _format_preflight_summary  # noqa: F401
-from scripts.roadmap import platform_roadmap
 from scripts.session.preflight_report import report_path, write_report  # noqa: F401  (report_path: the name tests and tools read)
 from scripts.sync.ops import _rebuild_local_cache as _sync_ops_pull  # noqa: F401  (kept for back-compat test patch targets)
 
@@ -236,6 +235,8 @@ def main(roadmap_detail: str = "slim") -> int:
     pq_cache = warm_rows.get("ops_priority_queue") if warm_reader_ok.get("ops_priority_queue") else None
     dec_cache = warm_rows.get("ops_decisions") if warm_reader_ok.get("ops_decisions") else None
 
+    section_inputs = sections.Inputs(roadmap_detail, recs_cache._get_latest_decision_ts(dec_cache))
+
     # Phase B: the Neon reader fan-out is gone (D4) -- signals are derived from the warm-up rows
     # above. The executor now fans out only the independent SUBPROCESS calls (git log, gh run list)
     # plus the cheap local derivations. Cap at <=4 concurrent workers to avoid Neon connect p95
@@ -248,7 +249,6 @@ def main(roadmap_detail: str = "slim") -> int:
         fut_ci_rca_undetermined = phase_b.submit(ci_rca_signals._fetch_ci_rca_undetermined_recs, recs_rows_cache)
         fut_pq = phase_b.submit(priority_queue.read_priority_queue, 5, creds_status, pq_cache)
         fut_commits = phase_b.submit(env_git._get_recent_main_commits)
-        fut_decision_ts = phase_b.submit(recs_cache._get_latest_decision_ts, dec_cache)
         fut_ci_liveness = phase_b.submit(ci_rca_signals._check_ci_rca_liveness, creds_status, recs_rows_cache)
         fut_convergence_sensor_liveness = phase_b.submit(ci_rca_signals._check_convergence_sensor_liveness, creds_status)
         fut_convergence_rca_gap = phase_b.submit(
@@ -257,7 +257,7 @@ def main(roadmap_detail: str = "slim") -> int:
         fut_forward_fix = phase_b.submit(alerts._check_forward_fix_recursion, recs_rows_cache)
         fut_budget = phase_b.submit(alerts._check_budget_bypass_alert, recs_rows_cache)
         fut_budget_breach_summary = phase_b.submit(alerts._check_budget_breach_summary, recs_rows_cache)
-        fut_sections = phase_b.submit(sections.collect)
+        fut_sections = phase_b.submit(sections.collect, section_inputs)
 
         _rec_result = fut_rec_count.result()
         ci_rca_recs = fut_ci_rca.result()
@@ -265,7 +265,6 @@ def main(roadmap_detail: str = "slim") -> int:
         ci_rca_undetermined_recs = fut_ci_rca_undetermined.result()
         priority_queue_items = fut_pq.result()
         recent_main_commits = fut_commits.result()
-        latest_decision_ts = fut_decision_ts.result()
         ci_rca_liveness_alert = fut_ci_liveness.result()
         convergence_sensor_liveness_alert = fut_convergence_sensor_liveness.result()
         convergence_rca_gap_alert = fut_convergence_rca_gap.result()
@@ -337,10 +336,6 @@ def main(roadmap_detail: str = "slim") -> int:
 
     context = context_docs.read_context_files(open_recs_count=open_recommendations)
 
-    # Dedupe decisions_max_updated: timestamp fetched once in Phase B; reuse for both
-    # roadmap compute_state_dict calls rather than re-issuing the verb.
-    platform_roadmap_state = platform_roadmap.compute_state_dict(paths.role("roadmap"), latest_decision_ts=latest_decision_ts)
-
     report: dict = {
         "venv_ok": venv_ok,
         "branch": branch,
@@ -377,7 +372,6 @@ def main(roadmap_detail: str = "slim") -> int:
         "recommendation_sync": recommendation_sync,
         "data_quality": context_docs.check_data_quality_coverage(),
         "context": context,
-        "platform_roadmap": _slim_roadmap_state(platform_roadmap_state, full=(roadmap_detail == "full")),
         "session_start": session_start,
     }
 
@@ -421,34 +415,6 @@ def main(roadmap_detail: str = "slim") -> int:
     return 0 if venv_ok and sections_usable and not summary.refused_closes(report) else 1
 
 
-def _slim_roadmap_state(state: dict, full: bool = False) -> dict:
-    """Return actionable roadmap subsets for session workflows.
-
-    slim (full=False, default -- used by /plan): next_eligible + strategic_pending only.
-    Keeps the planning agent's payload lean; blocked_on_cd and gate_evaluations are absent.
-
-    full (full=True -- used by /orient): entire computed state including in_progress, blocked,
-    active_tier, blocked_on_cd, ratifiable_cds, and gate_evaluations. Uses .get() defaults so a
-    roadmap state without candidate_decisions / cross_tier_gates is unaffected (Decision 93).
-    """
-    if full:
-        return {
-            "next_eligible": state.get("next_eligible", []),
-            "strategic_pending": state.get("strategic_pending", []),
-            "in_progress": state.get("in_progress", []),
-            "blocked": state.get("blocked", []),
-            "active_tier": state.get("active_tier"),
-            "blocked_on_cd": state.get("blocked_on_cd", []),
-            "ratifiable_cds": state.get("ratifiable_cds", []),
-            "realized_but_pending_cds": state.get("realized_but_pending_cds", []),
-            "gate_evaluations": state.get("gate_evaluations", []),
-        }
-    return {
-        "next_eligible": state.get("next_eligible", []),
-        "strategic_pending": state.get("strategic_pending", []),
-    }
-
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description="Pre-session environment and context check",
@@ -464,9 +430,8 @@ if __name__ == "__main__":
         default="slim",
         dest="roadmap_detail",
         help=(
-            "Roadmap projection depth written to platform_roadmap in the preflight report. "
-            "'slim' (default, used by /plan): next_eligible + strategic_pending only. "
-            "'full' (used by /orient): adds in_progress, blocked, active_tier, blocked_on_cd, gate_evaluations."
+            "How much of the roadmap state the report holds under platform_roadmap, where a section reports one: "
+            "'slim' (default, used by /plan) or 'full' (used by /orient)."
         ),
     )
     args = parser.parse_args()
