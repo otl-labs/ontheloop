@@ -206,6 +206,7 @@ def test_route_main_runs_no_persona_for_a_carried_critic(tmp_path: Path, monkeyp
     event = tmp_path / "event.json"
     event.write_text(json.dumps({"workflow_run": {"path": route.TRIGGER_PATH, "conclusion": "success"}}))
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    monkeypatch.setenv("OTL_PROJECT_ROOT", str(ROOT))  # run.py main() pins it before it calls the verb
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     monkeypatch.delenv("GITHUB_WORKSPACE", raising=False)
     monkeypatch.setattr(route, "changed_files", lambda *a: ([{"filename": PLAN, "status": "added"}], False, "m"))

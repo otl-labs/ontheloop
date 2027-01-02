@@ -304,6 +304,7 @@ def _main(
         (ws / rel).write_text((ROOT / rel).read_text(encoding="utf-8"))
     if config is not None:
         (ws / route.CONFIG).write_text(config)
+    monkeypatch.setenv("OTL_PROJECT_ROOT", str(ROOT))  # run.py main() pins it before it calls the verb
     monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path / "ws"))
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out"))

@@ -10,7 +10,6 @@ import pytest
 import yaml
 
 from ontheloop.paths import contracts, roles, roots
-from scripts.ci import push_scope
 from scripts.ops_portal import trailer_closure_gate
 from scripts.personas import gate_check, github_client, run
 from scripts.session import merge_checks, merge_overlap, session_trailer
@@ -24,7 +23,7 @@ HOOK, SHIM = ".claude/hooks/merge_gate.py", ".claude/hooks/merge_gate.sh"
 ROWS = {gate_check.CONFIG}
 # Named here because a change to a module selects the tests that import it.
 MODULES = (
-    *(contracts, gate_check, github_client, merge_checks, merge_overlap, push_scope, roles, roots, run),
+    *(contracts, gate_check, github_client, merge_checks, merge_overlap, roles, roots, run),
     *(session_trailer, trailer_closure_gate),
 )
 

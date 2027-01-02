@@ -236,9 +236,6 @@ def install_project(project: Path) -> None:
         dest = project / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REAL_ROOT / rel, dest)
-    ci = project / "scripts" / "ci"
-    ci.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(REAL_ROOT / "scripts/ci/push_scope.py", ci / "push_scope.py")
     for rel in (
         "scripts/ops_portal/__init__.py",
         "scripts/ops_portal/trailer_closure_gate.py",
@@ -253,7 +250,7 @@ def install_project(project: Path) -> None:
         dest = project / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REAL_ROOT / rel, dest)
-    for rel in (CONFIG_REL, FILES_REL, ROLES_REL):
+    for rel in (CONFIG_REL, FILES_REL, ROLES_REL, "ontheloop/paths/roles.yaml"):
         dest = project / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REAL_ROOT / rel, dest)

@@ -314,6 +314,16 @@ def _config_rel() -> str:
     return contract_rel("project-configuration.yaml")
 
 
+def _plans_prefix(root: Path) -> str:
+    """The plans folder of the project at root, never of the working directory, which a session can leave anywhere."""
+    from ontheloop.paths import PathRoleError, ProjectRootNotFound, resolve, role_rel  # noqa: PLC0415
+
+    try:
+        return role_rel("plans", resolve(root))
+    except (PathRoleError, ProjectRootNotFound) as exc:
+        raise _Unavailable(f"the plans folder could not be read: {exc}") from exc
+
+
 def _show(root: Path, rev: str, dl: _Deadline) -> str | None:
     out = _git(root, "show", f"{rev}:{_config_rel()}", dl=dl, step="persona config")
     return out.stdout if out.returncode == 0 else None
@@ -393,7 +403,7 @@ def _persona_leg_app(root: Path, head: str, merge_base: str, dl: _Deadline) -> t
                 ),
             )
     app = merge_checks.verdict_app_id(text) if text is not None else None
-    return merge_checks.persona_checks(sources, merge_checks.persona_class(changed)), app, None
+    return merge_checks.persona_checks(sources, merge_checks.persona_class(changed, _plans_prefix(root))), app, None
 
 
 @dataclass(frozen=True)

@@ -53,6 +53,7 @@ def _texts(monkeypatch: pytest.MonkeyPatch, before: str | None, after: str | Non
 @pytest.fixture(autouse=True)
 def _no_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GITHUB_WORKSPACE", raising=False)
+    monkeypatch.setenv("OTL_PROJECT_ROOT", str(ROOT))  # run.py main() pins it before it calls the verb
 
 
 def _event(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str | None = None, conclusion: str = "success") -> None:
@@ -478,6 +479,7 @@ def test_rerun_with_existing_check_skips(
     assert doc["routes"] == ["code_reviewer"] and "verdict app id unavailable" in capsys.readouterr().out
     monkeypatch.undo()
     monkeypatch.delenv("GITHUB_WORKSPACE", raising=False)
+    monkeypatch.setenv("OTL_PROJECT_ROOT", str(ROOT))
     doc, _, _ = _drive(tmp_path, monkeypatch, CODE_FILES, runs=RuntimeError("boom"))
     assert doc["routes"] == ["code_reviewer"] and "the check-runs read failed" in capsys.readouterr().out
 
