@@ -2,6 +2,74 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 343: The path resolver moves into the ontheloop package and its operator gate goes with it -- a move too large for one change may rewrite its importers in follow-up changes its plan names (amends Decision 292 clause 5 and Decision 322 clauses 1 and 2) (Decided)
+
+```yaml
+number: 343
+status: Decided
+decided_date: "2027-01-02"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 1 moves an operator-gated key, which only a direction entry may (Decision 276 cl.1), and clause 3
+    relaxes a rule of Decision 292, a direction entry; undone, each move must again rewrite every importer at once.
+amends: [292, 322]
+plan: path-resolver-into-package
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: it retargets a delegation and changes a ratified clause, which only a Decision may (Decision 276 cl.7);
+    dated notes (amendment_forms, considered) and an approval-routing.yaml row (considered) can do neither.
+delegates:
+  - key: packages/ontheloop-py/src/ontheloop/paths/files.yaml#files
+    change_rule: operator_approval
+    bounds: {text: "project_file is one tracked YAML file in the tracked project folder and marks the project root; local_root is one ignored folder inside it holding every per-clone file; after a release ships, a changed path is also read at its old place with a warning until the next major release."}
+```
+
+**Status:** Decided
+**Date:** 2027-01-02
+**Warehouse ID:** dec-343 (per Decision 84 backfill)
+
+**Problem:** Shipping code finds every project file through the path resolver, so the resolver has to be in the package
+before that code can move there. Decision 292 cl.5 has a move rewrite every importer in the same change. The resolver
+had 353 importing files on 2026-12-27 and 416 on 2026-12-30; the code review stops at 300 files, and that many source
+files at once can push main's test run past its time limit.
+
+**Intent:** The resolver moves now, no file starts to use its old name, and nothing the operator gates today becomes
+editable without them.
+
+**Decision:**
+1. **The tables move with the code (amends Decision 322 cl.1 and cl.2, as its cl.3 foresees).** The files table and the
+   shipped role table are now `files.yaml` and `roles.yaml` in `packages/ontheloop-py/src/ontheloop/paths/`. No value
+   changes. This entry's delegation replaces Decision 322's, with the same change rule and bounds, and
+   approval-routing.yaml gates the key at its new place. The old files table stays as a copy that no code reads as the
+   source and validate_project_configuration holds equal to the new one, until rec-7812 deletes it without a further
+   approval; for that time only it is an exception to Decision 301 cl.4. An earlier entry that names `scripts/paths` or
+   `scripts.paths` now means that folder or `ontheloop.paths`.
+2. **The contracts folder is data.** The files table also names the folder that holds a project's contracts
+   (`contracts`), so the package's code holds no path of this repository. It is not delegated; the whole file joins
+   the protected-action gate's modules, so a change to it needs the operator's review on GitHub, as it did in code.
+3. **A large move (amends Decision 292 cl.5).** A move rewrites every importer in this repository with one re-runnable
+   script, in the same change or, where one change is too large to review or test, in follow-up changes that the moving
+   plan names, all merged before the alias's removal date. The rest of clause 5 stands. Until the last of them, the ban
+   on new imports of the old path compares each changed file with its base: its uses of the old path may only fall.
+4. **Coverage (Decision 181 cl.2).** Clause 1: validate_project_configuration (the values and the copy),
+   validate_approval_routing (the gate), validate_delegated_key_changes (the delegation) and
+   tests/release/test_paths_move.py (an installed package finds a project). Clause 2: validate_detector_ratchet (the
+   file is owned). Clause 3: validate_file_location_roots (the ban, which does not see a relative import or a name
+   built at run time); that the follow-up changes merge before the date is procedural, held by rec-7814.
+
+**Options considered:** one change for the move and every importer (rejected: over the review's file limit, and the
+number grows daily); a ban by a list of files still to move (rejected: a list of about 390 rows that each follow-up
+edits, where the base already holds the answer); a named exception for `docs/contracts` in the package's code (rejected:
+it loosens a check, and data does the same work); gating `contracts` like `files` (rejected: an approval run for a path
+that needs none today).
+
+**Related:** Decisions 181, 239, 276, 279, 292 (amended), 295, 322 (amended); rec-6818, rec-7811, rec-7812, rec-7813,
+rec-7814, rec-7528.
+
+---
+
 ## Decision 342: The one bounded role that writes IAM carries its own permissions boundary, and the boundary every other bounded role shares allows no IAM write (amends Decisions 257, 258, 270, 273, 285 and 303) (Decided)
 
 ```yaml
@@ -1449,6 +1517,8 @@ conditions:
 
 **Related:** Decisions 181, 211, 224, 276, 279, 292, 295 (amended), 301 (amended); rec-6813, rec-6818, rec-6742,
 rec-5581, rec-5593.
+
+> **Amended by Decision 343 (2027-01-02):** Clauses 1 and 2: `files.yaml` and the shipped `roles.yaml` move with the resolver to `packages/ontheloop-py/src/ontheloop/paths/`, their values unchanged; Decision 343 carries the delegation of the `files` key with the same change rule and bounds.
 
 ---
 
@@ -3870,6 +3940,8 @@ held by scout and plan critique.
 
 **Related:** Decisions 79, 171, 181, 184, 185, 194, 196, 198, 209, 211, 212, 224, 240, 289; rec-5562, rec-5563,
 rec-5564, rec-5593, rec-5683, rec-5790, rec-4673.
+
+> **Amended by Decision 343 (2027-01-02):** Clause 5: where one change is too large to review or test, a move may rewrite its importers in follow-up changes that its plan names, all merged before the alias's removal date (Decision 343 cl.3).
 
 ---
 
