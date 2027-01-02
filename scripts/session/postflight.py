@@ -50,7 +50,6 @@ from scripts.postflight._common import (  # noqa: F401
     PYTHON,
     _current_branch,
     _run,
-    clear_checkpoint,
     find_plan_file,
     logger,
 )
