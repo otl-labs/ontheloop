@@ -15,11 +15,11 @@ from typing import Any
 
 import pytest
 
+from ontheloop.paths import role_rel
+from ontheloop.paths.roles import ROLES_REL
 from scripts.checks import _common, _marker_guard, registry
 from scripts.checks.contracts import _manifest
 from scripts.checks.contracts import validate_tier_a_amendment_guard as guard
-from scripts.paths import role_rel
-from scripts.paths.roles import ROLES_REL
 
 _REPO = Path(__file__).resolve().parents[3]
 _NS = "docs/contracts/north-star.yaml"
