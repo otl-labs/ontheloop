@@ -543,8 +543,7 @@ class TestRunPytestDiffSingleExecution:
         assert len(real_run_cmds) == 1, f"expected exactly one real pytest run, got: {real_run_cmds}"
         assert "tests/test_validate.py" in real_run_cmds[0]
         assert "tests/common/ducklake_reader_client/test_ducklake_reader.py" not in real_run_cmds[0]
-        # Whole-tree tracing is gone (see tests/validate/test_pytest_diff_coverage.py for the
-        # scoped replacement); a mocked-git diff exposes no changed source file, so no --cov at all.
+        # Coverage is measured after the test run, never in it.
         assert not any(flag.startswith("--cov") for flag in real_run_cmds[0])
         assert failed == []
 
@@ -567,8 +566,7 @@ class TestRunPytestDiffSingleExecution:
         assert len(real_run_cmds) == 1, f"expected exactly one real pytest run, got: {real_run_cmds}"
         assert "tests/test_a.py" in real_run_cmds[0]
         assert "tests/test_b.py" in real_run_cmds[0]
-        # Whole-tree tracing is gone (see tests/validate/test_pytest_diff_coverage.py for the
-        # scoped replacement); a mocked-git diff exposes no changed source file, so no --cov at all.
+        # Coverage is measured after the test run, never in it.
         assert not any(flag.startswith("--cov") for flag in real_run_cmds[0])
         assert failed == []
 

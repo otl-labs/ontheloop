@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import subprocess
 
 import pytest
 import yaml
@@ -361,6 +362,65 @@ def test_done_invariant_reads_all_flips_in_one_git_log_without_pure_yaml(tmp_pat
     monkeypatch.setattr(yaml, "safe_load", boom)
     assert check._done_invariant(repo, "HEAD") == base
     assert len([c for c in calls if c[0] == "log" or "log" in c[:4]]) == 1
+
+
+def _proven_plans(repo, slugs):
+    """Merge a plan per slug, flip them all in one build commit and record an all-PASS proof for each."""
+    for declared in (False, True):
+        for slug in slugs:
+            text = yaml.safe_dump(pr.plan_mapping(declared=declared) | {"slug": slug}, sort_keys=False)
+            fx.write(repo, fx.plan_rel(slug), text)
+        build = pr.commit(repo, f"declared {declared}")
+    for slug in slugs:
+        fx.write(repo, f"docs/plans/proof/{slug}.yaml", pr.proof_text(build, [pr.row(1, "PASS", sha=build)], plan=slug))
+    pr.commit(repo, "proofs")
+
+
+def test_git_process_count_does_not_grow_with_gated_plans(tmp_path, monkeypatch):
+    repo, build = pr.make_built_repo(tmp_path, monkeypatch)
+    calls: list[list[str]] = []
+    real = subprocess.run
+
+    def run(args, **kwargs):
+        calls.append(args)
+        return real(args, **kwargs)
+
+    def counted(slugs):
+        _proven_plans(repo, slugs)
+        calls.clear()
+        with monkeypatch.context() as patched:
+            patched.setattr(subprocess, "run", run)
+            outcome = _check()._done_invariant(repo, "HEAD")
+        return outcome, list(calls)
+
+    # "demo" stays unfinished, so history is read in both runs and the folder asked for is visible.
+    outcome, few = counted(["second"])
+    assert outcome == ([], 2)
+    assert [args[args.index("--") + 1 :] for args in few if "--first-parent" in args] == [["docs/plans"]]
+    outcome, many = counted(["third", "fourth", "fifth"])
+    assert outcome == ([], 5)
+    assert many == few
+
+
+@pytest.mark.parametrize("change", ["removed", "undone", "unreadable", "not-utf8"])
+def test_a_proof_removed_or_undone_puts_its_plan_back_under_the_invariant(tmp_path, monkeypatch, change):
+    repo, build = pr.make_built_repo(tmp_path, monkeypatch)
+    pr.write_plan(repo, declared=True, closes_criteria=["T-1:c1"])
+    _roadmap(repo, {"T-1": "met"})
+    pr.write_proof(repo, build, [pr.row(1, "PASS", sha=build)])
+    pr.commit(repo, "proven")
+    assert _check()._done_invariant(repo, "HEAD") == ([], 1)
+    if change == "removed":
+        (repo / pr.PROOF).unlink()
+    elif change == "undone":
+        pr.write_proof(repo, build, [pr.row(1, "FAIL", sha=build)])
+    elif change == "unreadable":
+        fx.write(repo, pr.PROOF, "rows: [")
+    else:
+        (repo / pr.PROOF).write_bytes(b"\xff\xfe")
+    errors, count = _check()._done_invariant(repo, "HEAD")
+    assert count == 1
+    assert "demo: criterion T-1:c1 reads met before its proof file is all-PASS" in errors
 
 
 def test_a_pass_row_citing_its_own_branch_commit_is_refused_before_merge(tmp_path, monkeypatch):

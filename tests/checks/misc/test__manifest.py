@@ -40,11 +40,8 @@ class TestMiscManifest:
 
 
 class TestDiffCoveragePreTierOnlyDisposition:
-    """validate_diff_coverage (PLAN-premerge-diff-coverage-gate) is registered pre=True with NO
-    full_segment -- a DECLARED unsequenced-from-full disposition (misc sits in full_after_lint,
-    which the full-tier skeleton dispatches BEFORE the unit_tests scaffold, so a full-tier leg
-    would have no coverage artifact to read). This must be asserted, not assumed -- it fails
-    loudly if anyone later adds a full_segment to this Entry."""
+    """validate_diff_coverage judges what the fast tier's test phase measured, so it runs in the fast tier only. The full
+    tier has no such result; validate_test_coverage measures there."""
 
     def test_registered_pre_true(self) -> None:
         entry = next(e for e in _manifest.ENTRIES if e.name == "validate_diff_coverage")
@@ -122,10 +119,8 @@ class TestExpensiveMiscChecksStayFullOnly:
     reason -- asserted so a later wave has to argue with a red test rather than a comment."""
 
     def test_test_coverage_stays_full_only(self) -> None:
-        """Decision 159 / Decision 163: one pytest+coverage subprocess PER changed source file
-        (measured 39s on a 3-file working-tree diff) against the 300s fast-tier budget, plus the
-        vacuous-pass hazard rec-2970 records. The pre tier carries the report-only
-        validate_diff_coverage instead."""
+        """A check is timed in the fast tier's non-test half, where a measurement per changed file does not fit. The fast
+        tier measures in its test phase, and validate_diff_coverage judges the result."""
         pre_names = {step.name for step in registry.pre_sequence() if step.kind == "check"}
         full_names = {step.name for step in registry.full_sequence() if step.kind == "check"}
         assert "validate_test_coverage" in full_names
