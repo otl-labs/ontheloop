@@ -1,0 +1,95 @@
+schema_version: 7
+slug: sit-activity-in-management-trail
+intent: >-
+  Everything done in the SIT account is recorded where nobody in SIT can stop or change it, before any production data
+  is copied there: the new management account's existing trail becomes the Organization's trail (rec-7975). SIT gets no
+  trail of its own, no second copy of any account's events starts, and today's account is not a member, so Decision 252
+  clause 8's rule that the organisation trail and Decision 202's account trail never both run holds until it joins.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+implementation_declared: false
+plan_path: docs/plans/PLAN-sit-activity-in-management-trail.yaml
+phase: >-
+  rec-7975, within T2.57 (SIT tier stood up). It closes none of T2.57's exit criteria; rec-5029 (c7) and rec-5059 (c10) build on it.
+closes_criteria: []
+amends: []
+introduces: []
+cites: [dec:181, dec:202, dec:235, dec:252, dec:256, dec:283, dec:290]
+scope:
+  - file: terraform/organization/trail.tf
+    action: Modify
+    purpose: >-
+      The trail becomes an organization trail in place, and its bucket accepts the Organization's log prefix. The five patterns
+      are unchanged and name no account, so they also read SIT's events; only the alarm texts change, to say so and to show the account.
+  - file: terraform/organization/organization.tf
+    action: Modify
+    purpose: CloudTrail joins IAM as a service the Organization trusts.
+  - file: terraform/organization/management_admin.tf
+    action: Modify
+    purpose: A short wait after OrganizationAdmin's own grant changes, so the same apply can use it.
+  - file: terraform/organization/policies/organization_admin.json.tftpl
+    action: Modify
+    purpose: >-
+      OrganizationAdmin may turn on trusted access for CloudTrail, create CloudTrail's service-linked role and read that role.
+      It gets no right to turn trusted access off, to stop or delete a trail, or to delete log files.
+  - file: terraform/organization/sittings/apply.sh
+    action: Modify
+    purpose: Reads back whether the trail is an organization trail.
+  - file: terraform/organization/sittings/sit_log_probe.sh
+    action: Create
+    purpose: >-
+      Run in SIT as AccountAdmin; reads the trail's status there and asks to start its logging, a call that changes
+      nothing if allowed and must be refused.
+  - file: terraform/organization/sittings/org_log_check.sh
+    action: Create
+    purpose: Read-only, in the management account; shows that SIT's refused call reached the bucket and the alarm.
+  - file: tests/checks/iam_tf/test_organization_trail.py
+    action: Create
+    purpose: rec-7975's acceptance node and its red cases.
+  - file: tests/checks/iam_tf/_organization_admin_grant.py
+    action: Modify
+    purpose: Pins the three new grants exactly.
+  - file: tests/checks/iam_tf/test_organization_baseline.py
+    action: Modify
+    purpose: The list of trusted services is exactly IAM and CloudTrail, where it was exactly IAM.
+  - file: tests/checks/iam_tf/_organization_sittings.py
+    action: Modify
+    purpose: The stub account world knows the two new scripts.
+  - file: tests/checks/iam_tf/test_organization_sittings.py
+    action: Modify
+    purpose: Both new scripts stop in a wrong account before any write.
+bundled_recommendations: [rec-7975]
+followon_recs: []
+infrastructure_dependencies:
+  - "terraform/organization is admin-only: the operator applies it from CloudShell in the management account (Decision 256 cl.3)."
+  - "Starts only after SIT's import is applied there (PLAN-sit-joins-new-organization VP 13), and is applied before PLAN-organization-cost-view."
+acceptance_criteria:
+  - "The management account's trail is an organization trail, changed in place with no delete or replace."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: rec-7975's acceptance node.
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/iam_tf/test_organization_trail.py::test_the_management_trail_is_an_organization_trail -q
+    expected: exit 0; red before, because the file is absent on main.
+    fix_if: The trail still covers one account, or its bucket refuses the Organization's prefix; fix the Terraform, never the assertion.
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: organization-trail-covers-members
+test_obligations:
+  - source: terraform/organization/trail.tf
+    behavior: The trail is an organization trail and its bucket takes the Organization's prefix from that trail only.
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_organization_trail.py::test_the_management_trail_is_an_organization_trail
+    red_green_expectation: red before (absent), green after
+constraints:
+  - "No rescue agents or workaround loops (Decision 55)."
+  - "No account number, Organization id, e-mail or billing figure enters the repository or a PR (Decision 290 cl.2)."
+context:
+  - "Kept and unedited graduated records: organization-baseline and organization-sittings-account-check."
+  - "DRAFT for the decision scout; the operator's sign-off comes after it."
+gate_rounds: []
+execution_steps:
+  - Completed after the operator's sign-off.
