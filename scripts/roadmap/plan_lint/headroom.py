@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
+from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -16,6 +18,10 @@ if TYPE_CHECKING:
 
 _PY_LIMIT = 500
 _NEAR_CAP_DENOMINATOR = 20
+_FILE_ONLY_SCHEMA = 7
+_SCHEMA_LINE = re.compile(r"""^["']?schema_version["']? *: *(\d+)""", re.MULTILINE)
+_REC_ID = re.compile(r"\brec-\d+")
+_BUILT_LINE = re.compile(r"^implementation_declared: *true\b", re.MULTILINE)
 _PROSE_NOTE = (
     "the prose ratchet pins every entry to its measured size: a shrinking edit lowers its entry, growth needs compaction "
     "or a `# raise-approved` marker"
@@ -28,8 +34,8 @@ def _plan_path_prefix() -> str:
 
 def _load(path: Path) -> Any:
     try:
-        return parse_yaml(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+        return parse_yaml(path.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return None
 
 
@@ -159,18 +165,58 @@ def _recent_plan_paths(root: Path) -> list[str]:
     return sorted({p for p in done.stdout.splitlines() if p.startswith(_plan_path_prefix()) and p.endswith(".yaml")})
 
 
-def unbuilt_same_file(ctx: Ctx) -> list[str]:
-    own = ctx.plan.get("plan_path") or f"{_plan_path_prefix()}{ctx.plan.get('slug')}.yaml"
-    mine = {r["file"] for r in ctx.scope}
-    lines = []
-    for rel in _recent_plan_paths(ctx.root):
-        data = _load(ctx.root / rel)
-        if rel == own or not isinstance(data, dict):
+def _declared_plan_paths(root: Path) -> list[str]:
+    """Plan files at schema_version _FILE_ONLY_SCHEMA or later that do not say implementation_declared: true."""
+    out = []
+    for path in sorted((root / role_rel("plans")).glob("PLAN-*.yaml")):
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+        version = _SCHEMA_LINE.search(text)
+        if version and int(version[1]) >= _FILE_ONLY_SCHEMA and not _BUILT_LINE.search(text):
+            out.append(path.relative_to(root).as_posix())
+    return out
+
+
+def _unbuilt_scopes(root: Path, paths: list[str], own: str) -> tuple[dict[str, set[str]], list[str]]:
+    """Each unbuilt plan's scope files, and those at _FILE_ONLY_SCHEMA or later that name no recommendation."""
+    out: dict[str, set[str]] = {}
+    unowned = []
+    for rel in paths:
+        data = _load(root / rel)
+        if rel == own or not isinstance(data, dict) or data.get("plan_type") == "REPORT-ONLY":
             continue
         version = data.get("schema_version")
         if not isinstance(version, int) or version < 4 or data.get("implementation_declared") is True:
             continue
-        shared = sorted(mine & {r.get("file") for r in data.get("scope") or [] if isinstance(r, dict)})
-        if shared:
-            lines.append(f"{rel} (unbuilt) also scopes {', '.join(shared)}; whichever builds second rebases")
+        scope = data.get("scope")
+        files = [r.get("file") for r in scope if isinstance(r, dict)] if isinstance(scope, list) else []
+        out[rel] = {f for f in files if isinstance(f, str)}
+        named = data.get("bundled_recommendations") or _REC_ID.search(str(data.get("phase")))
+        if version >= _FILE_ONLY_SCHEMA and not named:
+            unowned.append(rel)
+    return out, unowned
+
+
+def _names(paths: list[str]) -> str:
+    return ", ".join(rel.removeprefix(_plan_path_prefix()).removesuffix(".yaml") for rel in sorted(paths))
+
+
+def unbuilt_same_file(ctx: Ctx) -> list[str]:
+    own = ctx.plan.get("plan_path") or f"{_plan_path_prefix()}{ctx.plan.get('slug')}.yaml"
+    mine = {r["file"] for r in ctx.scope}
+    if ctx.data_only:
+        root = ctx.main_root or ctx.root
+        plans, unowned = _unbuilt_scopes(root, _declared_plan_paths(root), own)
+    else:
+        plans, unowned = _unbuilt_scopes(ctx.root, _recent_plan_paths(ctx.root), own)
+    users = Counter(f for files in plans.values() for f in files)
+    shared = {rel: sorted(mine & files, key=lambda f: (users[f], f)) for rel, files in plans.items() if mine & files}
+    lines = [
+        f"{rel} (unbuilt) also scopes {', '.join(shared[rel])}; whichever builds second rebases"
+        for rel in sorted(shared, key=lambda rel: (users[shared[rel][0]], rel))
+    ]
+    others = [rel for rel in plans if rel not in shared]
+    if others:
+        lines.append(f"other unbuilt plans, no shared file: {_names(others)}")
+    if unowned:
+        lines.append(f"unbuilt plans that name no recommendation, so have no owner: {_names(unowned)}")
     return lines

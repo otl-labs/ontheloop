@@ -90,7 +90,8 @@ def test_the_image_layout_reads_its_own_settings_file(tmp_path: Path) -> None:
     app = layout / "app"
     _set(app, _lower_the_class)
     code = (
-        "import sys; sys.path.insert(0, sys.argv[1]); from scripts.llm import tier_selection as t; "
+        "import sys; sys.path[:0] = [sys.argv[1], sys.argv[1] + '/packages/ontheloop-py/src']; "
+        "from scripts.llm import tier_selection as t; "
         "c = t.load_capability(); print(c.classes[c.members[sys.argv[2]]]['primary']['effort'])"
     )
     argv = [sys.executable, "-I", "-c", code, str(app), cap.PERSONA]
