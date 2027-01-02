@@ -6,7 +6,10 @@ from unittest.mock import patch
 import pytest
 
 from scripts.checks import registry
+from scripts.checks._syntax_nodes import nodes_and_parents
+from scripts.checks.sloc import cc_limits
 from scripts.checks.sloc.cc_limits import validate_cc_limits
+from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 
 
 class TestValidateCcLimits:
@@ -59,6 +62,25 @@ class TestValidateCcLimits:
             validate_cc_limits(failed)
 
         assert failed == []
+
+    def test_one_pass_counts_a_nested_functions_branches_for_both(
+        self, fixture_project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A tree is read once, however many functions it holds, and an inner branch counts for its outer function too."""
+        inner = "\n".join(f"        if x == {i}: pass" for i in range(21))
+        outer = "\n".join(f"    if x == {i}: pass" for i in range(4))
+        (fixture_project / "nested.py").write_text(f"def outer(x):\n    def inner():\n{inner}\n{outer}\n", encoding="utf-8")
+        walked: list[object] = []
+        monkeypatch.setattr(cc_limits, "nodes_and_parents", lambda tree: walked.append(tree) or nodes_and_parents(tree))
+        monkeypatch.setattr("ast.walk", None)
+
+        failed: list[str] = []
+        validate_cc_limits(failed)
+
+        out = capsys.readouterr().out
+        assert failed == ["Cyclomatic complexity limits (Decision 43)"]
+        assert "nested.py::outer: 25 branches" in out and "nested.py::inner: 21 branches" in out
+        assert len(walked) == 1
 
     def test_skips_init_files(self, tmp_path: Path) -> None:
         """__init__.py files are excluded from CC checks."""

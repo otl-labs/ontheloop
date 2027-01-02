@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import gc
 import hashlib
 import importlib
 import os
@@ -247,6 +248,22 @@ def reexec_pre_if_needed(argv: Sequence[str], environ: Mapping[str, str]) -> Non
         child_env(environ, python, fingerprint, project_root=project_root),
         project_root,
     )
+
+
+@contextlib.contextmanager
+def collector_off_for_pre(argv: Sequence[str]) -> Iterator[None]:
+    """Run the body without Python's cyclic garbage collector when argv asks for --pre; a caller gets its own state back.
+
+    The checks hold large syntax trees; the collector re-reads them and frees next to nothing before the process ends.
+    """
+    collecting = gc.isenabled()
+    if "--pre" in argv:
+        gc.disable()
+    try:
+        yield
+    finally:
+        if collecting:
+            gc.enable()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
