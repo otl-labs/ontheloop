@@ -34,7 +34,7 @@ contract edit Decision 201 makes (slice A and slice B alike):
       report (the artifact name is itself derived from the upload step whose path matches
       pytest's own `--junitxml` output, never a hardcoded artifact-name literal) declares no
       `id-token` permission and touches no `secrets.` reference. "Downloads the report" is
-      load-bearing: main-validate UPLOADS it while holding `id-token: write`, and trailer-closure
+      load-bearing: main-validate UPLOADS it, and trailer-closure
       downloads only the census/verdict documents, never the report itself -- neither belongs in
       this derived set.
   11. Same derived set, same-run provenance: every one of those jobs' download-artifact step for
