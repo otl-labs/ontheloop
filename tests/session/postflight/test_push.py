@@ -63,8 +63,9 @@ class TestCIPollingTimeout:
             patch("session_postflight.time.sleep", return_value=None),
             patch("session_postflight.time.time", side_effect=mock_time),
         ):
-            _postflight.run_push()
+            rc = _postflight.run_push()
 
+        assert rc == 1
         captured = capsys.readouterr()
         data = json.loads(captured.out)
         assert data["status"] == "ci_timeout"
