@@ -287,7 +287,7 @@ def _parse_managed_policy_statements(text: str, policy_resource_name: str) -> li
 
 
 def _parse_boundary_dataplane_statement(bootstrap_text: str) -> dict | None:
-    """Locate github_ci_apply_boundary's DataPlaneAllow statement. None on HCL shape drift.
+    """Locate github_ci_apply_role_boundary's DataPlaneAllow statement. None on HCL shape drift.
 
     Lives here (not in _write_coverage) because it is a policy-document parse, and it is expressed on
     the SHARED locator above so it follows the hoisted-local indirection. The previous implementation
@@ -298,7 +298,7 @@ def _parse_boundary_dataplane_statement(bootstrap_text: str) -> dict | None:
     boundary-ceiling check fails closed with "could not locate the DataPlaneAllow statement".
     Re-exported from _write_coverage so existing importers keep working.
     """
-    for stmt in _parse_managed_policy_statements(bootstrap_text, "github_ci_apply_boundary"):
+    for stmt in _parse_managed_policy_statements(bootstrap_text, "github_ci_apply_role_boundary"):
         if stmt.get("sid") == "DataPlaneAllow":
             return stmt
     return None

@@ -210,6 +210,19 @@ locals {
         }
       },
       {
+        # The apply role carries its own boundary (rec-6090). Its inline policy stays writable here; no statement lets
+        # this role put that boundary on any role, so no other role can be raised to the ceiling that writes IAM.
+        Sid      = "IAMApplyRoleInlineWrite"
+        Effect   = "Allow"
+        Action   = ["iam:PutRolePolicy"]
+        Resource = ["arn:aws:iam::${var.account_id}:role/agent-platform-github-ci-apply"]
+        Condition = {
+          StringEquals = {
+            "iam:PermissionsBoundary" = "arn:aws:iam::${var.account_id}:policy/agent-platform-github-ci-apply-role-boundary"
+          }
+        }
+      },
+      {
         # Split from the precedent's IAMRoleWriteBounded: only agent-platform-* policies can be attached, so no
         # AWS-managed or other-prefix policy reaches a bounded role.
         Sid      = "IAMRoleAttachBounded"
@@ -218,7 +231,10 @@ locals {
         Resource = ["arn:aws:iam::${var.account_id}:role/agent-platform-*"]
         Condition = {
           StringEquals = {
-            "iam:PermissionsBoundary" = "arn:aws:iam::${var.account_id}:policy/agent-platform-github-ci-apply-boundary"
+            "iam:PermissionsBoundary" = [
+              "arn:aws:iam::${var.account_id}:policy/agent-platform-github-ci-apply-boundary",
+              "arn:aws:iam::${var.account_id}:policy/agent-platform-github-ci-apply-role-boundary",
+            ]
           }
           ArnLike = {
             "iam:PolicyARN" = "arn:aws:iam::*:policy/agent-platform-*"
@@ -283,6 +299,7 @@ locals {
         Action = ["iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion", "iam:TagPolicy", "iam:UntagPolicy"]
         Resource = [
           "arn:aws:iam::${var.account_id}:policy/agent-platform-github-ci-apply-boundary",
+          "arn:aws:iam::${var.account_id}:policy/agent-platform-github-ci-apply-role-boundary",
           "arn:aws:iam::${var.account_id}:policy/agent-platform-session-*",
           "arn:aws:iam::${var.account_id}:policy/platform-security-*",
           "arn:aws:iam::${var.account_id}:policy/bootstrap-*",
@@ -529,29 +546,4 @@ resource "aws_iam_policy" "bootstrap_preview_guard" {
       error_message = "bootstrap-preview-guard exceeds the 6,144 B managed-policy limit (whitespace-stripped measure)."
     }
   }
-}
-
-resource "aws_iam_role_policy_attachment" "bootstrap_apply_reads" {
-  role       = aws_iam_role.bootstrap_apply.name
-  policy_arn = aws_iam_policy.bootstrap_plan_reads.arn
-}
-
-resource "aws_iam_role_policy_attachment" "bootstrap_apply_write" {
-  role       = aws_iam_role.bootstrap_apply.name
-  policy_arn = aws_iam_policy.bootstrap_apply_write.arn
-}
-
-resource "aws_iam_role_policy_attachment" "bootstrap_apply_guard" {
-  role       = aws_iam_role.bootstrap_apply.name
-  policy_arn = aws_iam_policy.bootstrap_apply_guard.arn
-}
-
-resource "aws_iam_role_policy_attachment" "bootstrap_preview_reads" {
-  role       = aws_iam_role.bootstrap_preview.name
-  policy_arn = aws_iam_policy.bootstrap_plan_reads.arn
-}
-
-resource "aws_iam_role_policy_attachment" "bootstrap_preview_guard" {
-  role       = aws_iam_role.bootstrap_preview.name
-  policy_arn = aws_iam_policy.bootstrap_preview_guard.arn
 }
