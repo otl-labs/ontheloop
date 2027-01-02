@@ -26,6 +26,9 @@ _BOOTSTRAP = _ROOT / "terraform" / "bootstrap"
 _FILE = "bootstrap_ci_apply.tf"
 _ACCT = "123456789012"
 _BOUNDARY = "arn:aws:iam::${var.account_id}:policy/agent-platform-github-ci-apply-boundary"
+_OWN_BOUNDARY = "arn:aws:iam::${var.account_id}:policy/agent-platform-github-ci-apply-role-boundary"
+_APPLY_ROLE = "agent-platform-github-ci-apply"
+_OWN_BOUNDARY_FILE = "github_ci_apply_role_boundary.tf"
 _REF = "otl-labs/ontheloop/.github/workflows/terraform-bootstrap-apply.yml@refs/heads/main"
 _ROLES = {"bootstrap_apply": "tf-bootstrap-apply", "bootstrap_preview": "tf-trusted-plan"}
 _READ_ACTIONS = {
@@ -188,12 +191,24 @@ def grant_problems(text: str) -> list[str]:
 def condition_problems(text: str) -> list[str]:
     problems = []
     stmts = _statements(text, "bootstrap_apply_write_json")
-    for sid in ("IAMRoleCreateBounded", "IAMRoleWriteBounded", "IAMRoleAttachBounded"):
+    for sid in ("IAMRoleCreateBounded", "IAMRoleWriteBounded"):
         block = stmts.get(sid, ("", None))[0]
         if f'"iam:PermissionsBoundary" = "{_BOUNDARY}"' not in block:
             problems.append(f"{sid}: missing the boundary condition")
+    attach_block, attach = stmts.get("IAMRoleAttachBounded", ("", None))
+    both = rf'"iam:PermissionsBoundary" = \[\s*"{re.escape(_BOUNDARY)}",\s*"{re.escape(_OWN_BOUNDARY)}",\s*\]'
+    if not re.search(both, attach_block):
+        problems.append("IAMRoleAttachBounded: missing the condition naming exactly the two boundaries")
+    if attach is None or attach.actions != ["iam:AttachRolePolicy"]:  # type: ignore[attr-defined]
+        problems.append("IAMRoleAttachBounded must grant iam:AttachRolePolicy alone")
     if '"iam:PolicyARN" = "arn:aws:iam::*:policy/agent-platform-*"' not in stmts.get("IAMRoleAttachBounded", ("", None))[0]:
         problems.append("IAMRoleAttachBounded: missing the agent-platform-* policy ARN condition")
+    own = [sid for sid, (block, _) in stmts.items() if _OWN_BOUNDARY in block]
+    inline = stmts.get("IAMApplyRoleInlineWrite", ("", None))[1]
+    if own != ["IAMApplyRoleInlineWrite", "IAMRoleAttachBounded"]:
+        problems.append(f"the apply role's own boundary is named by {own}, not by the inline write and the attachment alone")
+    elif inline.actions != ["iam:PutRolePolicy"] or [r.rsplit("/", 1)[-1] for r in inline.resources] != [_APPLY_ROLE]:  # type: ignore[attr-defined]
+        problems.append("IAMApplyRoleInlineWrite must grant iam:PutRolePolicy on the apply role only")
     return problems
 
 
@@ -258,7 +273,7 @@ def guard_problems(texts: dict[str, str]) -> list[str]:
                 if not m or ("${" in m.group(1)):
                     continue
                 n = m.group(1)
-                protected = not n.startswith("agent-platform-") or n.endswith("github-ci-apply-boundary") or "session-" in n
+                protected = not n.startswith("agent-platform-") or n.endswith("-boundary") or "session-" in n
                 if not protected:
                     continue
                 parsed += 1
@@ -303,7 +318,7 @@ def _statement_text(text: str, sid: str) -> str:
 def boundary_deny_problems(texts: dict[str, str]) -> list[str]:
     """Why a boundary carrier could write a bootstrap role: the Deny covers all but the agent-platform-* roles, and a
     second Deny covers the agent-platform-* roles that are watched."""
-    text = texts["github_ci_apply_boundary.tf"]
+    text = texts[_OWN_BOUNDARY_FILE]
     outside = _boundary_statement(text, "DenyBoundedWriteOnProtectedRoles")
     watched = _boundary_statement(text, "DenyWriteOnWatchedRoles")
     if outside is None or watched is None:
@@ -441,6 +456,25 @@ _MUTATIONS: dict[str, tuple[str, Callable[[str], str]]] = {
             '"iam:Other" = "x"',
         ),
     ),
+    "own_boundary_settable": (
+        "condition",
+        _sub('Action   = ["iam:PutRolePolicy"]\n', 'Action   = ["iam:PutRolePolicy", "iam:PutRolePermissionsBoundary"]\n'),
+    ),
+    "own_boundary_on_every_role": (
+        "condition",
+        _sub(
+            'Resource = ["arn:aws:iam::${var.account_id}:role/agent-platform-github-ci-apply"]\n        Condition',
+            'Resource = ["arn:aws:iam::${var.account_id}:role/agent-platform-*"]\n        Condition',
+        ),
+    ),
+    "own_boundary_settable_beside_attach": (
+        "condition",
+        _sub('Action   = ["iam:AttachRolePolicy"]', 'Action   = ["iam:AttachRolePolicy", "iam:PutRolePermissionsBoundary"]'),
+    ),
+    "apply_role_attachment_lost": (
+        "condition",
+        _sub('              "arn:aws:iam::${var.account_id}:policy/agent-platform-github-ci-apply-role-boundary",\n', ""),
+    ),
     "ref_subject": ("trust", _sub("environment:${local.bootstrap_ci_apply_env}", "ref:refs/heads/main")),
     "string_like_trust": ("trust", _sub('StringEquals = {\n            "token', 'StringLike = {\n            "token')),
     "second_trust_statement": ("trust", _sub('    Statement = [\n      {\n        Effect = "Allow"\n', _SECOND_STATEMENT)),
@@ -501,7 +535,7 @@ def test_unprotected_new_role_without_deny_is_red() -> None:
 )
 def test_a_narrowed_boundary_deny_is_red(old: str, new: str) -> None:
     texts = _bootstrap_texts()
-    texts["github_ci_apply_boundary.tf"] = _sub(old, new)(texts["github_ci_apply_boundary.tf"])
+    texts[_OWN_BOUNDARY_FILE] = _sub(old, new)(texts[_OWN_BOUNDARY_FILE])
     assert boundary_deny_problems(texts)
 
 
@@ -524,7 +558,7 @@ def escalation_problems(text: str) -> list[str]:
 
 
 def test_a_boundary_carrier_sets_only_the_shared_boundary() -> None:
-    text = _bootstrap_texts()["github_ci_apply_boundary.tf"]
+    text = _bootstrap_texts()[_OWN_BOUNDARY_FILE]
     assert escalation_problems(text) == []
     assert escalation_problems(
         text.replace('"iam:AttachRolePolicy",\n          "iam:PutRolePermissionsBoundary"', '"iam:AttachRolePolicy"')
@@ -534,10 +568,10 @@ def test_a_boundary_carrier_sets_only_the_shared_boundary() -> None:
 @pytest.mark.parametrize("sid", ["DenyBoundedWriteOnProtectedRoles", "DenyWriteOnWatchedRoles"])
 def test_a_conditioned_boundary_deny_is_red(sid: str) -> None:
     texts = _bootstrap_texts()
-    text = texts["github_ci_apply_boundary.tf"]
+    text = texts[_OWN_BOUNDARY_FILE]
     i = text.index("Effect", text.index(f'"{sid}"'))
     condition = 'Condition = { StringEquals = { "aws:RequestedRegion" = "x" } }\n        '
-    texts["github_ci_apply_boundary.tf"] = text[:i] + condition + text[i:]
+    texts[_OWN_BOUNDARY_FILE] = text[:i] + condition + text[i:]
     assert boundary_deny_problems(texts)
 
 
@@ -549,7 +583,7 @@ def test_a_conditioned_boundary_deny_is_red(sid: str) -> None:
     ],
 )
 def test_a_narrowed_escalation_condition_is_red(old: str, new: str) -> None:
-    text = _bootstrap_texts()["github_ci_apply_boundary.tf"]
+    text = _bootstrap_texts()[_OWN_BOUNDARY_FILE]
     i = text.index('"DenyIAMEscalation"')
     changed = text[:i] + text[i:].replace(old, new, 1)
     assert changed != text and escalation_problems(changed)

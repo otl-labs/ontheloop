@@ -40,7 +40,7 @@ locals {
     Statement = [{ Sid = "DataPlaneAllow", Effect = "Allow", Action = ["lambda:*", "iam:PassRole"], Resource = ["*"] }]
   })
 }
-resource "aws_iam_policy" "github_ci_apply_boundary" {
+resource "aws_iam_policy" "github_ci_apply_role_boundary" {
   policy = local.boundary_policy_json
 }
 """
@@ -177,7 +177,7 @@ resource "aws_iam_role_policy" "github_ci_apply" {
         assert _parse_managed_policy_statements("# no aws_iam_policy here", "github_ci_apply_reads") == []
 
     def test_parse_managed_policy_statements_parses_a_declared_policy(self) -> None:
-        stmts = _parse_managed_policy_statements(_MANAGED_POLICY_TF, "github_ci_apply_boundary")
+        stmts = _parse_managed_policy_statements(_MANAGED_POLICY_TF, "github_ci_apply_role_boundary")
         assert len(stmts) == 1
         assert (stmts[0]["sid"], stmts[0]["effect"]) == ("DataPlaneAllow", "Allow")
 
