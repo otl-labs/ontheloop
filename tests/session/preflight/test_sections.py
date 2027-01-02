@@ -20,7 +20,9 @@ from tests.fixtures.session_preflight_module import preflight as _preflight
 _CHECKOUT = Path(__file__).resolve().parents[3]
 
 
-def _run_main(**options: str) -> tuple[int, dict[str, Any]]:
+def _run_main(
+    convergence: tuple[bool | None, dict[str, Any] | None] = (None, None), **options: str
+) -> tuple[int, dict[str, Any]]:
     """main() with credentials down and a good environment, so its exit code is decided by the sections."""
     with ExitStack() as stack:
         for target, value in {
@@ -28,7 +30,7 @@ def _run_main(**options: str) -> tuple[int, dict[str, Any]]:
             "scripts.preflight.env_git.get_git_status": ("claude/test", False, []),
             "scripts.preflight.env_git._get_recent_main_commits": [],
             "scripts.preflight.aws_infra.check_credentials": "unavailable",
-            "scripts.preflight.aws_infra.check_terraform_pending": (None, None),
+            "scripts.preflight.convergence.check_terraform_pending": convergence,
         }.items():
             stack.enter_context(patch(target, return_value=value))
         code = _preflight.main(**options)
@@ -56,7 +58,8 @@ def test_preflight_runs_without_the_repositorys_own_sections(monkeypatch: pytest
 def test_the_entry_loads_without_the_modules_behind_the_sections() -> None:
     code = (
         "import sys; sys.modules.update(dict.fromkeys(['scripts.preflight._repository_sections', "
-        "'scripts.preflight.dependabot', 'scripts.preflight.roadmap_state', 'scripts.roadmap.platform_roadmap'])); "
+        "'scripts.preflight.convergence', 'scripts.preflight.dependabot', 'scripts.preflight.roadmap_state', "
+        "'scripts.roadmap.platform_roadmap'])); "
         "import scripts.session.preflight"
     )
     done = subprocess.run([sys.executable, "-c", code], cwd=_CHECKOUT, capture_output=True, text=True, encoding="utf-8")
@@ -119,6 +122,31 @@ def test_a_roadmap_that_cannot_be_read_is_never_an_empty_one() -> None:
     assert report["platform_roadmap"] is None
     state = report["repository_sections"]["sections"]["roadmap"]
     assert state["status"] == "failed" and "the roadmap cannot be read" in state["reason"]
+
+
+def test_the_convergence_record_is_a_section(capsys: pytest.CaptureFixture[str]) -> None:
+    red = {
+        "status": "red",
+        "red_age_hours": 5.0,
+        "red_since": "2027-01-01T00:00:00Z",
+        "commit_sha": "abcdef0123",
+        "run_url": "u",
+    }
+    dead = {"run_url": "u", "conclusion": "failure", "created_at": "2027-01-01T00:00:00Z"}
+    signals = "scripts.preflight.ci_rca_signals._check_convergence"
+    with (
+        patch(f"{signals}_sensor_liveness", return_value=dead) as liveness,
+        patch(f"{signals}_rca_gap", return_value=red) as gap,
+    ):
+        _, report = _run_main(convergence=(True, red))
+    assert report["repository_sections"]["sections"]["convergence"] == {"status": "ok"}
+    assert (report["terraform_pending"], report["convergence_health"]) == (True, red)
+    assert (report["convergence_sensor_liveness_alert"], report["convergence_rca_gap_alert"]) == (dead, red)
+    liveness.assert_called_once_with("unavailable")
+    gap.assert_called_once_with(red, None)
+    printed = capsys.readouterr().err
+    assert "Convergence sensor liveness alert: latest convergence-health.yml run concluded 'failure'" in printed
+    assert "Convergence RCA gap alert: record red 5.0h (commit abcdef01)" in printed
 
 
 @pytest.mark.parametrize(

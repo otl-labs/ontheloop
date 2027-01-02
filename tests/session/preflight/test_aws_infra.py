@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from scripts import paths
+from scripts.preflight import convergence
 
 boto3 = pytest.importorskip("boto3")
 
@@ -46,7 +47,7 @@ class TestCheckTerraformPending:
 
         verdict = HealthVerdict(status="green", red_age_hours=0.0, unapplied_backlog=0, severity="none")
         with self._patched(verdict):
-            pending, health = _preflight.check_terraform_pending()
+            pending, health = convergence.check_terraform_pending()
         assert pending is False
         assert health["status"] == "green"
         assert health["red_age_hours"] == 0.0
@@ -56,17 +57,37 @@ class TestCheckTerraformPending:
 
         verdict = HealthVerdict(status="red", red_age_hours=24.27, unapplied_backlog=0, severity="high")
         with self._patched(verdict):
-            pending, health = _preflight.check_terraform_pending()
+            pending, health = convergence.check_terraform_pending()
         assert pending is True
         assert health["status"] == "red"
         assert health["severity"] == "high"
+
+    def test_a_red_record_carries_its_identity(self) -> None:
+        from scripts.convergence_health import HealthVerdict
+
+        record = {"status": "red", "commit_sha": "abcdef0123", "run_url": "u", "timestamp": "2027-01-01T00:00:00Z"}
+        verdict = HealthVerdict(status="red", red_age_hours=24.27, unapplied_backlog=0, severity="high")
+        with self._patched(verdict), patch("scripts.convergence_health.read_convergence_record", return_value=record):
+            _, health = convergence.check_terraform_pending()
+        assert (health["commit_sha"], health["run_url"], health["red_since"]) == ("abcdef0123", "u", "2027-01-01T00:00:00Z")
+
+    def test_the_record_is_read_with_the_resolved_profile(self) -> None:
+        from scripts.convergence_health import HealthVerdict
+
+        verdict = HealthVerdict(status="green", red_age_hours=0.0, unapplied_backlog=0, severity="none")
+        read = MagicMock(return_value={})
+        with self._patched(verdict), patch("boto3.Session") as session:
+            with patch("scripts.convergence_health.read_convergence_record", read):
+                convergence.check_terraform_pending()
+        session.assert_called_once_with(profile_name="agent_platform")
+        read.assert_called_once_with(session.return_value.client.return_value)
 
     def test_returns_true_when_backlog_nonzero_even_if_green(self) -> None:
         from scripts.convergence_health import HealthVerdict
 
         verdict = HealthVerdict(status="green", red_age_hours=0.0, unapplied_backlog=3, severity="low")
         with self._patched(verdict):
-            pending, health = _preflight.check_terraform_pending()
+            pending, health = convergence.check_terraform_pending()
         assert pending is True
         assert health["unapplied_backlog"] == 3
 
@@ -75,7 +96,7 @@ class TestCheckTerraformPending:
 
         verdict = HealthVerdict(status="unknown", red_age_hours=0.0, unapplied_backlog=0, severity="none")
         with self._patched(verdict):
-            pending, health = _preflight.check_terraform_pending()
+            pending, health = convergence.check_terraform_pending()
         assert pending is None
         assert health["status"] == "unknown"
 
@@ -90,12 +111,12 @@ class TestCheckTerraformPending:
             severity="high",
         )
         with self._patched(verdict):
-            _, health = _preflight.check_terraform_pending()
+            _, health = convergence.check_terraform_pending()
         assert health["stuck_approvals"] == 2
 
     def test_returns_none_none_on_exception(self) -> None:
         with patch("scripts.preflight._common.resolve_aws_profile", side_effect=RuntimeError("creds down")):
-            result = _preflight.check_terraform_pending()
+            result = convergence.check_terraform_pending()
         assert result == (None, None)
 
 
@@ -190,7 +211,7 @@ class TestCredentialsOrderingInMain:
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("agent/test", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
             patch("scripts.preflight.aws_infra._handle_credentials_startup", side_effect=_track_creds),
             patch("scripts.sync.ops.warm_sync", side_effect=_track_sync),

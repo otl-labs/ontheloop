@@ -60,7 +60,7 @@ class TestStdoutDoesNotDumpFullJson:
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("agent/test", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
             patch("session_preflight._sync_ops_pull", return_value={}),
             patch(
@@ -102,7 +102,7 @@ class TestJsonOutputSchema:
                     "main_files_changed_since_branch": [],
                 },
             ),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
             patch("session_preflight._sync_ops_pull", return_value={}),
             patch(
@@ -165,7 +165,7 @@ class TestJsonOutputSchema:
                     "main_files_changed_since_branch": [],
                 },
             ),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
             patch(
                 "scripts.sync.ops.warm_sync",
@@ -222,8 +222,8 @@ class TestMainIncludesPriorityQueue:
                 return_value=("main", False, []),
             ),
             patch(
-                "scripts.preflight.aws_infra.check_terraform_pending",
-                return_value=False,
+                "scripts.preflight.convergence.check_terraform_pending",
+                return_value=(False, None),
             ),
             patch(
                 "scripts.preflight.aws_infra.check_credentials",
@@ -279,8 +279,8 @@ class TestMainIncludesPriorityQueue:
                 return_value=("main", False, []),
             ),
             patch(
-                "scripts.preflight.aws_infra.check_terraform_pending",
-                return_value=False,
+                "scripts.preflight.convergence.check_terraform_pending",
+                return_value=(False, None),
             ),
             patch(
                 "scripts.preflight.aws_infra.check_credentials",
@@ -358,7 +358,7 @@ class TestPreflightReportDisputeKey:
             patch("scripts.preflight.ci_rca_signals._fetch_ci_rca_dispute_recs", return_value=dispute_recs),
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
             patch("scripts.preflight.context_docs.read_context_files", return_value={}),
             patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
@@ -391,7 +391,7 @@ class TestDecisionConditionsGlue:
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("main", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
             patch("session_preflight._sync_ops_pull", return_value={}),
             patch(
@@ -435,7 +435,7 @@ class TestDecisionConditionsGlue:
             with (
                 patch("scripts.preflight.env_git.check_venv", return_value=True),
                 patch("scripts.preflight.env_git.get_git_status", return_value=("main", False, [])),
-                patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+                patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
                 patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
                 patch("scripts.preflight.priority_queue.read_priority_queue", return_value=[]),
                 patch("session_preflight._sync_ops_pull", return_value={}),

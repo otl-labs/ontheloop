@@ -47,6 +47,7 @@ from scripts.preflight import (
     ci_rca_gauges,
     ci_rca_signals,
     context_docs,
+    convergence,
     correlation,
     dependabot,
     emergent_north_star,
@@ -173,7 +174,6 @@ FROZEN_EXPORTS = frozenset(
         "check_credentials",
         "_handle_credentials_startup",
         "_prime_reader_url",
-        "check_terraform_pending",
         # recs_cache
         "_derive_decisions_max_updated",
         "_tally_rec_counts",
@@ -239,7 +239,10 @@ FROZEN_EXPORTS = frozenset(
 )
 
 # Names of this repository's own sections, each frozen in the module that holds it: the entry ships without them.
-SECTION_EXPORTS = {"scripts.preflight.roadmap_state": ("_slim_roadmap_state",)}
+SECTION_EXPORTS = {
+    "scripts.preflight.convergence": ("check_terraform_pending",),
+    "scripts.preflight.roadmap_state": ("_slim_roadmap_state",),
+}
 
 # Symbols that MOVED into the scripts/preflight package (excludes facade-resident names and the
 # back-compat dead re-import, which never had a "new home" to migrate to).
@@ -281,7 +284,7 @@ def _base_stub_specs() -> list[tuple[object, str, object]]:
         (env_git, "get_git_status", ("claude/test", False, [])),
         (env_git, "check_main_freshness", _FRESHNESS_STUB),
         (env_git, "_get_recent_main_commits", []),
-        (aws_infra, "check_terraform_pending", (False, None)),
+        (convergence, "check_terraform_pending", (False, None)),
         (aws_infra, "check_credentials", "unavailable"),
         (recs_cache, "_count_recommendations_reader", (0, 0, 0, [])),
         (recs_cache, "_get_latest_decision_ts", None),

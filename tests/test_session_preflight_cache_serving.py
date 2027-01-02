@@ -27,7 +27,7 @@ import duckdb
 import pytest
 
 from scripts.paths import use_project
-from scripts.preflight import _common, aws_infra, ci_rca_signals, env_git
+from scripts.preflight import _common, aws_infra, ci_rca_signals, convergence, env_git
 from scripts.roadmap import platform_roadmap
 from src.common.ducklake_scd2_schema import NAMED_READS
 from tests.fixtures import duckdb_connect
@@ -387,7 +387,7 @@ class TestPhaseBAbsenceOfReaderCalls:
                 patch.object(env_git, "check_venv", return_value=True),
                 patch.object(env_git, "get_git_status", return_value=("agent/test", False, [])),
                 patch.object(env_git, "check_main_freshness", return_value=freshness),
-                patch.object(aws_infra, "check_terraform_pending", return_value=False),
+                patch.object(convergence, "check_terraform_pending", return_value=(False, None)),
                 patch.object(aws_infra, "check_credentials", return_value="ok"),
                 patch.object(env_git, "_get_recent_main_commits", return_value=[]),
                 patch.object(ci_rca_signals, "_check_ci_rca_liveness", return_value=None),

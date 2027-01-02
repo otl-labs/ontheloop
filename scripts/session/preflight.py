@@ -13,7 +13,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import os
 import subprocess  # noqa: F401  (tests/session/preflight/test_env_git.py patches session_preflight.subprocess.run)
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -65,7 +64,6 @@ from scripts.preflight.aws_infra import (  # noqa: F401
     _handle_credentials_startup,
     _prime_reader_url,
     check_credentials,
-    check_terraform_pending,
 )
 from scripts.preflight.ci_rca_gauges import (  # noqa: F401
     _CI_RCA_TELEMETRY_WINDOW_DAYS,
@@ -167,9 +165,6 @@ def main(roadmap_detail: str = "slim") -> int:
 
     context_docs.print_data_quality_health()
 
-    if not os.environ.get("PYTEST_CURRENT_TEST"):
-        os.environ.setdefault("S3_LOG_BUCKET", "agent-platform-data-lake")
-
     venv_ok = env_git.check_venv()
     if not venv_ok:
         print(f"CRITICAL: Wrong virtual environment. sys.executable={sys.executable}")
@@ -178,24 +173,15 @@ def main(roadmap_detail: str = "slim") -> int:
 
     branch, uncommitted, stash_entries = env_git.get_git_status()
 
-    # Phase A: run credential check, git freshness, and terraform check concurrently.
+    # Phase A: run credential check and git freshness concurrently.
     # creds_status and main_freshness must be resolved before Phase B starts.
-    with ThreadPoolExecutor(max_workers=3) as phase_a:
+    with ThreadPoolExecutor(max_workers=2) as phase_a:
         fut_creds = phase_a.submit(aws_infra.check_credentials)
         fut_freshness = phase_a.submit(env_git.check_main_freshness)
-        fut_terraform = phase_a.submit(aws_infra.check_terraform_pending)
         creds_result = fut_creds.result()
         main_freshness = fut_freshness.result()
-        terraform_result = fut_terraform.result()
-
-    # check_terraform_pending now returns (bool|None, dict|None)
-    if isinstance(terraform_result, tuple):
-        terraform_pending, convergence_health_data = terraform_result
-    else:
-        terraform_pending, convergence_health_data = terraform_result, None
 
     creds_status = aws_infra._handle_credentials_startup(creds_result)
-    s3_log_bucket_set = bool(os.environ.get("S3_LOG_BUCKET", "").strip())
 
     # Prime the DuckLake reader URL once so all subsequent named() calls skip SSM
     # (Decision 79 first-priority resolution). The remaining reader fan-out in Phase B
@@ -235,7 +221,12 @@ def main(roadmap_detail: str = "slim") -> int:
     pq_cache = warm_rows.get("ops_priority_queue") if warm_reader_ok.get("ops_priority_queue") else None
     dec_cache = warm_rows.get("ops_decisions") if warm_reader_ok.get("ops_decisions") else None
 
-    section_inputs = sections.Inputs(roadmap_detail, recs_cache._get_latest_decision_ts(dec_cache))
+    section_inputs = sections.Inputs(
+        roadmap_detail=roadmap_detail,
+        creds_status=creds_status,
+        recs_rows=recs_rows_cache,
+        latest_decision_ts=recs_cache._get_latest_decision_ts(dec_cache),
+    )
 
     # Phase B: the Neon reader fan-out is gone (D4) -- signals are derived from the warm-up rows
     # above. The executor now fans out only the independent SUBPROCESS calls (git log, gh run list)
@@ -250,10 +241,6 @@ def main(roadmap_detail: str = "slim") -> int:
         fut_pq = phase_b.submit(priority_queue.read_priority_queue, 5, creds_status, pq_cache)
         fut_commits = phase_b.submit(env_git._get_recent_main_commits)
         fut_ci_liveness = phase_b.submit(ci_rca_signals._check_ci_rca_liveness, creds_status, recs_rows_cache)
-        fut_convergence_sensor_liveness = phase_b.submit(ci_rca_signals._check_convergence_sensor_liveness, creds_status)
-        fut_convergence_rca_gap = phase_b.submit(
-            ci_rca_signals._check_convergence_rca_gap, convergence_health_data, recs_rows_cache
-        )
         fut_forward_fix = phase_b.submit(alerts._check_forward_fix_recursion, recs_rows_cache)
         fut_budget = phase_b.submit(alerts._check_budget_bypass_alert, recs_rows_cache)
         fut_budget_breach_summary = phase_b.submit(alerts._check_budget_breach_summary, recs_rows_cache)
@@ -266,8 +253,6 @@ def main(roadmap_detail: str = "slim") -> int:
         priority_queue_items = fut_pq.result()
         recent_main_commits = fut_commits.result()
         ci_rca_liveness_alert = fut_ci_liveness.result()
-        convergence_sensor_liveness_alert = fut_convergence_sensor_liveness.result()
-        convergence_rca_gap_alert = fut_convergence_rca_gap.result()
         forward_fix_alert = fut_forward_fix.result()
         budget_bypass_alert = fut_budget.result()
         budget_breach_summary = fut_budget_breach_summary.result()
@@ -343,9 +328,6 @@ def main(roadmap_detail: str = "slim") -> int:
         "stash_entries": stash_entries,
         "main_freshness": main_freshness,
         "creds_status": creds_status,
-        "s3_log_bucket_set": s3_log_bucket_set,
-        "terraform_pending": terraform_pending,
-        "convergence_health": convergence_health_data,
         "open_recommendations": open_recommendations,
         "aging_recommendations": aging_recommendations,
         "non_automatable_recommendations": non_automatable_count,
@@ -388,10 +370,6 @@ def main(roadmap_detail: str = "slim") -> int:
     report["open_critical_recs"] = recs_cache._derive_open_critical_recs(recs_rows_cache)
     report["ci_rca_liveness_alert"] = ci_rca_liveness_alert
     summary.print_ci_rca_liveness_alert(ci_rca_liveness_alert)
-    report["convergence_sensor_liveness_alert"] = convergence_sensor_liveness_alert
-    summary.print_convergence_sensor_liveness_alert(convergence_sensor_liveness_alert)
-    report["convergence_rca_gap_alert"] = convergence_rca_gap_alert
-    summary.print_convergence_rca_gap_alert(convergence_rca_gap_alert)
     report["forward_fix_recursion_alert"] = forward_fix_alert
     report["budget_bypass_alert"] = budget_bypass_alert
     summary.print_budget_bypass_alert(budget_bypass_alert)
