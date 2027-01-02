@@ -11,10 +11,13 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import yaml
 
+from ontheloop.paths import ENV_VAR, contract_rel
 from scripts.session import workflow_dispatcher_probe as probe
 from scripts.settings import load
 from src.data.handlers import github_app_token as gat
+from tests.fixtures.project_root import make_fixture_project
 
 KEY = "/secret/agent-platform-workflow-dispatcher-app-key"
 PEM = "FAKEPEMSECRET"
@@ -136,9 +139,9 @@ def _verdict(wired: dict[str, Any], monkeypatch: pytest.MonkeyPatch, row: int | 
     from scripts.personas import override
 
     if row is None:
-        monkeypatch.setattr(override, "app_id", lambda: (_ for _ in ()).throw(override.Refused("no verdict App is set")))
+        monkeypatch.setattr(override, "app_id", lambda root: (_ for _ in ()).throw(override.Refused("no verdict App is set")))
     else:
-        monkeypatch.setattr(override, "app_id", lambda: row)
+        monkeypatch.setattr(override, "app_id", lambda root: row)
     seen: list[str] = []
 
     def app_jwt(client_id: str, pem: str, now: int) -> str:
@@ -158,6 +161,24 @@ def test_verdict_app_reads_the_fixed_key_signs_with_the_row_and_asks_the_post_pe
     assert aws_cmd[aws_cmd.index("--name") + 1] == VERDICT_KEY
     assert wired["iss"] == ["424242"] and wired["perms"] == {"checks": "write", "metadata": "read"}
     assert wired["revoked"] == [TOKEN]
+
+
+def test_the_probe_reads_the_app_id_of_its_own_checkout(
+    wired: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A session starts the probe in a checkout and names no project, which the verdict chain itself would refuse."""
+    project = make_fixture_project(tmp_path)
+    row = {"id": "gates.verdict_app.app_id", "defaults": {"local": 515151, "cloud": 515151}}
+    config = project / contract_rel("project-configuration.yaml")
+    config.parent.mkdir(parents=True)
+    config.write_text(yaml.safe_dump({"settings": [row]}), encoding="utf-8")
+    seen: list[str] = []
+    monkeypatch.setattr(gat, "app_jwt", lambda client_id, pem, now: seen.append(client_id) or "JWTSECRET")
+    monkeypatch.setattr(probe, "_region", lambda: "eu-west-2")
+    monkeypatch.delenv(ENV_VAR, raising=False)
+    monkeypatch.chdir(project)
+    probe.main(["--run-id", "5", "--key-parameter", VERDICT_KEY, "--app", "verdict"], version=(3, 12))
+    assert seen == ["515151"]
 
 
 @pytest.mark.parametrize("key", [KEY, "/secret/other"])

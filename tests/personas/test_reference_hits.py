@@ -206,6 +206,13 @@ def test_a_from_package_import_counts_as_a_caller(tmp_path: Path) -> None:
     assert [t["term"] for t in doc["terms"]] == ["src/pkg/mod.py", "src.pkg.mod", "src/pkg/__init__.py", "src.pkg"]
 
 
+def test_a_rootless_file_importing_from_a_package_is_listed(tmp_path: Path) -> None:
+    _write(tmp_path / "snap", {"src/pkg/mod.py": "LIMIT = 2\n", "tests/test_mod.py": "import os\nfrom src.pkg import mod\n"})
+    files = [{"filename": "src/pkg/mod.py", "status": "modified"}]
+    doc = _run(tmp_path / "snap", files, {"src/pkg/mod.py": "LIMIT = 1\n"}, "")
+    assert _terms(doc)["src.pkg.mod"]["hits"] == [{"path": "tests/test_mod.py", "line": 2, "in_bundle": False}]
+
+
 def test_callers_rank_in_the_declared_order_with_the_package_after_src(tmp_path: Path) -> None:
     places = [
         "scripts/z.py",

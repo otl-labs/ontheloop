@@ -26,8 +26,9 @@ scope:
       read_live_columns(con, catalog_alias) runs one server-owned, bound statement on information_schema.columns (the attached catalog, schema main) and
       answers {table: {column: {type, nullable}}}. A catalog that answers no table raises DuckLakeRuntimeError (from ducklake_scd2_schema, as the
       default alias is), so an empty read is never "no drift".
-      fetch_live_columns(reader) asks for the same answer through either reader client, as fetch_recs_by_ids does, because ducklake_reader_client.py
-      stands at 498 of 500 SLOC by validate_sloc_limits' own count (non-blank, non-comment lines) and stays untouched.
+      fetch_live_columns(reader) asks for the same answer through either reader client, DuckLakeReader or read_route.TelemetryReader, by its _invoke. It takes no
+      RoutedReader, which hides that name. It is a function here because ducklake_reader_client.py stands at 498 of 500 SLOC and stays untouched (counted with
+      grep -vcE '^\s*(#|$)', the same lines that validate_sloc_limits counts).
     new_imports: [src.common.ducklake_scd2_schema]
   - file: src/common/ducklake_column_drift.py
     action: Create
@@ -111,7 +112,7 @@ scope:
     purpose: Both handlers answer the action on one warm connection and refuse an unknown action with the served list.
   - file: tests/lambdas/ducklake_telemetry_reader/test_handler.py
     action: Modify
-    purpose: The exact list of served actions gains live_columns.
+    purpose: The exact list of served actions gains live_columns, and one test covers the action on the production telemetry catalog.
   - file: tests/lambdas/ducklake_telemetry_reader/test_packaging.py
     action: Modify
     purpose: The list of modules the bundle must hold gains the new one.
@@ -123,8 +124,17 @@ scope:
   - file: tests/convergence_health/test___main__.py
     action: Modify
     purpose: >-
-      One fixture of five lines stands in for the new sensor in the two existing --ducklake-drift tests. Nothing else is added, since the file stands at 468 of
-      500 SLOC; the new routes' tests are in test_column_drift.py.
+      One fixture stands in for the new sensor in the two existing --ducklake-drift tests, and one test covers the new lines of __main__.py that they do not
+      reach. The file stood at 468 of 500 SLOC and the build brings it to 480, so the other route tests stay in test_column_drift.py.
+  - file: tests/convergence_health/test_assert_probes.py
+    action: Modify
+    purpose: >-
+      Tests only. The new probe's three exits, in the file by which assert_probes.py's own coverage is measured.
+  - file: tests/test_ducklake_reader_handler.py
+    action: Modify
+    purpose: >-
+      Tests only. One test of the ops reader's new action, in the file by which its handler's own coverage is measured. It adds 3 SLOC to 492 of 500; if main has
+      grown past 497 at build time, stop and report, never raise the cap.
   - file: tests/ops_portal/test_acceptance_closable.py
     action: Modify
     purpose: The new probe is an acceptance command the writer accepts.
@@ -177,6 +187,7 @@ verification_plan:
       bin/venv-python -m pytest -q
       tests/convergence_health/test_column_drift.py
       tests/convergence_health/test___main__.py
+      tests/convergence_health/test_assert_probes.py
       tests/ops_portal/test_acceptance_closable.py
       tests/ops_portal/test_closure_basis.py
       tests/test_machine_closer_census.py
@@ -411,7 +422,7 @@ test_obligations:
   - source: scripts/convergence_health/assert_probes.py
     behavior: the probe's exit is 0, 1 or 2 as the measure says
     verification_step: 1
-    test_selector: tests/convergence_health/test_column_drift.py
+    test_selector: tests/convergence_health/test_assert_probes.py
     red_green_expectation: red before (no probe), green after
   - source: ontheloop/agents/source_registry.yaml
     behavior: the source's registered probe is an acceptance command the writer accepts
@@ -449,11 +460,12 @@ context:
   - "First runs: between the merge and the deploy both readers answer 400 with their action list, which the sensor prints as NOT SERVED and exits 0. ducklake_code_drift already alarms when deployed code stays behind main."
   - "The pending columns come from the sidecar through validate_reconcile_pending_gate's own loader, so the gate and the alarm read one list."
   - "Adopters: src/common, both readers, scripts/rec_episode.py and scripts/telemetry_capture ship; scripts/convergence_health does not, so a release gives them the action and the comparison, not our hourly run."
-  - "Coverage homes: tests/convergence_health/test_assert_probes.py kept (the new probe's cases sit with the sensor's tests) and tests/test_ducklake_reader_handler.py kept."
-  - "Saved checks kept as they are, since the test files they name gain cases and lose none: attested-builder-scan, closure-record-kinds, closure-record-refusals, monitor-cleared-needs-a-closer, monitor-closes-list-shape, monitor-filings-pass-their-close, budget-audit-fallback-closable, capture-verify-latest-tree, closable-acceptance-rule, closure-basis-gate-and-census, convergence-assert-record-probe, convergence-health-assert-aliases, every-close-carries-a-record-gate, every-close-carries-a-record, every-closing-call-passes-a-record, machine-filer-acceptance-closable, rec-pause-and-blockers, refused-close-ends-red, registered-probe-helper, registered-probe-not-restated, self-closing-sensor-probes-closable, telemetry-reader-drops-connection-after-oom, telemetry-reader-no-content-bundle, telemetry-reader-served-verbs, telemetry-security-cost-closable."
+  - "Amendment 2027-01-02: validate_diff_coverage (PR 4435, on main after this plan merged) holds each changed source file to 100% by its one mapped test file. Three of the eight changed files map to test files outside the first scope. check_source_registry.py (tests/checks/ops_governance/test_check_source_registry.py) needs no change, because its edit adds no executable line. The other two do: assert_probes.py to tests/convergence_health/test_assert_probes.py, and the ops reader's handler.py to tests/test_ducklake_reader_handler.py. These two join the scope, tests only; nothing else of the plan changes. Measured on the finished build with check_per_file_coverage: 88.8% and 99.5% without the two additions, no shortfall in any of the eight with them."
+  - "Saved checks kept as they are, since the test files they name gain cases and lose none: attested-builder-scan, closure-record-kinds, closure-record-refusals, monitor-cleared-needs-a-closer, monitor-closes-list-shape, monitor-filings-pass-their-close, budget-audit-fallback-closable, capture-verify-latest-tree, closable-acceptance-rule, closure-basis-gate-and-census, convergence-assert-record-probe, convergence-health-assert-aliases, convergence-health-self-closing-probes, every-close-carries-a-record-gate, every-close-carries-a-record, every-closing-call-passes-a-record, machine-filer-acceptance-closable, preflight-summary-unavailable-and-agent-facing, reader-dq-check-action, reader-typed-terminal-errors, rec-pause-and-blockers, refused-close-ends-red, registered-probe-helper, registered-probe-not-restated, self-closing-sensor-probes-closable, telemetry-failure-alarms-are-wired, telemetry-reader-drops-connection-after-oom, telemetry-reader-no-content-bundle, telemetry-reader-served-verbs, telemetry-security-cost-closable."
   - "Decision-scout round 1: FLAGS_FOUND, two NOTEs, no contradiction; Decisions triaged: 288 of 288; Roadmap items intersected: 10; CONFLICT: 0; RELATED: 8; Serves: NS.5 4/5. CITE 79, 84, 88, 91, 210, 236, 275, 284. Both folded into the intent: the measured egress (88) and the telemetry reader's contract text (236)."
   - "Decision-scout round 2: NO_FLAGS; Decisions triaged: 289 of 289; Roadmap items intersected: 10; CONFLICT: 0; RELATED: 10; Serves: NS.5 4/5. CITE 79, 84, 88, 91, 201, 210, 236, 275, 284, 318."
   - "Decision-scout round 3: FLAGS_FOUND, one WARN (Decision 282, the amendment_log decay); Decisions triaged: 290 of 290; Roadmap items intersected: 11; CONFLICT: 0; RELATED: 10; Serves: NS.5 3/5. CITE 79, 84, 88, 91, 201, 210, 236, 284, 308, 318, 344. Folded: each new row is terse and names rec-8195 (cl.4). No old row is compacted, because cl.1 binds only while the tool selects a row: scripts.checks.contracts.amendment_compact prints compactable=0 for all three files with the new rows in. Run it again at build time; if it selects one, compact that one (--write --rows 1)."
+  - "Decision-scout round 4, on the amendment: NO_FLAGS; Decisions triaged: 290 of 290; Roadmap items intersected: 11; CONFLICT: 0; RELATED: 10; Serves: NS.5 4/5. CITE 79, 84, 88, 201, 210, 215, 236, 275, 284, 308, 318, 344."
   - "Decision 344 cl.5 names rec-8195 as the owner of this comparison, and cl.3 puts a live probe in a scheduled workflow."
   - "red_overlap 2027-01-02: blocked by rec-8157 (slo_breached, no shared file). Deferral: its repair is on main (PR 4326, 45ca3e49b) and waits for its closure."
   - "Breadth, declared: 377 test modules, predicted test half 513 to 1,984 s of 1,110 s, which the tool calls a breach. About 250 of them come from source_registry.yaml alone, which the alarm cannot do without, so a split would not clear it. PR 4184 (508 modules, also called a breach) took 536 and 671 s. If the build's fast tier does breach, stop and report."
@@ -489,6 +501,20 @@ gate_rounds:
       - {id: "5d:scope[src/common/ducklake_live_columns.py]", severity: nit, origin: judgement, anchor: "scope[src/common/ducklake_live_columns.py]", subject: "new_imports names ducklake_scd2_schema, which the stated purpose does not use", disposition: applied-wording}
       - {id: "5d:verification_plan[step=7]", severity: nit, origin: judgement, anchor: "verification_plan[step=7]", subject: "Steps 7 and 9 read the deploy sha from a job-log env header that main's code never prints", disposition: applied-wording}
       - {id: "5d:verification_plan[step=8]", severity: nit, origin: judgement, anchor: "verification_plan[step=8]", subject: "Step 8 looks at only the ten newest successful convergence-health runs", disposition: applied-wording}
+  - {gate: decision-scout, round: 4, verdict: NO_FLAGS, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165226110079", scout_input_fingerprint: "v1:270e8e6711fecac36fae7ba69fecec510f1fc2b9d26bc8e9dfb09569db5a1e52"}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 3
+    verdict: PROCEED
+    blocking: 0
+    nits: 6
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/165231964679
+    findings:
+      - {id: "5d:scope[src/common/ducklake_live_columns.py]", severity: nit, origin: judgement, anchor: "scope[src/common/ducklake_live_columns.py]", subject: "Untraced exact figure: ducklake_reader_client.py 'stands at 498 of 500 SLOC'", disposition: applied-wording}
+      - {id: "5d:intent", severity: nit, origin: judgement, anchor: "intent", subject: "fetch_live_columns has no public seam on the reader client and cannot take a RoutedReader", disposition: applied-wording}
+      - {id: "5d:context", severity: nit, origin: judgement, anchor: "context", subject: "Amendment says two of eight changed files map outside scope; three do", disposition: applied-wording}
+      - {id: "5d:verification_plan[step=7]", severity: nit, origin: judgement, anchor: "verification_plan[step=7]", subject: "Outside tool: tried 2027-01-02, both logs print the line as steps 7 and 9 read it: job deploy-telemetry of run 53297560455 and job record of run 52974427959", disposition: build-note}
+      - {id: "10:context", severity: nit, origin: judgement, anchor: "context", subject: "BUILD NOTE: if the PR's fast tier breaches its time budget, report the measured seconds to the coordinator; never trim tests or raise a limit", disposition: build-note}
+      - {id: "12n:scope[tests/test_ducklake_reader_handler.py]", severity: nit, origin: judgement, anchor: "scope[tests/test_ducklake_reader_handler.py]", subject: "BUILD NOTE: count the file's SLOC on main at build start and record it; keep the addition at 3 lines; above 497 stop and report, never edit scripts/test_coverage_checker.py or the cap", disposition: build-note}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -503,6 +529,8 @@ execution_steps:
     Add weakening_dispositions to this plan with the implementation_declared flip, as planned-change: the action list in
     tests/lambdas/ducklake_telemetry_reader/test_handler.py (test_obligations[5]), and the bundle list in test_packaging.py (test_obligations[6]) if the
     marker guard names it. Nothing is loosened: an equality over three actions becomes one over four, and a list of required modules gains one.
+  - >-
+    Before adding to tests/test_ducklake_reader_handler.py, count its SLOC on main (492 on 6a64a4de0). Above 497 the three lines do not fit: stop and report.
   - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
   - After the merge, steps 7 to 9 and the proof file, per docs/contracts/post-merge-proof.yaml; an UNPROVEN row carries the open rec that owns its proof.
   - 'Report: what was implemented, verification results'

@@ -168,7 +168,7 @@ def _safe_write(results: Path, route: str, line: str) -> None:
 def record_main(argv: Sequence[str] = ()) -> int:
     raw = sys.stdin.buffer.read(MAX_STDIN + 1)
     raw = raw if len(raw) <= MAX_STDIN else b""
-    work, root = Path.cwd(), keyed_run.ROOT
+    work, root = Path.cwd(), execute.trusted_root()
     code = keyed_run.record(os.environ, work, root, raw)
     if code == 0:
         try:

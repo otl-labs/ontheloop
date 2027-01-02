@@ -261,7 +261,7 @@ def test_rerun_owed_bounds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
         _marker(root, inputs_sha256="f" * 64),
         _marker(root, rec="rec-x"),
         _marker(root, plan="docs/plans/x.yaml"),
-        _marker(root, plan=ge.THIS_PLAN),
+        _marker(root, plan=f"docs/plans/PLAN-{doc['written_by']}.yaml"),
         _marker(root, inputs_sha256="short"),
         {**owed, "extra": 1},
         {},
@@ -276,6 +276,20 @@ def test_rerun_owed_bounds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     _write(fresh, _records(fresh))
     _seam(monkeypatch, {MANIFEST_REL: yaml.safe_dump({"rerun_owed": owed})})
     assert ge.evidence_failures(fresh, PERSONA) == []
+
+
+def test_authority_check_has_no_hard_coded_plan_slug(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The plan that wrote the records is refused as the authority, whatever its name, and no other plan is (rec-5703)."""
+    first = "docs/plans/PLAN-canary-guidance-live-runs.yaml"
+    root = _tree(tmp_path)
+    _write(root, _records(root, written_by="some-plan"))
+    _seam(monkeypatch, {first: _plan()})
+    refusal = "names the plan that wrote the records as its authority"
+    answers = {}
+    for plan in (first, "docs/plans/PLAN-some-plan.yaml"):
+        _with_marker(root, _marker(root, plan=plan))
+        answers[plan] = any(refusal in line for line in ge.evidence_failures(root, PERSONA))
+    assert answers == {first: False, "docs/plans/PLAN-some-plan.yaml": True}
 
 
 def _telemetry(root: Path, version: int | None = None, mutate: Callable[[dict[str, Any]], None] | None = None) -> str:

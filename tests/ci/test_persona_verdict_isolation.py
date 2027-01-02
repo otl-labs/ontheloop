@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from ontheloop.paths.roots import files
 from scripts.personas import persona_index
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,7 +46,7 @@ def _layout(tmp_path: Path) -> dict[str, Path]:
     main = workspace / "main"
     main.mkdir(parents=True)
     shutil.copytree(ROOT / "scripts", main / "scripts", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-    for rel in (*persona_index.rels(), "docs/contracts/personas/canary_persona.yaml"):
+    for rel in (*persona_index.rels(), files().project_file, "docs/contracts/personas/canary_persona.yaml"):
         (main / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / rel, main / rel)
     temp = tmp_path / "runner_temp"

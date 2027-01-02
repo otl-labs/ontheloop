@@ -102,7 +102,7 @@ def main(argv: list[str] | None = None, version: tuple[int, int] | None = None) 
     if args.app == "verdict":
         expected_key, permissions = app_token.KEY_PARAMETER, dict(app_token.PERMISSIONS)
         try:
-            issuer = str(override.app_id())
+            issuer = str(override.app_id(current().project_root))
         except override.Refused:
             print("the checkout holds no gates.verdict_app.app_id row", file=sys.stderr)
             return 2

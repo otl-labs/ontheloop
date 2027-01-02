@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from scripts.checks._source_roots import SourceRoot, path_to_module, prefixes
+from scripts.personas import persona_index
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_HITS_PER_TERM = 50
@@ -28,7 +29,7 @@ MAX_TERMS = 150
 MIN_NAME = 5
 PER_FILE_KEPT = 3
 AFTER_SOURCE = ("tests/", ".github/")
-PLANS = "docs/plans/"
+PLANS = persona_index.rel("plans")
 BUNDLE_HEADER = re.compile(r"^=== (.+) ===$", re.MULTILINE)
 WORD = r"A-Za-z0-9_"
 RANKS = (

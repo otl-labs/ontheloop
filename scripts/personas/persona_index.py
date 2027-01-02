@@ -15,10 +15,10 @@ from typing import Any
 
 import yaml
 
-from scripts.paths import contract_rel
-from scripts.paths.at_ref import rel_in_table
-from scripts.paths.roles import PathRoleError, shipped_roles
-from scripts.paths.roots import files
+from ontheloop.paths import contract_rel
+from ontheloop.paths.at_ref import rel_in_table
+from ontheloop.paths.roles import PathRoleError, shipped_roles
+from ontheloop.paths.roots import files
 
 INDEX_REL = contract_rel("executor-personas.yaml")
 INSTANCE_ROLE = "persona_index_instance"
@@ -26,12 +26,20 @@ _KEYS = {"fixture_personas": list, "apply_verdict_personas": list, "personas": l
 _OWNED = {"personas", "capabilities"}
 
 
+def rel(name: str) -> str:
+    """A shipped role's path in any tree, a directory's with its trailing slash. Callers join it onto the root they trust.
+
+    It reads the resolver's own table and resolves no project, so no tree can change what a reviewer reads.
+    """
+    found = rel_in_table(shipped_roles(), name, PurePosixPath(files().project_file).parent.as_posix())
+    if found is None:
+        raise PathRoleError(f"the shipped role table names no project path {name}")
+    return found
+
+
 def rels() -> tuple[str, str]:
     """The two parts' paths in any tree, shipped first. Needs no active project: callers pass the root they trust."""
-    own = rel_in_table(shipped_roles(), INSTANCE_ROLE, PurePosixPath(files().project_file).parent.as_posix())
-    if own is None:
-        raise PathRoleError(f"the shipped role table has no row {INSTANCE_ROLE}")
-    return INDEX_REL, own
+    return INDEX_REL, rel(INSTANCE_ROLE)
 
 
 def _rows(doc: Any, key: str, where: str) -> list[dict[str, Any]]:

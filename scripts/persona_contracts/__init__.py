@@ -3,7 +3,6 @@
 from scripts.persona_contracts.render import check, render, sha256_hex
 from scripts.persona_contracts.schema import (
     INDEX_REL,
-    ROOT,
     PersonaContract,
     PersonaIndex,
     check_schema_dialect,
@@ -14,7 +13,6 @@ from scripts.persona_contracts.schema import (
 
 __all__ = [
     "INDEX_REL",
-    "ROOT",
     "PersonaContract",
     "PersonaIndex",
     "check",
