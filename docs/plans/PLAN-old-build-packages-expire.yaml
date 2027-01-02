@@ -1,0 +1,556 @@
+schema_version: 7
+implementation_declared: false
+slug: old-build-packages-expire
+intent: Every build stores a full copy of its packages in the data bucket, one for each commit and one for each pull request
+  push, and nothing removes them. This plan puts main's copies in a folder of their own and has both kinds expire after 30
+  days, the operator's choice of 2027-01-02. The packages that AWS installs from and the deploy history are never touched.
+  The pile already there is cleared in one separate step that the operator approves on its own.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-old-build-packages-expire.yaml
+phase: 'ad_hoc_rec (soft-warn exception category): rec-7720 (Low, ws-ci-reform), split from rec-4729. No tier_item criterion
+  is claimed.'
+closes_criteria: []
+cites:
+- dec:77
+- dec:126
+- dec:154
+- dec:192
+- dec:235
+- dec:244
+- dec:283
+- dec:290
+amends: []
+introduces: []
+scope:
+- file: scripts/ci/ducklake_artifacts.py
+  action: Modify
+  purpose: New commit_key(sha, name) beside _pr_key, returning lambda-packages/commit/<sha>/<name>; every per-commit zip,
+    inputs.json and superseded-by.json read and write goes through it. The flat publish keys and the pr/ keys stay. Docstrings
+    and the four messages that print the old key follow.
+- file: scripts/build_lambda_deploy.py
+  action: Modify
+  purpose: _artifact_s3_key returns the same lambda-packages/commit/<sha>/<name> key; docstrings follow.
+- file: scripts/ducklake_smoke/restore_rehearsal_aws.py
+  action: Modify
+  purpose: 'New maintenance_zip_key(dev, record): commit_key of the deployed commit''s maintenance zip, read with head_object;
+    any failure raises RehearsalError naming the key, the error code and the remedy (deploy the functions once, then rerun).'
+- file: scripts/ducklake_smoke/restore_rehearsal.py
+  action: Modify
+  purpose: resolve_handles takes zip_key from aws.maintenance_zip_key, so a missing copy stops the run before anything is
+    created.
+- file: terraform/personal/ducklake_lambdas.tf
+  action: Modify
+  purpose: 'Two locals: commit_package_data_prefix = "lambda-packages/commit" and pull_request_package_data_prefix = "lambda-packages/pr".'
+- file: terraform/personal/main.tf
+  action: Modify
+  purpose: 'Two lifecycle rules on the data bucket, commit-package-expiry and pull-request-package-expiry, in the shape of
+    dispatch-plan-expiry: current copies expire after 30 days, noncurrent ones after 1, uploads abort after 1. lambda-packages-noncurrent-reclaim
+    (rec-4729) is not edited; every comment that says rec-7720 owns this expiry follows (one on main today).'
+- file: .github/actions/build-ducklake-artifacts/action.yml
+  action: Modify
+  purpose: The input description and two log lines name the new folder. Words only.
+- file: docs/contracts/restore-rehearsal.yaml
+  action: Modify
+  purpose: The functions step names lambda-packages/commit/<sha>/ and teardown_handles names the check before creation; a
+    new amendment_log entry records it (dated at build, semantic_break false, change_class correction).
+- file: tests/checks/iam_tf/test_lambda_packages_retention.py
+  action: Modify
+  purpose: rec-7720's acceptance node and its red cases. The rec-4729 assertions are not edited.
+- file: tests/checks/iam_tf/test_ducklake_maintenance_tf_invariants.py
+  action: Modify
+  purpose: '_HANDOFF_RULES gains the two rules, each pinned exactly. The fixture rule text is built from that table for every
+    row, and the drift case changes to 31 days, because 30 is now a right value for two rows. Near its 500-line cap: the prototype
+    went from 490 to 491; count again at build time, and if the change would pass 500, move the handoff-rule cases to a module
+    of their own first.'
+- file: tests/checks/iam_tf/test_telemetry_production_catalog_infra.py
+  action: Modify
+  purpose: prefix_problems allows exactly two named nestings, the two copy folders inside lambda-packages; any other nesting
+    still fails.
+- file: tests/checks/iam_tf/test_lambda_code_reference.py
+  action: Modify
+  purpose: The per-commit keys it checks for a single writer follow the new folder.
+- file: tests/checks/iam_tf/test_ci_pr_artifact_grants.py
+  action: Modify
+  purpose: The keys a pull request's role may not write follow the new folder.
+- file: tests/test_ducklake_artifacts.py
+  action: Modify
+  purpose: Expected per-commit keys follow.
+- file: tests/test_ducklake_attribution.py
+  action: Modify
+  purpose: Expected per-commit keys follow.
+- file: tests/test_build_lambda_packaging.py
+  action: Modify
+  purpose: Expected per-commit keys follow.
+- file: tests/ducklake_neon_smoke_test/test_restore_rehearsal_aws.py
+  action: Modify
+  purpose: 'Two cases: maintenance_zip_key stops when the copy is missing or refused, and resolve_handles then stops before
+    anything is created.'
+- file: ontheloop/verification_registry/entries/artifact-s3-key-content-addressed.yaml
+  action: Delete
+  purpose: 'Moved unchanged to entries/deprecated/: it greps for the old literal. The acceptance node''s record replaces it.'
+- file: ontheloop/verification_registry/entries/deprecated/artifact-s3-key-content-addressed.yaml
+  action: Create
+  purpose: The moved record.
+bundled_recommendations:
+- rec-7720
+followon_recs: []
+infrastructure_dependencies:
+- 'terraform/personal: one lifecycle configuration changes in place (0 to add, 1 to change, 0 to destroy). The merge''s apply
+  waits for the operator''s tf-gated-apply approval.'
+- 'That approval also covers a deletion: pull request copies already older than 30 days expire within about two days of the
+  apply, and this cannot be undone. The approval request to the operator says so in words.'
+- 'No permission changes: main''s build role writes lambda-packages/* and a pull request''s role writes lambda-packages/pr/*/
+  only, and both stay.'
+- 'Order: after PR 3909, PR 4324 and rec-8189''s build, whose files this plan also edits.'
+acceptance_criteria:
+- Main's per-commit copies and pull request copies each have one 30-day rule, both writers use the folder the rule names,
+  and no key that Terraform installs from is inside either (VP 1).
+- 'Covers: s3_key values and prefix locals written as literals in terraform/personal, and the keys commit_key, _artifact_s3_key
+  and _pr_key return. Not covered: a copy written by hand outside these folders, and the old folders, which VP 7 clears.'
+- The restore rehearsal stops before it creates anything when the deployed commit's copy is gone, and says what to do (VP
+  2 the refusal, VP 3 the order).
+- The guard against one data folder inside another allows exactly two named pairs, commit and pr inside lambda-packages, and
+  still refuses every other nesting (VP 3).
+- The first function deploy after the apply, whenever a watched source change next brings one, stores its copies in the new
+  folder (VP 6), and after the operator's own step no copy is left in the old layout, neither in a commit folder nor in the
+  local folder that a break-glass deploy writes, with the deletion undoable for 30 days (VP 7).
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The acceptance node on the real Terraform and the real writers, with its four red cases.
+  command: bin/venv-python -m pytest tests/checks/iam_tf/test_lambda_packages_retention.py::test_per_commit_package_copies_expire_outside_the_retained_set
+  expected: 'exit 0. Red before: the node does not exist, so pytest exits 4.'
+  fix_if: a case fails; fix the Terraform or the writer
+  hermetic: true
+  expected_literals: []
+  graduation: graduate
+  graduation_check_id: old-build-packages-expire
+- step: 2
+  phase: pre-deploy
+  action: The rehearsal's check before creation.
+  command: bin/venv-python -m pytest tests/ducklake_neon_smoke_test/test_restore_rehearsal_aws.py::test_maintenance_zip_key_stops_when_the_copy_is_gone
+  expected: 'exit 0. Red before: the node does not exist, so pytest exits 4.'
+  fix_if: a missing copy does not stop the run
+  hermetic: true
+  expected_literals: []
+  graduation: graduate
+  graduation_check_id: restore-rehearsal-needs-the-deployed-copy
+- step: 3
+  phase: pre-deploy
+  action: The suites that hold the keys, the lifecycle rules and the role grants.
+  command: bin/venv-python -m pytest tests/checks/iam_tf tests/test_ducklake_artifacts.py tests/test_ducklake_attribution.py
+    tests/test_ducklake_inputs.py tests/test_build_lambda_packaging.py tests/ducklake_neon_smoke_test -q --no-cov -n 4
+  expected: exit 0, no failures
+  fix_if: an assertion outside the scope rows fails; fix the code
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: Whole suites that every full run executes; a saved check would repeat them.
+- step: 4
+  phase: pre-deploy
+  action: 'Old-layout sweep: no code, workflow or contract builds a key from a commit folder directly under lambda-packages/.
+    Skips comments in terraform-apply-sandbox.yml, which another open PR rewrites. The old saved check has left the live folder.'
+  command: '! grep -rnE --exclude=terraform-apply-sandbox.yml ''lambda-packages/(\{[a-z_]*sha\}|<[a-z -]*sha>|\$\{ARTIFACT_SHA\})/''
+    scripts src .github docs/contracts terraform && grep -q lambda-packages/commit/ .github/actions/build-ducklake-artifacts/action.yml
+    && grep -q lambda-packages/commit/ docs/contracts/restore-rehearsal.yaml && test -f ontheloop/verification_registry/entries/deprecated/artifact-s3-key-content-addressed.yaml
+    && test ! -e ontheloop/verification_registry/entries/artifact-s3-key-content-addressed.yaml && echo OLD_LAYOUT_GONE'
+  expected: 'OLD_LAYOUT_GONE. Red before: the sweep prints the old keys.'
+  fix_if: 'a line is printed: move it to the new folder; no line and no OLD_LAYOUT_GONE: the wording or the git mv is missing'
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: A one-time sweep of the old layout; VP 1's record guards the new one.
+- step: 5
+  phase: post-deploy
+  action: The merge's apply changes the lifecycle configuration alone.
+  command: gh api -X GET repos/otl-labs/ontheloop/actions/workflows/terraform-apply-sandbox.yml/runs -f branch=main -f event=push
+    -f per_page=3 --jq '.workflow_runs[] | "\(.head_sha) \(.conclusion) \(.html_url)"'
+  expected: The merge commit's run concluded success, and its plan reads 0 to add, 1 to change, 0 to destroy, naming only
+    aws_s3_bucket_lifecycle_configuration.data_lake. The command gives the run; the plan is read in that run's Terraform plan
+    and apply step logs.
+  fix_if: 'any other address in the plan: the operator does not approve, and the build reports it'
+  hermetic: false
+  graduation: not-applicable
+  after_merge: true
+  after_merge_reason: The apply runs on the merge push after the operator's approval.
+  after_merge_due_days: 3
+- step: 6
+  phase: post-deploy
+  action: 'The next function deploy stores its copies in the new folder. This merge does not bring one: the deploy gate skips
+    it (no_source_change), since no path in DUCKLAKE_SOURCE_PATHSPECS changes here. So the build waits for the next watched
+    change on main; there were 16 deploys from 29 to 31 December. The job id: in the newest deploy-ducklake-lambdas run on
+    main whose commit holds this merge and whose deploy-maintenance job ran (gh api repos/otl-labs/ontheloop/actions/runs/<run
+    id>/jobs), that job.'
+  command: 'gh api repos/otl-labs/ontheloop/actions/jobs/__DEPLOY_MAINTENANCE_JOB_ID__/logs | grep -cE ''upload: .* to s3://[^
+    ]*/lambda-packages/commit/[0-9a-f]{40}/'''
+  expected: 10, one line for each package, and the run's maintenance smoke job succeeded
+  fix_if: 'A skipped deploy-maintenance job is no deploy: read the next run. 0 lines: the deploy ran a commit older than this
+    merge, so read the next one. No deploy 7 days after the apply: the build asks the operator to run that workflow on main
+    with force ticked, which redeploys the newest green commit; the build never dispatches it itself. Any other count: stop
+    and report'
+  hermetic: false
+  graduation: not-applicable
+  after_merge: true
+  after_merge_reason: Deploys run from main only, when a watched source change lands.
+  after_merge_due_days: 14
+- step: 7
+  phase: post-deploy
+  action: 'OPERATOR STEP, its own approval: clear the old per-commit folders, CloudShell in the PROD account as the break-glass
+    user, after VP 6. Posted first as it stands, which only counts. The operator sees the count, and only on their own words
+    for this deletion is the same block posted again with DELETE=yes.'
+  command: |-
+    ( set -o pipefail; umask 077; DELETE=no; L=/tmp/clear-packages.err; : > "$L"; export AWS_REGION=eu-west-2 AWS_DEFAULT_REGION=eu-west-2 AWS_PAGER=
+    aws sts get-caller-identity --query Arn --output text 2>> "$L" | grep -q ':user/platform-breakglass$' || { echo WRONG_SIGN_IN; exit 1; }
+    aws iam get-role --role-name PlatformAdmin > /dev/null 2>> "$L" || { echo WRONG_ACCOUNT; exit 1; }
+    B=agent-platform-data-lake; A=$(aws sts get-caller-identity --query Account --output text 2>> "$L")
+    aws s3api head-bucket --bucket "$B" --expected-bucket-owner "$A" > /dev/null 2>> "$L" || { echo BUCKET_NOT_OURS; exit 1; }
+    echo PRODUCTION_OK
+    python3 -I - "$B" "$DELETE" 2>> "$L" <<'PY' || { echo CLEAR_FAILED; exit 1; }
+    import json, re, subprocess, sys
+    bucket, delete = sys.argv[1], sys.argv[2] == "yes"
+    OLD = re.compile(r"lambda-packages/(?:[0-9a-f]{40}|local)/[^/]+")
+    KEPT = re.compile(r"lambda-packages/(?:[^/]*|(?:commit|pr)/.+)")
+
+    def aws(*args, **ask):
+        done = subprocess.run(["aws", "s3api", *args, "--output", "json", "--cli-input-json", json.dumps(ask)],
+                              check=True, stdout=subprocess.PIPE)
+        return json.loads(done.stdout or b"{}")
+
+    def old_copies():
+        found, unknown, ask = [], set(), {"Bucket": bucket, "Prefix": "lambda-packages/", "MaxKeys": 1000}
+        while True:
+            page = aws("list-objects-v2", "--no-paginate", **ask)
+            for item in page.get("Contents", []):
+                if OLD.fullmatch(item["Key"]):
+                    found.append((item["Key"], item["Size"]))
+                elif not KEPT.fullmatch(item["Key"]):
+                    unknown.add(item["Key"].split("/")[1])
+            if not page.get("IsTruncated"):
+                if unknown:
+                    print("UNKNOWN_FOLDERS", *sorted(unknown)[:5])
+                    sys.exit("a folder that is neither old, commit nor pr")
+                return found
+            ask["ContinuationToken"] = page["NextContinuationToken"]
+
+    record = subprocess.run(["aws", "s3", "cp", f"s3://{bucket}/deploy-records/ducklake/agent-platform-ducklake-maintenance.json", "-"],
+                            check=True, stdout=subprocess.PIPE).stdout
+    sha = json.loads(record)["source_git_sha"]
+    aws("head-object", Bucket=bucket, Key=f"lambda-packages/commit/{sha}/ducklake-maintenance.zip")
+    print("LATEST_DEPLOY_IN_NEW_FOLDER")
+    if aws("get-bucket-versioning", Bucket=bucket).get("Status") != "Enabled":
+        sys.exit("versioning is off, so a delete could not be undone")
+    found = old_copies()
+    print(f"OLD_COPIES files={len(found)} GB={sum(size for _, size in found) / 1e9:.1f}")
+    if delete:
+        for start in range(0, len(found), 500):
+            batch = [{"Key": key} for key, _ in found[start:start + 500]]
+            errors = aws("delete-objects", Bucket=bucket, Delete={"Objects": batch, "Quiet": True}).get("Errors")
+            if errors:
+                sys.exit(f"{len(errors)} deletes refused: {errors[0].get('Code')}")
+        left = len(old_copies())
+        print(f"DELETED files={len(found) - left} left={left}")
+        if left:
+            sys.exit("some old copies are left")
+    PY
+    [ "$DELETE" = yes ] && echo CLEAR_OK || echo COUNT_OK )
+  expected: 'First run: PRODUCTION_OK, LATEST_DEPLOY_IN_NEW_FOLDER, an OLD_COPIES line, COUNT_OK. Second run: the same, then
+    a DELETED line with left=0, then CLEAR_OK. OLD_COPIES counts commit folders and the local folder of break-glass deploys.'
+  fix_if: 'CLEAR_FAILED: the operator reads /tmp/clear-packages.err; deletes go in batches of 500, so after an OLD_COPIES
+    line on a delete run some copies may already be gone (each comes back by removing its delete marker, for 30 days); the
+    next count is the truth, and a second run finishes the rest. A failure before LATEST_DEPLOY_IN_NEW_FOLDER: VP 6 has not
+    happened yet, so wait for it. UNKNOWN_FOLDERS: nothing was deleted; a folder exists that this plan does not know, so stop
+    and report its name.'
+  hermetic: false
+  graduation: not-applicable
+  after_merge: true
+  after_merge_reason: The old folders are in use until a deploy has written the new one.
+  after_merge_due_days: 21
+test_obligations:
+- source: scripts/ci/ducklake_artifacts.py
+  behavior: per-commit copies are written and read in the expiring folder
+  verification_step: 1
+  test_selector: tests/checks/iam_tf/test_lambda_packages_retention.py::test_per_commit_package_copies_expire_outside_the_retained_set
+  red_green_expectation: red before (no such node), green after
+- source: scripts/build_lambda_deploy.py
+  behavior: the deploy path's per-commit key equals the merge path's
+  verification_step: 1
+  test_selector: tests/checks/iam_tf/test_lambda_packages_retention.py::test_per_commit_package_copies_expire_outside_the_retained_set
+  red_green_expectation: red before (no such node), green after
+- source: terraform/personal/main.tf
+  behavior: each copy folder has one exact 30-day rule
+  verification_step: 1
+  test_selector: tests/checks/iam_tf/test_lambda_packages_retention.py::test_per_commit_package_copies_expire_outside_the_retained_set
+  red_green_expectation: red before (no such rules), green after
+- source: terraform/personal/ducklake_lambdas.tf
+  behavior: the two locals name the folders the build writes
+  verification_step: 1
+  test_selector: tests/checks/iam_tf/test_lambda_packages_retention.py::test_per_commit_package_copies_expire_outside_the_retained_set
+  red_green_expectation: red before (no such locals), green after
+- source: scripts/ducklake_smoke/restore_rehearsal_aws.py
+  behavior: a missing or unreadable copy raises RehearsalError with the remedy
+  verification_step: 2
+  test_selector: tests/ducklake_neon_smoke_test/test_restore_rehearsal_aws.py::test_maintenance_zip_key_stops_when_the_copy_is_gone
+  red_green_expectation: red before (no such function), green after
+- source: scripts/ducklake_smoke/restore_rehearsal.py
+  behavior: the check runs before anything is created
+  verification_step: 3
+  test_selector: tests/ducklake_neon_smoke_test/test_restore_rehearsal_aws.py::test_a_missing_package_copy_stops_before_anything_is_created
+  red_green_expectation: red before (the run goes on to create), green after
+- source: .github/actions/build-ducklake-artifacts/action.yml
+  behavior: description and log wording only
+  verification_step: 4
+  command: grep -q lambda-packages/commit/ .github/actions/build-ducklake-artifacts/action.yml
+  red_green_expectation: red before (the words name the old folder), green after
+- source: docs/contracts/restore-rehearsal.yaml
+  behavior: the two steps describe the folder and the check; VP 2 tests the behaviour itself
+  verification_step: 4
+  command: grep -q lambda-packages/commit/ docs/contracts/restore-rehearsal.yaml
+  red_green_expectation: red before (the contract names the old folder), green after
+- source: ontheloop/verification_registry/entries/deprecated/artifact-s3-key-content-addressed.yaml
+  behavior: the retired record sits in the folder that the loader skips; VP 1's record replaces it
+  verification_step: 4
+  command: test -f ontheloop/verification_registry/entries/deprecated/artifact-s3-key-content-addressed.yaml
+  red_green_expectation: red before the git mv, green after
+weakening_dispositions:
+- candidate: '[constant-changed] tests/checks/iam_tf/test_ducklake_maintenance_tf_invariants.py::_HANDOFF_RULES'
+  disposition: planned-change
+  cite: acceptance_criteria[0]
+- candidate: '[assertion-changed] tests/checks/iam_tf/test_telemetry_production_catalog_infra.py::prefix_problems'
+  disposition: planned-change
+  cite: acceptance_criteria[3]
+constraints:
+- No rescue agents or workaround loops (Decision 55).
+- rec-4729's rule and its test assertions are not edited.
+- No rule reaches deploy-records/ or a key that Terraform installs from.
+- The one-time clearing is the operator's own approval, never implied by the merge, the apply or the 30-day choice.
+- No account id, ARN or billing figure goes into the repo, a PR or a comment (Decision 290 cl.2).
+context:
+- 'Operator choice, 2027-01-02, project thread: 30 days, over 14 and 90. The card said picking it was the go-ahead to write
+  this plan, and that clearing the existing pile comes back separately.'
+- 'VP 6''s upload lines were read in a real log (deploy of 2e37f72f, 2027-01-02): one line for each of ten packages in the
+  commit folder.'
+- 'Three named weakenings, for the operator to confirm before critique ends (Decision 235 cl.1, asked 2027-01-02 on a card
+  in the project thread): the guard against expiring current files gains two exact rules; the guard against one data folder
+  inside another gains two exact pairs; and the saved record artifact-s3-key-content-addressed, whose grep for the old key
+  this change makes false, is retired by git mv (Decision 244 cl.5), with VP 1''s stricter record in its place.'
+- 'Decision-scout round 1: NO_FLAGS, CITE dec:192, dec:235, dec:244, dec:283. Decision 192''s update bars age rules over live
+  catalog files; neither folder holds any, and both rules join the exact hand-off table that Decisions 303 and 277 started.
+  Serves NS.3 (spend as a budget).'
+- 'Who reads the copies (read on main e59cb7c5b with PR 3909 merged, and PR 4324''s head): the merge-time comparison reads
+  pr/, and a missing copy fails closed with a fresh pull request run as the remedy; the rehearsal reads the deployed commit''s
+  maintenance zip; publish_canary_layers reads its own run''s copy; fetch_reviewed has no caller at PR 4324''s open head (on
+  main the action still calls it, and it keeps working). Functions are installed from the zip built in the job.'
+- 'Why a folder move: a lifecycle filter is a key prefix, and a 40-character commit folder shares first letters with the flat
+  keys.'
+- AWS's lifecycle conflict page says the shorter of two overlapping expirations is honored. It does not show two noncurrent
+  rules on one object; if the longer one won, copies would stay 30 days more, which is the safe side.
+- Deletes on this versioned bucket leave markers, so rec-4729's rule keeps the cleared copies for 30 days.
+- 'Tested prototype: /mnt/project-files/aws-bill/rec-7720-prototype.diff (project folder), on PR 3909''s head merged with
+  main. VP 7''s block ran with the real AWS CLI (2.44.11) against a local S3 server (moto) holding 1,101 old copies, some
+  in a local folder: it stopped while the new copy was missing, then counted, cleared and recounted, and left one delete marker
+  per copy; an unknown folder was tried on a stand-in. Not run on AWS itself.'
+- rec-5033 (promotion from test to production) is not built; whatever a promotion may ship again must live outside these folders.
+  That line goes on rec-5033 when this merges.
+- 'Graduated shards whose test files this plan edits, all kept and unedited: aws-profile-literals-use-resolver-units, build-lambda-content-addressed-key-test,
+  data-lake-lifecycle-per-rule-invariants, deploy-record-history-never-reclaimed, ducklake-artifacts-suite, ducklake-deps-layer-reproducible,
+  ducklake-fetch-fails-closed-missing, ducklake-fetch-set-equals-assert-set, ducklake-maintenance-stays-in-its-own-bucket,
+  ducklake-zip-inputs-moved, gc-ops-enablement-baseline-fixture-gate, main-only-package-keys, maintenance-alarm-descriptions-threshold-free,
+  maintenance-failure-alarms-are-wired, package-version-expiry-rule, pr-role-artifact-grants, telemetry-production-catalog-infra.'
+- 'tests/build_lambda_deploy kept: its tests reach upload_to_s3 and the key through the facade, and none names a per-commit
+  key.'
+- 'Unbuilt plans on the same files, whichever builds second rebases: data-lake-bucket-one-setting, ducklake-layers-side-by-side
+  and one-approval-per-apply (the writers; the last is PR 4324''s build, which goes first), config-role-reads-remaining, lambda-runtime-prod-names-one-home
+  and optional-contracts-by-role (test files).'
+- 'red_overlap 2027-01-02 on main fbff02049: blocked on age only, nothing shared. Deferral: rec-8157 was fixed by PR 4326
+  (45ca3e49b); only its closing is left.'
+- 'rec-7945 (shared Terraform comment stripper) edits the same test file and is left out: a refactor with its own outcome.'
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: The plan moves a storage key and adds two bucket rules. No code takes items from a source and acts
+    on each.
+gate_rounds:
+- gate: decision-scout
+  round: 1
+  verdict: NO_FLAGS
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/165187018370
+  scout_input_fingerprint: v1:f04925f6a6ae9328c0ce7a2447c48a58722c7f9a761d516f8bbc9a7bcac929db
+- gate: plan-critique
+  round: 1
+  verdict: REVISE
+  blocking: 1
+  nits: 9
+  category_consistency: []
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/165193471648
+  findings:
+  - id: 5d:verification_plan[step=7]
+    severity: blocking
+    origin: judgement
+    anchor: verification_plan[step=7]
+    subject: the block now also counts and clears the local folder, and stops on any folder it does not know
+    disposition: fixed
+  - id: 5d:scope[scripts/ci/ducklake_artifacts.py]
+    severity: nit
+    origin: judgement
+    anchor: scope[scripts/ci/ducklake_artifacts.py]
+    subject: the row names the four messages
+    disposition: fixed
+  - id: 5d:scope[terraform/personal/main.tf]
+    severity: nit
+    origin: mechanical
+    anchor: scope[terraform/personal/main.tf]
+    subject: the row no longer says two comments
+    disposition: fixed
+  - id: 5d:verification_plan[step=6]
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[step=6]
+    subject: the action says how the job id is found
+    disposition: fixed
+  - id: 5d:verification_plan[step=5]
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[step=5]
+    subject: the expected result says where the plan is read
+    disposition: fixed
+  - id: 5d:context[fetch_reviewed-caller-claim]
+    severity: nit
+    origin: judgement
+    anchor: context
+    subject: the claim is tied to PR 4324's open head and says what main does
+    disposition: fixed
+  - id: 12c-1:acceptance_criteria[2]
+    severity: nit
+    origin: mechanical
+    anchor: acceptance_criteria[2]
+    subject: the criterion names VP 2 and VP 3
+    disposition: fixed
+  - id: 5d:weakening_dispositions[prefix_problems]
+    severity: nit
+    origin: mechanical
+    anchor: weakening_dispositions[1]
+    subject: it cites acceptance_criteria[1]
+    disposition: fixed
+  - id: 12n:scope[tests/checks/iam_tf/test_ducklake_maintenance_tf_invariants.py]
+    severity: nit
+    origin: judgement
+    anchor: scope[tests/checks/iam_tf/test_ducklake_maintenance_tf_invariants.py]
+    subject: the row gives both measured counts and says to count again
+    disposition: fixed
+  - id: 12b:affected_artifacts
+    severity: nit
+    origin: judgement
+    anchor: affected_artifacts
+    subject: 'nothing to change: the plan deploys no artifact of its own'
+    disposition: build-note
+- gate: plan-critique
+  round: 2
+  verdict: REVISE
+  blocking: 1
+  nits: 5
+  category_consistency: []
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/165199297595
+  findings:
+  - id: 5d:verification_plan[step=6]
+    severity: blocking
+    origin: judgement
+    anchor: verification_plan[step=6]
+    subject: step 6 waits for the next watched-source deploy, names the skipped job and the operator's forced run as the fallback;
+      the criterion says the same
+    disposition: fixed
+  - id: 5d:verification_plan[step=6].command
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[step=6].command
+    subject: 'Outside tool: read a real deploy-maintenance log; it prints one such upload line per package, ten in the commit
+      folder'
+    disposition: fixed
+  - id: 5d:verification_plan[step=7].command
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[step=7].command
+    subject: 'Outside tool: ran the block with the real AWS CLI against a local S3 server; every form worked as the plan says'
+    disposition: fixed
+  - id: 5d:weakening_dispositions[1]
+    severity: nit
+    origin: judgement
+    anchor: weakening_dispositions[1]
+    subject: a new criterion names the two nestings and the row cites it
+    disposition: fixed
+  - id: 5d:verification_plan[step=7].fix_if
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[step=7].fix_if
+    subject: it says earlier batches may be gone and the next count is the truth
+    disposition: fixed
+  - id: 5d:context[1]
+    severity: nit
+    origin: judgement
+    anchor: context[1]
+    subject: the merge waits for the operator's answer on the card, which the PR body and the merge commit then record
+    disposition: build-note
+- gate: plan-critique
+  round: 3
+  verdict: PROCEED
+  blocking: 0
+  nits: 6
+  category_consistency: []
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/165205036288
+  findings:
+  - id: 5d:verification_plan[step=5].expected
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[step=5].expected
+    subject: 'the push run has no Terraform plan step: read the apply step log, or the summary shown to the approver'
+    disposition: build-note
+  - id: 5d:verification_plan[step=4].command
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[step=4].command
+    subject: also look by hand for keys that index a mapping, such as record['source_git_sha']; the sweep does not match that
+      shape
+    disposition: build-note
+  - id: 5d:scope[scripts/ducklake_smoke/restore_rehearsal_aws.py]
+    severity: nit
+    origin: judgement
+    anchor: scope[scripts/ducklake_smoke/restore_rehearsal_aws.py]
+    subject: 'maintenance_zip_key only builds the key and calls head_object, with no check of the commit''s shape: test_restore_rehearsal.py
+      runs it unpatched with deadbeef'
+    disposition: build-note
+  - id: 5d:context[rehearsal-30-day-cost]
+    severity: nit
+    origin: judgement
+    anchor: context
+    subject: 'say in the PR body: a rehearsal more than 30 days after the last deploy needs one deploy first'
+    disposition: build-note
+  - id: 5d:rollback[in-flight-saved-plan]
+    severity: nit
+    origin: judgement
+    anchor: rollback
+    subject: 'say in the PR body: an apply approval that straddles the merge needs a fresh run, since the folder moved'
+    disposition: build-note
+  - id: 5c:verification_plan[step=7].command
+    severity: nit
+    origin: judgement
+    anchor: verification_plan[step=7].command
+    subject: CloudShell has no bin/venv-python, hence python3 -I; tell the operator to read the error file there and paste
+      no line of it that holds an ARN or account id
+    disposition: build-note
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+- 'Start condition: PR 3909, PR 4324 and rec-8189''s build are on main'
+execution_steps:
+- Write the acceptance node, the rehearsal case and the two pinned rows; see them fail.
+- Change the two writers and the rehearsal, then the Terraform; update the tests that name old keys; VP 1-4 pass.
+- Break step -- try to write a per-commit copy, or name an install key, in a way the acceptance node misses.
+- Graduation walk for steps 1 and 2 -- write their entries as the implement skill says, and move the old record with git mv.
+- Merge; ask the operator for the apply approval and say in words that pull request copies older than 30 days go with it.
+  Then VP 5 and 6.
+- 'VP 7: post the block as it stands, report the count, and wait for the operator''s own words before the DELETE=yes copy.'
+- 'Proof PR with Resolves: rec-7720 (docs/plans/proof/, one row per after-merge step).'
+- Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55).
+- 'Report: what was implemented, and VP 5-7''s results.'
+rollback: A revert removes both rules, so nothing more expires, and builds write the old layout again; copies already expired
+  do not come back. Within 30 days of VP 7 the cleared copies return by removing their delete markers.
