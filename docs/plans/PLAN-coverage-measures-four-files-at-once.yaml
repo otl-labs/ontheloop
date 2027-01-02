@@ -1,0 +1,237 @@
+schema_version: 7
+slug: coverage-measures-four-files-at-once
+intent: >-
+  The per-file coverage check measures one changed file after another, so a pull request that changes dozens of source files
+  spends most of its test time limit on it. With this change it measures up to four files at once inside the same job, with
+  the same tests, the same floor and the same limits (rec-7429).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-coverage-measures-four-files-at-once.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category: rec-7429, High). No tier_item is claimed.
+closes_criteria: []
+cites: ["dec:130", "dec:159", "dec:181", "dec:208", "dec:281"]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/misc/coverage_baseline.py
+    action: Modify
+    purpose: >-
+      measure_and_check keeps its signature, return value and injected seams, and is split in four. It first maps every source
+      file to its test home and prints the mapping lines, as today; files with the same home share one _Run, whose command
+      carries one --cov per distinct parent folder. _run_children starts the runs in a ThreadPoolExecutor of
+      min(_CHILDREN_AT_ONCE, os.cpu_count() or 1) threads, _CHILDREN_AT_ONCE = 4, inside one temporary folder with a subfolder
+      per run. _run_child is today's loop body around Popen: same argv, same environment, same 300 s limit, own session,
+      _process_group.kill_and_reap on a timeout or an exception, plus COVERAGE_FILE and the --cov-report=json path, both in the
+      run's subfolder. _run_children waits with return_when=FIRST_EXCEPTION; on an exception in a run, or an interrupt while it
+      waits, it cancels the runs not yet started, calls _process_group.kill_group on every live child until all threads are
+      done, and raises. When all runs have ended, each one that reached the 300 s limit beside others runs once more, alone, in a
+      fresh subfolder, and that result counts; a single run is not repeated. _judge is today's reading of the report for one file, unchanged in its messages, run after all runs
+      end, so percentages, errors and printed lines keep the order of the source files. The docstring's residual (a) says an
+      orphaned child now writes to the system's temporary folder, and no longer names rec-3615 and rec-3282.
+    new_imports: []
+  - file: scripts/checks/_process_group.py
+    action: Modify
+    purpose: >-
+      The signalling half of kill_and_reap becomes kill_group(popen), which sends SIGKILL to the child's group and does not wait;
+      kill_and_reap calls it first and is otherwise unchanged. The pool needs it because the thread that started a child is
+      already waiting on its pipes, and two threads may not read them.
+  - file: tests/checks/misc/test_coverage_baseline.py
+    action: Modify
+    purpose: >-
+      Six new tests (step 1), two of them with two cases. Tests that left a report in the root for the child to "find" now use the stand-in child, which
+      writes the report where the command asks, and ten calls of measure_and_check go through one helper, _measure, which keeps the
+      file under 500 SLOC (469 in the prototype); their assertions do not change. test_unlink_oserror_is_swallowed goes, because
+      nothing is unlinked any more; the real-child test that replaces it is stricter.
+  - file: tests/fixtures/coverage_child.py
+    action: Create
+    purpose: The stand-in for the pytest child, popen_leaving(report, output, code), and report_path(command), which reads the report path from the command.
+  - file: tests/checks/test__process_group.py
+    action: Modify
+    purpose: One new test, test_kill_group_leaves_the_reaping_to_the_caller.
+  - file: tests/test_coverage_checker/test_test_coverage_checker.py
+    action: Modify
+    purpose: Four tests use the stand-in child instead of a report in the root; no assertion changes.
+  - file: tests/test_coverage_checker/test_coverage_checker_checks.py
+    action: Modify
+    purpose: test_coverage_reports_owning_target_and_module uses the stand-in child, so it no longer writes into the real repo root; no assertion changes.
+bundled_recommendations: [rec-7429, rec-3615]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Measures the files one change touches inside one run; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "Covers: any number of changed source files that measure_and_check maps to an existing test home, in the fast tier and the full tier, each held to the floor it is held to today by the tests it is held by today; files with one home share one run of it; a run that times out, leaves no report or leaves an unreadable one is an error for each of its files, by name; a run that reaches the limit beside others is judged by a second run alone; a failure to start a run, or an interrupt, stops every other run and is raised. Not covered: the second run of a short file's tests in validate_diff_coverage.missing_package, which stays one at a time and without a limit (rec-8290); a SIGTERM or SIGKILL of validate itself, which orphans the running children."
+  - At most four children run at once, and fewer on a machine with fewer cores.
+  - No data file or report is written to the repo root, and two children never share one.
+  - No floor, baseline entry, time limit, test selection, marker or CI job changes, and no source file is left unmeasured that is measured today.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The new tests by name; the first and third are the two recs' acceptance tests.
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/misc/test_coverage_baseline.py::TestMeasureAndCheck::test_children_run_at_once_with_their_own_report_files
+      tests/checks/misc/test_coverage_baseline.py::TestMeasureAndCheck::test_results_and_errors_keep_the_order_of_the_source_files
+      tests/checks/misc/test_coverage_baseline.py::TestMeasureAndCheck::test_a_real_child_leaves_nothing_in_the_repo_root
+      tests/checks/misc/test_coverage_baseline.py::TestMeasureAndCheck::test_files_with_one_test_home_share_one_run_and_keep_their_own_percentages
+      tests/checks/misc/test_coverage_baseline.py::TestMeasureAndCheck::test_an_interrupt_or_a_failure_kills_every_running_child_and_is_raised
+      tests/checks/misc/test_coverage_baseline.py::TestMeasureAndCheck::test_a_run_that_times_out_beside_others_is_repeated_alone
+      tests/checks/test__process_group.py::test_kill_group_leaves_the_reaping_to_the_caller
+      -q
+    expected: exit 0; red before, because the tests do not exist on main
+    fix_if: the test's name says which promise broke; fix the source, never the expected result
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: >-
+      The record coverage-baseline-gate-tests already runs the whole of test_coverage_baseline.py as a standing guard, so a
+      second record of its nodes adds nothing; test__process_group.py runs whenever that helper changes.
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      On real files, four at once gives the same percentages as one at a time, in less than half the time. Two of the
+      eight share a test home, and one is short of 100 percent and passes on its baseline entry. It needs no credentials and about 6 minutes; run
+      it with nothing else running.
+    command: |
+      bin/venv-python - <<'PY'
+      import time
+      from scripts import test_coverage_checker as checker
+      from scripts.checks.misc import coverage_baseline
+      NAMES = """scripts/validate.py scripts/checks/_terraform.py scripts/build_lambda_config.py
+      scripts/checks/hygiene/_repo_paths.py scripts/checks/verification/validate_post_merge_proof.py
+      scripts/checks/verification/validate_merge_step.py scripts/checks/contracts/validate_ports_contract.py
+      scripts/checks/hygiene/_role_homes.py""".split()
+      files = [checker.ROOT / name for name in NAMES]
+      def timed(children):
+          coverage_baseline._CHILDREN_AT_ONCE = children
+          began = time.monotonic()
+          found = checker.measure_per_file_coverage(files)
+          return found, time.monotonic() - began
+      four, four_s = timed(4)
+      one, one_s = timed(1)
+      print(f"four at once {four_s:.0f} s, one at a time {one_s:.0f} s")
+      assert len(four) == 8 and None not in four.values() and four == one, (four, one)
+      assert four_s < one_s / 2, (four_s, one_s)
+      print("SAME-AND-FASTER")
+      PY
+    expected: exit 0, printing SAME-AND-FASTER, on a machine with four cores
+    fix_if: the first assertion prints both results, so look for state two children share; the second means the children did not overlap, or the machine was busy
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A timing on real files that takes minutes and depends on the machine; step 1 holds both promises on a small tree.
+  - step: 3
+    phase: pre-deploy
+    action: The suites around the edited files pass whole.
+    command: >-
+      bin/venv-python -m pytest tests/checks/misc tests/test_coverage_checker tests/checks/test__process_group.py
+      tests/checks/verification/test__vp_replay_budget.py tests/validate/test_scaffold_coverage.py tests/validate/test_driver_seam.py
+      tests/checks/decisions/consolidation_inventory -q -n 4
+    expected: exit 0
+    fix_if: an existing test fails that this plan does not name; fix the source, never the test
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole-directory run that includes the tests this plan changes (vp-red-before.yaml rule v); a replay adds no independent evidence.
+  - step: 4
+    phase: pre-deploy
+    action: Each changed source file is at its floor, measured by the new code itself.
+    command: >-
+      bin/venv-python -c "from scripts import test_coverage_checker as c; names = ['scripts/checks/misc/coverage_baseline.py', 'scripts/checks/_process_group.py'];
+      found = c.measure_per_file_coverage([c.ROOT / n for n in names]); assert list(found.values()) == [100.0, 100.0], found"
+    expected: exit 0
+    fix_if: the log names the missing lines; add the test that reaches them
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: validate_diff_coverage holds the same floor on the build's own pull request and validate_test_coverage after every merge.
+test_obligations:
+  - source: scripts/checks/misc/coverage_baseline.py
+    behavior: at most four runs at once, each with a data file and report of its own, outside the repo root
+    verification_step: 1
+    test_selector: tests/checks/misc/test_coverage_baseline.py::TestMeasureAndCheck::test_children_run_at_once_with_their_own_report_files
+    red_green_expectation: red before (the children run one by one, so none finishes), green after
+  - source: scripts/checks/misc/coverage_baseline.py
+    behavior: a real measurement leaves no data file or report in the repo root
+    verification_step: 1
+    test_selector: tests/checks/misc/test_coverage_baseline.py::TestMeasureAndCheck::test_a_real_child_leaves_nothing_in_the_repo_root
+    red_green_expectation: red before (.coverage stays in the root), green after
+  - source: scripts/checks/misc/coverage_baseline.py
+    behavior: an interrupt or a failure kills every running child and is raised
+    verification_step: 1
+    test_selector: tests/checks/misc/test_coverage_baseline.py::TestMeasureAndCheck::test_an_interrupt_or_a_failure_kills_every_running_child_and_is_raised
+    red_green_expectation: red before (the test needs several children at once), green after
+  - source: scripts/checks/misc/coverage_baseline.py
+    behavior: a run that reaches the limit beside others is repeated alone, and fails only if it reaches it again
+    verification_step: 1
+    test_selector: tests/checks/misc/test_coverage_baseline.py::TestMeasureAndCheck::test_a_run_that_times_out_beside_others_is_repeated_alone
+    red_green_expectation: red before (one of its two cases expects the second run), green after
+  - source: scripts/checks/_process_group.py
+    behavior: kill_group kills the child's group and leaves the reaping to the caller
+    verification_step: 1
+    test_selector: tests/checks/test__process_group.py::test_kill_group_leaves_the_reaping_to_the_caller
+    red_green_expectation: red before (the function does not exist), green after
+constraints:
+  - "No floor, baseline entry, time limit or selection rule changes (Decisions 159, 208, 281)."
+  - No CI job, workflow, machine size or package set is added or changed.
+  - Each changed file is still held to its floor by its own tests only; coverage reached by another file's tests never counts.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - >-
+    Operator approval: PENDING (decision card posted 2027-01-02; the plan does not merge before it).
+  - >-
+    Measured on a GitHub runner (throwaway PR 4448, runs 53352558003 and 53354955050, 48 measured files in 46 homes): one at a
+    time 506 s, four at once 203 s on the same machine, and 145 s on another machine right after its tests. No percentage
+    differed, and none differed when three runs of tests/validate went at once.
+  - >-
+    Against the 1,110 s limit of the test half, for a change that selects 860 test modules: 860 s of tests, about 40 s to
+    collect them and 145 s of measuring, about 1,045 s, where one at a time would take 1,300 to 1,400 s. Of the 14 widest recent
+    pull request runs (selection cost over 1,000 s) the 5 on the slowest machines would still go over it, and all 5
+    already fail the other half's 270 s.
+  - >-
+    Why a timed-out run is repeated alone: on GitHub a child beside three others takes about 1.5 times as long. The slowest home,
+    tests/session/preflight, takes 140 s alone in a 4-core container, so a slow runner could bring it near the 300 s limit, which
+    rec-4365 set for a child that runs alone. The limit stays, and so does what it means.
+  - >-
+    Shared state checked: the 42 homes of a wide change, run four at once, left no new file in the checkout but .pytest_cache,
+    which pytest reads only for the last failures and the last random seed. pytest never deletes the temporary folder of a run that is alive.
+  - >-
+    Files that share a home share one run because their tests, and so the lines reached, are the same; today only tests/validate
+    (four source files) and a few handler homes gain from it. A file is never judged by another home's tests.
+  - >-
+    Kept and unedited: the graduated records coverage-baseline-gate-tests, coverage-baseline-reports-diagnostics,
+    coverage-checker-at-100, coverage-checker-move-no-stale-refs, coverage-checker-untracked-new-source, coverage-child-integration-deselect,
+    coverage-child-sysmon-core, coverage-timeout-process-group, full-tier-sysmon-core, mapped-coverage-diagnostic-contract,
+    mapping-repo-wide-non-regression, process-group-kill-and-reap and process-probe-dead-states. The nodes they name keep their names.
+  - >-
+    Selection (selection_budget on 4320ca4b4): 267 modules, predicted test half 242-923 s, breadth_waived, declared.
+  - >-
+    red_overlap 2027-01-02: blocked. Deferral: rec-8157 on age only, repaired by PR 4326; rec-8308 and rec-8309 repaired by PR 4454
+    (4320ca4b4), and the test that rec-8309 names passes there. All three wait only for their closure.
+  - >-
+    rec-3615's acceptance is now test_a_real_child_leaves_nothing_in_the_repo_root, as its grep could not tell a fixed check from a broken one. rec-3282
+    keeps its pyproject.toml half, rec-4370 its per-child gauge, and rec-8290 the second run's missing limit.
+  - "Decision-scout verdict + CITE list: NO_FLAGS; dec:130, dec:159, dec:181 (the plan also cites dec:208 and dec:281)"
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: NO_FLAGS
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/165250887717
+    scout_input_fingerprint: v1:c76df0cfa4ab53f67e73db6b94181050586317060fb85417ae16bd09ebf5bca8
+weakening_dispositions:
+  - {candidate: "[test-removed] tests/checks/misc/test_coverage_baseline.py::TestMeasureAndCheck::test_unlink_oserror_is_swallowed", disposition: planned-change, cite: "test_obligations[1]"}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Write tests/fixtures/coverage_child.py and the new tests; see them fail.
+  - Split kill_group out of kill_and_reap.
+  - Split measure_and_check into the mapping, _run_children, _run_child and _judge, as the scope row says; then move the older tests to the stand-in child.
+  - Check the weakening candidates against weakening_dispositions; another candidate is a plan defect, so stop and report it.
+  - Break step -- try to make two children share a file, to lose a file's result when its run fails or times out, to leave a child running after an interrupt (also one that starts while the others are being killed), and to get a file past its floor on another file's tests. Each must fail closed.
+  - Execute Verification Plan -- run each step; loop until pass
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says
+  - "Report: what was implemented, verification results, step 2's two times, and the pytest_diff phase time of the PR's own pr-validate run"
+rollback: Revert the merge; the files are then measured one at a time, as today.
