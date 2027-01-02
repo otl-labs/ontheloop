@@ -246,13 +246,13 @@ def test_a_shell_script_and_a_local_action_are_read(tmp_path: Path, monkeypatch:
         ("import ontheloop.paths\n", True),
         ("def f():\n    from ontheloop import x\n", True),
         ('import importlib\nimportlib.import_module("ontheloop.checks")\n', True),
-        ('import importlib\nimportlib.import_module("scripts.paths")\n', True),
+        ('import importlib\nimportlib.import_module("scripts.decisions_md")\n', True),
         ("import importlib\nfrom . import y\nimportlib.import_module(y)\n", False),
-        ('import importlib\nimportlib.import_module(f"scripts.pat{y}")\n', True),
+        ('import importlib\nimportlib.import_module(f"scripts.decisi{y}")\n', True),
         ('import importlib\nimportlib.import_module(f"scripts.other.{y}")\n', False),
         ('import importlib\nimportlib.import_module(f"{y}.paths")\n', False),
-        ('import sys\nCOMMAND = [sys.executable, "-m", "scripts.paths", "x"]\n', True),
-        ('import sys\nCOMMAND = (sys.executable, "-m", "pytest", "scripts.paths")\n', False),
+        ('import sys\nCOMMAND = [sys.executable, "-m", "scripts.decisions_md", "x"]\n', True),
+        ('import sys\nCOMMAND = (sys.executable, "-m", "pytest", "scripts.decisions_md")\n', False),
     ],
 )
 def test_a_module_needs_the_package_through_any_import_it_makes(
@@ -263,7 +263,7 @@ def test_a_module_needs_the_package_through_any_import_it_makes(
     source.parent.mkdir()
     source.write_text(text, encoding="utf-8")
     graph = nx.DiGraph([("scripts.moved", "scripts.gone")])
-    graph.add_node("scripts.paths")
+    graph.add_node("scripts.decisions_md")
     monkeypatch.setattr(guard, "_imports", lambda: graph)
 
     with use_project(root):
