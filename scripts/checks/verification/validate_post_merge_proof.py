@@ -135,7 +135,7 @@ def _file_leg(
 def _proof_disk(root: Path, slug: str) -> dict[str, Any] | None:
     try:
         return proof_file.parse((root / proof_file.proof_rel(slug)).read_text(encoding="utf-8"))[0]
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
 
 
@@ -248,14 +248,18 @@ def _done_invariant(root: Path, base: str) -> tuple[list[str], int]:
     errors: list[str] = []
     count = 0
     logs = pmp.plan_logs([proof_file.plan_rel(slug) for slug, _plan in gated], root, "HEAD")
+    since_contract = {anchor, *_git(root, "rev-list", "--ancestry-path", f"{anchor}..HEAD").stdout.split()}
     for slug, plan in gated:
         rel = proof_file.plan_rel(slug)
-        flip = pmp.implementation_flip(rel, root, "HEAD", None if logs is None else logs[rel])
-        if flip is None or _git(root, "merge-base", "--is-ancestor", anchor, flip).returncode != 0:
+        proof = _proof_disk(root, slug)
+        proven = proof_file.all_pass(proof, proof_file.gated_steps(plan))
+        # An all-PASS proof file already names the flip (checked when it merged), and no error can follow from it.
+        known = (proof or {}).get("implementation_merge") if proven else None
+        flip = known or pmp.implementation_flip(rel, root, "HEAD", None if logs is None else logs[rel])
+        if flip not in since_contract:
             continue
         count += 1
-        proof = _proof_disk(root, slug)
-        if proof_file.all_pass(proof, proof_file.gated_steps(plan)):
+        if proven:
             continue
         errors += _criteria_errors(slug, flip, plan, _plan_ref(root, base, slug), items)
     if errors:

@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
@@ -131,7 +131,8 @@ def plan_logs(plan_rels: list[str], root: Path, ref: str) -> dict[str, list[str]
         "--name-only",
         ref,
         "--",
-        *plan_rels,
+        # Folders, not files: git matches every changed path against each pathspec, and 159 files cost 20 times as much.
+        *sorted({str(PurePosixPath(rel).parent) for rel in plan_rels}),
     )
     if out.returncode != 0:
         return None
