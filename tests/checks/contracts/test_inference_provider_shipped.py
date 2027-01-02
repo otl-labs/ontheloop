@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,10 @@ from scripts.release.shipped_contract import NotShippable, shipped_contract, shi
 ROOT = Path(__file__).resolve().parents[3]
 NAME = "inference-provider.yaml"
 SELECTION = "model_id_formats.litellm_persona_selection"
+
+
+def _own_block_at(path: str) -> str:
+    return rf"own block at {re.escape(path)} "
 
 
 def test_the_contract_ships_without_this_repositorys_models() -> None:
@@ -47,5 +52,11 @@ def test_the_contract_ships_without_this_repositorys_models() -> None:
 def test_a_moved_block_that_comes_back_has_no_shipped_form(back: Callable[[dict[str, Any]], Any], path: str) -> None:
     doc = yaml.safe_load((ROOT / tier_selection._INFERENCE_PROVIDER).read_text(encoding="utf-8"))
     back(doc)
-    with pytest.raises(NotShippable, match=rf"own block at {path} "):
+    with pytest.raises(NotShippable, match=_own_block_at(path)):
         shipped_form(NAME, yaml.safe_dump(doc, sort_keys=False))
+
+
+def test_a_moved_block_case_matches_only_its_own_path() -> None:
+    path = f"{SELECTION}.personas"
+    assert re.search(_own_block_at(path), f"{NAME}: own block at {path} ships")
+    assert not re.search(_own_block_at(path), f"{NAME}: own block at {path.replace('.', '_')} ships")

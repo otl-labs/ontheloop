@@ -21,7 +21,6 @@ from typing import Any
 
 import boto3
 import jsonschema
-import yaml
 
 from scripts.personas import execute, oidc_assume, telemetry_rows
 from scripts.personas.keyed_reads import MAX_READS, not_examined, reads  # noqa: F401 - MAX_READS stays an attribute
@@ -47,13 +46,6 @@ STATUS_LABELS = {2: "REFUSED", 3: "DEFERRED", 4: "HALT"}
 
 class Refusal(Exception):
     """A refusal carrying one fixed class word; never a body, token, key or path."""
-
-
-def _load_yaml(path: Path) -> Any:
-    try:
-        return yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
-        return None
 
 
 def _json(path: Path) -> Any:

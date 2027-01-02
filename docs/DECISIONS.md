@@ -2,10 +2,10 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
-## Decision 344: A new DuckDB engine is published beside the live one and chosen in one place -- the pin says what is built, Terraform says what runs (amends Decision 99) (Decided)
+## Decision 345: A new DuckDB engine is published beside the live one and chosen in one place -- the pin says what is built, Terraform says what runs (amends Decision 99) (Decided)
 
 ```yaml
-number: 344
+number: 345
 status: Decided
 decided_date: "2026-12-31"
 kind:
@@ -25,7 +25,7 @@ significance:
 
 **Status:** Decided
 **Date:** 2026-12-31
-**Warehouse ID:** dec-344 (per Decision 84 backfill)
+**Warehouse ID:** dec-345 (per Decision 84 backfill)
 
 **Problem:** Under Decision 99 one version file decides at once what is built, which layers Terraform publishes and which
 engine each function accepts. Publishing a layer deletes the version the live functions use, and layers and function code
@@ -65,7 +65,7 @@ back could not name it. Layer rows generated from `version.yaml`: rejected, an e
 layer in use.
 
 ```yaml reversal-conditions
-decision: 344
+decision: 345
 review_by: 2027-06-25
 on_trigger: "re-decide via /plan"
 conditions:
@@ -81,6 +81,74 @@ conditions:
 
 ---
 
+
+## Decision 344: The empty verifier harness is retired; a repository-wide check is a registered check, a graduated record or a scheduled probe (amends Decisions 60 and 178) (Decided)
+
+```yaml
+number: 344
+status: Decided
+decided_date: "2027-01-02"
+kind:
+  value: direction
+  justification: >-
+    Yes: clause 2 removes the guard that stops one pull request from changing a verifier together with the code it
+    covers, and clause 3 decides where every later repository-wide check goes.
+amends: [60, 178]
+plan: verifier-harness-checks-stop
+significance:
+  value: numbered_decision
+  justification: >-
+    Yes: it ends what Decision 178 clause 5 kept, and Decision 187 clause 4 lets a check stop only under a Decision
+    that names it. Dated notes on Decisions 60 and 178 (amendment_forms, considered) cannot authorize that;
+    check-manifest.yaml (considered) says how a check is registered, not where a new one belongs.
+```
+
+**Status:** Decided
+**Date:** 2027-01-02
+**Warehouse ID:** dec-344 (per Decision 84 backfill)
+
+**Problem:** scripts/verifiers/ runs repository-wide verifiers, and has held none since Decision 178 clause 5 emptied
+it on 2026-08-27 and kept it for later ones. None came: the one that was planned became a scheduled probe (T3.2).
+Three checks and an advisory report still run on every change to guard or call an empty list.
+
+**Intent:** Every repository-wide check lives in a place that is in use, and no check runs over nothing.
+
+**Decision:**
+1. **Retire.** scripts/verifiers/ goes, with its path role, its coverage report (the `--verifier-coverage` and
+   `--coverage` flags) and the differential for new verifiers in scripts/verification_graduation.py. This ends Decision
+   178 clause 5's "the harness remains", and the V3 verifiers and `--coverage` advisory of Decision 60.
+2. **Checks.** validate_verification_harness, validate_verifier_hermeticity and validate_verifier_same_pr_guard lose
+   their only subject and retire mark-then-drop (Decision 187 clause 5): rec-8197 stops them, rec-8073 deletes them with
+   their tests and the saved checks that pin them.
+3. **Where a check goes now.** A rule about the repository is a registered check (scripts/checks/). Proof that a change
+   did its job is a graduated record (the verification registry). A new probe of a live system is a scheduled workflow,
+   as T3.2's is. No third registry is added beside these.
+4. **Roadmap.** CD.29's "verifiers" reads as clause 3's homes. T2.15 c3 is met by T3.2's probe. T4.9 c3 maps two status
+   alphabets. T3.7 c8 takes its revert pattern from git history. T3.1's met criteria stay as history.
+5. **Known gap.** Of what the old verifiers checked, one thing has no successor: comparing live tables with their
+   declared schema. rec-8195 owns it.
+
+**Options considered:** keep the harness and ship its base class (rejected: an extension point nobody has used since it
+emptied, and every adopter would get it); delete the harness and keep the three checks (rejected: they would guard a
+folder that does not exist).
+
+**Coverage (Decision 181 cl.2):** cl.1 and cl.2 -- a test that neither tier runs the three checks, then rec-8073's test
+that nothing imports the harness; cl.3 to cl.5 -- advisory.
+
+```yaml reversal-conditions
+decision: 344
+review_by: 2027-07-02
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: check-fits-no-home
+    kind: manual
+    description: "A needed repository-wide check fits none of clause 3's homes: re-decide clause 3; the harness is in git history."
+```
+
+**Related:** Decisions 44, 60 (amended), 178 (amended), 181, 187, 235, 244; CD.29, CD.38; T2.15, T3.1, T3.2, T3.7, T4.9;
+rec-8073, rec-8195, rec-8197.
+
+---
 
 ## Decision 343: The path resolver moves into the ontheloop package and its operator gate goes with it -- a move too large for one change may rewrite its importers in follow-up changes its plan names (amends Decision 292 clause 5 and Decision 322 clauses 1 and 2) (Decided)
 
@@ -12649,6 +12717,8 @@ reviewed, and recorded here, and the guard's retirement is disclosed rather than
 
 > **Update (2026-11-02):** Where "platform" or "product" here names a side of On The Loop, read it through the read_as rows of docs/contracts/glossary.yaml (Decision 240); no clause changes.
 
+> **Amended by Decision 344 (2027-01-02):** Clause 5's second half ends: no later verifier joins the harness, so it is retired with the three checks that serve it alone. A new repository-wide check goes where Decision 344 clause 3 says.
+
 ---
 
 ## Decision 177: The decision corpus enforces append-only live-body immutability -- a waiver-free lock with a dated-annotation correction dialect (amends Decision 151) (Decided)
@@ -16827,7 +16897,7 @@ as the cascade proof: one edit to `version.yaml`, then `sync_ducklake_version` t
 > addition fails presubmit until the config catches up. See the reversal-conditions stanza below
 > for the monitored retirement criteria this accepted cost is held against.
 
-> **Amended by Decision 344 (2026-12-31):** version.yaml stays the one home of the pin, and gains the list of engines that passed a rehearsal; Terraform names the engine production runs from that list, with its layers, and no longer reads the pin. A new engine is published beside the live one, so a bump is no longer one edit, and the runtime equality is with the engine each function was told (Decision 344 cl.1-5).
+> **Amended by Decision 345 (2026-12-31):** version.yaml stays the one home of the pin, and gains the list of engines that passed a rehearsal; Terraform names the engine production runs from that list, with its layers, and no longer reads the pin. A new engine is published beside the live one, so a bump is no longer one edit, and the runtime equality is with the engine each function was told (Decision 345 cl.1-5).
 
 ```yaml reversal-conditions
 decision: 99
@@ -18173,6 +18243,8 @@ Migrate the surface to two named tiers:
 **Related:** Decision 48 (Verification Tier Design), Decision 51 (Local-First Outbox, superseded by Decision 78), Decision 55 (RCA-First Executor -- no rescue agents), Decision 57 (Interactive vs Autonomous SSO recovery), `docs/INTENT-validation-architecture.md`, `docs/INTENT-verification-system.md`, `docs/plans/PLAN-audit-ops-recs-dq-scalability.md` (Gap 2; Future Direction).
 
 > **2026-05 migration update:** The self-hosted EC2 runner substrate referenced in the Substrate field and migration Steps 3-5 was retired 2026-05-28 (CD.21); CI now runs on GitHub-hosted runners (`ubuntu-latest`) with OIDC. The two-tier validation model and both named tiers are unchanged; the substrate switch is transparent to the validation contract. See Decision 73.
+
+> **Amended by Decision 344 (2027-01-02):** The presubmit tier runs no V3 verifiers any more, and the `--coverage` advisory is retired with the verifier harness it reported on. Both tiers are otherwise unchanged.
 
 ---
 

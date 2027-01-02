@@ -1,0 +1,227 @@
+schema_version: 7
+slug: merge-gate-reads-the-plans-role
+intent: >-
+  The merge gate tells a plan pull request from a code one by the project's plans folder, read from the path role, and no longer by a
+  path fixed in a CI script that stays in this repository. A project that keeps its plans elsewhere then gets the right reviewers, and
+  shipped code stops importing scripts/ci/push_scope.py through the merge gate (rec-8061, split of rec-6718).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-merge-gate-reads-the-plans-role.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8061 (ws-release-prep), split from rec-6718. No tier_item is targeted and no exit
+  criterion closes.
+closes_criteria: []
+cites: [dec:235, dec:247, dec:264, dec:311, dec:322, dec:323, dec:343]
+amends: []
+introduces: []
+scope:
+  - file: scripts/session/merge_checks.py
+    action: Modify
+    purpose: >-
+      pr_class holds its one-line rule itself and reads the folder from the plans role at call time; pr_class and persona_class take an
+      optional plan_prefix, as merge_leg_refuses does. None and an empty set still read as code, without reading the role. The import of push_scope goes.
+    new_imports: [ontheloop.paths]
+  - file: .claude/hooks/merge_gate.py
+    action: Modify
+    purpose: >-
+      _plans_prefix(root) reads the role of the project at the root the hook guards, never of the working directory, and the persona leg passes
+      it on. A role table that does not read refuses the merge in the existing unavailable form, naming the plans folder.
+    new_imports: [ontheloop.paths]
+  - file: scripts/personas/posting_files.yaml
+    action: Modify
+    purpose: >-
+      Both lists drop scripts/ci/__init__.py and scripts/ci/push_scope.py, which the gate no longer loads; merge_gate gains the two role tables that
+      the hook now opens, packages/ontheloop-py/src/ontheloop/paths/roles.yaml and ontheloop/paths/roles.yaml.
+  - file: tests/session/test_merge_checks_plans_role.py
+    action: Create
+    purpose: >-
+      The role decides the class, by default and through plan_prefix; the class agrees with push_scope here; the hook asks the project it guards
+      from any working directory; a table that does not read refuses.
+  - file: tests/personas/test_gate_code_imports.py
+    action: Modify
+    purpose: push_scope leaves the import and MODULES, because the lists no longer hold it. Every assertion stays as it is.
+  - file: tests/personas/test_route.py
+    action: Modify
+    purpose: The fixture that every test uses pins OTL_PROJECT_ROOT, as run.py does before it calls the route verb, and one test pins it again after its undo. Every assertion stays as it is.
+  - file: tests/personas/test_gate_check.py
+    action: Modify
+    purpose: The helper that calls the route verb pins OTL_PROJECT_ROOT in the same way. One line.
+  - file: tests/personas/test_verdict_inputs.py
+    action: Modify
+    purpose: The github fixture pins it. One line.
+  - file: tests/personas/test_route_plan_critic.py
+    action: Modify
+    purpose: The test that calls the route verb pins it. One line.
+  - file: tests/personas/test_plan_critic_carry.py
+    action: Modify
+    purpose: The test that calls the route verb pins it. One line.
+  - file: tests/fixtures/merge_overlap_repos.py
+    action: Modify
+    purpose: install_project copies this repository's own role table into the fixture project and stops copying push_scope.py.
+bundled_recommendations: [rec-8061]
+followon_recs: []
+infrastructure_dependencies: []
+acceptance_criteria:
+  - "Covers: pr_class and persona_class over any set of paths, with the plans folder at the place the project's role table names, read at call time or passed in; the hook run from a folder outside the project and from inside another project. Not covered: the proof-file and closing-list patterns (PROOF_PATH_RE and CLOSING_LIST_RE), which keep their fixed folders; scripts/ci/push_scope.py and scripts/ci_rca/range_context.py, which stay in this repository."
+  - "None, an empty set and a mixed set still read as code, and for this repository every class is what it was."
+  - "When the role table does not read, or holds no plans role, the hook refuses the merge and says so."
+  - "The gate and the merge gate load only the files on their lists, and each list names only files that are loaded."
+  - "scripts.session.merge_checks no longer imports scripts.ci.push_scope, and no edge from shipped code to a staying module is new."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The role decides the class, the hook asks the right project, an unreadable table refuses, and the file lists match what is loaded.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/session/test_merge_checks_plans_role.py::test_pr_class_reads_the_plans_role
+      tests/session/test_merge_checks_plans_role.py::test_pr_class_agrees_with_the_push_classifier_here
+      tests/session/test_merge_checks_plans_role.py::test_the_hook_asks_the_project_it_guards
+      tests/session/test_merge_checks_plans_role.py::test_the_hook_refuses_when_the_plans_folder_cannot_be_read
+      tests/personas/test_gate_code_imports.py::test_the_gate_code_loads_only_the_listed_files
+      tests/personas/test_gate_code_imports.py::test_every_listed_module_is_imported_here
+    expected: exit 0; red before (the first test file does not exist).
+    fix_if: a class is wrong, the hook reads another project's table, or a list and the loaded files differ; fix the code or the list, never the test
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: merge-gate-reads-the-plans-role
+  - step: 2
+    phase: pre-deploy
+    action: Against the merge base, only the one edge went and none is new. Run it on the committed build, after a fetch of origin/main.
+    command: |-
+      bin/venv-python - <<'EOF'
+      import subprocess
+
+      from scripts.checks import _common
+      from scripts.checks.contracts import release_import_boundary as boundary
+
+      base = subprocess.run(["git", "merge-base", "HEAD", "origin/main"], capture_output=True, check=True, text=True).stdout.strip()
+      now, before = boundary.read_side(_common.ROOT).edges, boundary._base_side(_common.ROOT, base).edges
+      assert not now - before, now - before
+      assert before - now == {("scripts.session.merge_checks", "scripts.ci.push_scope")}, before - now
+      print("only the one edge is gone")
+      print(len(before), "edges before,", len(now), "now")
+      EOF
+    expected: exit 0 and the first line printed; red before (no edge has gone).
+    fix_if: an edge is new or another one went; correct the imports, never the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: A claim about this branch's own diff; the registered boundary check holds the result afterwards.
+  - step: 3
+    phase: pre-deploy
+    action: The suites of the merge gate, the verdict chain's routing and every other caller of the two functions, and the checks that judge the files.
+    command: |-
+      set -e
+      bin/venv-python -m pytest -q -n 4 tests/hooks tests/personas tests/session tests/ci/test_push_scope.py tests/test_session_merge_checks.py tests/ops_data_portal/test_trailer_closure_gate.py tests/checks/roadmap/test_validate_plan_amendment_provenance.py tests/checks/verification/test__manifest.py
+      bin/venv-python - <<'EOF'
+      from scripts.checks import registry
+
+      failed = []
+      for name in ("validate_release_classification", "validate_release_import_boundary", "validate_environment_reads", "validate_import_contracts", "validate_persona_contracts", "validate_project_configuration", "validate_verification_registry", "validate_weakening_dispositions", "validate_sloc_limits"):
+          registry.resolve(name)(failed)
+      assert not failed, failed
+      EOF
+    expected: every command exits 0. Apart from the new tests it passes before the build too.
+    fix_if: a check or a test fails; correct the code or the lists, never the assertion or the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Suites and checks that every full tier already runs.
+test_obligations:
+  - source: scripts/session/merge_checks.py
+    behavior: "the class follows the plans role, by default and through plan_prefix"
+    verification_step: 1
+    test_selector: tests/session/test_merge_checks_plans_role.py::test_pr_class_reads_the_plans_role
+    red_green_expectation: "red before (no such file, and a moved folder read as code), green after"
+  - source: .claude/hooks/merge_gate.py
+    behavior: "the hook reads the role of the project it guards, whatever the working directory"
+    verification_step: 1
+    test_selector: tests/session/test_merge_checks_plans_role.py::test_the_hook_asks_the_project_it_guards
+    red_green_expectation: "red before (no such file, and the moved folder needed no plan reviewer), green after"
+  - source: scripts/personas/posting_files.yaml
+    behavior: "each list names exactly the files that are loaded"
+    verification_step: 1
+    test_selector: tests/personas/test_gate_code_imports.py::test_the_gate_code_loads_only_the_listed_files
+    waiver_reason: "The existing test holds the lists against the code on both sides of this change; it fails when the code changes without the lists."
+  - source: tests/fixtures/merge_overlap_repos.py
+    behavior: "the fixture project holds every file the hook opens"
+    verification_step: 1
+    test_selector: tests/personas/test_gate_code_imports.py::test_the_gate_code_loads_only_the_listed_files
+    waiver_reason: "Test support only. The test refuses a listed data file that the run in the fixture project does not open."
+weakening_dispositions: []
+constraints:
+  - The merge gate's own files change only on the operator's GitHub approval of the final version (Decision 323 cl.2), also where CODEOWNERS does not name the file yet. The build asks for it once, on a green head that has main in it, and pushes nothing after it.
+  - No refusal, required check or reviewer changes for this repository. If the build meets a test or check that would be removed or loosened, it stops and reports a plan defect (Decision 235).
+  - scripts/ci/push_scope.py and its tests stay as they are. Its pinning test holds the plans row of the role table to the same folder.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "The edge: scripts.session.merge_checks -> scripts.ci.push_scope. On f1db921ac it is one of 45; 44 are left. push_scope keeps one importer, scripts.ci_rca.range_context, which waits for rec-5815. The build measures again; no step holds a count."
+  - "Settled by a blind consult on 2026-12-31 (in the rec): push_scope.py keeps its literal because ci.yml runs it before the venv exists; the gate's class comes from the role; the lists gain the role tables. One difference from the rec's text: the one-line rule stays in merge_checks.py instead of moving into trailer_closure_gate.py, so one gate file fewer changes."
+  - "How the hook reads the role (blind consult, 2027-01-02). It advised main's tree through git show. Not taken, for its own first check: a project that installs the package has no role table in its tree (roots.py reads it as package data), so that read would refuse every merge there, which is what this rec is for. Its fallback is taken: read through role_rel and list both tables. The lists then hold more files than today; the count is a matter for rec-6357, which gives them an owner."
+  - "Why the hook passes the prefix: its working directory can be anywhere, and role_rel without a root searches upwards from there. Without the argument the hook's own persona tests fail. The verdict workflow needs nothing: run.py pins OTL_PROJECT_ROOT to main's checkout before every verb. The five test files that call the route verb without run.py pin it themselves. One conftest for the folder would also pin it for the tests that check the pin itself (test_run.py) and for the hook's run in test_gate_code_imports.py, and so could hide a fault there."
+  - "Callers that need no edit, because they run in the project: route.py, gate_audit.py, validate_plan_amendment_provenance.py. The other importers of merge_checks use neither function."
+  - "Left as they are: the pre_globs of validate_project_configuration, validate_closing_list and validate_post_merge_proof still name push_scope.py. That only makes them run once more when it changes, and tests/checks/verification/test__manifest.py asserts one of the three."
+  - "Files that need the operator's GitHub approval under Decision 323 - .claude/hooks/merge_gate.py and scripts/session/merge_checks.py. posting_files.yaml is the list itself. None of the eleven files is in CODEOWNERS today, so the build asks for the review itself."
+  - "Kept: tests/test_session_merge_checks.py kept, because its tests of both functions already hold this repository's classes. The shards compare-listing-read-once, gate-code-listed-files-units, persona-verdict-fallback-run-units, persona-verdict-fixture-run-units, persona-verdict-scout-carry-units, persona-gate-awaits-advisory, persona-gate-concludes, persona-gate-wiring, plan-critic-add-kept-units, plan-critic-carry-acceptance, plan-critic-carry-fresh-cases, plan-critic-draft-route-units, posting-job-reads-its-inputs-units and proof-only-diff-routes-no-persona are kept, because the tests they name stay as they are."
+  - "Prototype: /mnt/project-files/project-config/rec-8061/PROTOTYPE.diff (outside the repository; passes on 0adc9e87b). Every step passes on it, and so does validate --pre (1939 tests, 281 s here, 124 s of it outside the tests). Near their size cap with the prototype in: merge_gate.py 476 of 500, test_route.py 498 of 500."
+  - "red_overlap 2027-01-02: blocked by rec-8157 (slo_breached, no shared file). Deferral: its fix is on main (PR 4326) and only the closure is open, with Agents in GitHub. The build runs it again."
+  - "No open pull request edits any of the eleven files (2027-01-02). The unbuilt plan PLAN-optional-contracts-by-role also edits test_plan_critic_carry.py; whichever builds second takes main in."
+  - "Decision scout (GitHub, 2027-01-02): round 1 FLAGS_FOUND, one NOTE on Decision 301: push_scope.py still holds the plans folder itself. Accepted, grounded in its cl.4: ci.yml runs that script before the venv exists, so it can't read the role, and tests/ci/test_push_scope.py:113 holds its copy equal to the role. This plan takes one reader off the copy. CITE list: dec:235, dec:247, dec:264, dec:311, dec:322, dec:323, dec:343. Decisions triaged: 290 of 290. Roadmap rows: 2 related, 0 in conflict."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets; the approval of Decision 323 cl.2 stays with the operator."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165191744706", scout_input_fingerprint: "v1:e527fd25f7b26aee6441c2fa739ee079d0c7e8948cff2c428cc1af25bb73c3cb"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165197241128"
+    findings:
+      - id: "7:context[170]"
+        severity: nit
+        origin: judgement
+        anchor: "context[170]"
+        subject: "The scout's Serves line, for the merge report: NS.1 3/5, engaged NS.1 and NS.9. The plan's context leaves it out."
+        disposition: build-note
+      - id: "12n:scope[tests/personas/test_route.py]"
+        severity: nit
+        origin: mechanical
+        anchor: "scope[tests/personas/test_route.py]"
+        subject: "Measure test_route.py on main first. With the two lines it is 498 of 500; if it would pass 500, move a route-verb helper out of the file, never raise the budget."
+        disposition: build-note
+      - id: "5c:scope[.claude/hooks/merge_gate.py]"
+        severity: nit
+        origin: judgement
+        anchor: "scope[.claude/hooks/merge_gate.py]"
+        subject: "_plans_prefix catches PathRoleError and ProjectRootNotFound together and refuses in the one unavailable form that names the plans folder, as the prototype does."
+        disposition: build-note
+      - id: "5d:context[167]"
+        severity: nit
+        origin: judgement
+        anchor: "context[167]"
+        subject: "Run the touched test files and validate --pre on the build's own base and report the counts and both size figures; the prototype's are from 0adc9e87b."
+        disposition: build-note
+      - id: "5d:verification_plan[step=2]"
+        severity: nit
+        origin: judgement
+        anchor: "verification_plan[step=2]"
+        subject: "Read the context's 'no step holds a count' as: step 2 asserts which edge goes, and only the total that is left is not asserted."
+        disposition: build-note
+    category_consistency: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "merge_checks.py first, then the hook, the lists, the fixture and the two existing test files, then the new test file."
+  - "The graduation shard ontheloop/verification_registry/entries/merge-gate-reads-the-plans-role.yaml: check_id and plan_slug merge-gate-reads-the-plans-role, primitive_slot test_selector, guard_target scripts/session/merge_checks.py, graduated_at the build's date, graduated_by implement-agent, check_spec node_id tests/session/test_merge_checks_plans_role.py::test_pr_class_reads_the_plans_role."
+  - "Run validate_weakening_candidates on the committed build. Every candidate must already be in weakening_dispositions; a new one is a plan defect."
+  - "Measure test_route.py and merge_gate.py on main before editing. If either would pass 500 with the edit in, report a plan defect."
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - "Get the final head green with main in it, then tell the coordinator that it waits for the operator's GitHub approval (Decision 323 cl.2). Merge only after that approval, on the same head."
+  - Merge per git-ops.yaml with the Resolves trailer for rec-8061; read it back as closed. rec-6718 stays open for the other imports.
+  - 'Report: what was implemented, verification results, and the counts step 2 prints'
+rollback: Revert the build commit, which needs the same approval. No stored data changes and nothing is deployed.
