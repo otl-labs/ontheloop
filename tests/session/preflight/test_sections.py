@@ -6,6 +6,8 @@ import json
 import subprocess
 import sys
 from contextlib import ExitStack
+from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
@@ -13,8 +15,10 @@ from unittest.mock import patch
 
 import pytest
 
-from scripts.preflight import _repository_sections, sections
+from scripts import paths
+from scripts.preflight import _repository_sections, ci_rca_signals, sections
 from scripts.preflight.sections import Inputs, Section
+from tests.fixtures.project_root import make_fixture_project
 from tests.fixtures.session_preflight_module import preflight as _preflight
 
 _CHECKOUT = Path(__file__).resolve().parents[3]
@@ -58,7 +62,9 @@ def test_preflight_runs_without_the_repositorys_own_sections(monkeypatch: pytest
 def test_the_entry_loads_without_the_modules_behind_the_sections() -> None:
     code = (
         "import sys; sys.modules.update(dict.fromkeys(['scripts.preflight._repository_sections', "
-        "'scripts.preflight.convergence', 'scripts.preflight.dependabot', 'scripts.preflight.roadmap_state', "
+        "'scripts.preflight.ci_rca_gauges', 'scripts.preflight.ci_rca_section', 'scripts.preflight.ci_rca_signals', "
+        "'scripts.preflight.convergence', 'scripts.preflight.correlation', 'scripts.preflight.dependabot', "
+        "'scripts.preflight.roadmap_state', "
         "'scripts.roadmap.platform_roadmap'])); "
         "import scripts.session.preflight"
     )
@@ -91,7 +97,30 @@ def test_a_provided_key_is_not_named_as_not_provided(monkeypatch: pytest.MonkeyP
     assert report["own_signal"] == 1 and report["repository_sections"]["not_provided"] == ["nobodys_signal"]
 
 
-def test_the_dependabot_section_reports_and_prints_the_backlog(capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_section_reads_the_project_that_use_project_names(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[Path] = []
+
+    def read(answer: Any) -> Any:
+        seen.append(paths.current().project_root)
+        return answer
+
+    _install(monkeypatch, _section("first", lambda inputs: read({"own_signal": 1})))
+    other = make_fixture_project(tmp_path / "other")
+    main_state = {"status": "ok", "commits_behind": 0}
+    with (
+        paths.use_project(other),
+        patch("scripts.preflight.env_git.check_venv", return_value=True),
+        patch("scripts.preflight.aws_infra.check_credentials", side_effect=lambda: read("unavailable")),
+        patch("scripts.preflight.env_git.check_main_freshness", side_effect=lambda: read(main_state)),
+    ):
+        _preflight.main()
+    assert seen == [other] * 3
+
+
+def test_the_dependabot_section_reports_and_prints_the_backlog(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _install(monkeypatch, *(s for s in _repository_sections.SECTIONS if s.name == "dependabot"))
     backlog = {"open_total": 1, "by_ecosystem": {"pip": 1}, "stranded": [{"number": 7}], "quota_saturated": []}
     with patch("scripts.preflight.dependabot.check_stranded_prs", return_value=backlog):
         _, report = _run_main()
@@ -114,6 +143,8 @@ def test_the_roadmap_state_is_a_section() -> None:
     assert report["repository_sections"]["sections"]["roadmap"] == {"status": "ok"}
     assert report["platform_roadmap"] == slim
     assert full["platform_roadmap"].items() >= (slim | {"active_tier": "T1", "blocked": []}).items()
+    empty = ("in_progress", "blocked", "blocked_on_cd", "ratifiable_cds", "realized_but_pending_cds", "gate_evaluations")
+    assert full["platform_roadmap"] == slim | {"active_tier": "T1"} | {key: [] for key in empty}
     assert {call.kwargs["latest_decision_ts"] for call in compute.call_args_list} == {"2027-01-01 00:00:00"}
 
 
@@ -147,6 +178,60 @@ def test_the_convergence_record_is_a_section(capsys: pytest.CaptureFixture[str])
     printed = capsys.readouterr().err
     assert "Convergence sensor liveness alert: latest convergence-health.yml run concluded 'failure'" in printed
     assert "Convergence RCA gap alert: record red 5.0h (commit abcdef01)" in printed
+
+
+def test_the_ci_root_cause_signals_are_sections(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    low = json.dumps({"rca_confidence": "low"})
+    rows = [
+        {"id": f"rec-{n}", "source": "ci_rca", "status": "open", "title": f"red {n}", "file": "a.py", "context_v2_json": low}
+        | {"created_timestamp": now}
+        for n in range(7)
+    ]
+    commits = [{"sha": "1", "subject": "fixes rec-2", "date": "2999-01-01T00:00:00Z", "files": []}]
+    given = sections.Inputs("slim", "unavailable", rows, commits, None)
+    monkeypatch.setattr(
+        ci_rca_signals, "_check_ci_rca_liveness", lambda creds, recs: {"run_url": creds, "elapsed_minutes": 31}
+    )
+    own = [s for s in _repository_sections.SECTIONS if s.collect.__module__ == "scripts.preflight.ci_rca_section"]
+    _install(monkeypatch, *own)
+    report: dict[str, Any] = {}
+    assert sections.add_to(report, sections.collect(given))
+    assert set(report["repository_sections"]["sections"]) == {
+        "ci root cause recs",
+        "ci root cause gauges",
+        "dedup effectiveness",
+    }
+    assert set(report) - {"repository_sections"} == {key for section in own for key in section.keys} and len(report) == 17
+    assert (report["ci_rca_open_total"], report["ci_rca_undetermined_total"], len(report["ci_rca_undetermined_recs"])) == (
+        7,
+        7,
+        5,
+    )
+    split = [r["id"] for key in ("likely_resolved", "unresolved") for r in report[f"ci_rca_{key}_recs"]]
+    assert split[0] == "rec-2" and sorted(split) == sorted(r["id"] for r in report["ci_rca_recs"])
+    assert report["forward_fix_recursion_alert"] == {"file": "a.py", "count": 7, "threshold": 3}
+    out, err = capsys.readouterr()
+    assert "showing 5 of 7 open" in out and "CI-RCA liveness alert: main CI run unavailable" in err
+    nothing = sections.Inputs("slim", "unavailable", None, commits, None)
+    report = {}
+    assert sections.add_to(report, sections.collect(nothing))
+    assert {report[key] for key in own[0].keys if key != "ci_rca_liveness_alert"} == {None}
+    assert "CI-RCA signals UNAVAILABLE" in capsys.readouterr().out
+
+
+def test_a_section_that_closes_recs_never_hides_an_error_or_a_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(_: Any) -> dict[str, Any]:
+        raise ValueError("bad field")
+
+    _install(monkeypatch, Section("closer", ("own_signal",), broken, print, lambda values: []))
+    with pytest.raises(ValueError, match="bad field"):
+        _run_main()
+    _install(
+        monkeypatch, Section("closer", ("own_signal",), lambda inputs: {"own_signal": 1}, broken, lambda values: [*values])
+    )
+    code, report = _run_main()
+    assert code == 1 and report["repository_sections"]["refused_closes"] == ["own_signal"]
 
 
 @pytest.mark.parametrize(
@@ -228,7 +313,40 @@ def test_a_failed_section_has_null_keys_and_a_named_reason(
     assert report["own_signal"] is None and report["other_signal"] == 3
     states = report["repository_sections"]["sections"]
     assert states["first"]["status"] == "failed" and states["second"] == {"status": "ok"}
+    assert report["repository_sections"]["unavailable"] == ["own_signal"]
     assert f"Preflight section first FAILED, its report keys are null: {states['first']['reason']}" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("stage", ["collect", "show"])
+@pytest.mark.parametrize("broken", [section.name for section in _repository_sections.SECTIONS])
+def test_a_section_of_this_repository_that_breaks_is_never_listed_as_not_provided(
+    monkeypatch: pytest.MonkeyPatch, broken: str, stage: str
+) -> None:
+    def fail(_: Any) -> dict[str, Any]:
+        raise ValueError("no answer")
+
+    def stub(section: Section) -> Section:
+        quiet = replace(section, collect=lambda _: dict.fromkeys(section.keys), show=lambda _: None, refused_closes=None)
+        return replace(quiet, **{stage: fail}) if section.name == broken else quiet
+
+    own = {section.name: stub(section) for section in _repository_sections.SECTIONS}
+    _install(monkeypatch, *own.values())
+    report: dict[str, Any] = {}
+    sections.add_to(report, sections.collect(Inputs("slim", "unavailable", None, [], None)))
+    state = report["repository_sections"]
+    assert state["not_provided"] == [] and state["unavailable"] == list(own[broken].keys)
+
+
+def test_orient_tells_a_signal_nobody_provides_from_one_that_could_not_be_read() -> None:
+    text = " ".join((_CHECKOUT / ".claude/commands/orient.md").read_text(encoding="utf-8").split())
+    for phrase in (
+        "(or names `platform_roadmap` in `repository_sections.not_provided`)",
+        "A key that its `unavailable` list names, or that the report lacks, is UNAVAILABLE",
+        "also where null otherwise means clear, and the rules for unavailable signals apply",
+        "The one exception is a key that its `not_provided` list names and `unavailable` does not",
+        "re-run preflight once, and if the key is still missing, treat every absent signal as UNAVAILABLE",
+    ):
+        assert phrase in text, phrase
 
 
 def test_a_section_never_replaces_a_key_of_the_report(monkeypatch: pytest.MonkeyPatch) -> None:

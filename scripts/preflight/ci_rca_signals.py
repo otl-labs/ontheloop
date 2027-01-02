@@ -113,8 +113,12 @@ def _fetch_ci_rca_undetermined_recs(cache_rows: object = _common._READER_SENTINE
     return []
 
 
-def print_ci_rca_undetermined_recs(recs: list[dict]) -> None:
-    """Print advisory abstention-review section (CIRCA-10): displays <=5, notes overflow past 5."""
+def print_ci_rca_undetermined_recs(recs: list[dict], total: int | None = None) -> None:
+    """Print advisory abstention-review section (CIRCA-10): displays <=5, notes overflow past 5.
+
+    *total* counts the open ones where *recs* is already cut to 5.
+    """
+    total = len(recs) if total is None else total
     print("\n--- CI-RCA Abstention Review (advisory; rca_confidence in {low, undetermined}) ---")
     if not recs:
         print("  (none)")
@@ -131,8 +135,8 @@ def print_ci_rca_undetermined_recs(recs: list[dict]) -> None:
         priority = rec.get("priority", "")
         created = rec.get("created_timestamp", "")
         print(f"  {rec_id} [{priority}] {created}: {title}")
-    if len(recs) > 5:
-        print(f"  ... showing 5 of {len(recs)} open low-confidence/undetermined recs")
+    if total > 5:
+        print(f"  ... showing 5 of {total} open low-confidence/undetermined recs")
     print()
 
 

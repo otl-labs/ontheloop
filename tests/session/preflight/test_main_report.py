@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 import pytest
 
+from scripts.preflight import ci_rca_signals
+
 boto3 = pytest.importorskip("boto3")
 
 from scripts.roadmap import platform_roadmap  # noqa: E402
@@ -322,7 +324,7 @@ class TestCiRcaHardBlock:
             printed.append(" ".join(str(a) for a in args))
 
         with patch("builtins.print", side_effect=capture):
-            _preflight.print_ci_rca_recs(
+            ci_rca_signals.print_ci_rca_recs(
                 [{"id": "rec-999", "title": "CI broken", "priority": "critical", "created_timestamp": "2026-05-13"}]
             )
         output = "\n".join(printed)
@@ -335,7 +337,7 @@ class TestCiRcaHardBlock:
             printed.append(" ".join(str(a) for a in args))
 
         with patch("builtins.print", side_effect=capture):
-            _preflight.print_ci_rca_recs([])
+            ci_rca_signals.print_ci_rca_recs([])
         output = "\n".join(printed)
         assert "HARD BLOCK" not in output
 
