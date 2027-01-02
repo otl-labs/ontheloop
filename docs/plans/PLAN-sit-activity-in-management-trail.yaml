@@ -33,7 +33,8 @@ scope:
     action: Modify
     purpose: >-
       OrganizationAdmin may turn on trusted access for CloudTrail, create CloudTrail's service-linked role, read that role, and
-      read the trail's own log group, which only root can do today. It gets no right to turn trusted access off, to stop or delete a trail, or to delete log files.
+      read the trail's own log group, which only root can do today (exact statements: context). The new statements sit before
+      TfvarsWrite, whose place at the end an existing red case needs. It gets no right to turn trusted access off, to stop or delete a trail, or to delete log files.
   - file: terraform/organization/sittings/apply.sh
     action: Modify
     purpose: Reads back whether the trail is an organization trail.
@@ -155,8 +156,8 @@ verification_plan:
       ( set -o pipefail; PR_HEAD_SHA=__PR_HEAD_SHA__; case "$PR_HEAD_SHA" in *__*) echo BLOCK_NOT_FILLED; exit 1 ;;
       esac; D=$(mktemp -d); trap 'rm -rf "$D"' EXIT; { git init -q "$D/repo" && git -C "$D/repo" fetch -q --depth 1
       https://github.com/otl-labs/ontheloop.git "$PR_HEAD_SHA" && git -C "$D/repo" checkout -q --detach FETCH_HEAD; }
-      || { echo CLONE_FAILED; exit 1; }; echo 'Runs terraform -chdir=terraform/organization plan -lock=false; go on
-      only after caller-arn check: ADMIN_CHAIN_OK'; bash "$D/repo/terraform/organization/sittings/preplan.sh" )
+      || { echo CLONE_FAILED; exit 1; }; : 'preplan.sh prints the caller-arn check, ADMIN_CHAIN_OK or ADMIN_CHAIN_ABSENT,
+      before terraform -chdir=terraform/organization plan -lock=false'; bash "$D/repo/terraform/organization/sittings/preplan.sh" )
     expected: >-
       caller-arn check: ADMIN_CHAIN_OK; ACCOUNT_OK; ROOT_MFA 1; ROOT_KEYS 0; ORG_ACCOUNTS 2; ORG_CREATED; BUCKET_OWNED;
       SIT_MEMBERS 1; TF_VERSION; TFVARS_VERSION; ROOT_TREE; exactly these COUNT lines: 1 create terraform_data, 1 update
@@ -292,10 +293,23 @@ constraints:
   - "Nothing under terraform/personal or terraform/bootstrap changes, and no folder text, contract or Decision."
 context:
   - "Operator sign-off 2027-01-02 17:35Z on the card in the project thread: the existing log in the management account also records SIT, OrganizationAdmin may turn it on and read it, and the two lists in the tests grow. The card set out a separate log account and CloudTrail's 90-day event history beside it."
-  - "Decision-scout round 1 NO_FLAGS, CITE 181, 202, 252, 256, 283, 290."
+  - "Decision-scout round 1 NO_FLAGS, CITE 181, 202, 252, 256, 283, 290. Decisions triaged: 288 of 288. Roadmap items intersected: 1; CONFLICT: 0; RELATED: 1. Serves: NS.9 3/5."
+  - >-
+    The grants, exact: OrgTrustedAccessIam and OrgServiceLinkedRole keep their one action each and their StringEquals list
+    (organizations:ServicePrincipal, iam:AWSServiceName) gains cloudtrail.amazonaws.com, so another service, a missing key or a
+    wildcard value is refused; OrgTrailRoleRead is iam:GetRole on role/aws-service-role/cloudtrail.amazonaws.com/AWSServiceRoleForCloudTrail;
+    OrgLogRead is logs:FilterLogEvents and logs:StartQuery on log-group:agent-platform-org-security-cloudtrail:*; LogsRead gains
+    logs:GetQueryResults, which takes no resource. Measured in the prototype: 6,993 characters against the test's limit of under 7,000;
+    a longer text is shortened, the limit never raised.
   - "Prototype, whole code half with tests, on main e59cb7c5b: /mnt/project-files/sit-account-log/PROTOTYPE.diff. 285 organization tests, ruff, terraform fmt and terraform validate pass. Not run: a live plan, any AWS call. Blind advice: ADVICE.md beside it."
   - "V3 resolution: VP 5's operator-run pre-merge plan at the PR head substitutes for pre-merge post-deploy evidence; behavioural acceptance is VP 6 to VP 8, recorded in comments on the merged PR and cited by the proof rows."
-  - "Read in provider v5.100.0's source: is_organization_trail is not ForceNew and goes through UpdateTrail. In AWS's CloudTrail guide: members see an organization trail and cannot change it; the trail needs trusted access, the service-linked role and the AWSLogs/<organization id>/ prefix; its log-stream grant here already ends in a wildcard."
+  - "Read in provider v5.100.0's source: is_organization_trail is not ForceNew and goes through UpdateTrail. The log-stream grant here already ends in a wildcard, as an organization trail's stream names need."
+  - >-
+    Read in AWS's documentation 2027-01-02: members may list the trail and read its status, and cannot delete it, turn logging on or
+    off or otherwise change it (CloudTrail guide, creating-trail-organization); IsOrganizationTrail set to false keeps the trail in
+    the management account and deletes it from every member (API_UpdateTrail); SCPs do not affect a service-linked role
+    (Organizations guide, orgs_manage_policies_scps). The guide says creating an organization trail makes the service-linked role;
+    it does not say so of an update, so VP 6 decides that one.
   - "UNPROVEN until its step: the plan's exact shape (VP 5); UpdateTrail making the service-linked role with these grants (VP 6); the name of the error SIT gets (VP 7)."
   - "The baseline policy on SIT names no StartLogging, so VP 7's refusal is CloudTrail's own protection, not ours. The policy does not bind the service-linked role, so CloudTrail can still make the trail's shadow in SIT."
   - "sit_log_probe.sh is no new act outside Terraform in the folder's list: it makes and changes nothing, whichever answer AWS gives. So CLAUDE.md, whose list changes only by approved wording, stays as it is."
@@ -315,6 +329,21 @@ gate_rounds:
     verdict: NO_FLAGS
     gate_run_id: https://github.com/otl-labs/ontheloop/runs/165164811486
     scout_input_fingerprint: "v1:8e035cace5716d73d2e7412b61178d260a729dc35e59e153e43f2d67fbebd50e"
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 7
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/165175295482
+    findings:
+      - {id: "12c:context", severity: blocking, origin: mechanical, anchor: "context", subject: "the V3 resolution line is spelled as the gate reads it", disposition: fixed}
+      - {id: "5c:verification_plan[5]", severity: nit, origin: judgement, anchor: "verification_plan[5]", subject: "the block no longer prints the success marker itself; the words sit in a no-op", disposition: fixed}
+      - {id: "5c:scope[3]", severity: nit, origin: judgement, anchor: "scope[3]", subject: "context states each statement's actions, conditions and resources, and what is refused", disposition: fixed}
+      - {id: "5d:verification_plan[2]", severity: nit, origin: judgement, anchor: "verification_plan[2]", subject: "measured at 6,993 characters in the prototype, under the limit; the service names fold into the two existing statements", disposition: fixed}
+      - {id: "5d:verification_plan[3]", severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "the scope row says the new statements sit before TfvarsWrite", disposition: fixed}
+      - {id: "5d:weakening_dispositions", severity: nit, origin: judgement, anchor: "weakening_dispositions", subject: "the scan lists no candidate for the prototype; an execution step says what to do if one appears", disposition: fixed}
+      - {id: "5d:verification_plan[7]", severity: nit, origin: judgement, anchor: "verification_plan[7]", subject: "Outside tool: four of the five are in AWS's documentation, now cited in context; the service-linked role on an update stays unproven until VP 6", disposition: fixed}
+      - {id: "7:context", severity: nit, origin: judgement, anchor: "context", subject: "the scout's Serves line is in context", disposition: fixed}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -326,7 +355,7 @@ execution_steps:
   - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan. Check whether an overlapping plan has landed (context, Overlap)."
   - "Tests first: apply the prototype's tests/ half with git apply, seen red on main's root. Post: VP 1 and VP 2 fail on the absent trail change and scripts."
   - "The .tf files, the policy template and sittings/ from the prototype, read line by line against the scope rows; both new scripts are executable. Post: VP 1 to VP 3 pass."
-  - "Graduate VP 1 as organization-trail-covers-members. Post: VP 4 passes."
+  - "Graduate VP 1 as organization-trail-covers-members. Run scripts.checks.verification.validate_weakening_candidates: it lists none for the prototype; a candidate that appears is recorded in this plan's weakening_dispositions in the same PR, citing the test obligation that carries it. Post: VP 4 passes."
   - "Commit; push; PR; CI green, terraform-validate included, and the code_reviewer check's PROCEED on the final head; the operator's GitHub review where CODEOWNERS asks for it. Then wait."
   - "When the thread 'Build moving SIT to the new Organization' says its VP 14 printed OLD_WAY absent, post VP 5 to the operator with the full head sha. Record the returned lines on the PR. A new head re-runs VP 5."
   - "Merge with scripts.session.merge_pr, with no Resolves trailer (the plan is proof-gated). In the same sitting post VP 6 with M and VP 5's three values, then VP 7, then about 15 minutes later VP 8. Record each in a PR comment naming M, names and counts only."
