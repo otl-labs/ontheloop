@@ -94,10 +94,14 @@ verification_plan:
   - step: 2
     phase: pre-deploy
     action: The demotion gate, the schedule rosters, the per-merge census, the roadmap and the decision log.
-    command: >-
-      bin/venv-python -m pytest tests/checks/verification/test_validate_tier_demotion_markers.py tests/checks/verification/test__manifest.py
-      tests/checks/registry tests/checks/deps tests/validate/test_driver_seam.py tests/checks/roadmap tests/checks/decisions -q --no-cov -n 4
-    expected: exit 0. Most of it passes on main too, since it guards what the edits must not break. Run git fetch -q origin main first; a SKIP line from the demotion gate is not a pass.
+    command: |-
+      set -e
+      git fetch -q origin main
+      bin/venv-python -c 'from scripts.checks.verification.validate_tier_demotion_markers import validate_tier_demotion_markers as v; f = []; v(f); assert not f, f' | tee /dev/stderr | grep -q 'manifest entries clean'
+      bin/venv-python -m pytest tests/checks/verification/test_validate_tier_demotion_markers.py tests/checks/verification/test__manifest.py tests/checks/registry tests/checks/deps tests/validate/test_driver_seam.py tests/checks/roadmap tests/checks/decisions -q --no-cov -n 4
+    expected: >-
+      exit 0. The third line fails when the demotion gate skips because it cannot reach origin/main. Most of the step passes on main too, since it guards what
+      the edits must not break.
     fix_if: a marker does not authorize its demotion, a roster or the census disagrees with the schedule, or an entry breaks its schema
     hermetic: false
     graduation: waive
@@ -143,6 +147,11 @@ test_obligations:
     verification_step: 1
     test_selector: tests/checks/verification/test__manifest.py::test_no_tier_runs_a_verifier_harness_check
     red_green_expectation: red before the Entries change, once the test exists; green after
+  - source: docs/DECISIONS.md
+    behavior: the new entry names all three checks and is a direction entry, so it authorizes their markers
+    verification_step: 2
+    test_selector: tests/checks/verification/test_validate_tier_demotion_markers.py::TestCleanOnLiveFleet::test_zero_violations_against_the_real_tree_and_base_ref
+    red_green_expectation: red while the Entries are demoted and the entry is not placed; green after
   - source: docs/contracts/full-tier-range.yaml
     behavior: the per-merge census names exactly the diff-aware checks that a tier dispatches
     verification_step: 2
@@ -194,12 +203,34 @@ context:
     red_overlap 2027-01-02 on main 102dadb00: rec-8005 and rec-8157 block every plan by age; no shared file or test. Deferral: both are repaired on main, and
     this plan edits neither's files.
   - >-
-    Prototype of this scope on main 102dadb00: step 2 passes (2919 tests), steps 3 and 4 pass, and the 189 saved checks that name an edited file are as red or green as on
+    Prototype of this scope on main 102dadb00: step 2's tests pass (2919), steps 3 and 4 pass, and the 189 saved checks that name an edited file are as red or green as on
     main (the 12 red ones are on the known-red list).
   - "Unbuilt plans and open pull requests also add an entry to docs/DECISIONS.md (plan_obligations lists them); whichever builds second takes main in and the next number."
-  - "Decision-scout round 1 on 5d39f3025: NO_FLAGS. CITE 60, 136, 167, 169, 177, 178, 181, 187, 235, 279. Roadmap items intersected: 4 (T1.5, T2.48, T2.54, T4.23); CONFLICT: 0; RELATED: 4."
+  - "Decision-scout round 1 on 5d39f3025: NO_FLAGS. CITE 60, 136, 167, 169, 177, 178, 181, 187, 235, 279. Roadmap items intersected: 4 (T1.5, T2.48, T2.54, T4.23); CONFLICT: 0; RELATED: 4. Serves: NS.9 3/5. Round 2 on 70ac801e1, after Decision 341 landed on main: NO_FLAGS, with 246 cited in place of 181."
+  - >-
+    Lambda (Decision 79): data-pipeline (active) is affected only through its bundled asset docs/ROADMAP-PLATFORM.yaml. The edit is words only; the code-drift watch
+    does not cover that file, validate_tier_floor leaves bundled non-code assets out, and validate_lambda_deploy_gating is advisory. So no build, deploy,
+    smoke-test or model-id step is owed, and the asset refreshes with the next governed deploy.
+  - "The drafted entry's plan: line names this plan, which lands with this plan PR, so plan_obligations' warning about it ends at the merge."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: NO_FLAGS, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165078083376", scout_input_fingerprint: "v1:2bda8920526f758e3dd7a2d461ac5ec3f804fccb8f1a70fc395f05c3cce2ce36"}
+  - {gate: wording-check, round: 1, verdict: FAIL, digest: fc0f2ba6231fca703bfb501f72ebf0116771a88cf7d6bf6d0ccfc2d79f6d138c, base: 0776edf4929b0c4f2abcd83a46a74f0f5fbfc348, selection: complete}  # pragma: allowlist secret
+  - {gate: wording-check, round: 2, verdict: FAIL, digest: 1f6eae354d0813b3c8f4094726901d0639780ce563edd30c6ebd85834797519a, base: 0776edf4929b0c4f2abcd83a46a74f0f5fbfc348, selection: complete}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 4
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/165088032529
+    findings:
+      - {id: "5b:gate_rounds", severity: blocking, origin: mechanical, anchor: gate_rounds, disposition: fixed, subject: "the wording-check rows are recorded, the last one a PASS on this sidecar"}
+      - {id: "12b:affected_artifacts", severity: blocking, origin: mechanical, anchor: affected_artifacts, disposition: fixed, subject: "the context says why data-pipeline needs no build, deploy or smoke test"}
+      - {id: "7:north_star_alignment", severity: nit, origin: judgement, anchor: context, disposition: fixed, subject: "the scout's Serves line is in the context"}
+      - {id: "5d:verification_plan[step=2]", severity: nit, origin: judgement, anchor: "verification_plan[step=2]", disposition: fixed, subject: "step 2 fetches main itself and fails when the demotion gate skips"}
+      - {id: "5d:approved_text[blocks.decision-entry].plan", severity: nit, origin: mechanical, anchor: "approved_text.blocks[decision-entry].plan", disposition: fixed, subject: "the context says the plan file lands with this PR; no wording change"}
+      - {id: "12c-1:test_obligations[source=docs/DECISIONS.md]", severity: nit, origin: judgement, anchor: "test_obligations[source=docs/DECISIONS.md]", disposition: fixed, subject: "the entry has an obligation on the live-fleet demotion test"}
+  - {gate: wording-check, round: 3, verdict: PASS, digest: 1f6eae354d0813b3c8f4094726901d0639780ce563edd30c6ebd85834797519a, base: 521b4faf7510742507eff2b0dda4daa0febefd83, selection: complete}  # pragma: allowlist secret
+  - {gate: decision-scout, round: 2, verdict: NO_FLAGS, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165090631654", scout_input_fingerprint: "v1:56aea98f1659d6b06c36eeda42c7840e7d82518f0848f41c15a00b26dea8c228"}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
