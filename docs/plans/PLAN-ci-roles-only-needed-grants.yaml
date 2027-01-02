@@ -17,7 +17,7 @@ phase: >-
   ad_hoc_rec (soft-warn exception category; no tier_item claimed): rec-8189. It replaces the unbuilt
   PLAN-pr-role-no-writer-invoke, whose one removal it contains; its planner releases rec-4205 from it by an amendment of that plan before this build starts. Closes no roadmap criterion.
 closes_criteria: []
-cites: [dec:84, dec:143, dec:235, dec:277, dec:283, dec:290, dec:291, dec:329, dec:337]
+cites: [dec:84, dec:143, dec:235, dec:277, dec:283, dec:285, dec:290, dec:291, dec:329, dec:337]
 amends: []
 introduces: []
 scope:
@@ -42,3 +42,190 @@ scope:
     action: Modify
     purpose: capability_split no longer lists a DuckLake invoke for github_ci_pr; one terse amendment_log row.
 bundled_recommendations: [rec-8189, rec-4205, rec-7477]
+infrastructure_dependencies:
+  - >-
+    terraform/personal through the PR -> CI pipeline (Decision 283). Expected trusted plan on the build PR: 0 to import, 0 to
+    add, 3 to change (aws_iam_role_policy.github_ci_branch, aws_iam_role_policy.github_ci_pr, aws_iam_role.github_ci_pr), 0
+    to destroy. The merge's apply waits for the operator's one tf-gated-apply approval (Decision 329).
+  - >-
+    The build starts from a main that holds PR 4183, PR 4324 (one approval per apply, whatever the guard says; a role
+    description change would otherwise need a second) and PR 3909, each applied. terraform/personal merges go one at a time.
+  - No bootstrap edit and no Lambda-packaged file in scope, so no admin step and no code deploy.
+acceptance_criteria:
+  - The role of main's workflows holds s3:GetObject on the five sets of objects its jobs read and on no other, in the HCL and in the live policy.
+  - The role of main's workflows holds no DynamoDB grant.
+  - The role of pull request jobs holds no Lambda and no parameter grant, in the HCL and in the live policy.
+  - Every other statement of both roles, their trust and their boundaries are unchanged; the apply changes three resources.
+  - "Covers: in read_problems, an Allow of s3:GetObject in any letter case whose resources list is not wholly quoted names from READ_PATTERNS, in the role's own document or a source document. Not covered there: a wider action (s3:Get*, s3:*), an unreadable document and a second policy on the role, which write_problems already reports."
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Run the three acceptance nodes and the red cases of both lists (the nodes are red on origin/main, green on HEAD).
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/checks/iam_tf/test_ci_pr_role_has_no_writer_invoke.py
+      tests/checks/iam_tf/test_validate_ci_branch_state_fence.py::test_branch_role_reads_only_the_objects_its_jobs_read
+      tests/checks/iam_tf/test_validate_ci_branch_state_fence.py::test_red_on_a_read_outside_the_list
+      tests/checks/iam_tf/test_validate_ci_branch_state_fence.py::test_red_on_a_read_of_a_computed_resource
+      tests/checks/iam_tf/test_validate_ci_branch_state_fence.py::test_entry_point_reports_a_read_outside_the_list
+    expected: All selected tests pass.
+    expected_literals: [passed]
+    fix_if: An acceptance node fails - fix the HCL, never the assertion; a red case that stays green means the predicate is too loose.
+    hermetic: true
+    graduation: graduate
+    graduation_check_id: ci-roles-only-needed-grants
+  - step: 2
+    phase: pre-deploy
+    action: Run the suites that read the same documents, the format check and the trusted-plan HCL screen.
+    command: >-
+      bin/venv-python -m pytest -q -n 4 tests/checks/iam_tf tests/checks/ci_guards/test_ducklake_artifacts_role.py
+      tests/test_ci_provider_mirror_acceptance.py && terraform fmt -check terraform/personal/oidc_ci_roles.tf &&
+      bin/venv-python scripts/ci/terraform_hcl_screen.py screen --root terraform/personal && ! grep -nE
+      'DynamoDBCounters|aws_dynamodb_table' terraform/personal/oidc_ci_roles.tf
+    expected: All pass; the format check exits 0, the screen prints PASS, and the last grep finds nothing.
+    fix_if: A failure in a neighbouring test - fix inside scope; a needed edit outside scope is a plan defect (implement-scope-boundary.yaml).
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole-suite run of the touched area; the fast tier and the terraform-validate check run these on every PR touching terraform/personal.
+  - step: 3
+    phase: pre-deploy
+    action: Run the fast tier (advisory locally; PR CI is authoritative, Decision 73).
+    command: bin/venv-python -m scripts.validate --pre
+    expected: Exits 0.
+    fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235).
+    hermetic: false
+    graduation: not-applicable
+  - step: 4
+    phase: pre-deploy
+    action: Read the build PR's trusted plan comment for the build head. It reads one PR's own comment, so it cannot become a standing check.
+    command: >-
+      N=<build PR number>; H=$(gh api "repos/otl-labs/ontheloop/pulls/$N" --jq .head.sha); F=$(mktemp); gh api
+      "repos/otl-labs/ontheloop/issues/$N/comments?per_page=100" --jq '.[] | select(.body | startswith("### terraform/personal
+      speculative plan (trusted, Decision 238)")) | .body | @json' | grep -F "$H" | tail -n 1 | jq -r . > "$F" &&
+      grep -qF "0 to import, 0 to add, 3 to change, 0 to destroy" "$F" &&
+      grep -qF "| aws_iam_role_policy.github_ci_branch | update |" "$F" &&
+      grep -qF "| aws_iam_role_policy.github_ci_pr | update |" "$F" &&
+      grep -qF "| aws_iam_role.github_ci_pr | update |" "$F" && echo PLAN_ROWS_OK
+    expected: PLAN_ROWS_OK, so the merge changes the two inline policies and one description.
+    fix_if: Any other row, or a replace or destroy - it is not this PR's; stop and report to the plan owner.
+    hermetic: false
+    graduation: not-applicable
+  - step: 5
+    phase: post-deploy
+    action: Confirm that the merge's own terraform-apply-sandbox push run applied the plan the operator approved (job gated-apply, the one apply job since PR 4324).
+    command: >-
+      M=<merge sha>; A=repos/otl-labs/ontheloop/actions;
+      R=$(gh api "$A/workflows/terraform-apply-sandbox.yml/runs?head_sha=$M&event=push&per_page=5" --jq '.workflow_runs[0] |
+      select(.conclusion == "success") | .id') && test -n "$R" && gh api "$A/runs/$R/jobs" --jq '[.jobs[] | select(.name ==
+      "gated-apply" and .conclusion == "success")] | length' | grep -qx 1 && echo "APPLIED run=$R"
+    expected: APPLIED with the run id.
+    fix_if: >-
+      No successful run - read its failing or waiting job and report it to the plan owner. A run waiting in tf-gated-apply
+      goes to the operator. Never apply by hand.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The apply runs only on the push to main that the merge makes.
+    after_merge_due_days: 3
+  - step: 6
+    phase: post-deploy
+    action: Read both roles' live inline policies. The command prints only true, so the output carries no account id.
+    command: >-
+      P() { aws iam get-role-policy --profile agent_platform --role-name "$1" --policy-name "$1" --query PolicyDocument
+      --output json; }; P agent-platform-github-ci-branch | jq -e '([.Statement[] | select(.Effect == "Allow" and ([.Action] |
+      flatten | index("s3:GetObject"))) | [.Resource] | flatten | map(sub("^arn:aws:s3:::[^/]+/"; ""))] | flatten | sort) ==
+      ["ci-rca-evidence/*.json", "convergence/personal/*", "cost-invoices/*", "deploy-records/*", "tf-provider-mirror/*"] and
+      ([.Statement[].Action] | flatten | any(startswith("dynamodb:")) | not) and ([.Statement[].Sid] |
+      index("ClaudeTokenParameterRead") != null)' && P agent-platform-github-ci-pr | jq -e '([.Statement[].Sid] | sort) ==
+      ["DucklakeBuildInputsRead", "DucklakeLambdaPackagesWrite", "S3List", "S3ReadConvergenceRecord", "S3ReadProviderMirror"]
+      and ([.Statement[].Action] | flatten | all(startswith("s3:")))'
+    expected: Prints true twice and exits 0 (the first jq printed false on 2027-01-02, before the change).
+    fix_if: false or an error - compare with the HCL and step 5's run, report to the plan owner; never edit the live policy.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The live policies change only after the merge's apply.
+    after_merge_due_days: 3
+  - step: 7
+    phase: post-deploy
+    action: >-
+      Read the first scheduled runs that started after step 5's apply ended, for the two workflows whose success rests on how
+      AWS answers the narrowed role (persona-telemetry-send's storage probe; terraform-drift's record read).
+    command: >-
+      R=<step 5 run id>; A=repos/otl-labs/ontheloop/actions; T=$(gh api "$A/runs/$R" --jq .updated_at); F() { gh api
+      "$A/workflows/$1/runs?branch=main&status=completed&created=>$T&per_page=100" --jq '.workflow_runs | last | select(.conclusion ==
+      "success") | .id'; }; S=$(F persona-telemetry-send.yml) && test -n "$S" && J=$(gh api "$A/runs/$S/jobs" --jq
+      '.jobs[0].id') && gh api "$A/jobs/$J/logs" | grep -qE 'Z fence=pass$' && D=$(F terraform-drift.yml) && test -n "$D" &&
+      echo "JOBS_OK send=$S drift=$D"
+    expected: JOBS_OK with both run ids. persona-telemetry-send printed fence=pass at 2027-01-02 12:25Z, before the change.
+    fix_if: >-
+      No completed run yet - wait for the next hour. A failed run, or a fence value other than pass - report it to the plan
+      owner at once with the run id; the remedy is a revert of the merge or a forward plan, never a wider grant made by hand.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The jobs use the narrowed role only after the merge's apply.
+    after_merge_due_days: 3
+test_obligations:
+  - source: terraform/personal/oidc_ci_roles.tf
+    behavior: main's role reads only the five listed sets of objects
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_validate_ci_branch_state_fence.py::test_branch_role_reads_only_the_objects_its_jobs_read
+    red_green_expectation: red before (the grant names the whole bucket), green after
+  - source: terraform/personal/oidc_ci_roles.tf
+    behavior: the pull request role holds no DuckLake invoke
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_ci_pr_role_has_no_writer_invoke.py::test_pr_role_has_no_ducklake_invoke_grant
+    red_green_expectation: red before (two statements), green after
+  - source: scripts/checks/iam_tf/validate_ci_branch_state_fence.py
+    behavior: a read outside the list fails the check
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_validate_ci_branch_state_fence.py::test_entry_point_reports_a_read_outside_the_list
+    red_green_expectation: red before (the check has no read list), green after
+  - source: docs/contracts/terraform-personal-cd.yaml
+    behavior: capability_split describes the role as the HCL grants it
+    verification_step: 3
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: Descriptive prose no code reads; step 1 holds the grant itself and the contract checks hold the file's shape.
+constraints:
+  - Permissions are removed and none is added. No workflow, trust, boundary or bootstrap file changes, and no Deny is added.
+  - No assertion of an existing test and no saved check changes (Decision 235). One fixture string changes, the synthetic role's read grant, from the whole bucket to deploy-records/*.
+  - Agents never run terraform apply (Decision 283); the only apply is the merge's own push run.
+  - No pre-merge step signs in to AWS as a CI role from the build branch.
+  - Commits, pull request text and comments state what each role may do.
+  - No rescue agents or workaround loops (Decision 55).
+context:
+  - "Operator direction, 2027-01-02 12:39Z: CI can't read anything it doesn't need. Operator approval of this plan: PENDING."
+  - "Live read 2027-01-02 (iam:GetRolePolicy, session user): each role has one inline policy equal to the HCL and no attached policy."
+  - "Readers under main's role, read on 495cd636d: convergence/personal (terraform-drift, reconcile, deploy workflows, ci-rca), deploy-records (the deploy workflows, deploy-gate, convergence-health), cost-invoices (cost-reconciliation), tf-provider-mirror (terraform-drift, ci.yml terraform-validate on main), ci-rca-evidence/*.json (scripts/ci_rca/evidence.py head_object). Before editing, grep the workflows that name the role and the scripts they run once more for a new reader."
+  - "Jobs under the pull request role use S3 alone: ci.yml terraform-validate (provider mirror), terraform-apply-sandbox.yml ducklake-artifacts (build inputs, package upload) and advisory-status (convergence record)."
+  - "The counters grant has no workflow caller; the one script that writes that table is run by hand under another identity."
+  - "Kept on main's role, each with a live caller: S3List, both S3 writes, the /agent-platform/* parameter reads, the Claude token read, the DuckLake, telemetry and smoke invokes, and the CloudWatch and SNS reads."
+  - "Prototype on 495cd636d (not evidence): the three acceptance nodes go red to green and tests/checks/iam_tf passes (2,018)."
+  - "PLAN-pr-role-no-writer-invoke is replaced by this plan. Its planner releases rec-4205 from it by an amendment PR (post-merge-proof.yaml remedies); the build starts after that merges."
+  - "persona-telemetry-send's own storage check reads the wording of an AWS answer (src/common/ducklake_telemetry_staged_store.py:29), so the change adds no Deny and step 7 reads that check's result."
+  - "Decision-scout round 1 (0ac83fb5f): NO_FLAGS; CITE 84, 143, 277, 285, 291, 329."
+gate_rounds:
+  - gate: decision-scout
+    round: 1
+    verdict: NO_FLAGS
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/165065580164
+    scout_input_fingerprint: "v1:4753fb63fb95b78a4e97525f7064d83ea260ab10a93f93a546a9c72257dad3c3"
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+  - PR 4183, PR 4324 and PR 3909 are merged and applied, and rec-4205 is released from the replaced plan
+execution_steps:
+  - "Tests first: tests/checks/iam_tf/test_ci_pr_role_has_no_writer_invoke.py (through the scripts.checks.iam_tf parsers; a lambda action in any letter case, a wildcard action or a second policy on the role is named) and the read-list tests; see the three live-tree nodes fail."
+  - "scripts/checks/iam_tf/validate_ci_branch_state_fence.py -- READ_PATTERNS beside WRITE_PATTERNS, read_problems() beside write_problems(), both in the entry point, docstring and heading."
+  - "terraform/personal/oidc_ci_roles.tf -- main's role: S3Read becomes S3ReadJobInputs with the five resources, DynamoDBCounters goes, and the fence comment that names S3Read follows. Pull request role: the two DuckLakeInvokeCI statements, source_policy_documents and its comment go; description reads 'GitHub Actions CI (PR context via OIDC): convergence record read, catalog client and package artifacts'. The main role's statements of the same names stay."
+  - "docs/contracts/terraform-personal-cd.yaml -- capability_split drops ', DuckLake invoke'; one amendment_log row."
+  - Break step -- try to get a read past READ_PATTERNS and a Lambda grant past the new test, within what the Covers criterion says.
+  - Execute Verification Plan -- run each step; loop until pass
+  - Graduation walk for step 1 -- write its entry under ontheloop/verification_registry/entries/ as the implement skill says
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says
+  - "Report: what was implemented and the verification results, then, once steps 5 to 7 pass, tell the coordinator, who passes it to Release Prep (rec-6805 waits for it)."
+rollback: Revert the merge through a normal pull request; its apply puts the grants back on one approval.
