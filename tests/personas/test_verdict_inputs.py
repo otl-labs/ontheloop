@@ -117,6 +117,7 @@ def github(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GitHub:
     monkeypatch.setattr(post_verdict.execute, "schema_for", lambda *a: {"type": "object"})
     monkeypatch.setattr(verdict_inputs.time, "sleep", lambda seconds: None)
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("OTL_PROJECT_ROOT", str(ROOT))  # run.py main() pins it before it calls the verb
     monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(tmp_path / "event.json"))
     monkeypatch.setenv("GITHUB_RUN_ID", "900")

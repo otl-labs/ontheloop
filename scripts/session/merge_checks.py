@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 import yaml
 
-from scripts.ci import push_scope
+from ontheloop.paths import role_rel
 from scripts.ops_portal import trailer_closure_gate
 
 CLEAR = "CLEAR"
@@ -184,17 +184,26 @@ def verdict_sources(config_text: str) -> dict[str, str] | str:
     return found
 
 
-def pr_class(changed: Iterable[str] | None) -> str:
-    return "plan" if push_scope.confined_to_plans(set(changed) if changed else None) else "code"
+def pr_class(changed: Iterable[str] | None, plan_prefix: str | None = None) -> str:
+    """plan when every path is under the project's plans folder; an empty or unread set is code.
+
+    plan_prefix defaults to the plans role of the current project; a caller that holds a root passes that project's.
+    """
+    paths = set(changed) if changed else set()
+    if not paths:
+        return "code"
+    prefix = plan_prefix if plan_prefix is not None else role_rel("plans")
+    folder = prefix.rstrip("/") + "/"
+    return "plan" if all(path.startswith(folder) for path in paths) else "code"
 
 
-def persona_class(changed: Iterable[str] | None) -> str:
+def persona_class(changed: Iterable[str] | None, plan_prefix: str | None = None) -> str:
     paths = set(changed) if changed else set()
     if paths and all(trailer_closure_gate.PROOF_PATH_RE.fullmatch(path) for path in paths):
         return "proof"
     if paths and all(CLOSING_LIST_RE.fullmatch(path) for path in paths):
         return "closing_list"
-    return pr_class(changed)
+    return pr_class(paths, plan_prefix)
 
 
 def persona_checks(sources: Mapping[str, str], klass: str) -> list[str]:

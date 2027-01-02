@@ -50,6 +50,7 @@ def test_rescout_blocked_is_written(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     event = tmp_path / "event.json"
     event.write_text(json.dumps({"workflow_run": {"path": route.TRIGGER_PATH, "conclusion": "success"}}))
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    monkeypatch.setenv("OTL_PROJECT_ROOT", str(ROOT))  # run.py main() pins it before it calls the verb
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out"))
     monkeypatch.setattr(route, "changed_files", lambda *a: (_files(), False, "m"))
