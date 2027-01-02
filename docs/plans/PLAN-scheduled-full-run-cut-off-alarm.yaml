@@ -1,0 +1,172 @@
+schema_version: 7
+slug: scheduled-full-run-cut-off-alarm
+intent: >-
+  A full test run on main that hits its time limit ends as cancelled, and everything that reports a red main listens for failures
+  only. The run after each merge already has its own alarm for this. The three-hourly run, Main Canary, has none. This plan has
+  the same alarm read the newest finished Main Canary run too, and file one High rec when that run was cut off after it started.
+  The rec closes when a later Main Canary run finishes. A run that was replaced before it started is passed over.
+plan_type: IMPLEMENTATION
+implementation_declared: false
+verification_tier: V2
+plan_path: docs/plans/PLAN-scheduled-full-run-cut-off-alarm.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-5999 (High, ws-ci-reform). No tier_item criterion is claimed.
+closes_criteria: []
+cites: ["dec:254"]
+amends: []
+introduces: []
+scope:
+  - file: scripts/ci/batch_range.py
+    action: Modify
+    purpose: >-
+      newest_canary(api) reads the newest finished Main Canary run on main that held a runner and says whether it was cut off. resolve()
+      puts that in the run record under canary, in a try of its own, so a failed read leaves the other alarm fields as they are. The
+      check command takes --by-canary beside --assert-covered SHA and passes only when the newest such run finished and holds SHA.
+    new_imports: []
+  - file: scripts/ci/batch_alarm.py
+    action: Modify
+    purpose: >-
+      A third alarm class, canary_cut_off, judged on every attempt-1 main run whatever that run's own result. It files, updates and closes
+      through the same episode code as the other two classes. No reading means it neither files nor closes.
+    new_imports: []
+  - file: docs/contracts/full-tier-range.yaml
+    action: Modify
+    purpose: vehicle.record.fields gains canary, vehicle.alarms.classes gains canary_cut_off, alarms.rule says when it files and closes; one amendment_log row.
+  - file: ontheloop/agents/source_registry.yaml
+    action: Modify
+    purpose: The full_tier_batch_alarm entry's description and signal_interpretation name the new class. Its probes and monitor_closes stay as they are.
+  - file: tests/ci/test_batch_range.py
+    action: Modify
+    purpose: Three added tests -- cut off against replaced, failed and finished; an unreadable read; the --by-canary exit codes.
+  - file: tests/ci/test_batch_alarm.py
+    action: Modify
+    purpose: One added test -- files although main passed, stays quiet on a repeat or an absent reading, closes on a finished run. The write-gate test gains the class.
+  - file: tests/checks/ci_guards/test_validate_full_tier_range.py
+    action: Modify
+    purpose: The fixtures that quote the contract's class list quote the new list.
+  - file: tests/ops_portal/test_acceptance_closable.py
+    action: Modify
+    purpose: The new class joins the alarm classes whose stored acceptance must be closable.
+bundled_recommendations: [rec-5999]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    The alarm evaluates a fixed set of its own classes and holds at most one open rec for each. It reads one state, whether the
+    newest finished run was cut off, and takes no items from a source.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A Main Canary run cut off after it started leads to one open High rec with source full_tier_batch_alarm, and a later finished run closes it.
+  - No workflow, job, permission, timeout, check or test is added, removed or loosened in .github/ or elsewhere, beyond the tests this plan adds.
+  - The two alarm classes that exist today file, update and close exactly as before.
+  - >-
+    Covers: the newest finished Main Canary run on main in which a job held a runner and ended cancelled or timed_out, by its time limit
+    or by hand. Not covered: a run that was replaced before a job held a runner; a cut-off run that a finished one followed before main's
+    next push; a main with no later push (rec-7523); and a cut-off run of any other workflow that CI-RCA watches.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: A cut-off run is told from a replaced, failed or finished one; the alarm files, stays quiet and closes as the criteria say.
+    command: bin/venv-python -m pytest tests/ci/test_batch_range.py::test_newest_canary_cut_off_is_told_from_a_replaced_or_finished_run tests/ci/test_batch_range.py::test_unreadable_canary_leaves_the_other_alarm_fields_readable tests/ci/test_batch_range.py::test_by_canary_passes_only_on_a_later_finished_run tests/ci/test_batch_alarm.py::test_canary_cut_off_files_even_when_main_passed_and_clears_on_a_finished_run -q --no-cov
+    expected: exit 0. Red before - none of the four tests exists, so pytest exits 4.
+    fix_if: a replaced run alarms, a cut-off run does not, or an absent reading files or closes
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: scheduled-full-run-cut-off-alarm
+  - step: 2
+    phase: pre-deploy
+    action: On GitHub's own records, three real cut-off runs read as cut off and one real failed run does not.
+    command: |-
+      bin/venv-python -c '
+      from scripts.ci.batch_range import GithubApi, newest_canary
+      gh = GithubApi()
+      class One:
+          def __init__(self, run): self.run = run
+          def get(self, path):
+              if path.startswith("actions/workflows/"):
+                  return {"workflow_runs": [gh.get("actions/runs/%d" % self.run)]}
+              return gh.get(path)
+      want = {51964942604: True, 51297460120: True, 47815705134: True, 53280421114: False}
+      got = {run: newest_canary(One(run))["cut_off"] for run in want}
+      assert got == want, got
+      print("TOLD_APART", len(got))
+      '
+    expected: prints TOLD_APART 4
+    fix_if: a real cut-off run reads as finished, or a failed run as cut off
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: It reads GitHub live, and the runs it names are deleted with age; step 1 guards the same rule on fixed records.
+  - step: 3
+    phase: pre-deploy
+    action: The standing tests of the alarm, its contract check and its closing rules pass with no assertion loosened.
+    command: bin/venv-python -m pytest tests/ci/test_batch_range.py tests/ci/test_batch_alarm.py tests/ci/test_trailer_unclosed_alarm.py tests/checks/ci_guards/test_validate_full_tier_range.py tests/ops_portal/test_acceptance_closable.py tests/test_machine_closer_census.py -q --no-cov -n 4
+    expected: exit 0, no failures
+    fix_if: an existing test fails for another reason than the list of classes or the record's fields; fix the code, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole test files that every full run executes; a saved check would repeat them.
+  - step: 4
+    phase: pre-deploy
+    action: The fast tier on this branch.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails on a file this plan changes
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal).
+test_obligations:
+  - source: scripts/ci/batch_range.py
+    behavior: a run cut off after it started is told from one that was replaced, failed or finished
+    verification_step: 1
+    test_selector: tests/ci/test_batch_range.py::test_newest_canary_cut_off_is_told_from_a_replaced_or_finished_run
+    red_green_expectation: red before (newest_canary does not exist), green after
+  - source: scripts/ci/batch_alarm.py
+    behavior: the alarm files for a cut-off run although main passed, and closes on a finished one although main failed
+    verification_step: 1
+    test_selector: tests/ci/test_batch_alarm.py::test_canary_cut_off_files_even_when_main_passed_and_clears_on_a_finished_run
+    red_green_expectation: red before (the class does not exist), green after
+  - source: docs/contracts/full-tier-range.yaml
+    behavior: the contract's classes and record fields equal the code's
+    verification_step: 3
+    test_selector: tests/checks/ci_guards/test_validate_full_tier_range.py::test_vehicle_reordered_classes_pass
+    red_green_expectation: red once the test quotes the new list and the contract does not hold it yet, green after
+  - source: ontheloop/agents/source_registry.yaml
+    behavior: the new class's stored acceptance starts with a probe the registry already holds
+    verification_step: 3
+    test_selector: tests/ops_portal/test_acceptance_closable.py
+    red_green_expectation: red once the test names the class and acceptance_for does not know it, green after
+constraints:
+  - No workflow file changes, so nothing here waits for PR 4407 (ci.yml, main-canary.yml, taxonomy.yaml).
+  - No change to the registry's probes or monitor_closes, so config/ops_verbs/field_semantics.yaml stays as generated and no Lambda is deployed.
+  - Nothing is loosened (Decision 235).
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "The gap on main e59cb7c5: ci-rca.yml:66 starts for conclusion failure only and scripts/ci_rca/watchdog.py lists failures only. GitHub ends a job past its limit as cancelled."
+  - "Measured 2026-11-25 to 2027-01-02: 66 Main Canary runs cut off, the last on 2026-12-26 (51964942604); none since. Main Canary has no concurrency group, so nothing replaces it."
+  - "Tested prototype on e59cb7c5: 163 tests of the four changed files pass; step 2 gave the four expected answers on live records."
+  - "Rejected, CI-RCA started for a cut-off run: the evidence step on two real ones gave evidence_insufficient, it would file Critical, and Decision 254 cl.1 puts this alarm outside ci-rca."
+  - "Rejected, the watchdog's list (rec-5999's first text): it writes to one GitHub issue that no routine reads."
+  - "Rejected, a step-level time limit: a stalled runner ignores it, and a failed step would count as a started full tier."
+  - "Breadth declared: selection_budget predicts breadth_waived (273 test files, test half 244 to 952 s); scripts/ci/batch_range.py alone accounts for it."
+  - >-
+    Saved checks kept as they are, though they name a test file changed here: budget-audit-fallback-closable, capture-verify-latest-tree,
+    closable-acceptance-rule, full-tier-range-trailer-census-markers, machine-filer-acceptance-closable, registered-probe-helper,
+    registered-probe-not-restated, self-closing-sensor-probes-closable, telemetry-security-cost-closable.
+  - "Unbuilt plans that edit a file here: ci-rca-taxonomy-split, ducklake-layers-side-by-side, one-approval-per-apply, verifier-harness-checks-stop. Whichever builds second brings main in."
+  - "red_overlap 2027-01-02 on main e59cb7c5: blocked on age only, nothing shared. Deferral: rec-8157 was fixed by PR 4326 (45ca3e49b); only its closing is left."
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Write the four added tests and the changed fixtures; see them fail.
+  - Change batch_range.py and batch_alarm.py, then the contract and the registry text; see them pass.
+  - Break step -- try to make a replaced run alarm, a cut-off run stay silent, or an unreadable answer file or close a rec.
+  - Execute Verification Plan -- run each step; loop until pass
+  - Graduation walk for step 1 -- write its entry under ontheloop/verification_registry/entries/ as the implement skill says
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says
+  - 'Report: what was implemented and verification results'
+rollback: Revert the merge; a cut-off Main Canary run is again reported to nobody, and an open canary_cut_off rec is closed by hand.
