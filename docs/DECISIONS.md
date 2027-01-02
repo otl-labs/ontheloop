@@ -2,10 +2,10 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
-## Decision 340: The fast tier also runs a saved check that names a file the change touches, within a small time limit; main's run stays the complete one (amends Decision 244 clause 1 and Decision 325 clause 4) (Decided)
+## Decision 341: The fast tier also runs a saved check that names a file the change touches, within a small time limit; main's run stays the complete one (amends Decision 244 clause 1 and Decision 325 clause 4) (Decided)
 
 ```yaml
-number: 340
+number: 341
 status: Decided
 decided_date: "2027-01-02"
 kind:
@@ -25,7 +25,7 @@ significance:
 
 **Status:** Decided
 **Date:** 2027-01-02
-**Warehouse ID:** dec-340 (per Decision 84 backfill)
+**Warehouse ID:** dec-341 (per Decision 84 backfill)
 
 **Problem:** A saved check (a live graduated record) runs in the full tier only, and since Decision 325 that tier first runs
 after the merge. On 2026-12-31 PR 4185 broke a saved check that caps a file's length. Its own checks passed, and main turned
@@ -60,7 +60,7 @@ clause 2 leaves. A saved check that is a plain pytest call is not run here eithe
 run when Decision 281's choice of tests, which does not change, picks them (rec-7994).
 
 ```yaml reversal-conditions
-decision: 340
+decision: 341
 review_by: 2027-03-31
 on_trigger: "re-decide via /plan"
 conditions:
@@ -1111,7 +1111,7 @@ conditions:
 **Related:** Decisions 163, 203, 217, 226, 235, 244, 245, 249, 254, 264, 281, 307; rec-5019, rec-5109, rec-5640, rec-7747,
 rec-7748.
 
-> **Amended by Decision 340 (2027-01-02):** Clause 4's "244 cl.1's red record fails the full tier on main only" gains one case: a record that names a file the change touches fails the fast tier too (Decision 340 cl.1).
+> **Amended by Decision 341 (2027-01-02):** Clause 4's "244 cl.1's red record fails the full tier on main only" gains one case: a record that names a file the change touches fails the fast tier too (Decision 341 cl.1).
 
 ---
 
@@ -7592,7 +7592,7 @@ conditions:
 
 > **Amended by Decision 328 (2026-12-30):** Clause 1's "not a plain pytest call" may also leave out a record that runs one plain pytest command and matches only a passed count; the full tier resolves its pinned test ids instead (Decision 328 cl.1).
 
-> **Amended by Decision 340 (2027-01-02):** Clause 1's "The fast tier does not run it" and the 2026-11-09 Update's "Every other record stays full-tier only" end for a record that names a file the change adds, edits or deletes: the fast tier runs it too, within a small time limit, and a record that is red on the base as well fails nothing there. Every record still runs in the full tier (Decision 340 cl.1, cl.2, cl.3).
+> **Amended by Decision 341 (2027-01-02):** Clause 1's "The fast tier does not run it" and the 2026-11-09 Update's "Every other record stays full-tier only" end for a record that names a file the change adds, edits or deletes: the fast tier runs it too, within a small time limit, and a record that is red on the base as well fails nothing there. Every record still runs in the full tier (Decision 341 cl.1, cl.2, cl.3).
 
 ---
 
