@@ -2,10 +2,10 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
-## Decision 341: The path resolver moves into the ontheloop package and its operator gate goes with it -- a move too large for one change may rewrite its importers in follow-up changes its plan names (amends Decision 292 clause 5 and Decision 322 clauses 1 and 2) (Decided)
+## Decision 342: The path resolver moves into the ontheloop package and its operator gate goes with it -- a move too large for one change may rewrite its importers in follow-up changes its plan names (amends Decision 292 clause 5 and Decision 322 clauses 1 and 2) (Decided)
 
 ```yaml
-number: 341
+number: 342
 status: Decided
 decided_date: "2027-01-02"
 kind:
@@ -28,7 +28,7 @@ delegates:
 
 **Status:** Decided
 **Date:** 2027-01-02
-**Warehouse ID:** dec-341 (per Decision 84 backfill)
+**Warehouse ID:** dec-342 (per Decision 84 backfill)
 
 **Problem:** Shipping code finds every project file through the path resolver, so the resolver has to be in the package
 before that code can move there. Decision 292 cl.5 has a move rewrite every importer in the same change. The resolver
@@ -67,6 +67,80 @@ that needs none today).
 
 **Related:** Decisions 181, 239, 276, 279, 292 (amended), 295, 322 (amended); rec-6818, rec-7811, rec-7812, rec-7813,
 rec-7814, rec-7528.
+
+---
+
+## Decision 341: The fast tier also runs a saved check that names a file the change touches, within a small time limit; main's run stays the complete one (amends Decision 244 clause 1 and Decision 325 clause 4) (Decided)
+
+```yaml
+number: 341
+status: Decided
+decided_date: "2027-01-02"
+kind:
+  value: direction
+  justification: >-
+    Every clause is a check for all authors alike, which decision-kind.yaml calls mechanism, but clause 1 amends an entry
+    that has no kind and so reads as direction (approval-routing.yaml decision_entries).
+amends: [244, 325]
+plan: saved-checks-run-before-merge
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 244 cl.1's "The fast tier does not run it", and an earlier entry's clause changes only by Decision
+    (Decision 276 cl.7). A note in docs/contracts/verification-registry.yaml (considered) can say how the records run,
+    never lift the clause.
+```
+
+**Status:** Decided
+**Date:** 2027-01-02
+**Warehouse ID:** dec-341 (per Decision 84 backfill)
+
+**Problem:** A saved check (a live graduated record) runs in the full tier only, and since Decision 325 that tier first runs
+after the merge. On 2026-12-31 PR 4185 broke a saved check that caps a file's length. Its own checks passed, and main turned
+red (rec-7988).
+
+**Intent:** A change that breaks a saved check about a file it touches learns so on its pull request.
+
+**Decision:**
+1. **Before the merge (amends 244 cl.1, 325 cl.4).** The fast tier runs the saved checks that name a file the change adds,
+   edits or deletes, and fails when one is red. A check on 244 cl.2's list, or one that is red on the change's base too,
+   never fails it: merging does not wait on main's colour (Decision 254 cl.6). One that the base cannot answer in time is
+   left to main's run.
+2. **A small time limit.** So that the fast tier keeps its budget (Decision 208), the check's time is capped: a file that
+   many saved checks name, a slow saved check and one whose turn comes too late are left to main's run. The log names
+   each one left. The limits are settings of the check, kept in its code.
+3. **What stays.** The full tier still runs every saved check after the merge and is the only complete run. The 2026-11-09
+   Update's exception for records that read plans stays as it is. No CI job is added.
+
+**Rationale:** Decision 244 rejected this because a check can read files it does not name, and because the cost was minutes
+on every change to this file. Neither holds as a reason to run nothing: main's run still covers what is not named, and clause 2
+bounds the cost. Replayed on 528 pull request runs, four in five run no saved check, one in twenty gains 10 seconds or
+more, and no further run passes the 270-second limit.
+
+**Options considered:** Every saved check before the merge: rejected, minutes on every pull request. Only the checks whose
+guard_target is a changed file: rejected, most name their files in the command. No limits: rejected, ten more of the
+528 runs pass 270 seconds. A second CI job: rejected, it costs a job slot.
+
+**Coverage (Decision 181 cl.2):** Covers: a changed file named by its whole path, or a Python file by its dotted module name,
+in a record's check_spec or guard_target. Not covered, left to the full tier: a file read through another file, a folder or
+a pattern; a path that is built from parts; a module imported by a relative name or as "from package import module"; and what
+clause 2 leaves. A saved check that is a plain pytest call is not run here either: its test ids are resolved, and its tests
+run when Decision 281's choice of tests, which does not change, picks them (rec-7994).
+
+```yaml reversal-conditions
+decision: 341
+review_by: 2027-03-31
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: pushes-runs-over-budget
+    kind: manual
+    description: "Two pull request runs in 30 days pass the 270-second non-test limit and would not have without this check: re-decide clause 2's limits."
+  - id: main-still-red-on-saved-checks
+    kind: manual
+    description: "Two main runs in 30 days go red on a saved check that names a file the culprit changed: re-decide what clause 2 leaves."
+```
+
+**Related:** Decisions 181, 208, 244, 254, 276, 281, 325, 328; rec-7988, rec-7994, rec-8026.
 
 ---
 
@@ -1105,6 +1179,8 @@ conditions:
 **Related:** Decisions 163, 203, 217, 226, 235, 244, 245, 249, 254, 264, 281, 307; rec-5019, rec-5109, rec-5640, rec-7747,
 rec-7748.
 
+> **Amended by Decision 341 (2027-01-02):** Clause 4's "244 cl.1's red record fails the full tier on main only" gains one case: a record that names a file the change touches fails the fast tier too (Decision 341 cl.1).
+
 ---
 
 ## Decision 324: Outside contributions help build the engine here -- the operator accepts each idea before its pull request and approves each change's exact version, and areas open one at a time (amends Decision 205 cl.2, 235 cl.1, 296 cl.3 and 311 cl.2) (Decided)
@@ -1371,7 +1447,7 @@ conditions:
 **Related:** Decisions 181, 211, 224, 276, 279, 292, 295 (amended), 301 (amended); rec-6813, rec-6818, rec-6742,
 rec-5581, rec-5593.
 
-> **Amended by Decision 341 (2027-01-02):** Clauses 1 and 2: `files.yaml` and the shipped `roles.yaml` move with the resolver to `packages/ontheloop-py/src/ontheloop/paths/`, their values unchanged; Decision 341 carries the delegation of the `files` key with the same change rule and bounds.
+> **Amended by Decision 342 (2027-01-02):** Clauses 1 and 2: `files.yaml` and the shipped `roles.yaml` move with the resolver to `packages/ontheloop-py/src/ontheloop/paths/`, their values unchanged; Decision 342 carries the delegation of the `files` key with the same change rule and bounds.
 
 ---
 
@@ -3792,7 +3868,7 @@ held by scout and plan critique.
 **Related:** Decisions 79, 171, 181, 184, 185, 194, 196, 198, 209, 211, 212, 224, 240, 289; rec-5562, rec-5563,
 rec-5564, rec-5593, rec-5683, rec-5790, rec-4673.
 
-> **Amended by Decision 341 (2027-01-02):** Clause 5: where one change is too large to review or test, a move may rewrite its importers in follow-up changes that its plan names, all merged before the alias's removal date (Decision 341 cl.3).
+> **Amended by Decision 342 (2027-01-02):** Clause 5: where one change is too large to review or test, a move may rewrite its importers in follow-up changes that its plan names, all merged before the alias's removal date (Decision 342 cl.3).
 
 ---
 
@@ -7587,6 +7663,8 @@ conditions:
 > **Amended by Decision 325 (2026-12-30):** Clause 1's red record fails the full tier on main only; its before-handoff leg ends, with no per-PR run in its place (Decision 325 cl.4).
 
 > **Amended by Decision 328 (2026-12-30):** Clause 1's "not a plain pytest call" may also leave out a record that runs one plain pytest command and matches only a passed count; the full tier resolves its pinned test ids instead (Decision 328 cl.1).
+
+> **Amended by Decision 341 (2027-01-02):** Clause 1's "The fast tier does not run it" and the 2026-11-09 Update's "Every other record stays full-tier only" end for a record that names a file the change adds, edits or deletes: the fast tier runs it too, within a small time limit, and a record that is red on the base as well fails nothing there. Every record still runs in the full tier (Decision 341 cl.1, cl.2, cl.3).
 
 ---
 
