@@ -199,11 +199,12 @@ class TestCheckPerFileCoverageDirectoryTarget:
         ):
             mock_proc = MagicMock()
             mock_proc.communicate.return_value = (None, None)
+            mock_proc.returncode = 0
             mock_popen.return_value.__enter__.return_value = mock_proc
 
             errors = check_per_file_coverage([source])
 
-        assert errors == []
+        assert errors == ["scripts/ops_data_portal.py: the coverage run left no report (pytest exit 0)"]
         called_cmd = mock_popen.call_args.args[0]
         assert "tests/ops_data_portal" in called_cmd
 
@@ -290,11 +291,12 @@ class TestPerFileCoverageDottedModuleForm:
         ):
             mock_proc = MagicMock()
             mock_proc.communicate.return_value = (None, None)
+            mock_proc.returncode = 0
             mock_popen.return_value.__enter__.return_value = mock_proc
 
             errors = check_per_file_coverage([source])
 
-        assert errors == []
+        assert errors == ["scripts/probe.py: the coverage run left no report (pytest exit 0)"]
         called_cmd = mock_popen.call_args.args[0]
         cov_args = [arg for arg in called_cmd if isinstance(arg, str) and arg.startswith("--cov=")]
         assert len(cov_args) == 1, called_cmd
