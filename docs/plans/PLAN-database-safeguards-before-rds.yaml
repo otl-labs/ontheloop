@@ -1,0 +1,120 @@
+schema_version: 7
+slug: database-safeguards-before-rds
+intent: >-
+  Two safeguards land before any plan creates a managed database (rec-5058). First, both permissions boundaries deny
+  deleting a database, its backups or snapshots, and copying, sharing, exporting or restoring a snapshot, so no CI role
+  or agent role can lose or move the catalog's data; the operator still can. Second, every database, security-group and
+  security-group-rule change in terraform/personal, a create included, is BLOCKED by the deterministic guard and listed
+  among the risky changes on the page the operator approves. The boundaries are the fence's home, not the Organization
+  baseline policy, because PROD gets its database (rec-4223) before it joins the Organization (rec-7976) and a service
+  control policy would not reach it; Decision 342 made the room and rejected moving fences there now. Nothing is allowed
+  here, and no database exists yet, so both are inert until rec-5027 and rec-4223.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-database-safeguards-before-rds.yaml
+phase: 'ad_hoc_rec (soft-warn exception category): rec-5058 (High, ws-ci-reform); roadmap T2.57 and T2.58 wait on it through
+  rec-5027 and rec-4223. It closes no exit criterion.'
+cites:
+- dec:252
+- dec:253
+- dec:257
+- dec:258
+- dec:270
+- dec:273
+- dec:277
+- dec:330
+- dec:342
+amends: []
+introduces: []
+scope:
+- file: terraform/bootstrap/github_ci_apply_boundary.tf
+  action: Modify
+  purpose: 'One statement, DenyDatabaseLoss: Deny rds:DeleteDBInstance*, rds:DeleteDBSnapshot, rds:CopyDBSnapshot, rds:ModifyDBSnapshotAttribute,
+    rds:RestoreDBInstance* and rds:StartExportTask on "*". The shared boundary goes from 4,282 to 4,498 bytes for PROD and
+    from 4,318 to 4,534 for SIT.'
+- file: terraform/bootstrap/github_ci_apply_role_boundary.tf
+  action: Modify
+  purpose: 'The same statement. The apply role''s boundary goes from 5,508 to 5,724 bytes for PROD (Decision 342 cl.3''s trigger
+    is 5,888) and from 5,532 to 5,748 for SIT.'
+- file: scripts/terraform_apply_guard.py
+  action: Modify
+  purpose: 'is_database_or_network(rtype): a type that begins aws_db_, aws_rds_, aws_security_group or aws_vpc_security_group_,
+    or is aws_default_security_group or aws_network_interface_sg_attachment. evaluate_plan blocks every such change that is
+    not a no-op or a read, after the delete rule.'
+- file: scripts/ci/plan_risk_list.py
+  action: Modify
+  purpose: 'The approval page''s list (the file PR 4324 adds, docs/plans/PLAN-one-approval-per-apply.yaml) labels the same
+    types "database and network", read from the guard''s function, never a second list.'
+- file: docs/contracts/environment-taxonomy.yaml
+  action: Modify
+  purpose: 'guard_classification gains the row database_or_network, and its evaluation order names it, with one terse
+    amendment_log entry. Gated wording: the sidecar''s words.'
+- file: docs/contracts/iam-simulate-fixture.yaml
+  action: Modify
+  purpose: 'One row: the apply role''s rds:DeleteDBInstance is explicitDeny. One older amendment_log row is shortened to pay
+    for it, and the file stays under its 52,424-byte budget.'
+- file: tests/checks/iam_tf/test_rds_guard_and_boundary_denies.py
+  action: Create
+  purpose: 'The rec''s acceptance test: the Deny in both boundaries with a red case for each dropped action, and each resource
+    type blocked on create and update.'
+- file: tests/checks/iam_tf/test_boundary_role_families.py
+  action: Modify
+  purpose: The apply role's boundary is pinned at 5,724 bytes. Registry entry bounded-role-names-its-family-boundary kept,
+    because its node does not change.
+- file: tests/test_terraform_apply_guard.py
+  action: Modify
+  purpose: One case, a security-group rule create is blocked, beside the guard's other stages.
+- file: tests/checks/iam_tf/test_telemetry_content_reader_iam.py
+  action: Modify
+  purpose: The shared boundary is pinned at 4,498 bytes.
+- file: tests/ci/test_plan_risk_list.py
+  action: Modify
+  purpose: The label and its place in the order.
+bundled_recommendations:
+- rec-5058
+followon_recs: []
+infrastructure_dependencies:
+- 'terraform/bootstrap only: 2 policies updated, 0 added, 0 destroyed. Both are in Decision 257 cl.3''s protected set, so the
+  operator applies them from CloudShell.'
+- 'Order: after PR 4324 (it edits the guard and adds the risk list) and after rec-6090''s first deploy proof.'
+acceptance_criteria:
+- Both boundaries hold the same DenyDatabaseLoss statement, and neither allows any rds or ec2 action.
+- 'Covers: resource changes whose type begins aws_db_, aws_rds_, aws_security_group or aws_vpc_security_group_, or is aws_default_security_group
+  or aws_network_interface_sg_attachment. Not covered: VPC, subnet, route, key and backup-vault types, the Aurora verbs, and
+  a change to the instance that shortens its backups, which the approval page lists and no boundary can tell apart.'
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The rec's acceptance test.
+  command: bin/venv-python -m pytest -q tests/checks/iam_tf/test_rds_guard_and_boundary_denies.py::test_db_changes_route_to_gated_apply
+  expected: exit 0; red before (the node is not on main)
+  fix_if: a listed type passes the guard
+  hermetic: true
+  expected_literals: []
+  graduation: graduate
+  graduation_check_id: database-changes-blocked-by-the-apply-guard
+test_obligations:
+- source: scripts/terraform_apply_guard.py
+  behavior: A database or security-group create is blocked.
+  verification_step: 1
+  test_selector: tests/checks/iam_tf/test_rds_guard_and_boundary_denies.py::test_db_changes_route_to_gated_apply
+  red_green_expectation: red before, green after
+constraints:
+- No RDS or EC2 right is granted here; rec-5027 and rec-4223 own theirs.
+- The repository is public; text states the requirement only.
+- No rescue agents or workaround loops (Decision 55).
+context:
+- 'DRAFT for the decision scout; completed after the operator''s "write the plan".'
+- 'November''s draft (Organization baseline policy) is replaced: Decision 342 gave the boundaries room, and rec-7976 put PROD''s
+  database before PROD joins.'
+- 'Room: the apply role''s boundary keeps 164 bytes under the 5,888 trigger after this; rec-6091 asks for about 279, so the
+  second of the two fires Decision 342 cl.3.'
+gate_rounds: []
+pre_implementation_checklist:
+- Branch confirmed not on main
+- PR 4324 is merged
+execution_steps:
+- Add the statement to both boundaries and move the two size pins.
+- Add the guard stage, the risk label, the contract row and the fixture row, each with its test.
+- Execute the Verification Plan.
+rollback: Revert the PR; the operator applies terraform/bootstrap from CloudShell.
