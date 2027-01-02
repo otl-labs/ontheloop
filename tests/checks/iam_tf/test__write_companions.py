@@ -75,7 +75,7 @@ resource "aws_iam_role_policy" "github_ci_apply" {
 """
 
 _BOUNDARY_FULL = """
-resource "aws_iam_policy" "github_ci_apply_boundary" {
+resource "aws_iam_policy" "github_ci_apply_role_boundary" {
   name = "test-apply-boundary"
 
   policy = jsonencode({
@@ -96,7 +96,7 @@ resource "aws_iam_policy" "github_ci_apply_boundary" {
 """
 
 _BOUNDARY_WITHOUT_INSTANCE_PROFILE_VERBS = """
-resource "aws_iam_policy" "github_ci_apply_boundary" {
+resource "aws_iam_policy" "github_ci_apply_role_boundary" {
   name = "test-apply-boundary"
 
   policy = jsonencode({
@@ -397,7 +397,7 @@ class TestBoundaryCeiling:
         _write_bootstrap(tmp_path, _IDENTITY_WITH_CONDITION)
         failed: list[str] = []
         check_lifecycle_companions([_stmt(["iam:DeleteRole"], _ROLE_PREFIX_RESOURCE)], failed, "k:")
-        assert any("could not locate the github_ci_apply_boundary DataPlaneAllow statement" in f for f in failed)
+        assert any("could not locate the github_ci_apply_role_boundary DataPlaneAllow statement" in f for f in failed)
 
 
 class TestPassRoleCondition:
@@ -516,7 +516,7 @@ class TestCheckIdentityIamActionsSubsetOfBoundary:
         failed: list[str] = []
         check_identity_iam_actions_subset_of_boundary([_stmt(["iam:CreateRole", "iam:TagRole"], "[...]")], failed, "k:")
         assert len(failed) == 1, failed
-        assert "could not locate the github_ci_apply_boundary DataPlaneAllow statement" in failed[0]
+        assert "could not locate the github_ci_apply_role_boundary DataPlaneAllow statement" in failed[0]
         assert not any("does not grant it" in f for f in failed)
 
     def test_deny_only_action_absent_from_boundary_is_not_flagged(

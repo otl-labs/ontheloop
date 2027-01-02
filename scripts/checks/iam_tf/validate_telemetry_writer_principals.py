@@ -30,8 +30,8 @@ _W_API = "arn:aws:execute-api:r:a:id/stage/POST/telemetry/writer"
 _ROOTS = ("terraform/personal", "terraform/bootstrap")
 _INVOKE = ("lambda:invokefunctionurl", "lambda:invokefunction", "lambda:invokeasync")
 _ALLOWED_URL_ACTIONS = {"lambda:invokefunctionurl", "lambda:getfunctionurlconfig", "lambda:invokefunction"}
-_BOUNDARY = ("aws_iam_policy.github_ci_apply_boundary", "agent-platform-github-ci-apply-boundary")
-_EXCLUSION_ATTACH = {"PlatformAdmin": {"aws_iam_role.platform_admin"}, "ci_apply_boundary": set()}
+_BOUNDARY = re.compile(r"aws_iam_policy\.github_ci_apply_(?:role_)?boundary|agent-platform-github-ci-apply-(?:role-)?boundary")
+_EXCLUSION_ATTACH = {"PlatformAdmin": {"aws_iam_role.platform_admin"}}
 _POLICY_ATTRS = tuple(
     "policy inline_policy source_json override_json source_policy_documents override_policy_documents".split()
 )
@@ -82,7 +82,7 @@ class _Registry(_Strict):
     tenant_scope: str
     scope_enforcement_owner: str
     paths: dict[Literal["function_url", "rest_route"], str]
-    exclusions: dict[Literal["PlatformAdmin", "ci_apply_boundary"], _Exclusion]
+    exclusions: dict[Literal["PlatformAdmin", "ci_apply_boundary", "ci_apply_role_boundary"], _Exclusion]
     classes: dict[str, _Class]
 
 
@@ -409,10 +409,10 @@ def _attachment_findings(root: _Root, rel: str, text: str) -> list[str]:
                 if not (m and ("pol", m.group(1)) in root.nodes):
                     out.append(f"{rel}: {'.'.join(labels)} attaches {item}, not an aws_iam_policy declared in this root")
         direct = re.match(
-            r"\s*(?:aws_iam_policy\.github_ci_apply_boundary\b|local\.github_ci_apply_boundary_policy_json\b)",
+            r"\s*(?:aws_iam_policy\.github_ci_apply_(?:role_)?boundary\b|local\.github_ci_apply_(?:role_)?boundary_policy_json\b)",
             attrs.get("policy", ""),
         )
-        in_arn = any(b in v for v in values for b in _BOUNDARY)
+        in_arn = any(_BOUNDARY.search(v) for v in values)
         if (in_arn or (direct and labels[0] in _ATTACH_POLICY_TYPES)) and labels[
             0
         ] in _ATTACH_ARN_TYPES + _ATTACH_POLICY_TYPES + _IDENTITY_TYPES:
@@ -467,7 +467,7 @@ def _class_findings(reg: _Registry, tree: dict[str, str], stmts: dict[str, list[
         body = "\n".join(b for sid in excl.sids for b in _stmt_bodies(tree.get(excl.file, ""), sid))
         if name == "PlatformAdmin" and not re.search(r'Resource\s*=\s*"\*"', body):
             out.append('exclusion PlatformAdmin: its statement no longer has Resource "*"')
-        out += _closure_findings(f"exclusion {name}", roots, excl.file, excl.sids, _EXCLUSION_ATTACH[name])
+        out += _closure_findings(f"exclusion {name}", roots, excl.file, excl.sids, _EXCLUSION_ATTACH.get(name, set()))
     return out
 
 

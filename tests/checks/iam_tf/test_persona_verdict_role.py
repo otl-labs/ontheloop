@@ -254,7 +254,11 @@ _LITERAL_READERS = {
     ("platform_dev_policies.tf", "InferenceCredentialsParameterRead"),
     ("oidc_persona_verdict_role.tf", "InferenceKeyParameterRead"),
 }
-_WILDCARD_READERS = {("github_ci_apply_boundary.tf", "DataPlaneAllow"), ("platform_admin_policies.tf", "SecretParameterAdmin")}
+_WILDCARD_READERS = {
+    ("github_ci_apply_boundary.tf", "DataPlaneAllow"),
+    ("github_ci_apply_role_boundary.tf", "DataPlaneAllow"),
+    ("platform_admin_policies.tf", "SecretParameterAdmin"),
+}
 
 
 def _read(path: Path) -> str:

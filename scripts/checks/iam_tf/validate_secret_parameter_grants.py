@@ -44,6 +44,7 @@ _SECRET_NAMES = (
 _ANCESTOR_SUFFIXES = (":parameter", ":parameter/", ":parameter/secret", ":parameter/secret/")
 _EXCEPTIONS = (
     ("github_ci_apply_boundary.tf", "DataPlaneAllow"),
+    ("github_ci_apply_role_boundary.tf", "DataPlaneAllow"),
     ("platform_admin_policies.tf", "SecretParameterAdmin"),
 )
 _INTERP_RE = re.compile(r"\$\{[^}]*\}")
