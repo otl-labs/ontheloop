@@ -23,7 +23,7 @@ scope:
   - file: terraform/organization/CLAUDE.md
     action: Modify
     purpose: >-
-      The list of acts run outside Terraform gains this one, and the sitting order says rec-7726 alone next runs the
+      The list of acts run outside Terraform gains this one, the block conventions name it as the one inline block, and the sitting order says rec-7726 alone next runs the
       first Organization's Terraform and first takes SIT and the deleted trail and alarms out of its state (approved
       wording).
   - file: terraform/organization/AGENTS.md
@@ -47,12 +47,12 @@ infrastructure_dependencies:
   - "No .tf file changes and no Terraform runs. VP 4 is one operator paste in the production account as user/platform-breakglass (Decisions 202 cl.2 and 256 cl.3)."
 acceptance_criteria:
   - "In the production account agent-platform-org-security-trail and its five alarms and five metric filters no longer exist, and the old log group receives no event (VP 4, VP 5)."
-  - "platform-security-trail logs and delivers without an error before, during and after the change, and its twelve alarms stay enabled (VP 4, VP 6)."
+  - "platform-security-trail logs and delivers without an error before and after the change, and its twelve alarms stay enabled (VP 4, VP 6)."
   - "The old trail's bucket still exists and the block makes no call that writes to it (VP 4)."
 verification_plan:
   - step: 1
     phase: pre-deploy
-    action: rec-7723's acceptance node, its red cases, and the untouched tests of both roots' alarms.
+    action: rec-7723's acceptance node with its red cases.
     command: >-
       bin/venv-python -m pytest
       tests/checks/iam_tf/test_organization_alarms.py::test_duplicate_trail_is_retired_and_its_bucket_kept -q
@@ -82,9 +82,12 @@ verification_plan:
     action: The fast tier passes.
     command: bin/venv-python -m scripts.validate --pre
     expected: exit 0.
-    fix_if: A check fails; fix the change, never the check.
+    fix_if: >-
+      A check fails; fix the change, never the check or the approved words. A size failure on the folder text follows the
+      measure step in execution_steps.
     hermetic: false
-    graduation: not-applicable
+    graduation: waive
+    graduation_waiver_reason: The command calls scripts.validate, which the graduate partition refuses as recursion; PR CI runs the fast tier.
   - step: 4
     phase: post-deploy
     action: >-
@@ -97,8 +100,9 @@ verification_plan:
       D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
       { git init -q "$D/repo" && git -C "$D/repo" fetch -q --depth 1 https://github.com/otl-labs/ontheloop.git "$M" && git -C "$D/repo" checkout -q --detach FETCH_HEAD; } || { echo CLONE_FAILED; exit 1; }
       . "$D/repo/terraform/organization/sittings/account_check.sh"
-      case "$(aws sts get-caller-identity --query Arn --output text 2>> "$SITTING_LOG")" in arn:aws:iam::*:user/platform-breakglass) echo 'caller-arn check: ADMIN_CHAIN_OK' ;; *) echo 'caller-arn check: ADMIN_CHAIN_ABSENT'; exit 1 ;; esac
+      case "$(aws sts get-caller-identity --query Arn --output text 2>> "$SITTING_LOG")" in arn:aws:iam::*:user/platform-breakglass) echo BREAKGLASS_USER_OK ;; *) echo NOT_BREAKGLASS_USER; exit 1 ;; esac
       read_caller Production || exit 1
+      [ "$MASTER" = "$ACCOUNT" ] || { echo NOT_MANAGEMENT_ACCOUNT; exit 1; }
       [ "$(workload_probe)" = present ] || { echo NOT_PRODUCTION; exit 1; }
       echo ACCOUNT_OK
       AWS_REGION=$(python3 -I "$D/repo/scripts/settings/read_setting.py" "$D/repo/ontheloop/project.yaml" clouds.aws.region 2>> "$SITTING_LOG"); [ -n "$AWS_REGION" ] || { echo REGION_ABSENT; exit 1; }
@@ -111,7 +115,7 @@ verification_plan:
       echo MAIN_LOG_OK
       have() { q cloudtrail describe-trails --no-include-shadow-trails --query "length(trailList[?Name=='$T'])"; }
       H=$(have); case "$H" in 0) ;; 1) q cloudtrail stop-logging --name "$T" || { echo STOP_FAILED; exit 1; }; echo STOPPED; main_ok || { echo MAIN_LOG_NOT_HEALTHY; exit 1; }; q cloudtrail delete-trail --name "$T" || { echo DELETE_FAILED; exit 1; } ;; *) echo TRAILS_UNREADABLE; exit 1 ;; esac
-      q cloudwatch delete-alarms --alarm-names $N || { echo ALARMS_FAILED; exit 1; }
+      for A in $(q cloudwatch describe-alarms --alarm-name-prefix agent-platform-org-security- --query 'MetricAlarms[].AlarmName'); do case " $N " in *" $A "*) q cloudwatch delete-alarms --alarm-names "$A" || { echo ALARMS_FAILED; exit 1; } ;; esac; done
       for F in $(q logs describe-metric-filters --log-group-name "$G" --query 'metricFilters[].filterName'); do case " $N " in *" $F "*) q logs delete-metric-filter --log-group-name "$G" --filter-name "$F" || { echo FILTERS_FAILED; exit 1; } ;; esac; done
       echo "OLD_TRAIL $(have)"
       echo "OLD_ALARMS $(q cloudwatch describe-alarms --alarm-name-prefix agent-platform-org-security- --query 'length(MetricAlarms)')"
@@ -120,17 +124,19 @@ verification_plan:
       main_ok && echo MAIN_LOG_OK || echo MAIN_LOG_NOT_HEALTHY
       echo "M $M" )
     expected: >-
-      caller-arn check: ADMIN_CHAIN_OK; ACCOUNT_OK; MAIN_LOG_OK; STOPPED; OLD_TRAIL 0; OLD_ALARMS 0; OLD_FILTERS 0; OLD_FILES
+      BREAKGLASS_USER_OK; ACCOUNT_OK; MAIN_LOG_OK; STOPPED; OLD_TRAIL 0; OLD_ALARMS 0; OLD_FILTERS 0; OLD_FILES
       kept; MAIN_LOG_OK; M with the merge sha. No account number prints. By design one or more
       platform-security-detector-tamper e-mails arrive, for the trail and the alarms. The build posts the lines as a comment
       on the merged PR that names the sha.
     fix_if: >-
-      ADMIN_CHAIN_ABSENT, WRONG_ACCOUNT or NOT_PRODUCTION: nothing changed; sign in to the named account as the named user.
+      NOT_BREAKGLASS_USER, WRONG_ACCOUNT, NOT_MANAGEMENT_ACCOUNT or NOT_PRODUCTION: nothing changed; sign in to the named
+      account as the named user. BLOCK_NOT_FILLED, CLONE_FAILED, ORGANIZATION_ABSENT, REGION_ABSENT or TRAILS_UNREADABLE:
+      nothing changed; stop and report.
       MAIN_LOG_NOT_HEALTHY with no STOPPED line: nothing changed; stop and report. The same line after STOPPED and with no
       OLD_TRAIL line: the old trail is stopped but still exists; the operator runs aws cloudtrail start-logging --name
       agent-platform-org-security-trail in the same CloudShell, and the build reports. STOP_FAILED, DELETE_FAILED,
-      ALARMS_FAILED, FILTERS_FAILED or a count above 0: paste again, since the block repeats safely and a second run prints no
-      STOPPED line; twice, stop and report. OLD_FILES unreadable: report; the block never writes to the bucket.
+      ALARMS_FAILED, FILTERS_FAILED or a count above 0 or blank: paste again, since the block repeats safely and a second run prints no
+      STOPPED line; twice, stop and report, since a name outside the five is then the likely cause. OLD_FILES unreadable: report; the block never writes to the bucket.
     hermetic: false
     graduation: not-applicable
     after_merge: true
@@ -184,7 +190,7 @@ context:
   - "Operator choice 2027-01-02 17:17Z, on the decision card in the project thread: Stop and remove it. The card named what goes, what stays, the lost second copy and that changes to the old files no longer send an e-mail."
   - "Why no Terraform: the first Organization's root is frozen at db1aa0ec and after SIT's move would plan a second SIT account; its role holds no delete verb. rec-7725 moved SIT by block for the same reason. rec-7726 runs that root next and first drops SIT, the trail, the five alarms and the five filters from its state; its rec is updated when this plan merges."
   - "Why the block lives in this plan and not in sittings/: a script there makes validate_admin_root_premerge_gate require a live Terraform preview in the new management account, which this act never touches. The block still sources the folder's account_check.sh at the merge sha."
-  - "Block tried 2027-01-02 against a stand-in aws command: the right account does stop, delete-trail, delete-alarms and five delete-metric-filter calls and no s3 write; wrong user, wrong number, a missing PlatformAdmin role, an unhealthy main trail, an unreadable trail list and a refused stop each end before any later write."
+  - "Block tried 2027-01-02 against a stand-in aws command: the right account does stop, delete-trail, five delete-alarms and five delete-metric-filter calls and no s3 write, and a second paste writes nothing; wrong user, wrong number, a member account, a missing PlatformAdmin role, an unhealthy main trail, an unreadable trail list and a refused stop each end before any later write."
   - "AWS documents that deleting a trail leaves its bucket, log files and log group in place, that the deletion is irreversible, and that stop and delete run only in the trail's home region (CloudTrail user guide and CLI reference, read 2027-01-02)."
   - "UNPROVEN until step 4: user/platform-breakglass holds StopLogging and DeleteTrail (terraform/CLAUDE.md calls it full admin; a session cannot read it). A refusal prints STOP_FAILED and changes nothing."
   - "Old files can still be validated after the deletion with aws cloudtrail validate-logs and an explicit --s3-bucket; inferred from the CLI reference, not tried."
@@ -193,13 +199,31 @@ context:
   - "Overlap: PR 3858 (PLAN-folder-agents-md) edits the same folder CLAUDE.md; whichever lands second takes main in and re-runs the wording check."
   - "Red overlap: scripts.ci_rca.red_overlap reports blocked on rec-8157 (slo_breached, no shared file). Deferral: that red is known, its literal is already gone from main's scripts/personas/override_request.py, and this plan neither causes nor repairs it."
   - "Approvals at build start: none for the build session; step 4 is the operator's own paste."
-  - "Decision-scout round 1 NO_FLAGS, round 2 FLAGS_FOUND. CITE 181, 202, 235, 252, 256, 283."
+  - "Decision-scout round 1 NO_FLAGS, round 2 FLAGS_FOUND. CITE 181, 202, 235, 252, 256, 283; the plan adds 290. Serves: NS.9 3/5."
   - "Flag contradict:252 (WARN), answered: cl.8's organisation trail is one trail over every member account, and none exists yet (rec-5059). The deleted one is an account trail: trail.tf opens 'Not an organisation trail' and sets no is_organization_trail. cl.8 stands unreversed."
   - "Flag contradict:202 (NOTE), answered: the first Organization's management account is the production account, whose events and five detectors platform-security-trail carries (rec-7722). The new management account keeps its own trail from trail.tf (rec-7724). No account is left without one."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: NO_FLAGS, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165159969648", scout_input_fingerprint: "v1:238accc5eb75bb5490f4974592bc7aaee562d5e87627106775e72a8c05a9eb5e"}  # pragma: allowlist secret
   - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165165936721", scout_input_fingerprint: "v1:e8c9c18e178b7ac46cc0776d939c02963279de04b6cb498d384a2203df1a3d32"}  # pragma: allowlist secret
   - {gate: wording-check, round: 1, verdict: PASS, digest: e70a81a10fb8654ce054dda1cf3fd441b99b5958e725f46e7a1a47186f8e08e6, base: e59cb7c5b3e565bcf2bbd5de288c8ee534becf1a, selection: complete}  # pragma: allowlist secret
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 3
+    nits: 6
+    category_consistency: []
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165172384868"
+    findings:
+      - {id: "12o:verification_plan[step=3].graduation", severity: blocking, origin: mechanical, anchor: "verification_plan[step=3].graduation", subject: "VP 3 is graduation waive with the recursion reason.", disposition: fixed}
+      - {id: "5d:verification_plan[step=4].expected", severity: blocking, origin: judgement, anchor: "verification_plan[step=4].expected", subject: "The block prints BREAKGLASS_USER_OK or NOT_BREAKGLASS_USER; ADMIN_CHAIN_OK stays the role sessions' marker.", disposition: fixed}
+      - {id: "5d:verification_plan[step=4].command", severity: blocking, origin: judgement, anchor: "verification_plan[step=4].command", subject: "The approved wording adds to Block conventions that rec-7723's block runs inline.", disposition: fixed}
+      - {id: "12n:scope[terraform/organization/CLAUDE.md]", severity: nit, origin: mechanical, anchor: "scope[terraform/organization/CLAUDE.md]", subject: "execution_steps measures the folder text and names the ratchet-down; VP 3's fix_if points there.", disposition: fixed}
+      - {id: "5c:verification_plan[step=4].command", severity: nit, origin: judgement, anchor: "verification_plan[step=4].command", subject: "The block checks MASTER equals ACCOUNT before the PlatformAdmin probe.", disposition: fixed}
+      - {id: "5d:verification_plan[step=4].fix_if", severity: nit, origin: judgement, anchor: "verification_plan[step=4].fix_if", subject: "fix_if names the four missing stops and the stray-name case; the block now deletes only alarms that exist, so a second paste is safe.", disposition: fixed}
+      - {id: "5d:verification_plan[step=1].action", severity: nit, origin: mechanical, anchor: "verification_plan[step=1].action", subject: "The action names only the node and its red cases.", disposition: fixed}
+      - {id: "5d:context", severity: nit, origin: judgement, anchor: "context", subject: "The scout line carries Serves NS.9 and says the plan adds 290.", disposition: fixed}
+      - {id: "11:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "The criterion says before and after.", disposition: fixed}
+  - {gate: wording-check, round: 2, verdict: PASS, digest: 8213eb30e0ba6b8746ba9097af11a9349f861c3b33f2dd0315f89fcf48a5df30, base: 25d3e0355cb90acbc33886cb62dab8b0f407a91f, selection: complete}  # pragma: allowlist secret
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -209,7 +233,8 @@ pre_implementation_checklist:
   - The approved-text run for this sidecar is approved
 execution_steps:
   - "Write the acceptance node and its red cases first and see them fail on the current text."
-  - "Apply the sidecar's six blocks: three to terraform/organization/CLAUDE.md and the same three to AGENTS.md, so the files stay equal; change the message and docstring line in test_platform_security_alarms.py."
+  - "Apply the sidecar's eight blocks: four to terraform/organization/CLAUDE.md and the same four to AGENTS.md, so the files stay equal; change the message and docstring line in test_platform_security_alarms.py."
+  - "Measure wc -c terraform/organization/CLAUDE.md: 3,426 is the budget and the expected size. Lower, because main moved: lower its entry in ontheloop/checks/prose_budgets.yaml in the same PR (implement-scope-boundary.yaml prose_budgets_ratchet_down). Higher: stop and report."
   - "Run VP 1 to 3; open the PR with implementation_declared set; the operator reviews it on GitHub, because the folder is code-owned; merge through scripts.session.merge_pr."
   - "Post VP 4's filled block to the operator once, with the account, the user and the expected lines; post the returned lines on the merged PR."
   - "Run VP 5 and VP 6, then open the proof PR with all three rows; rec-7723 closes there."
