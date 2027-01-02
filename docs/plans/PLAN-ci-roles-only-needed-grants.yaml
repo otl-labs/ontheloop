@@ -56,11 +56,11 @@ acceptance_criteria:
   - The role of main's workflows holds no DynamoDB grant.
   - The role of pull request jobs holds no Lambda and no parameter grant, in the HCL and in the live policy.
   - Every other statement of both roles, their trust and their boundaries are unchanged; the apply changes three resources.
-  - "Covers: in read_problems, an Allow of s3:GetObject in any letter case whose resources list is not wholly quoted names from READ_PATTERNS, in the role's own document or a source document. Not covered there: a wider action (s3:Get*, s3:*), an unreadable document and a second policy on the role, which write_problems already reports."
+  - "Covers: in read_problems, an Allow of s3:GetObject in any letter case whose resources list is not wholly quoted names from READ_PATTERNS, in the role's own document or a source document. Not covered there: a wider action (s3:Get*, s3:*), an unreadable document and a second policy on the role, which write_problems already reports; and s3:ListBucket or s3:GetBucketLocation on any resource, which neither list examines today."
 verification_plan:
   - step: 1
     phase: pre-deploy
-    action: Run the three acceptance nodes and the red cases of both lists (the nodes are red on origin/main, green on HEAD).
+    action: Run the three acceptance nodes, the two other live-tree nodes and the red cases (the live-tree nodes are red on origin/main, green on HEAD).
     command: >-
       bin/venv-python -m pytest -q
       tests/checks/iam_tf/test_ci_pr_role_has_no_writer_invoke.py::test_pr_role_has_no_grant_on_the_ops_writer
@@ -69,6 +69,7 @@ verification_plan:
       tests/checks/iam_tf/test_ci_pr_role_has_no_writer_invoke.py::test_a_lambda_grant_put_back_is_named
       tests/checks/iam_tf/test_ci_pr_role_has_no_writer_invoke.py::test_a_second_policy_on_the_role_is_counted
       tests/checks/iam_tf/test_validate_ci_branch_state_fence.py::test_branch_role_reads_only_the_objects_its_jobs_read
+      tests/checks/iam_tf/test_validate_ci_branch_state_fence.py::test_branch_role_has_no_dynamodb_grant
       tests/checks/iam_tf/test_validate_ci_branch_state_fence.py::test_red_on_a_read_outside_the_list
       tests/checks/iam_tf/test_validate_ci_branch_state_fence.py::test_red_on_a_read_of_a_computed_resource
       tests/checks/iam_tf/test_validate_ci_branch_state_fence.py::test_entry_point_reports_a_read_outside_the_list
@@ -98,7 +99,8 @@ verification_plan:
     expected: Exits 0.
     fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235).
     hermetic: false
-    graduation: not-applicable
+    graduation: waive
+    graduation_waiver_reason: The step invokes scripts.validate, which the graduate partition refuses (recursion, vp-red-before.yaml); PR CI runs the fast tier on every PR.
   - step: 4
     phase: pre-deploy
     action: Read the build PR's trusted plan comment for the build head. It reads one PR's own comment, so it cannot become a standing check.
@@ -181,6 +183,16 @@ test_obligations:
     verification_step: 1
     test_selector: tests/checks/iam_tf/test_ci_pr_role_has_no_writer_invoke.py::test_pr_role_has_no_ducklake_invoke_grant
     red_green_expectation: red before (two statements), green after
+  - source: terraform/personal/oidc_ci_roles.tf
+    behavior: main's role holds no DynamoDB grant
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_validate_ci_branch_state_fence.py::test_branch_role_has_no_dynamodb_grant
+    red_green_expectation: red before (the counters statement), green after
+  - source: terraform/personal/oidc_ci_roles.tf
+    behavior: the pull request role holds no parameter grant
+    verification_step: 1
+    test_selector: tests/checks/iam_tf/test_ci_pr_role_has_no_writer_invoke.py::test_pr_role_reads_no_parameter
+    red_green_expectation: red before (the shared parameter-read document), green after
   - source: scripts/checks/iam_tf/validate_ci_branch_state_fence.py
     behavior: a read outside the list fails the check
     verification_step: 1
@@ -205,17 +217,30 @@ context:
   - "Jobs under the pull request role use S3 alone: ci.yml terraform-validate (provider mirror), terraform-apply-sandbox.yml ducklake-artifacts (build inputs, package upload) and advisory-status (convergence record)."
   - "The counters grant has no workflow caller; the one script that writes that table is run by hand under another identity."
   - "Kept on main's role, each with a live caller: S3List, both S3 writes, the /agent-platform/* parameter reads, the Claude token read, the DuckLake, telemetry and smoke invokes, and the CloudWatch and SNS reads."
-  - "Prototype on 495cd636d (not evidence): the three acceptance nodes go red to green and tests/checks/iam_tf passes (2,018)."
+  - "Prototype on 495cd636d (not evidence): the live-tree nodes go red to green and tests/checks/iam_tf passes."
   - "PLAN-pr-role-no-writer-invoke is replaced by this plan. Its planner releases rec-4205 from it by an amendment PR (post-merge-proof.yaml remedies); the build starts after that merges."
   - "persona-telemetry-send's own storage check reads the wording of an AWS answer (src/common/ducklake_telemetry_staged_store.py:29), so the change adds no Deny and step 7 reads that check's result."
   - "red_overlap, 2027-01-02: blocked by rec-8157 (slo_breached, no shared file). Deferral: the red is already repaired on main by 45ca3e49b (PR 4326), its acceptance passes on this head, and main's full runs have been green since 2027-01-02 11:15Z; only the rec's closure is outstanding."
-  - "Decision-scout round 1 (0ac83fb5f): NO_FLAGS; CITE 84, 143, 277, 285, 291, 329."
+  - "Decision-scout round 1 (0ac83fb5f): NO_FLAGS; CITE 84, 143, 277, 285, 291, 329. Decisions triaged: 286. Roadmap items intersected: 3; CONFLICT: 0; RELATED: 3. Serves: none 1/5."
 gate_rounds:
   - gate: decision-scout
     round: 1
     verdict: NO_FLAGS
     gate_run_id: https://github.com/otl-labs/ontheloop/runs/165065580164
     scout_input_fingerprint: "v1:4753fb63fb95b78a4e97525f7064d83ea260ab10a93f93a546a9c72257dad3c3"
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 1
+    nits: 5
+    gate_run_id: https://github.com/otl-labs/ontheloop/runs/165117054081
+    findings:
+      - {id: "12o:verification_plan[step=3].graduation", severity: blocking, origin: mechanical, anchor: "verification_plan[step=3].graduation", subject: "step 3 is a scripts.validate command, so it is waived with that reason, not not-applicable", disposition: fixed}
+      - {id: "5d:verification_plan[step=7]", severity: nit, origin: judgement, anchor: "verification_plan[step=7]", subject: "Outside tool: the simulate command was run and refused (the session user lacks iam:SimulatePrincipalPolicy); AWS documents no fixed wording, so step 7 settles it on the first run", disposition: build-note}
+      - {id: "5d:verification_plan[step=7].command", severity: nit, origin: judgement, anchor: "verification_plan[step=7].command", subject: "Outside tool: the created filter was run with two full timestamps and returned 43 and 4 runs, so GitHub reads it; the whole step printed JOBS_OK on a past run", disposition: build-note}
+      - {id: "12c-1:test_obligations", severity: nit, origin: judgement, anchor: "test_obligations", subject: "two rows added, and a standing test for the DynamoDB grant", disposition: fixed}
+      - {id: "5c:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "the not-covered clause names ListBucket and GetBucketLocation", disposition: applied-wording}
+      - {id: "7:context", severity: nit, origin: judgement, anchor: "context", subject: "the scout's Serves line is in context", disposition: applied-wording}
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
@@ -224,7 +249,7 @@ pre_implementation_checklist:
   - Acceptance criteria understood and verifiable
   - PR 4183, PR 4324 and PR 3909 are merged and applied, and rec-4205 is released from the replaced plan
 execution_steps:
-  - "Tests first: tests/checks/iam_tf/test_ci_pr_role_has_no_writer_invoke.py (through the scripts.checks.iam_tf parsers; a lambda action in any letter case, a wildcard action or a second policy on the role is named) and the read-list tests; see the three live-tree nodes fail."
+  - "Tests first: tests/checks/iam_tf/test_ci_pr_role_has_no_writer_invoke.py (through the scripts.checks.iam_tf parsers; a lambda action in any letter case, a wildcard action or a second policy on the role is named) and the read-list tests; see the live-tree nodes fail. One of them asserts that main's role holds no DynamoDB action."
   - "scripts/checks/iam_tf/validate_ci_branch_state_fence.py -- READ_PATTERNS beside WRITE_PATTERNS, read_problems() beside write_problems(), both in the entry point, docstring and heading."
   - "terraform/personal/oidc_ci_roles.tf -- main's role: S3Read becomes S3ReadJobInputs with the five resources, DynamoDBCounters goes, and the fence comment that names S3Read follows. Pull request role: the two DuckLakeInvokeCI statements, source_policy_documents and its comment go; description reads 'GitHub Actions CI (PR context via OIDC): convergence record read, catalog client and package artifacts'. The main role's statements of the same names stay."
   - "docs/contracts/terraform-personal-cd.yaml -- capability_split drops ', DuckLake invoke'; one amendment_log row."
