@@ -686,3 +686,8 @@ def test_dq_check_dispatch_through_the_handler(monkeypatch):
         monkeypatch.setattr(h.dq, "run_check", lambda con, check, e=exc: (_ for _ in ()).throw(e))
         with pytest.raises(h.dq.DqCheckInputError if kind == "dq" else ValueError):
             h.action_dq_check(call, CountCon())
+
+
+def test_live_columns_is_served_from_the_ops_catalog(monkeypatch):
+    monkeypatch.setattr(h.live, "read_live_columns", lambda _con: {"t": {}})
+    assert h.action_live_columns({}, CountCon()) == {"ok": True, "meta_schema": h.META_SCHEMA, "tables": {"t": {}}}

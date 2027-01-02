@@ -213,3 +213,26 @@ class TestAssertRecord:
         with patch(f"{MAIN}.read_convergence_record", side_effect=RuntimeError("denied")):
             assert probes.main_assert_record("green", s3_client=object()) == 2
         assert capsys.readouterr().out.count("UNMEASURABLE") == 5
+
+
+@pytest.mark.parametrize(
+    ("findings", "code", "line"),
+    [
+        ((), 0, "assert_columns_match OK"),
+        (("ops.t: column a is declared, not live",), 1, "ops.t: column a is declared, not live"),
+    ],
+)
+def test_assert_columns_match_exit_follows_the_findings(
+    findings: tuple[str, ...], code: int, line: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from src.common.ducklake_column_drift import ColumnDrift
+
+    with patch.object(probes, "measure", return_value=ColumnDrift(findings, ())):
+        assert probes.main_assert_columns_match() == code
+    assert line in capsys.readouterr().out
+
+
+def test_assert_columns_match_is_unmeasurable_when_a_read_fails(capsys: pytest.CaptureFixture[str]) -> None:
+    with patch.object(probes, "measure", side_effect=RuntimeError("refused")):
+        assert probes.main_assert_columns_match() == 2
+    assert "UNMEASURABLE: RuntimeError: refused" in capsys.readouterr().out
