@@ -1,0 +1,119 @@
+schema_version: 7
+slug: type-check-starts-beside-other-checks
+intent: >-
+  Broad pull requests run close to the 270-second limit on their checks other than tests, and the blocking type check spends about 20 of
+  those seconds waiting for one process while three processors are idle. This plan starts that process right after the tests, beside the
+  checks that run before it. The order of the checks, their verdicts and the limit stay as they are.
+plan_type: IMPLEMENTATION
+implementation_declared: false
+verification_tier: V2
+plan_path: docs/plans/PLAN-type-check-starts-beside-other-checks.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8244 (High, ws-ci-reform). No tier_item criterion is claimed.
+closes_criteria: []
+cites: ["dec:55", "dec:161", "dec:182", "dec:208", "dec:235", "dec:331"]
+amends: []
+introduces: []
+scope:
+  - file: scripts/validate.py
+    action: Modify
+    purpose: >-
+      The --pre loop takes its steps through the repository steps' with_early_reads (rec-8243) where that module ships, and from the
+      registry as today where it does not. One line changes and none is added, because a saved check holds this file to 320 code lines.
+    new_imports: []
+  - file: tests/checks/test__repository_steps.py
+    action: Modify
+    purpose: >-
+      One added test (two cases) -- a --pre run starts the type check after pytest_diff and before the first check when the check is in the
+      sequence, never otherwise, and dispatches every step in the registry's order.
+bundled_recommendations: [rec-8244]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One process starts earlier in an existing run; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A --pre run starts the blocking type check's process after the test run and before its first check.
+  - Every step runs in the same order as before, and the type check still reports at its own turn.
+  - The full tier and a project without the repository steps module start nothing early.
+  - No check, baseline, limit, allowance, test, workflow or job is removed, loosened or moved.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The fast tier starts the type check between the tests and the first check, and keeps the order of its steps.
+    command: bin/venv-python -m pytest tests/checks/test__repository_steps.py::TestEarlyReads::test_the_type_check_starts_after_the_tests_and_before_the_first_check -q --no-cov
+    expected: exit 0. Red before - the named test does not exist, so pytest exits 4.
+    fix_if: the type check starts beside the tests, after the first check or not at all, or a step moves
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: fast-tier-starts-the-type-check-early
+  - step: 2
+    phase: pre-deploy
+    action: The standing tests of the fast tier pass with no existing assertion changed.
+    command: bin/venv-python -m pytest tests/validate tests/checks/test__repository_steps.py tests/checks/typing -q --no-cov -n 4
+    expected: exit 0, no failures
+    fix_if: an existing test fails; fix the code, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole test folders and files that every full run executes; a saved check would repeat them.
+  - step: 3
+    phase: pre-deploy
+    action: scripts/validate.py stays within the saved check's 320 code lines.
+    command: bin/venv-python -c 'import pathlib; n = len([x for x in pathlib.Path("scripts/validate.py").read_text().splitlines() if x.strip() and not x.strip().startswith("#")]); print(n); assert n <= 320'
+    expected: exit 0, and a number of at most 320
+    fix_if: the change adds a line; keep it to the one changed line
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The saved check validate-attributes-label-to-check-net-zero already holds the same ceiling.
+  - step: 4
+    phase: pre-deploy
+    action: The fast tier on this branch.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails on a file this plan changes
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal).
+test_obligations:
+  - source: scripts/validate.py
+    behavior: the type check's process starts after the tests and before the first check, and the steps keep their order
+    verification_step: 1
+    test_selector: tests/checks/test__repository_steps.py::TestEarlyReads::test_the_type_check_starts_after_the_tests_and_before_the_first_check
+    red_green_expectation: red before (the loop starts nothing early), green after
+constraints:
+  - Nothing is loosened - the type check's baseline and verdict, the 270 seconds and the test allowance stay (Decisions 161, 182, 208, 235).
+  - No workflow or job changes. No file of PR 4204 is touched.
+  - This build starts after rec-8243's and rec-8237's have merged - the first supplies with_early_reads, the second edits the same file.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator choice: Benjamin 2026-12-30 00:14Z, project thread: 'Cut checks, then adjust for speed', then 'write the plan'. The limit stays 270 s for everyone (his choice of 2027-01-01). This plan cuts waiting by that choice and opens no new fork."
+  - "GitHub: validate_mypy_changed took 19.0 s on run 53317299917 and 23.7 s on run 53321578403 (PR 4204, 458 files read). The expected saving there is that wait less about half a second. It is not measured on GitHub; the build's own pr-validate run shows it."
+  - >-
+    How it fits in scripts/validate.py: the saved check validate-attributes-label-to-check-net-zero holds the file to 320 code lines. Main had
+    316 before these savings and has 320 since rec-8237 was built (fa1dc75b). This plan only replaces the loop's line: `for step in
+    repository.with_early_reads(registry.pre_sequence()) if repository else registry.pre_sequence():`.
+  - "Why after the tests and not beside them: the test run uses all four processors, and PR 4204's test half stands at 1,097 of 1,110 s."
+  - "Builds after rec-8243 (plan merged, d9f1fe944). Its build notes make with_early_reads a generator, so that nothing starts before the tests end, and make start_early do nothing when the file list cannot be worked out. Step 1 here fails if the first of these is missing."
+  - "Two recs because both files in one plan were predicted to breach the test allowance. This scope is breadth_waived, declared here."
+  - "Tested prototype, with rec-8243's half in it: /mnt/project-files/slow-runner-limit/rec-8243-draft/prototype-with-rec-8244.diff (project folder, not in the repository)."
+  - "Saved checks that name the edited test file stay as they are: repository-steps-never-stop-silently, repository-steps-reach-their-own-bodies and terraform-only-mode-keeps-its-verdict are kept. tests/validate kept: the added test sits with the repository steps because it is about what they start."
+  - "PLAN-verifier-harness-deleted (not built yet) edits scripts/validate.py for another reason; whichever builds second brings main in first and counts the 320 lines again."
+  - "red_overlap 2027-01-02: blocked on age only, nothing shared. Deferral: rec-8157 was fixed by PR 4326 (45ca3e49b); only its closing is left."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Confirm that rec-8243 and rec-8237 are merged; stop if not.
+  - Write the added test; see it fail.
+  - Change the loop's line in scripts/validate.py; see the test pass.
+  - Break step -- try to make a step move, or the type check start in the full tier or beside the tests.
+  - Execute Verification Plan -- run each step; loop until pass
+  - Graduation walk for step 1 -- write its entry under ontheloop/verification_registry/entries/ as the implement skill says
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says
+  - 'Report: what was implemented and verification results, with the non-test seconds and machine of the pull request''s own run'
+rollback: Revert the merge; the type check starts at its own turn again and no verdict changes.
