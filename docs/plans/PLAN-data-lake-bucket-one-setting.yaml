@@ -17,9 +17,12 @@ cites:
 - dec:202
 - dec:224
 - dec:238
+- dec:244
 - dec:252
+- dec:275
 - dec:279
 - dec:290
+- dec:295
 - dec:301
 - dec:330
 scope:
@@ -31,7 +34,8 @@ scope:
   action: Modify
   purpose: 'One flow-style row for the setting (type mapping, project_file only, layers.by otl-252#c3, exports DATA_LAKE_BUCKET)
     and one amendment_log row. The file stands 1 line under its 500, so clouds.aws.region''s row above it becomes flow style
-    too, its parsed value unchanged. Not gated wording: Decision 279''s list names its files key''s target, not this file.'
+    too, its parsed value unchanged. Bytes: 43,365 today, 44,206 in the prototype, against 49,152 (Decision 275). Not gated
+    wording: Decision 279''s list names its files key''s target, not this file.'
 - file: ontheloop/settings/current_homes.yaml
   action: Modify
   purpose: The setting's row, resolved.
@@ -362,7 +366,12 @@ verification_plan:
 - step: 2
   phase: pre-deploy
   action: The reader, the action, the check's other rules, and every job that needs the bucket names its environment.
-  command: bin/venv-python -m pytest -q tests/test_data_lake_bucket.py tests/checks/ci_guards/test_validate_data_lake_bucket_setting.py::test_a_tree_that_reads_the_setting_passes
+  command: bin/venv-python -m pytest -q tests/test_data_lake_bucket.py::test_every_job_that_needs_the_bucket_names_its_environment
+    tests/test_data_lake_bucket.py::test_a_named_environment_reads_the_setting_and_wins_over_the_job tests/test_data_lake_bucket.py::test_a_job_value_the_setting_does_not_hold_raises
+    tests/test_data_lake_bucket.py::test_no_environment_and_no_job_value_raises tests/test_data_lake_bucket.py::test_an_unknown_environment_raises
+    tests/test_data_lake_bucket.py::test_the_deploy_gate_refuses_an_unset_bucket tests/test_data_lake_bucket.py::test_the_action_exports_the_named_environments_bucket
+    tests/test_data_lake_bucket.py::test_the_action_exports_no_bucket_when_no_environment_is_named tests/test_data_lake_bucket.py::test_the_action_fails_closed_on_an_unknown_environment
+    tests/test_data_lake_bucket.py::test_the_action_passes_its_input_to_the_script tests/checks/ci_guards/test_validate_data_lake_bucket_setting.py::test_a_tree_that_reads_the_setting_passes
     tests/checks/ci_guards/test_validate_data_lake_bucket_setting.py::test_a_listed_file_may_name_it_and_a_stale_entry_fails
     tests/checks/ci_guards/test_validate_data_lake_bucket_setting.py::test_a_setting_that_disagrees_with_terraform_or_the_ci_reader_fails
     tests/checks/ci_guards/test_validate_data_lake_bucket_setting.py::test_a_workflow_that_sets_the_variable_itself_fails
@@ -432,17 +441,36 @@ verification_plan:
   graduation_waiver_reason: One behaviour of one script, run in every full tier.
 - step: 6
   phase: pre-deploy
+  action: 'Every declaration the change needs is in place: the setting''s two rows, the variable, the new module''s release
+    class and its dated note, and the check''s failure category.'
+  command: "bin/venv-python -c \"\nimport sys\nfrom scripts.checks.ci_guards.validate_ci_rca_taxonomy import validate_ci_rca_taxonomy\
+    \ as t\nfrom scripts.checks.contracts.validate_environment_reads import validate_environment_reads as e\nfrom scripts.checks.contracts.validate_project_configuration\
+    \ import validate_project_configuration as p\nfrom scripts.checks.contracts.validate_release_classification import validate_release_classification\
+    \ as r\nfailed = []\nfor check in (p, e, r, t):\n    check(failed)\nprint('DECLARATIONS_FAILED', failed)\nsys.exit(1 if\
+    \ failed else 0)\n\" && bin/venv-python -m scripts.checks.contracts.release_table --path scripts/data_lake_bucket.py |\
+    \ grep -w core_engine"
+  expected: 'exit 0; DECLARATIONS_FAILED [] and the module''s core_engine line. Before the build: the release table reads
+    repository_only, exit 1'
+  fix_if: 'a check is listed: add the row it names'
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: Both tiers run these four checks already.
+- step: 7
+  phase: pre-deploy
   action: On the build PR's final head, terraform-validate used the provider mirror, which proves the setting, the action
     and the gate script together on a real runner. Run it once that job has ended.
   command: 'J=$(gh api "repos/otl-labs/ontheloop/commits/$(git rev-parse HEAD)/check-runs?check_name=terraform-validate" --jq
-    ''.check_runs[0].id'') && gh api "repos/otl-labs/ontheloop/actions/jobs/$J/logs" | grep -oE ''provider-mirror: (ACTIVE|DEGRADED).*''
-    | grep -v ''\$'' | sort -u | tee /dev/stderr | grep -q ''^provider-mirror: ACTIVE'''
-  expected: 'exit 0; one line, provider-mirror: ACTIVE with both provider versions'
+    ''.check_runs[0].id'') && L=$(gh api "repos/otl-labs/ontheloop/actions/jobs/$J/logs") && echo "JOB_HAS_THE_NAME $(grep
+    -c '' DATA_LAKE_BUCKET: [a-z]'' <<< "$L")" && grep -oE ''provider-mirror: (ACTIVE|DEGRADED).*'' <<< "$L" | grep -v ''[\$]''
+    | sort -u && grep -q '' DATA_LAKE_BUCKET: [a-z]'' <<< "$L" && grep -q ''provider-mirror: ACTIVE (kislerdm/neon [0-9]''
+    <<< "$L"'
+  expected: 'exit 0; JOB_HAS_THE_NAME 1 or more, then provider-mirror: ACTIVE with both provider versions. Before the build:
+    JOB_HAS_THE_NAME 0, ACTIVE by the fixed name, exit 1'
   fix_if: 'DEGRADED with DATA_LAKE_BUCKET unset: the job names no environment. Any other reason: the gate''s own, unrelated
     to this change; re-run the job once'
   hermetic: false
   graduation: not-applicable
-- step: 7
+- step: 8
   phase: post-deploy
   action: 'Each scheduled or push-started workflow that uses the bucket has a green run on a commit that holds the merge:
     two hourly readers of the convergence record, the smoke, the two deploys (the gate reads deploy records in every run)
@@ -468,11 +496,56 @@ test_obligations:
   verification_step: 1
   test_selector: tests/checks/ci_guards/test_validate_data_lake_bucket_setting.py::test_the_repository_passes
   red_green_expectation: red before, green after
+- source: docs/contracts/project-configuration.yaml
+  behavior: The setting is declared, so the settings reader serves it.
+  verification_step: 1
+  test_selector: tests/checks/ci_guards/test_validate_data_lake_bucket_setting.py::test_the_repository_passes
+  red_green_expectation: red before, green after
+- source: ontheloop/settings/current_homes.yaml
+  behavior: The setting's resolved home is recorded.
+  verification_step: 6
+  command: "bin/venv-python -c \"\nimport sys\nfrom scripts.checks.ci_guards.validate_ci_rca_taxonomy import validate_ci_rca_taxonomy\
+    \ as t\nfrom scripts.checks.contracts.validate_environment_reads import validate_environment_reads as e\nfrom scripts.checks.contracts.validate_project_configuration\
+    \ import validate_project_configuration as p\nfrom scripts.checks.contracts.validate_release_classification import validate_release_classification\
+    \ as r\nfailed = []\nfor check in (p, e, r, t):\n    check(failed)\nprint('DECLARATIONS_FAILED', failed)\nsys.exit(1 if\
+    \ failed else 0)\n\" && bin/venv-python -m scripts.checks.contracts.release_table --path scripts/data_lake_bucket.py |\
+    \ grep -w core_engine"
+  red_green_expectation: the change without this row fails the step (tried 2027-01-02), green with it
+- source: docs/contracts/environment-reads.yaml
+  behavior: The variable that scripts read is declared.
+  verification_step: 6
+  command: "bin/venv-python -c \"\nimport sys\nfrom scripts.checks.ci_guards.validate_ci_rca_taxonomy import validate_ci_rca_taxonomy\
+    \ as t\nfrom scripts.checks.contracts.validate_environment_reads import validate_environment_reads as e\nfrom scripts.checks.contracts.validate_project_configuration\
+    \ import validate_project_configuration as p\nfrom scripts.checks.contracts.validate_release_classification import validate_release_classification\
+    \ as r\nfailed = []\nfor check in (p, e, r, t):\n    check(failed)\nprint('DECLARATIONS_FAILED', failed)\nsys.exit(1 if\
+    \ failed else 0)\n\" && bin/venv-python -m scripts.checks.contracts.release_table --path scripts/data_lake_bucket.py |\
+    \ grep -w core_engine"
+  red_green_expectation: the change without this row fails the step (tried 2027-01-02), green with it
 - source: scripts/data_lake_bucket.py
   behavior: No caller gets an environment's bucket by leaving something out.
   verification_step: 2
   test_selector: tests/test_data_lake_bucket.py::test_a_job_value_the_setting_does_not_hold_raises
   red_green_expectation: red before, green after
+- source: config/release/classification_rows.yaml
+  behavior: The new module has a release class.
+  verification_step: 6
+  command: "bin/venv-python -c \"\nimport sys\nfrom scripts.checks.ci_guards.validate_ci_rca_taxonomy import validate_ci_rca_taxonomy\
+    \ as t\nfrom scripts.checks.contracts.validate_environment_reads import validate_environment_reads as e\nfrom scripts.checks.contracts.validate_project_configuration\
+    \ import validate_project_configuration as p\nfrom scripts.checks.contracts.validate_release_classification import validate_release_classification\
+    \ as r\nfailed = []\nfor check in (p, e, r, t):\n    check(failed)\nprint('DECLARATIONS_FAILED', failed)\nsys.exit(1 if\
+    \ failed else 0)\n\" && bin/venv-python -m scripts.checks.contracts.release_table --path scripts/data_lake_bucket.py |\
+    \ grep -w core_engine"
+  red_green_expectation: the change without this row fails the step (tried 2027-01-02), green with it
+- source: docs/contracts/release-classification.yaml
+  behavior: The rows' change is dated.
+  verification_step: 6
+  command: "bin/venv-python -c \"\nimport sys\nfrom scripts.checks.ci_guards.validate_ci_rca_taxonomy import validate_ci_rca_taxonomy\
+    \ as t\nfrom scripts.checks.contracts.validate_environment_reads import validate_environment_reads as e\nfrom scripts.checks.contracts.validate_project_configuration\
+    \ import validate_project_configuration as p\nfrom scripts.checks.contracts.validate_release_classification import validate_release_classification\
+    \ as r\nfailed = []\nfor check in (p, e, r, t):\n    check(failed)\nprint('DECLARATIONS_FAILED', failed)\nsys.exit(1 if\
+    \ failed else 0)\n\" && bin/venv-python -m scripts.checks.contracts.release_table --path scripts/data_lake_bucket.py |\
+    \ grep -w core_engine"
+  red_green_expectation: the change without this row fails the step (tried 2027-01-02), green with it
 - source: .github/actions/aws-region/action.yml
   behavior: The environment a job names reaches the script.
   verification_step: 2
@@ -709,6 +782,37 @@ test_obligations:
   verification_step: 1
   test_selector: tests/checks/ci_guards/test_validate_data_lake_bucket_setting.py::test_the_repository_passes
   red_green_expectation: red before, green after
+- source: ontheloop/ci_rca/taxonomy.yaml
+  behavior: The check's failure has a category.
+  verification_step: 6
+  command: "bin/venv-python -c \"\nimport sys\nfrom scripts.checks.ci_guards.validate_ci_rca_taxonomy import validate_ci_rca_taxonomy\
+    \ as t\nfrom scripts.checks.contracts.validate_environment_reads import validate_environment_reads as e\nfrom scripts.checks.contracts.validate_project_configuration\
+    \ import validate_project_configuration as p\nfrom scripts.checks.contracts.validate_release_classification import validate_release_classification\
+    \ as r\nfailed = []\nfor check in (p, e, r, t):\n    check(failed)\nprint('DECLARATIONS_FAILED', failed)\nsys.exit(1 if\
+    \ failed else 0)\n\" && bin/venv-python -m scripts.checks.contracts.release_table --path scripts/data_lake_bucket.py |\
+    \ grep -w core_engine"
+  red_green_expectation: the change without this row fails the step (tried 2027-01-02), green with it
+- source: ontheloop/verification_registry/entries/terraform-mirror-sync-resolved-profile.yaml
+  behavior: The sync script reads the setting and still resolves its profile.
+  verification_step: 4
+  command: 'bin/venv-python -c "
+
+    import subprocess, sys, yaml
+
+    spec = yaml.safe_load(open(''ontheloop/verification_registry/entries/terraform-mirror-sync-resolved-profile.yaml''))[''check_spec''][''command'']
+
+    held = ''data_lake_bucket.sandbox'' in spec[-1]
+
+    print(''CARRIED'', held, ''EXIT'', subprocess.run(spec).returncode)
+
+    sys.exit(0 if held and subprocess.run(spec).returncode == 0 else 1)
+
+    "'
+  red_green_expectation: red before (the entry does not hold the setting), green after
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Scripts and workflows that exist already read a bucket's name from a setting; nothing new takes items
+    from a source and acts on each.
 constraints:
 - 'Out of scope: config/config.personal.yaml (rec-6117), terraform/, the function packages (rec-7872, built), SIT''s backend
   file and convergence key (rec-5028), persona-verdict.yml and the two terraform-github workflows, whose guards pin their
@@ -719,14 +823,17 @@ constraints:
 - DATA_LAKE_BUCKET never carries an account id or a secret; the two names are already public in terraform/ (Decision 290).
 - No rescue agents or workaround loops (Decision 55).
 context:
-- 'Prototype for the build: the whole diff, made on main 0776edf49 and tried in full, is handed over by the coordinator. Take
-  it as the pattern, not as line numbers.'
+- 'Decision scout round 1: FLAGS_FOUND with one NOTE (Decision 275 asks for bytes as well as lines: answered in the contract''s
+  scope row). CITE: 162, 224, 244, 252, 275, 279, 295, 301.'
+- 'Prototype for the build: the whole diff, made on main 5a16e8eba with every test file it changes passing, is handed over
+  by the coordinator. Take it as the pattern, not as line numbers.'
 - 'Order: the build starts after PR 4324 (rec-7700), which rewrites four of the workflows, two of the actions, ducklake_artifacts.py,
   _world.py and the same contract rows, and after PR 4204, which edits project-configuration.yaml and deploy_gate.py. A job
   PR 4324 adds or renames is covered by step 2''s job test. If rec-8170 has removed scripts/ops/drain_glue_orphan/ by then,
   its rows here fall away.'
-- PR 3909 also edits build_lambda_deploy.py, ducklake_artifacts.py and its test; PR 3858 edits only guidance files. Whichever
-  lands second takes main in.
+- PR 3909 also edits build_lambda_deploy.py, ducklake_artifacts.py and its test; PR 3858 edits only guidance files. rec-8189
+  (PR 4348) shares no file; rec-8146 shares ci.yml and taxonomy.yaml, other lines. Both go first, being smaller; their prototypes
+  apply cleanly on this one. Whichever lands second takes main in.
 - 'Ownership: agreed with Release Prep on 2026-12-31 (the settings row) and 2027-01-02 (this shape). The coordinator asks
   them for the turn on the two classification files, and for the one-step edit of ci.yml, when the build is ready.'
 - 'The build PR needs the operator''s GitHub review (CODEOWNERS owns the workflows, the actions and several scripts): ask
@@ -754,7 +861,12 @@ context:
 - 'Size: reconcile.yml and terraform-apply-sandbox.yml stand a few lines under their caps, so a named environment is one line,
   `with: {environment: sandbox}`. tests/ci/test_deploy_gate.py is at 491 of 500: its unset-bucket case sits in tests/test_data_lake_bucket.py.
   Nothing needs a raise.'
-gate_rounds: []
+gate_rounds:
+- gate: decision-scout
+  round: 1
+  verdict: FLAGS_FOUND
+  gate_run_id: https://github.com/otl-labs/ontheloop/runs/165094602674
+  scout_input_fingerprint: v1:51f950a81ff92d12f78d4169b14a6843ec76abb3856f1aec09a438adc72a1806
 pre_implementation_checklist:
 - Branch confirmed not on main
 - docs/PROJECT_CONTEXT.md read
@@ -767,8 +879,9 @@ execution_steps:
   the aws-region input.
 - 'Add the check, its manifest Entry, its taxonomy row and its tests. Run it: it lists every file still to change.'
 - 'Change the actions, workflows and scripts in that list, one environment: sandbox per job, as the prototype does.'
-- Update the tests, the saved check and the two classification files; ruff, then steps 1 to 5.
-- Open the PR, run step 6 on its head, and ask for the review on the final head. Ask the coordinator before merging.
-- After the merge run step 7 within three days and record its output in the proof PR.
+- Update the tests, the saved check and the two classification files; ruff, then steps 1 to 6.
+- Open the PR, run step 7 on its head, and ask for the review on the final head. Ask the coordinator before merging.
+- 'After the merge run step 8 within three days and record it in the proof file. The build PR carries no Resolves trailer
+  (post-merge-proof.yaml); the proof PR carries Resolves: rec-7873, rec-2666.'
 - 'Report: what was implemented, and the verification results.'
 rollback: Revert the PR. Nothing stored changes, and the names are the same on both sides.
