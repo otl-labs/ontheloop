@@ -151,12 +151,8 @@ class TestPriorityQueueSourceCache:
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="unavailable"),
-            patch(
-                "scripts.preflight.session_history.read_session_history",
-                return_value={"status": "empty", "window_days": 2, "recent_sessions": [], "last_session": ""},
-            ),
             patch("scripts.preflight.recs_cache._count_recommendations_reader", return_value=(0, 0, 0, [])),
             patch("scripts.preflight.priority_queue.read_priority_queue", return_value=[]),
             patch(
@@ -189,12 +185,8 @@ class TestSyncCollapse:
         patches = [
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("agent/test", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
-            patch(
-                "scripts.preflight.session_history.read_session_history",
-                return_value={"status": "empty", "window_days": 2, "recent_sessions": [], "last_session": ""},
-            ),
             # Phase B / pre-Phase-A subprocess users -- patch by name so main() never
             # shells out to real git (tests/CLAUDE.md isolation: no real subprocess in unit tests).
             patch("scripts.preflight.env_git._get_recent_main_commits", return_value=[]),
@@ -317,12 +309,8 @@ class TestVerbDedup:
             patch("scripts.sync.ops.warm_sync", return_value=warm_sync_rows),
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("agent/test", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
-            patch(
-                "scripts.preflight.session_history.read_session_history",
-                return_value={"status": "empty", "window_days": 2, "recent_sessions": [], "last_session": ""},
-            ),
             # Patch subprocess users by name so the verb-count assertions are not perturbed
             # by real git calls (tests/CLAUDE.md isolation: no real subprocess in unit tests).
             patch("scripts.preflight.env_git._get_recent_main_commits", return_value=[]),
@@ -365,12 +353,8 @@ class TestErrorPropagation:
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("agent/test", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
-            patch(
-                "scripts.preflight.session_history.read_session_history",
-                return_value={"status": "empty", "window_days": 2, "recent_sessions": [], "last_session": ""},
-            ),
             patch("scripts.preflight.priority_queue.read_priority_queue", side_effect=SystemExit(1)),
             patch(
                 "scripts.preflight.context_docs.read_context_files",

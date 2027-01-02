@@ -1,4 +1,4 @@
-"""Recurrence and bypass alert concern for session_preflight."""
+"""The fast tier's budget alerts for session_preflight: bypasses and breaches filed in the last 7 days."""
 
 from __future__ import annotations
 
@@ -11,52 +11,6 @@ from src.common.ducklake_reader_client import DuckLakeReader
 
 BUDGET_BYPASS_ALERT_THRESHOLD = 3
 BUDGET_ALERT_WINDOW_DAYS = 7
-
-
-def _derive_forward_fix_recursion(rows: list[dict], since_ts: str) -> list[dict]:
-    """Client-side `forward_fix_recursion` verb: files with >=3 ci_rca recs since *since_ts*."""
-    cutoff = _common._parse_ts_utc(since_ts)
-    if cutoff is None:
-        return []
-    counts: dict[str, int] = {}
-    for r in rows:
-        if r.get("source") != "ci_rca":
-            continue
-        ts = _common._row_ts(r)
-        if ts is None or ts <= cutoff:
-            continue
-        counts[r.get("file") or ""] = counts.get(r.get("file") or "", 0) + 1
-    return [{"file": f, "cnt": c} for f, c in counts.items() if c >= 3]
-
-
-def _check_forward_fix_recursion(cache_rows: object = _common._READER_SENTINEL) -> dict | None:
-    """Return alert dict when >=3 ci-rca recs targeting the same file appear in the last 24h.
-
-    cache_rows (neon-egress-reduction D4): a supplied row list is served via
-    _derive_forward_fix_recursion (zero reader call); a supplied None -> degrade to None. Omitted
-    (sentinel) -> reader path. Returns None when no recursion is detected or the warehouse is
-    unreachable.
-    """
-    cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%d %H:%M:%S")
-
-    if cache_rows is not _common._READER_SENTINEL:
-        if cache_rows is None:
-            return None
-        rows = _derive_forward_fix_recursion(cache_rows, cutoff)  # type: ignore[arg-type]
-    else:
-        try:
-            rows = cast(DuckLakeReader, _common._make_reader()).named("forward_fix_recursion", since_ts=cutoff)
-        except Exception:  # noqa: BLE001
-            return None
-
-    if not rows:
-        return None
-    first = rows[0]
-    try:
-        count = int(first.get("cnt", 3))
-    except (ValueError, TypeError):
-        count = 3
-    return {"file": first.get("file", ""), "count": count, "threshold": 3}
 
 
 def _derive_budget_bypass_recent(rows: list[dict], *, now: datetime | None = None) -> list[dict]:
