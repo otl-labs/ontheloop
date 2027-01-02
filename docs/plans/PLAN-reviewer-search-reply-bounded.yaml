@@ -1,0 +1,145 @@
+schema_version: 7
+slug: reviewer-search-reply-bounded
+intent: >-
+  A reviewer that searches the repository gets a reply of bounded size that still tells it every place to look. Today a search can return
+  over 100 KB, mostly lines of old plans, and that text stays in the model's context for the rest of the review. After this
+  change a large reply shows whole files' matches, the folders with the fewest matching files first, and names the other matching files with
+  their match counts. A small search stays as it is, and a search never ends a review because its reply is large (rec-8256).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-reviewer-search-reply-bounded.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8256 (Medium, ws-agents-in-github). No tier_item is claimed.
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+  - file: src/persona_backends/repo_read.py
+    action: Modify
+    purpose: >-
+      ReadTree._search only, with module constants SEARCH_LINE_CHARS 300, SEARCH_REPLY_BYTES 16384 and SEARCH_NAMES_BYTES 8192, and one
+      sentence in tool_spec that says what a large reply holds. The walk keeps, per matching file, its path, match count and rendered
+      size, never its lines, so memory stays small. When every match fits the byte cap and max_search_results, the reply is every match in folder
+      order, as today. Otherwise files are ordered by how many files of their own folder match, fewest first, then by path; each
+      file whose matches all fit in what is left is re-read and shown whole; the others are named as "path (count)" under one note line, up
+      to the names cap, and a last line counts what is still left. When no file fits, the first is shown from its first match and its remaining matches are counted.
+      A line longer than the line cap is cut to that length around its first match and marked. No folder of this repository is named in
+      the code. Standard library only, as the file is today; 266 to about 318 of 500 SLOC.
+  - file: tests/persona_backends/test_repo_read.py
+    action: Modify
+    purpose: The six added tests that step 1 names; no existing assertion changes.
+bundled_recommendations: [rec-8256]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: It shapes one tool reply inside one review run; nothing is taken from a queue or stored.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - A read_tree search reply is never longer than 16384 bytes of matches plus 8192 bytes of file names plus its note lines.
+  - In a reply that leaves matches out, each matching file is shown with all its matches, or named with its match count, or counted in the last line.
+  - A search whose matches fit the byte cap and max_search_results returns every match in folder order, as it does today, except that a line over 300 characters is cut around its match and marked.
+  - "Covers: a search of a whole tree, of one folder and of one file; a line over the line cap with its match at the start, in the middle and at the end; a single file whose matches exceed the caps; more matching files than the names cap holds. Not covered: a second match further along a cut line, which the reviewer sees by reading that line; read_input's own search over a named input, the list operation and the read operation, which are unchanged."
+  - Reviews use the new reply from the reviewer image update that follows the merge; until then they run the pinned image and are unchanged.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The bounded reply, the unchanged small reply, the cut line, the single large file, the counted remainder and the tool's description.
+    command: bin/venv-python -m pytest -q --no-cov tests/persona_backends/test_repo_read.py::test_a_large_search_reply_is_bounded_and_names_every_other_file tests/persona_backends/test_repo_read.py::test_a_search_reply_within_the_limits_shows_every_match_in_folder_order tests/persona_backends/test_repo_read.py::test_a_long_line_is_cut_around_its_match tests/persona_backends/test_repo_read.py::test_one_file_over_the_limits_shows_its_first_matches_and_counts_the_rest tests/persona_backends/test_repo_read.py::test_files_past_the_names_cap_are_counted tests/persona_backends/test_repo_read.py::test_tool_spec_says_what_a_large_search_reply_holds
+    expected: exit 0. Red before - on main the six tests do not exist, so pytest exits 4.
+    fix_if: a reply is over its caps, a matching file is neither shown, named nor counted, or a small reply changed
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: reviewer-search-reply-bounded
+  - step: 2
+    phase: pre-deploy
+    action: A search for a name many files hold, run by the real tool over a copy of the committed tree, stays within the caps and shows code before plans.
+    command: |-
+      T="$(mktemp -d)" && git archive HEAD | tar -x -C "$T" && bin/venv-python -c '
+      import json, sys
+      from pathlib import Path
+      from src.persona_backends.repo_read import ReadTree
+      caps = {"max_calls": 9, "max_read_bytes": 65536, "max_search_results": 500, "max_total_bytes": 8388608}
+      text, record = ReadTree({"main": Path(sys.argv[1])}, caps).serve(json.dumps({"tree": "main", "op": "search", "query": "plan_obligations"}))
+      first = text.split(":", 1)[0]
+      assert record["result"] == "ok" and record["bytes"] < 25000, record["bytes"]
+      assert not first.startswith("docs/plans/") and "docs/plans/" in text, first
+      print("BOUNDED", record["bytes"], first)
+      ' "$T"
+    expected: prints BOUNDED, the reply's size and the first file shown. On main the size assertion fails.
+    fix_if: the reply is over the cap, or lines of docs/plans/ come first
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A moment claim about how many files of this repository hold one name; step 1 guards the same rules on fixed files.
+  - step: 3
+    phase: pre-deploy
+    action: The reviewer runtime's standing tests pass with no existing assertion changed.
+    command: bin/venv-python -m pytest -q --no-cov -n 4 tests/persona_backends tests/persona_contracts
+    expected: exit 0, no failures. It passes on main too, since it guards what the edit must not break.
+    fix_if: an existing test fails; fix the code, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole test folders that every full run executes; a saved check would repeat them.
+  - step: 4
+    phase: pre-deploy
+    action: The fast tier on this branch.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails on a file this plan changes
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal).
+  - step: 5
+    phase: post-deploy
+    action: >-
+      The reviewer image that main pins was built from a commit that holds the merge. The re-pin is a separate pull request, which
+      the operator merges; this build never edits config/persona_image.yaml.
+    command: >-
+      git fetch origin main --quiet && git merge-base --is-ancestor <merge_sha> "$(git show origin/main:config/persona_image.yaml
+      | sed -n 's/^source_commit: "\([0-9a-f]*\)".*/\1/p')" && echo PINNED
+    expected: Prints PINNED.
+    fix_if: No PINNED by the due date - report to the coordinator that the re-pin has not landed; never open a pin pull request from this build.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The image is published from main after the merge, and the operator merges the pin (Decision 296).
+    after_merge_due_days: 14
+test_obligations:
+  - source: src/persona_backends/repo_read.py
+    behavior: a large reply stays within its caps and every matching file is shown, named or counted
+    verification_step: 1
+    test_selector: tests/persona_backends/test_repo_read.py::test_a_large_search_reply_is_bounded_and_names_every_other_file
+    red_green_expectation: red before (absent on main, and main returns every line), green after
+constraints:
+  - The caps in the reviewers' contracts (budget.read_tree) and their meaning stay as they are; no contract, prompt or rendered file changes.
+  - The code names no folder, file type or other fact of this repository (the image also serves other repositories).
+  - No existing assertion in the touched test file is edited or removed.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator: Benjamin asked for this on 2027-01-02 18:00Z in the project thread, after a read-only look at what the reviewers receive."
+  - "Measured on that day's runs: 23 runs (8 code reviews, 8 plan critiques, 7 scouts) made 565 searches. The 68 whose recorded reply was 6,000 bytes or more returned 2.86 MB; the prototype's real tool returns 0.98 MB for the same calls, its longest reply 24.7 KB. An offline replay of all 565 found no file the reviewer went on to open that the new reply would neither show nor name."
+  - "Plans are not left out of search on purpose: 5 of the 8 critiques opened another plan, mostly to check a clash or a dependency. They sort last because their folder has the most matching files."
+  - "The caps are module constants, not contract fields: the operator asked for one behaviour for every reviewer, and a contract field would change four contracts and their versions for the same value. rec-5721 and rec-5821 tune the contract caps; rec-5736 bounds bytes read per file. None of them is closed here."
+  - "Image input: src/persona_backends/ is in config/persona_image.yaml build.copy, so this reaches reviews with the next image pin; the coordinator is asked to put it in the one that is due."
+  - "The tool description is part of a run's tools hash, so the first run after the pin has a new cached prefix once."
+  - "Saved check kept: reviewer-read-tree-units runs the whole test file; its node id does not change."
+  - "Tested prototype: /mnt/project-files/reviewer-input-audit/rec-8256/prototype.patch (project folder, not in the repository): 15 tests pass, 100% of the module covered."
+  - "red_overlap 2027-01-02 on main f1db921ac: blocked on age only, nothing shared. Deferral: rec-8157 was fixed by PR 4326 (45ca3e49b); only its closing is left."
+  - "selection_budget: within_budget. No unbuilt plan edits either file."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Write the six tests; see them fail.
+  - Change ReadTree._search and tool_spec as the scope row says; see them pass.
+  - Break step (Decision 181 cl.2) -- try to get a reply past its caps, or a matching file neither shown, named nor counted (a file name with a colon or a line break, non-ASCII text, a limit of one, a match longer than the line cap); fix it, or take it to the planner as a form not covered.
+  - Execute Verification Plan -- run each step; loop until pass
+  - Graduation walk for step 1 -- write its entry under ontheloop/verification_registry/entries/ as the implement skill says
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says; merge with Resolves rec-8256 and tell the coordinator the merge commit, for the image pin
+  - 'Report: what was implemented, verification results'
+rollback: Revert the merge and re-pin the reviewer image; searches return every line up to the result limit again.
