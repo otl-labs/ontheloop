@@ -1,5 +1,6 @@
 """Tests for validate_recs_read_topology() -- the recs read-topology guard (T2.19 c10)."""
 
+import ast
 from fnmatch import fnmatch
 from pathlib import Path
 from unittest.mock import patch
@@ -7,6 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from scripts.checks import _common, registry
+from scripts.checks._syntax_nodes import nodes_and_parents
 from scripts.checks.ops_governance import _manifest
 from scripts.checks.ops_governance import validate_recs_read_topology as topology
 from scripts.ci_rca.taxonomy import load_taxonomy
@@ -83,6 +85,23 @@ def _legs(tmp_path: Path, files: dict[str, str | bytes], client: str | None = CL
 class TestCleanTree:
     def test_clean_tree_has_no_findings(self, tmp_path: Path) -> None:
         assert _legs(tmp_path, {"scripts/ok.py": "x = 1\n"}) == set()
+
+
+class TestOnePass:
+    def test_each_file_is_walked_once_and_every_leg_still_reports(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        walked: list[object] = []
+        monkeypatch.setattr(topology, "nodes_and_parents", lambda tree: walked.append(tree) or nodes_and_parents(tree))
+        whole = ast.walk
+        monkeypatch.setattr(
+            "ast.walk", lambda node: pytest.fail("a whole walk") if isinstance(node, ast.Module) else whole(node)
+        )
+        body = (
+            "import duckdb\nimport pyiceberg\nclass R:\n    def current_state(self): ...\n    def latest_snapshot(self): ...\n"
+        )
+        assert _legs(tmp_path, {"scripts/bad.py": body}) == {"R2", "R3", "R4"}
+        assert len(walked) == 2
 
 
 class TestR0Reasons:
