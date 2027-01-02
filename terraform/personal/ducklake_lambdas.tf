@@ -38,8 +38,11 @@ locals {
   ducklake_writer_function  = "agent-platform-ducklake-writer"
   ducklake_reader_function  = "agent-platform-ducklake-reader"
   ducklake_extension_dir    = "/opt/duckdb_extensions"
-  # SSOT pin: config/lambda/ducklake/version.yaml -- must be try()-wrapped (validate_terraform_try gate)
-  ducklake_version = try(yamldecode(file("${path.module}/../../config/lambda/ducklake/version.yaml")).duckdb_version, "")
+  # The one place that says which engine the DuckLake functions run: its version and its two layers move together, and
+  # each function gets all three in one UpdateFunctionConfiguration call. validate_ducklake_layer_rows checks them.
+  ducklake_engine_version       = "1.5.4"
+  ducklake_deps_layer_arn       = aws_lambda_layer_version.ducklake_deps.arn
+  ducklake_extensions_layer_arn = aws_lambda_layer_version.ducklake_extensions.arn
 
   # Telemetry (T2.36): the writer's catalog pin, moved to the production telemetry catalog by Decision 230 (slice 2c's
   # production flip). The blob root is scoped by the catalog it serves, so smoke-era and production blobs never share a root.
@@ -77,51 +80,36 @@ locals {
 }
 
 # ---------------------------------------------------------------------------
-# Layers (from S3) -- duckdb (pinned via config/lambda/ducklake/version.yaml) + deps, and the 3
-# baked extensions. The layer zips are uploaded to S3 by build_lambda BEFORE the apply; no
-# source_code_hash is set, so Terraform reads no local zip.
+# Layers (from S3): one deps row and one extensions row per engine and set of pins. A published row is never edited: a
+# new engine or a changed pin adds rows beside these, under the s3_key scripts.build_lambda_config.ducklake_layer_key
+# gives, and the ducklake_*_layer_arn locals above move to them. Every attribute here forces a replacement, which would
+# delete a version live functions use, so prevent_destroy refuses the plan; removing a row is a gated destroy.
 # ---------------------------------------------------------------------------
 
 resource "aws_lambda_layer_version" "ducklake_deps" {
   layer_name          = "ducklake-deps"
-  description         = "DuckLake deps: duckdb==${local.ducklake_version}, psycopg2-binary, python-ulid, pyyaml (T2.17)"
+  description         = "DuckLake deps: duckdb==1.5.4, psycopg2-binary, python-ulid, pyyaml (T2.17)"
   s3_bucket           = aws_s3_bucket.data_lake.id
-  s3_key              = "lambda-packages/ducklake-deps-layer.zip"
+  s3_key              = "lambda-packages/ducklake-deps-1-5-4-28528450-layer.zip"
   compatible_runtimes = ["python3.12"]
 
-  # T2.42 c1 (rec-2646/rec-2654 pattern extended to layers, Decision 126 pt3/pt5, DEP-03): decouples
-  # routine rebuild churn from this IAM-gated apply path. No source_code_hash is set (Terraform reads no
-  # build artifact) and this block stays as the conformance marker and a backstop. Terraform never
-  # republishes a layer on content change (it did not before either; rec-4253). s3_key stays the
-  # fixed literal (unaffected by T2.42 c3's content-addressed upload path).
-  #
-  # SILENT-FREEZE GUARD: source_code_hash is not set, so Terraform only publishes a new layer
-  # version when `description` changes. This description interpolates local.ducklake_version ONLY --
-  # a genuine non-duckdb dependency bump (psycopg2-binary / python-ulid / pyyaml) with an unchanged
-  # duckdb version leaves the description unchanged, so terraform publishes NO new layer version and
-  # the function silently keeps the OLD deps. Any such bump MUST also bump the description/marker (or
-  # go via the deploy-verb publish path, publish_canary_layers) to force republish.
+  # s3_key is ignored on these first rows only: their versions were published from the old shared key.
   lifecycle {
-    ignore_changes = [source_code_hash]
+    prevent_destroy = true
+    ignore_changes  = [source_code_hash, s3_key]
   }
 }
 
 resource "aws_lambda_layer_version" "ducklake_extensions" {
   layer_name          = "ducklake-extensions"
-  description         = "Baked DuckDB v${local.ducklake_version} linux_amd64 extensions: ducklake, httpfs, postgres_scanner (T2.17)"
+  description         = "Baked DuckDB v1.5.4 linux_amd64 extensions: ducklake, httpfs, postgres_scanner (T2.17)"
   s3_bucket           = aws_s3_bucket.data_lake.id
-  s3_key              = "lambda-packages/ducklake-extensions-layer.zip"
+  s3_key              = "lambda-packages/ducklake-extensions-1-5-4-02a3ce39-layer.zip"
   compatible_runtimes = ["python3.12"]
 
-  # T2.42 c1 (rec-2646/rec-2654 pattern extended to layers, Decision 126 pt3/pt5, DEP-03): decouples
-  # routine rebuild churn from this IAM-gated apply path. No source_code_hash is set (Terraform reads no
-  # build artifact) and this block stays as the conformance marker and a backstop. Terraform never
-  # republishes a layer on content change (it did not before either; rec-4253). s3_key stays the
-  # fixed literal (unaffected by T2.42 c3's content-addressed upload path). This layer's description
-  # is fully duckdb-version-driven (local.ducklake_version), so a genuine content bump (a DuckDB
-  # version bump) always moves the description and republishes correctly -- no silent-freeze risk.
   lifecycle {
-    ignore_changes = [source_code_hash]
+    prevent_destroy = true
+    ignore_changes  = [source_code_hash, s3_key]
   }
 }
 
@@ -307,12 +295,13 @@ resource "aws_lambda_function" "ducklake_writer" {
   s3_key    = "lambda-packages/ducklake-writer.zip"
 
   layers = [
-    aws_lambda_layer_version.ducklake_deps.arn,
-    aws_lambda_layer_version.ducklake_extensions.arn,
+    local.ducklake_deps_layer_arn,
+    local.ducklake_extensions_layer_arn,
   ]
 
   environment {
     variables = {
+      DUCKLAKE_ENGINE_VERSION      = local.ducklake_engine_version
       DUCKLAKE_DATA_PATH           = local.ducklake_prod_data_path
       DUCKLAKE_EXTENSION_DIRECTORY = local.ducklake_extension_dir
     }
@@ -351,12 +340,13 @@ resource "aws_lambda_function" "ducklake_reader" {
   s3_key    = "lambda-packages/ducklake-reader.zip"
 
   layers = [
-    aws_lambda_layer_version.ducklake_deps.arn,
-    aws_lambda_layer_version.ducklake_extensions.arn,
+    local.ducklake_deps_layer_arn,
+    local.ducklake_extensions_layer_arn,
   ]
 
   environment {
     variables = {
+      DUCKLAKE_ENGINE_VERSION      = local.ducklake_engine_version
       DUCKLAKE_DATA_PATH           = local.ducklake_prod_data_path
       DUCKLAKE_EXTENSION_DIRECTORY = local.ducklake_extension_dir
     }

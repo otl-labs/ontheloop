@@ -147,12 +147,13 @@ resource "aws_lambda_function" "ducklake_maintenance_smoke" {
   s3_key    = "lambda-packages/ducklake-maintenance-smoke.zip"
 
   layers = [
-    aws_lambda_layer_version.ducklake_deps.arn,
-    aws_lambda_layer_version.ducklake_extensions.arn,
+    local.ducklake_deps_layer_arn,
+    local.ducklake_extensions_layer_arn,
   ]
 
   environment {
     variables = {
+      DUCKLAKE_ENGINE_VERSION      = local.ducklake_engine_version
       DUCKLAKE_DATA_PATH           = local.ducklake_smoke_data_path
       DUCKLAKE_DSN_PARAMETER       = local.secret_parameter_names.smoke_maintainer_dsn
       DUCKLAKE_META_SCHEMA         = "ducklake_smoke"

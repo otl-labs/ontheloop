@@ -2,6 +2,86 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
+## Decision 345: A new DuckDB engine is published beside the live one and chosen in one place -- the pin says what is built, Terraform says what runs (amends Decision 99) (Decided)
+
+```yaml
+number: 345
+status: Decided
+decided_date: "2026-12-31"
+kind:
+  value: direction
+  justification: >-
+    It amends Decision 99, an entry with no kind (Decision 279 cl.2). Undone, one edit to the version file would again
+    set what is built, published and run at once, and replace the layers production uses.
+amends: [99]
+plan: ducklake-layers-side-by-side
+significance:
+  value: numbered_decision
+  justification: >-
+    It changes Decision 99's ratified ruling that every surface reads the pin and no literal survives outside
+    version.yaml, which only an entry can (Decision 276 cl.7); a dated note on 99 (amendment_forms, considered) cannot,
+    and build-lambda.yaml (considered) records the build and deploy channels, not which engine production runs.
+```
+
+**Status:** Decided
+**Date:** 2026-12-31
+**Warehouse ID:** dec-345 (per Decision 84 backfill)
+
+**Problem:** Under Decision 99 one version file decides at once what is built, which layers Terraform publishes and which
+engine each function accepts. Publishing a layer deletes the version the live functions use, and layers and function code
+ship through separate channels. So a bump would leave every DuckLake function refusing to connect in between, with no
+layer to go back to.
+
+**Intent:** Moving production to a new DuckDB engine, or back, is one small reviewed change that never deletes what
+production runs.
+
+**Decision:**
+1. **The pin and the list.** `config/lambda/ducklake/version.yaml` stays the one home of the pin, which the requirements
+   and the layer builds follow, and of `verified_engine_versions`, the engines that passed a rehearsal.
+2. **What runs is chosen apart from the pin (amends Decision 99).** `terraform/personal` no longer reads the pin. It
+   names one engine from that list, in one place, with the two layers built for it, and gives that engine as
+   `DUCKLAKE_ENGINE_VERSION` to every DuckLake function it declares. The telemetry content reader states its engine
+   beside its own layer pins, in its `deploy_config.json` (Decision 272 cl.2). These statements and the layer rows' keys
+   and descriptions are the engine literals allowed outside `version.yaml`.
+3. **Publishing.** A new engine or a changed pin is published as new layer rows beside the live ones. A published row is
+   never edited; it is removed by a later change of its own, once no function uses it.
+4. **Moving.** A move to a published engine, or back, changes only the selection. A bump is therefore no longer one edit:
+   the pin and its rows come first and the selection second.
+5. **The runtime check** stays an exact equality, now with the engine the function was told. A function told an engine
+   that is not on the list refuses to connect, and one told nothing compares with the pin.
+
+The rest of Decision 99 stands.
+
+**Coverage (Decision 181 cl.2):** clause 1 -- validate_ducklake_version_lockstep. Clauses 2-4 --
+validate_ducklake_layer_rows, which fails when a published row was edited, the engine is not on the list, a chosen layer is
+not that engine's, a function does not state its engine or the current pins have no layer row. Clause 5 --
+assert_duckdb_version. Residual, unenforced: that an engine on the list did pass a rehearsal, that the content reader's
+engine matches its layer pins (a mismatch refuses to connect), and that no function still uses a row being removed, which
+the Terraform guard holds for the operator as a destroy (Decision 277).
+
+**Options considered:** A dated note on Decision 99: rejected, a note cannot change a ratified clause (Decision 276 cl.7).
+The provider's `skip_destroy` on the one row: rejected, the old version survives but leaves Terraform's state, so going
+back could not name it. Layer rows generated from `version.yaml`: rejected, an edit to that file could again replace a
+layer in use.
+
+```yaml reversal-conditions
+decision: 345
+review_by: 2027-06-25
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: old-engine-lingers
+    kind: manual
+    description: "Layers of an engine no function runs are still published 90 days after a move: re-decide clause 3's removal by hand."
+  - id: rows-too-many
+    kind: manual
+    description: "More than three engines' layers are published at once: re-decide clause 3's one row per engine and pin set."
+```
+
+**Related:** Decisions 99 (amended), 181, 272, 276, 277, 279, 283; rec-4253, rec-6670, rec-6892, rec-4810, rec-6893.
+
+---
+
+
 ## Decision 344: The empty verifier harness is retired; a repository-wide check is a registered check, a graduated record or a scheduled probe (amends Decisions 60 and 178) (Decided)
 
 ```yaml
@@ -16816,6 +16896,8 @@ as the cascade proof: one edit to `version.yaml`, then `sync_ducklake_version` t
 > from `_DENIED_DEPENDENCIES` at check time (never a re-enumerated literal), so a future denylist
 > addition fails presubmit until the config catches up. See the reversal-conditions stanza below
 > for the monitored retirement criteria this accepted cost is held against.
+
+> **Amended by Decision 345 (2026-12-31):** version.yaml stays the one home of the pin, and gains the list of engines that passed a rehearsal; Terraform names the engine production runs from that list, with its layers, and no longer reads the pin. A new engine is published beside the live one, so a bump is no longer one edit, and the runtime equality is with the engine each function was told (Decision 345 cl.1-5).
 
 ```yaml reversal-conditions
 decision: 99

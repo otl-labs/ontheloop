@@ -9,6 +9,7 @@ so those two may import from here with no cycle. See scripts/build_lambda.py for
 that re-exports this module's public and test-patched symbols.
 """
 
+import hashlib
 import sys
 from pathlib import Path
 
@@ -65,6 +66,24 @@ _EXT_FETCH_HEADERS = {"User-Agent": "Mozilla/5.0"}
 # Seeded by the operator via: aws s3 cp pg_dump s3://<bucket>/ducklake-pgclient/pg_dump16 --profile agent_platform
 DUCKLAKE_PGCLIENT_S3_PREFIX = "ducklake-pgclient"
 PINNED_PG_MAJOR = "16"
+
+
+def ducklake_layer_key(zip_name: str) -> str:
+    """The S3 key Terraform publishes *zip_name* from.
+
+    An engine layer's key names its engine and a digest of its pins, so a build with other pins never
+    overwrites it and a changed pin needs a new Terraform row (validate_ducklake_layer_rows).
+    """
+    pins = {
+        "ducklake-deps-layer.zip": [_build_lambda_runtime(), *DUCKLAKE_DEPS],
+        "ducklake-extensions-layer.zip": [DUCKLAKE_EXT_PLATFORM, *(stem for _name, stem in DUCKLAKE_EXTENSIONS)],
+    }.get(zip_name)
+    if pins is None:
+        return f"lambda-packages/{zip_name}"
+    digest = hashlib.sha256("\n".join([PINNED_DUCKDB_VERSION, *pins]).encode()).hexdigest()[:8]
+    engine = PINNED_DUCKDB_VERSION.replace(".", "-")
+    return f"lambda-packages/{zip_name.removesuffix('-layer.zip')}-{engine}-{digest}-layer.zip"
+
 
 # Retained for backward compatibility with external callers and tests.
 _LAMBDA_SCRIPTS = [

@@ -152,6 +152,25 @@ def _mismatch_error(name: str, local_bytes: bytes, remote_bytes: bytes, reason: 
     )
 
 
+def _publish_key(name: str) -> str:
+    from scripts.build_lambda_config import ducklake_layer_key  # noqa: PLC0415 -- the fetch mode's runner lacks its imports
+
+    return ducklake_layer_key(name)
+
+
+def _recorded_publish_keys(s3_client: Any, bucket: str, artifact_sha: str) -> dict[str, str]:
+    """The key each reviewed layer publishes from, as its own build recorded it: a Reconcile runs this file from main,
+    whose pins may have moved since. A prefix with no record predates the engine keys and maps to the plain ones."""
+    key = f"lambda-packages/{artifact_sha}/inputs.json"
+    try:
+        record = json.loads(s3_client.get_object(Bucket=bucket, Key=key)["Body"].read())
+        return {name: row["publish_key"] for name, row in record["artifacts"].items() if "publish_key" in row}
+    except Exception as exc:  # noqa: BLE001 -- only a confirmed-absent record is not fail-closed
+        if getattr(exc, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+            return {}
+        raise DucklakeArtifactError(f"DUCKLAKE_FETCH_BAD_RECORD: could not read {key}: {exc}") from exc
+
+
 def _read_inputs_record(s3_client: Any, bucket: str, artifact_sha: str) -> dict[str, Any]:
     response = s3_client.get_object(Bucket=bucket, Key=_pr_key(artifact_sha, "inputs.json"))
     return json.loads(response["Body"].read())
@@ -211,7 +230,7 @@ def _push_attribute_and_apply(
         raise _mismatch_error(first, local_bytes[first], reference_bytes[first], reason) from exc
 
     for name in names:
-        s3_client.upload_file(str(packages_root / name), bucket, f"lambda-packages/{name}")
+        s3_client.upload_file(str(packages_root / name), bucket, _publish_key(name))
         s3_client.upload_file(str(packages_root / name), bucket, f"lambda-packages/{merge_sha}/{name}")
     s3_client.put_object(
         Bucket=bucket, Key=f"lambda-packages/{merge_sha}/inputs.json", Body=json.dumps(current_record).encode()
@@ -308,9 +327,9 @@ def assert_and_upload(
     object when event_name == "push" (see module docstring for the event_name convention); a
     mismatch message's later lines name the differing zip entries (_zip_entry_diff) then, last,
     why the mismatch was not attributed to a moved input (rec-4372).
-    Upload always dual-writes BOTH the fixed key (lambda-packages/<name>, keeps terraform's
-    static s3_key genuine-republish read fed) AND the per-sha key -- artifact_sha's when every
-    zip matched, merge_sha's (resolved from GITHUB_SHA when not passed explicitly) when every
+    Upload always dual-writes BOTH the publish key terraform's s3_key names (_publish_key: an engine
+    layer's names its engine and pins, every other zip's is lambda-packages/<name>) AND the per-sha
+    key -- artifact_sha's when every zip matched, merge_sha's (resolved from GITHUB_SHA when not passed explicitly) when every
     mismatch traced to a moved input, leaving a superseded-by.json pointer under artifact_sha's key.
     The reference is the pull request's own upload under lambda-packages/pr/, never written here.
 
@@ -356,7 +375,7 @@ def assert_and_upload(
                 )
             record = record_inputs(packages_root, names, Path.cwd())
             for name in names:
-                s3_client.upload_file(str(packages_root / name), bucket, f"lambda-packages/{name}")
+                s3_client.upload_file(str(packages_root / name), bucket, _publish_key(name))
                 s3_client.upload_file(str(packages_root / name), bucket, f"lambda-packages/{artifact_sha}/{name}")
             s3_client.put_object(
                 Bucket=bucket, Key=f"lambda-packages/{artifact_sha}/inputs.json", Body=json.dumps(record).encode()
@@ -371,8 +390,10 @@ def assert_and_upload(
 
     for name in names:
         local_path = packages_root / name
-        s3_client.upload_file(str(local_path), bucket, f"lambda-packages/{name}")
+        s3_client.upload_file(str(local_path), bucket, _publish_key(name))
         s3_client.upload_file(str(local_path), bucket, f"lambda-packages/{artifact_sha}/{name}")
+    record = record_inputs(packages_root, names, Path.cwd())
+    s3_client.put_object(Bucket=bucket, Key=f"lambda-packages/{artifact_sha}/inputs.json", Body=json.dumps(record).encode())
     print(f"Uploaded {len(names)} DuckLake artifact(s) to s3://{bucket}/lambda-packages/ (fixed + per-sha dual-write).")
 
 
@@ -385,7 +406,7 @@ def fetch_reviewed(
     packages_dir: str | Path = "lambda-packages",
     s3_client: Any = None,
 ) -> None:
-    """Download the reviewed per-sha artifacts and server-side copy each onto its fixed key.
+    """Download the reviewed per-sha artifacts and server-side copy each onto its publish key.
 
     For a human-gated apply consuming an already-reviewed plan (gated-apply, apply-reconcile,
     gated-apply-reconcile), the artifact that must land is the one a reviewer looked at, not a
@@ -398,7 +419,8 @@ def fetch_reviewed(
     input that moved on main. A malformed, unreadable or self-referencing pointer raises
     DucklakeArtifactError before any copy, same as a missing artifact (Decision 77 no-TOCTOU).
     Once every object is confirmed present, each per-sha object is server-side copy_object'd onto
-    its fixed key (lambda-packages/<name>) -- the key terraform's static s3_key reads.
+    the publish key its own build recorded in inputs.json, or lambda-packages/<name> when the prefix
+    has no record or the zip has none -- the key terraform's static s3_key reads.
     Deliberately does NOT re-upload to the per-sha key: that key IS the immutable reviewed
     reference, and rewriting it would be a self-copy moving ~183 MB for no gain. Prints
     DUCKLAKE_FETCH_OK on success so a green convergence record can be attributed to this route.
@@ -440,9 +462,11 @@ def fetch_reviewed(
                 f"failing closed (Decision 77 no-TOCTOU). Underlying: {exc}"
             ) from exc
 
+    recorded = _recorded_publish_keys(s3_client, bucket, target_sha)
     for name in names:
         key = f"lambda-packages/{target_sha}/{name}"
-        s3_client.copy_object(Bucket=bucket, CopySource={"Bucket": bucket, "Key": key}, Key=f"lambda-packages/{name}")
+        publish_key = recorded.get(name, f"lambda-packages/{name}")
+        s3_client.copy_object(Bucket=bucket, CopySource={"Bucket": bucket, "Key": key}, Key=publish_key)
 
     if target_sha != artifact_sha:
         print(

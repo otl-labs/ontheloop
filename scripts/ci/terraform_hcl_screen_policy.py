@@ -95,14 +95,13 @@ _PERSONAL = Policy(
     file_paths=frozenset(
         {
             "${path.module}/../../config/feature_flags.yaml",
-            "${path.module}/../../config/lambda/ducklake/version.yaml",
         }
     ),
     top_level_blocks=frozenset({"resource", "data", "locals", "variable", "output", "moved", "removed"}),
     backstop_providers=frozenset({"aws", "neon"}),
     imports_allowed=False,
     import_id_vars=frozenset(),
-    config_files=("config/feature_flags.yaml", "config/lambda/ducklake/version.yaml"),
+    config_files=("config/feature_flags.yaml",),
     open_variables=frozenset(
         {
             "account_id",

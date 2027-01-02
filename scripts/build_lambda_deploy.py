@@ -26,6 +26,7 @@ from scripts.build_lambda_config import (
     _build_ducklake_layer_names,
     _build_prod_function_names,
     _resolve_profile,
+    ducklake_layer_key,
 )
 
 _DEPLOY_RECORD_BUCKET = "agent-platform-data-lake"
@@ -68,7 +69,7 @@ def upload_to_s3(zip_path: Path, bucket: str, profile: str, region: str, *, arti
     (``LAMBDA_ARTIFACT_SHA`` -> ``GITHUB_SHA`` -> ``"local"``).
     """
     sha = artifact_sha if artifact_sha is not None else _resolve_artifact_sha()
-    for s3_key in (f"lambda-packages/{zip_path.name}", _artifact_s3_key(zip_path.name, sha)):
+    for s3_key in (ducklake_layer_key(zip_path.name), _artifact_s3_key(zip_path.name, sha)):
         subprocess.run(
             [
                 "aws",
@@ -358,7 +359,7 @@ def publish_canary_layers(
     arns: dict[str, str] = {}
     for layer_name in _build_ducklake_layer_names():
         zip_name = f"{layer_name}.zip"
-        s3_key = _artifact_s3_key(zip_name, artifact_sha) if artifact_sha is not None else f"lambda-packages/{zip_name}"
+        s3_key = _artifact_s3_key(zip_name, artifact_sha) if artifact_sha is not None else ducklake_layer_key(zip_name)
         result = subprocess.run(
             [
                 "aws",

@@ -57,7 +57,6 @@ class Scene:
         }.items():
             put(self.origin, f"{P}/{name}", text)
         put(self.origin, "config/feature_flags.yaml", "a: 1\n")
-        put(self.origin, "config/lambda/ducklake/version.yaml", "duckdb_version: 1\n")
         self.base = commit_all(self.origin, "base")
         self.head_sha = ""
 
@@ -107,6 +106,13 @@ def test_clean_pr_overlays_merge_tree_and_keeps_main_only_files_from_main(scene:
     assert not (scene.work / P / "old.tf").exists()
     assert scene.text(f"{P}/providers.tf") == "# providers-newer-on-main\n"
     assert scene.text(f"{P}/.terraform.lock.hcl") == "# lock-base\n"
+
+
+def test_a_pr_that_changes_the_engine_pin_is_accepted(scene: Scene) -> None:
+    scene.pr(lambda root: put(root, "config/lambda/ducklake/version.yaml", "duckdb_version: 2\n"))
+    scene.clone()
+    out = scene.run()
+    assert (out.returncode, out.stdout.strip()) == (0, "OVERLAY_OK"), out.stderr
 
 
 def test_untracked_leftovers_in_the_directory_are_removed(scene: Scene) -> None:
@@ -209,7 +215,6 @@ def test_name_outside_rule_is_refused_before_anything_is_printed(scene: Scene) -
         f"{P}/.terraform.lock.hcl",
         f"{P}/backend-sandbox.hcl",
         "config/feature_flags.yaml",
-        "config/lambda/ducklake/version.yaml",
     ],
 )
 def test_pr_change_to_main_only_or_config_file_refused(scene: Scene, rel: str) -> None:

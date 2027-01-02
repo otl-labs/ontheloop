@@ -86,12 +86,13 @@ resource "aws_lambda_function" "ducklake_telemetry_reader" {
   s3_key    = "lambda-packages/ducklake-telemetry-reader.zip"
 
   layers = [
-    aws_lambda_layer_version.ducklake_deps.arn,
-    aws_lambda_layer_version.ducklake_extensions.arn,
+    local.ducklake_deps_layer_arn,
+    local.ducklake_extensions_layer_arn,
   ]
 
   environment {
     variables = {
+      DUCKLAKE_ENGINE_VERSION      = local.ducklake_engine_version
       TELEMETRY_META_SCHEMA        = local.ducklake_telemetry_prod_meta_schema
       TELEMETRY_DATA_PATH          = local.ducklake_telemetry_data_path
       DUCKLAKE_EXTENSION_DIRECTORY = local.ducklake_extension_dir

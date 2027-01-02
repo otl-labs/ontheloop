@@ -121,6 +121,7 @@ version_bump_surfaces:
   - requirements.in                               # DERIVED floor -- bin/venv-python -m scripts.sync.ducklake_version
   - requirements.txt                              # DERIVED pin -- the pip-compile command its header names
   - s3://agent-platform-data-lake/ducklake-extensions/<new-version>/  # re-seeded baked extensions
+  - terraform/personal/ducklake_lambdas.tf        # new layer rows beside the live ones, then the engine selection (step 5)
   # (src/common/ducklake_runtime.py and scripts/build_lambda.py derive via pinned_duckdb_version() --
   #  no edits needed when version.yaml is the sole change point)
 ```
@@ -168,15 +169,19 @@ is a structural block, not a transient network error.
    via `information_schema` -- it invokes no pg_dump, pg_restore, CREATE DATABASE, or DROP DATABASE.
    Passes all EC gates on the candidate engine. NEVER touches `ducklake_ops` or the production DATA_PATH.
 5. **Compatibility decision.** If the canary rehearsal is green, file a Decision recording the bump
-   and the rehearsal evidence, then roll the production layer (`--deploy`). If it regresses, STOP --
+   and the rehearsal evidence. The bump's PR adds the engine to `verified_engine_versions` and one deps and one
+   extensions layer row to `terraform/personal/ducklake_lambdas.tf`, under the keys `validate_ducklake_layer_rows` prints,
+   beside the live rows, which are never edited. The three locals there (`ducklake_engine_version`,
+   `ducklake_deps_layer_arn`, `ducklake_extensions_layer_arn`) move every function to them in one apply. If it regresses, STOP --
    do not bump; RCA the regression (Decision 55). Never relax the runtime version-assert to paper
    over a mismatch.
 
 ### Rollback
 
 The pinned-version assert means a half-applied bump fails CLOSED (the runtime refuses to attach on a
-mismatch) rather than silently writing with an incompatible engine. To roll back, revert the four surfaces
-to the prior pin and redeploy the prior layer; the cloned catalog used for rehearsal is discarded.
+mismatch) rather than silently writing with an incompatible engine. To roll back,
+set the three locals in `terraform/personal/ducklake_lambdas.tf` back to the prior engine and its layer rows, which are
+still published, and merge that PR; the pin can stay. The cloned catalog used for rehearsal is discarded.
 
 ## Section 3 -- Maintenance pipeline (T2.18 / CD.33 clause 5-6 / Decision 81 clause 6)
 

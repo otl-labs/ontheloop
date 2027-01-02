@@ -118,6 +118,7 @@ def test_function_allowlist(call: str) -> None:
     [
         '"/etc/passwd"',
         '"${path.module}/../../config/other.yaml"',
+        '"${path.module}/../../config/lambda/ducklake/version.yaml"',
         '"${path.root}/x"',
         "var.p",
         '"${var.p}"',
@@ -170,7 +171,7 @@ def test_shape_constructs_allowed_where_main_uses_them() -> None:
         '    precondition {\n      condition     = length(jsonencode(jsondecode("{}"))) <= 10240\n'
         '      error_message = "too big"\n    }\n  }\n}\n'
         'locals {\n  a = [for r in ["x"] : upper_name(r)]\n'
-        '  b = try(yamldecode(file("${path.module}/../../config/lambda/ducklake/version.yaml")).duckdb_version, "")\n'
+        '  b = try(yamldecode(file("${path.module}/../../config/feature_flags.yaml")).x, "")\n'
         "  c = ceil(2 * 3 / 1000) * 1000\n}\n"
     )
     assert "function_not_allowlisted" in one(text)

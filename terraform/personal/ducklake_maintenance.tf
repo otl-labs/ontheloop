@@ -200,14 +200,15 @@ resource "aws_lambda_function" "ducklake_maintenance" {
   s3_key    = "lambda-packages/ducklake-maintenance.zip"
 
   layers = [
-    aws_lambda_layer_version.ducklake_deps.arn,
-    aws_lambda_layer_version.ducklake_extensions.arn,
+    local.ducklake_deps_layer_arn,
+    local.ducklake_extensions_layer_arn,
     # T2.19: restore_drill runs pg_dump/pg_restore (/opt/bin) from the pgclient layer.
     aws_lambda_layer_version.ducklake_pgclient.arn,
   ]
 
   environment {
     variables = {
+      DUCKLAKE_ENGINE_VERSION = local.ducklake_engine_version
       # The production-destructive/operational actions target production via explicit event
       # params (catalog_reinit, reconcile_columns, merge_ops, clone_catalog) -- DUCKLAKE_DATA_PATH
       # is NOT read by any of those (no-arg invokes refused, Decision 84/81). It IS read by the
