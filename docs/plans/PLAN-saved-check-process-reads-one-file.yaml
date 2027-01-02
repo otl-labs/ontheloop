@@ -1,0 +1,198 @@
+schema_version: 7
+slug: saved-check-process-reads-one-file
+intent: >-
+  Every pull request that touches a plan, so nearly every one, pays about 18 of the 270 seconds for checks other than tests to the 18 saved
+  checks that read plans. Each runs in a process that first parses all 2,358 saved checks to find its own, and two of them do repeated work.
+  This plan removes that work. Which saved checks run, what they ask and their verdicts stay as they are.
+plan_type: IMPLEMENTATION
+implementation_declared: false
+verification_tier: V2
+plan_path: docs/plans/PLAN-saved-check-process-reads-one-file.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8265 (Medium, ws-ci-reform). No tier_item criterion is claimed.
+closes_criteria: []
+cites: ["dec:55", "dec:176", "dec:182", "dec:208", "dec:235", "dec:244", "dec:341"]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/verification/validate_graduated_rerun.py
+    action: Modify
+    purpose: >-
+      _child_main reads the one file that carries its check_id (shard_path_for) in place of load_entries. A check_id without a file is still
+      reported as not found, and so is one whose file holds a record with another check_id. evaluate() in the parent process still loads and validates the whole registry first.
+    new_imports: [scripts.contract_rules]
+  - file: tests/checks/verification/test_validate_graduated_rerun.py
+    action: Modify
+    purpose: >-
+      One added test -- with three records in the registry, the process of one reads only its own file and gives its verdict; when that file
+      holds another record, it says not found.
+  - file: scripts/roadmap/plan_lint/headroom.py
+    action: Modify
+    purpose: >-
+      _unbuilt_scopes leaves out a plan whose text matches _BUILT_LINE, the pattern _declared_plan_paths already uses, before it parses it.
+      Every other plan is parsed and judged as today. _recent_plan_paths looks the role path up once, not once per line of the git log.
+    new_imports: []
+  - file: tests/roadmap/plan_lint/test_headroom.py
+    action: Modify
+    purpose: >-
+      One added test -- of a built plan, an unbuilt one that quotes the built line, an unbuilt one, a malformed one and a deleted one, the two
+      unbuilt ones are listed, and the built and the deleted one are not parsed.
+  - file: scripts/roadmap/vp_literals.py
+    action: Modify
+    purpose: _partition_command keeps its answer for each command for the life of the process. Its one caller only reads the lists.
+    new_imports: []
+  - file: tests/test_vp_literals.py
+    action: Modify
+    purpose: One added test -- a command asked about three times is split once, with the same answer each time.
+bundled_recommendations: [rec-8265]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Checks read fewer files for the same answers; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The process of one saved check reads that check's file and no other file of the registry.
+  - A malformed file anywhere in the registry still fails the run, because the parent process loads all of them before it starts one.
+  - unbuilt_same_file prints the same lines for every plan file whose top level names implementation_declared once.
+  - No saved check, command, time limit, allowance, known-red entry, test, workflow or job is removed, loosened or moved.
+  - >-
+    Covers: every saved check that runs in its own process, in the fast tier, on main and in the consolidation probe. Not covered: the time
+    the commands themselves take, apart from the two that call plan_obligations and validate every plan.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: A saved check's process reads one registry file; a built plan is not parsed; a command is split once.
+    command: bin/venv-python -m pytest tests/checks/verification/test_validate_graduated_rerun.py::TestHelpers::test_a_record_process_reads_only_its_own_file tests/roadmap/plan_lint/test_headroom.py::TestHeadroomLoader::test_a_built_plan_is_not_parsed tests/test_vp_literals.py::TestPartitionCommandUnit::test_a_command_is_split_once_however_often_it_is_asked_about -q --no-cov
+    expected: exit 0. Red before - the named tests do not exist, so pytest exits 4.
+    fix_if: the process reads another record, a built plan is parsed or an unbuilt one is missed, or a command is split again
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: saved-check-process-reads-one-file
+  - step: 2
+    phase: pre-deploy
+    action: The standing tests of the three modules pass with no existing assertion changed.
+    command: bin/venv-python -m pytest tests/checks/verification/test_validate_graduated_rerun.py tests/checks/verification/test_validate_graduated_rerun_plan_readers.py tests/checks/verification/test_validate_graduated_rerun_changed_files.py tests/roadmap tests/test_vp_literals.py -q --no-cov -n 4
+    expected: exit 0, no failures
+    fix_if: an existing test fails; fix the code, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole test files and folders that every full run executes; a saved check would repeat them.
+  - step: 3
+    phase: pre-deploy
+    action: The split of every command in every plan, and the listing for every tenth plan of the last 30 days, equal those of main's code.
+    command: |-
+      git fetch -q origin main
+      bin/venv-python -c '
+      import importlib.util, pathlib, subprocess, sys, tempfile
+      from types import SimpleNamespace
+      import yaml
+      from scripts.roadmap import vp_literals as literals
+      from scripts.roadmap.plan_lint import headroom
+      box = pathlib.Path(tempfile.mkdtemp())
+      def before(rel):
+          text = subprocess.run(["git", "show", "origin/main:" + rel], capture_output=True, text=True, check=True).stdout
+          file = box / rel.replace("/", "_")
+          file.write_text(text)
+          spec = importlib.util.spec_from_file_location("before_" + file.stem, file)
+          made = importlib.util.module_from_spec(spec)
+          sys.modules[spec.name] = made
+          spec.loader.exec_module(made)
+          return made
+      old_headroom, old_literals = before("scripts/roadmap/plan_lint/headroom.py"), before("scripts/roadmap/vp_literals.py")
+      root = pathlib.Path(".").resolve()
+      recent = headroom._recent_plan_paths(root)
+      assert recent == old_headroom._recent_plan_paths(root)
+      headroom._recent_plan_paths = old_headroom._recent_plan_paths = lambda _: recent
+      named = commands = 0
+      for file in sorted((root / "docs/plans").glob("PLAN-*.yaml")):
+          try:
+              plan = yaml.load(file.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+          except (UnicodeDecodeError, yaml.YAMLError):
+              print("left out, not readable:", file.name)
+              continue
+          for step in plan.get("verification_plan") or []:
+              commands += 1
+              assert literals._partition_command(step["command"]) == old_literals._partition_command(step["command"]), file
+          if file.relative_to(root).as_posix() in recent[::10]:
+              ctx = SimpleNamespace(root=root, plan=plan, scope=plan["scope"], data_only=False)
+              lines = headroom.unbuilt_same_file(ctx)
+              named += len(lines)
+              assert lines == old_headroom.unbuilt_same_file(ctx), file
+      print(commands, "commands,", named, "lines")
+      assert named and commands, "nothing was compared: fetch the full history first"
+      print("SAME_ANSWERS")
+      '
+    expected: prints the number of commands and of lines, both above 0, then SAME_ANSWERS
+    fix_if: one answer differs, or nothing was compared because the clone has no history
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: It compares with main's code of the day over the whole plan folder; step 1 guards the property that lasts.
+  - step: 4
+    phase: pre-deploy
+    action: The fast tier on this branch. It runs the plan-reading saved checks, because this plan's own file changes.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails on a file this plan changes
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal).
+test_obligations:
+  - source: scripts/checks/verification/validate_graduated_rerun.py
+    behavior: a saved check's process reads its own file only
+    verification_step: 1
+    test_selector: tests/checks/verification/test_validate_graduated_rerun.py::TestHelpers::test_a_record_process_reads_only_its_own_file
+    red_green_expectation: red before (all three files are read), green after
+  - source: scripts/roadmap/plan_lint/headroom.py
+    behavior: a built plan is not parsed, and the unbuilt ones are still listed
+    verification_step: 1
+    test_selector: tests/roadmap/plan_lint/test_headroom.py::TestHeadroomLoader::test_a_built_plan_is_not_parsed
+    red_green_expectation: red before (every plan is parsed), green after
+  - source: scripts/roadmap/vp_literals.py
+    behavior: a command is split once however often it is asked about
+    verification_step: 1
+    test_selector: tests/test_vp_literals.py::TestPartitionCommandUnit::test_a_command_is_split_once_however_often_it_is_asked_about
+    red_green_expectation: red before (three splits), green after
+constraints:
+  - Nothing is loosened - the saved checks, their 10 and 20 second limits, the 270 seconds and the test allowance stay (Decisions 182, 208, 235, 341).
+  - No workflow, job, contract or registry record changes, apart from the record that step 1 graduates into.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator choice: Benjamin 2026-12-30 00:14Z, project thread: 'Cut checks, then adjust for speed', then 'write the plan'. The limit stays 270 s for everyone (his choice of 2027-01-01). This plan cuts cost by that choice and opens no new fork."
+  - "GitHub, recorded phase timings: validate_graduated_rerun_plan_readers is among the ten largest phases in 593 of 603 recent runs, median 18.1 s; 21.0 s of the 383 s on PR 4204 (run 53332188974). That is the before-figure; the build's own pr-validate run gives the after-figure at its recorded runner speed."
+  - "Container, main d9f1fe944, processor time of the 18 saved checks: 71 to 88 s before, 43 to 47 s after with the three changes together, same verdicts (one red, on the known-red list). The build reports the same figure for each change on its own."
+  - "Also faster, not measured on GitHub: main's full run starts 506 such processes, and validate_graduated_rerun_changed_files fits more saved checks into its 20 s, so a pull request is checked by more of them, not fewer."
+  - "Why one file is enough: the file name equals the check_id. Decision 176 sets that and validate_verification_registry enforces it; all 2,358 files hold to it today."
+  - "unbuilt_same_file: 537 of the 568 plans of the last 30 days say they are built. A built plan whose line is written in another way is still parsed, and left out as today. A plan that names the key twice at the top level, true and then false, would be listed today and not after this change; no plan does."
+  - "PR 4449 (f10221e82) changed the same function while this plan was under review. The scope rows and the prototype fit main at 4320ca4b4, its tests included."
+  - "The commands of plan-obligations-cli-advisory and plan-document-fallback-reevaluation-schema, the two slowest, are not touched."
+  - "Breadth declared: selection_budget predicts breadth_waived (test half 131 to 505 s, no escalation to every file)."
+  - "Open on the same runner, not touched here: rec-4884, rec-8205, rec-8206, rec-8212."
+  - >-
+    Saved checks that name the three edited test files stay as they are: contract-suppressor-set-parity, critic-sees-unbuilt-plans, fast-tier-headroom-unbuilt-scan-fast-loader,
+    graduated-red-detail-reaches-rca-bundle, graduated-red-names-failing-test, graduated-rerun-child-rg-absent, graduated-rerun-known-red-strict,
+    graduated-rerun-serial-confirm, graduated-rerun-unlisted-red-fails, passed-count-checks-read-as-suite-covered,
+    saved-pytest-checks-read-as-suite-covered, saved-pytest-checks-refused-forms-still-run, self-satisfying-lint-truth-table,
+    unsat-guard-historical-regression and v4-corpus-extraction-invariance are kept.
+  - "Tested prototype: /mnt/project-files/slow-runner-limit/rec-8265-draft/prototype.diff (project folder, not in the repository)."
+  - "Decision scout round 1: NO_FLAGS, CITE 176, 208, 244 and 341. 244 cl.1 makes every live record a standing guard, so every record still runs, with the same outcome (acceptance criteria). Serves NS.6, score 2, no conflict."
+  - "red_overlap 2027-01-02: blocked on age only, nothing shared. Deferral: rec-8157 was fixed by PR 4326 (45ca3e49b); only its closing is left."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165239298445", scout_input_fingerprint: "v1:5b73edfa535ce57c683e817be86e42c5ae28dc80d87d8c9fb37aaab106513048"}
+  - {gate: plan-critique, round: 1, verdict: PROCEED, blocking: 0, nits: 6, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165244043602", findings: [{id: "5d:context[2]", severity: nit, origin: judgement, anchor: "context[2]", subject: "report the processor time of the 18 processes before and after with each of the three changes on its own, in one container, instead of the 0.35 s figure", disposition: build-note}, {id: "5d:verification_plan[3]", severity: nit, origin: judgement, anchor: "verification_plan[3]", subject: "step 3 takes the last 60 plans in sorted order; fetch full history first and print both counts before the last assertion", disposition: build-note}, {id: "5d:scope[scripts/checks/verification/validate_graduated_rerun.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/verification/validate_graduated_rerun.py].purpose", subject: "_child_main also says not found when the loaded row's check_id is not the one asked for; assert it in the new test", disposition: build-note}, {id: "5d:scope[scripts/roadmap/plan_lint/headroom.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/roadmap/plan_lint/headroom.py].purpose", subject: "match only a column-0 line that holds just the key and true; a duplicate key or a flow mapping at column 0 is not covered, say so in the report", disposition: build-note}, {id: "5d:context[12]", severity: nit, origin: judgement, anchor: "context[12]", subject: "the scout's line was: serves NS.6, score 2, no conflict; nothing to change in the build", disposition: build-note}, {id: "5d:context[4]", severity: nit, origin: judgement, anchor: "context[4]", subject: "at build start count the records whose file name is not their check_id and put both numbers in the report", disposition: build-note}]}
+  - {gate: plan-critique, round: 2, verdict: REVISE, blocking: 1, nits: 6, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165248202518", findings: [{id: "5d:verification_plan[3]", severity: blocking, origin: judgement, anchor: "verification_plan[3]", subject: "step 3's stand-in context has data_only, which main's code reads since PR 4449; the command was run again on main 4320ca4b4", disposition: fixed}, {id: "5d:verification_plan[3].command", severity: nit, origin: judgement, anchor: "verification_plan[3].command", subject: "step 3 leaves out a plan it cannot read and prints both counts before the last assertion", disposition: applied-wording}, {id: "5d:verification_plan[4]", severity: nit, origin: judgement, anchor: "verification_plan[4]", subject: "run step 4 on the built branch and report a failing check by name", disposition: build-note}, {id: "5d:context[6]", severity: nit, origin: judgement, anchor: "context[6]", subject: "the context says that the other plan is built and that the scope fits it", disposition: applied-wording}, {id: "5d:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "the criterion and the context name the one form that differs, a key given twice", disposition: applied-wording}, {id: "5c:scope[scripts/checks/verification/validate_graduated_rerun.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/checks/verification/validate_graduated_rerun.py].purpose", subject: "the scope rows and the added test cover a file that holds another record: not found", disposition: fixed}, {id: "7:context", severity: nit, origin: judgement, anchor: "context", subject: "the scout's Serves line is in the context", disposition: applied-wording}]}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Write the three added tests; see them fail.
+  - Change _child_main, unbuilt_same_file and _partition_command; see the tests pass.
+  - Break step -- try to find a record that the process no longer finds, or an unbuilt plan that the listing now misses.
+  - Execute Verification Plan -- run each step; loop until pass
+  - Graduation walk for step 1 -- write its entry under ontheloop/verification_registry/entries/ as the implement skill says
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says
+  - 'Report: what was implemented and verification results, with the recorded seconds of validate_graduated_rerun_plan_readers and the machine of the pull request''s own run'
+rollback: Revert the merge; each process reads the whole registry again and no verdict changes.
