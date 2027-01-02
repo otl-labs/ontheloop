@@ -1,0 +1,158 @@
+schema_version: 7
+slug: big-test-run-keeps-its-own-temp-files
+intent: >-
+  A broad pull request can fail the 270-second limit on its checks other than tests because one of those checks is made to delete
+  the big test run's leftover files. This plan gives the big test run a temporary folder of its own, so no check pays for its
+  clean-up. Every check and test stays as it is, and no limit changes.
+plan_type: IMPLEMENTATION
+implementation_declared: false
+verification_tier: V2
+plan_path: docs/plans/PLAN-big-test-run-keeps-its-own-temp-files.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8226 (High, ws-ci-reform). No tier_item criterion is claimed.
+closes_criteria: []
+cites: ["dec:182", "dec:208", "dec:235"]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/_suite_temp.py
+    action: Create
+    purpose: >-
+      One context manager, suite_temp_root(). Inside it, PYTEST_DEBUG_TEMPROOT (pytest's documented root for its temporary folders)
+      names one folder per user below the system's temporary folder, made with mode 0700 and reused by later big runs. The
+      variable is gone again afterwards, also after an exception. A value that the caller already set is kept. A module of its own,
+      because _pytest_diff.py stands at 499 of 500 SLOC.
+    new_imports: []
+  - file: scripts/validate.py
+    action: Modify
+    purpose: >-
+      The fast tier's pytest_diff step and the full tier's unit_tests step each wrap their one call in suite_temp_root(). Commands,
+      flags, output, verdicts, step order and timing stay as they are.
+    new_imports: [scripts.checks._suite_temp]
+  - file: tests/checks/test__suite_temp.py
+    action: Create
+    purpose: >-
+      Four tests. The first two start real pytest processes in the test's own folder: a big run's files survive four later small
+      runs, and later big runs still clear the older ones. The others see that a root the caller set is kept and that the variable
+      is gone after an exception inside the block.
+  - file: tests/validate/test_suite_temp_root.py
+    action: Create
+    purpose: >-
+      Two tests, one per tier. The big test run sees the suite's root; in the fast tier the steps before and after it see none, and
+      after the full tier's step the variable is gone.
+bundled_recommendations: [rec-8226]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: One environment variable around two existing test runs; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - After a big test run, later pytest runs on the same machine leave its temporary files alone, in the fast tier and in the full tier.
+  - A later big run clears them by pytest's own rule (the last three are kept), so a developer's machine does not fill up.
+  - No check, test, limit, allowance, workflow or job is removed, loosened or moved.
+  - >-
+    Covers: everything that the fast tier's pytest_diff step and the full tier's unit_tests step start, the re-run on survivors and
+    a pytest run that a test starts itself included. Not covered: the plan-step replays and the saved checks, which keep pytest's
+    usual folder and clear only each other's small files.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: Later small pytest runs leave the big run's files, and later big runs still clear the older ones.
+    command: bin/venv-python -m pytest tests/checks/test__suite_temp.py::test_later_small_runs_leave_the_suites_files tests/checks/test__suite_temp.py::test_later_big_runs_still_clear_old_ones tests/checks/test__suite_temp.py::test_a_root_the_caller_set_is_kept tests/checks/test__suite_temp.py::test_the_root_is_gone_after_a_failure_inside -q --no-cov
+    expected: exit 0. Red before - the file does not exist, so pytest exits 4.
+    fix_if: a later small run deletes the files, or old ones pile up
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: big-test-run-keeps-its-temporary-files
+  - step: 2
+    phase: pre-deploy
+    action: Both tiers start their big test run under the suite's root, and no other step sees it.
+    command: bin/venv-python -m pytest tests/validate/test_suite_temp_root.py::test_the_fast_tiers_test_run_has_the_suites_root tests/validate/test_suite_temp_root.py::test_the_full_tiers_test_run_has_the_suites_root -q --no-cov
+    expected: exit 0. Red before - the file does not exist, so pytest exits 4.
+    fix_if: a tier's run uses the shared root, or another step sees the suite's
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: both-tiers-give-the-big-test-run-its-own-root
+  - step: 3
+    phase: pre-deploy
+    action: The standing tests of the two tiers pass with no existing test changed.
+    command: bin/venv-python -m pytest tests/validate tests/checks/registry tests/checks/verification/test_validate_hermeticity_flags.py tests/checks/deps/test_package_source_root.py -q --no-cov -n 4
+    expected: exit 0, no failures
+    fix_if: an existing test fails; fix the code, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole test folders and files that every full run executes; a saved check would repeat them.
+  - step: 4
+    phase: pre-deploy
+    action: The fast tier on this branch.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails on a file this plan changes
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal).
+  - step: 5
+    phase: pre-deploy
+    action: >-
+      After the pr-validate run of the build pull request's pushed head completes, and before the merge, read that run's ten slowest
+      steps and its machine. The build adds two saved checks, so validate_verification_registry starts small pytest runs there.
+    command: |-
+      R=repos/otl-labs/ontheloop/actions; RUN=$(gh api -X GET "$R/workflows/ci.yml/runs?event=pull_request&head_sha=$(git rev-parse HEAD)&status=completed&per_page=30" --jq '.workflow_runs[0].id') && test -n "$RUN" && [ "$RUN" != null ] && ART=$(gh api "$R/runs/$RUN/artifacts" --jq '.artifacts[] | select(.name == "selection-manifest") | .id' | head -1) && D=$(mktemp -d) && gh api "$R/artifacts/$ART/zip" > "$D/a.zip" && unzip -q "$D/a.zip" -d "$D" && bin/venv-python -c '
+      import json, sys
+      from pathlib import Path
+      budget = json.loads(next(Path(sys.argv[1]).rglob("selection-manifest.json")).read_text(encoding="utf-8"))["budget"]
+      print("STEP_TIMES run", sys.argv[2], budget["outcome"], budget["runner_speed"]["cpu_model"], json.dumps(budget["phase_times"]))
+      ' "$D" "$RUN"
+    expected: prints STEP_TIMES with the run id, the outcome, the machine and the ten slowest steps; the report quotes the line
+    fix_if: no artifact is found for the pushed head
+    hermetic: false
+    graduation: not-applicable
+test_obligations:
+  - source: scripts/checks/_suite_temp.py
+    behavior: a big run's temporary files survive later small pytest runs
+    verification_step: 1
+    test_selector: tests/checks/test__suite_temp.py::test_later_small_runs_leave_the_suites_files
+    red_green_expectation: red before (a later run deletes the folder), green after
+  - source: scripts/validate.py
+    behavior: both tiers start their big test run under the suite's own root
+    verification_step: 2
+    test_selector: tests/validate/test_suite_temp_root.py::test_the_fast_tiers_test_run_has_the_suites_root
+    red_green_expectation: red before (the variable is unset in that step), green after
+constraints:
+  - Nothing is loosened - the 270 seconds, the test allowance, every check and every test stay (Decisions 182, 208, 235).
+  - No workflow or job changes, so this build waits for no ci.yml work. docs/contracts/fast-tier.yaml is not touched.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator choice: Benjamin 2026-12-30 00:14Z, project thread: 'Cut checks, then adjust for speed', then 'write the plan'. The limit stays 270 s for everyone (his choice of 2027-01-01). This plan cuts cost by that choice and opens no new fork."
+  - >-
+    Cause, measured on GitHub 2027-01-02 (run 53317299917, throwaway PR 4358 with PR 4204's changes): validate_verification_registry took
+    67.4 s. One saved check's pytest run took 64.0 s of it although its test took 0.84 s, and the step read the disk 184,993 times and wrote it
+    17,301 times. pytest keeps three temporary folders and the next run to finish deletes older ones, here the 1,127-module run's.
+  - >-
+    Reproduced in a session: after a run that left 60,000 files, a one-test run took 11.36 s with the disk cache dropped, against 0.01 s. The disk
+    and the big run's breadth decide the cost, not the processor; the same check took 9.5 to 42.7 s over PR 4204's own runs.
+  - "Whichever later check first starts a small pytest run pays. validate_vp_replay and validate_graduated_rerun_plan_readers show extra seconds in some runs too; that those are this cost is inferred."
+  - "Without that clean-up run 53317299917's non-test half is about 232 s instead of 295.1 s. On the slowest machine type PR 4204 (414 s) stays over 270 s with this plan; that is not promised."
+  - "Why not delete the files in the test half, or keep none: deleting costs the same seconds in another half, and a failed test's files are worth keeping on a developer's machine."
+  - "Why not --basetemp: two runs on one machine would delete each other's folder. PYTEST_DEBUG_TEMPROOT keeps pytest's own numbering and locks."
+  - "Tested prototype: /mnt/project-files/slow-runner-limit/rec-8226-draft/prototype.diff (project folder, not in the repository)."
+  - "Split off: rec-8227 (the file-location check parses each module once). Together the two predicted a breach of the test allowance, and it edits the files that PR 4204 moves, so it waits for rec-7811."
+  - "red_overlap 2027-01-02 on main 2831512fa: blocked on age only, nothing shared. Deferral: rec-8157 was fixed by PR 4326 (45ca3e49b); only its closing is left."
+gate_rounds: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Write the two test files; see them fail.
+  - Write _suite_temp.py and change validate.py; see them pass.
+  - Break step -- try to make a later small run delete the big run's files, or to make the variable leak into another step.
+  - Execute Verification Plan -- run each step; loop until pass
+  - Graduation walk for steps 1 and 2 -- write their entries under ontheloop/verification_registry/entries/ as the implement skill says
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says
+  - 'Report: what was implemented, verification results, and step 5''s printed line'
+rollback: Revert the merge; the next check deletes the big run's files again and no verdict changes.
