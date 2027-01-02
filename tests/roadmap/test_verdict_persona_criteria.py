@@ -383,11 +383,9 @@ def test_t4_30_c4_names_the_dual_run_registration(items):
     assert not MODEL_ID.search(found[0]), "no model id in the roadmap (Decision 173)"
 
 
-def test_t425_reserved_per_persona_record_passes():
+def test_t425_reserved_per_persona_record_passes(items):
     """Every assertion of the retired graduated record t425-reserved-per-persona (rec-8166); c2 has since landed."""
-    roadmap = yaml.safe_load(ROADMAP.read_text(encoding="utf-8"))
-    tier_items = {x["id"]: x for x in roadmap["tier_items"]}
-    t = tier_items["T4.25"]
+    t = items["T4.25"]
     assert t["status"] == "reserved" and t["files_in_scope"] == [] and t["depends_on"] == ["T4.2"], (
         t["status"],
         t["files_in_scope"],
@@ -417,10 +415,10 @@ def test_t425_reserved_per_persona_record_passes():
     stale = [str(p.relative_to(ROOT)) for p in surfaces if "T4.25" in p.read_text(encoding="utf-8")]
     assert not stale, ("a live surface still cites reserved T4.25", stale)
 
-    into = [x["id"] for x in roadmap["tier_items"] if "T4.25" in (x.get("depends_on") or [])]
+    into = [x["id"] for x in items.values() if "T4.25" in (x.get("depends_on") or [])]
     into += [
         x["id"]
-        for x in roadmap["tier_items"]
+        for x in items.values()
         for c in (x.get("exit_criteria") or [])
         if isinstance(c, dict)
         for blocker in (c.get("blocked_by") or [])
