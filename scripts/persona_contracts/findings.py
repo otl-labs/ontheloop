@@ -11,9 +11,11 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
-from scripts.persona_contracts import ROOT, load_contract, load_index
+from ontheloop.paths import current
+from scripts.persona_contracts import load_contract, load_index
 
 PROJECTION_VERSION = 3
 BLOCK_MARKER = "PERSONA_RESULT: "
@@ -146,13 +148,13 @@ LISTS: dict[str, tuple[ListSpec, ...]] = {
 }
 
 
-@lru_cache(maxsize=1)
-def _personas() -> dict[str, tuple[str, dict[str, Any]]]:
-    """registry_key -> (persona id, output_schema) for the personas this relation covers."""
+@lru_cache(maxsize=8)
+def _personas(root: Path) -> dict[str, tuple[str, dict[str, Any]]]:
+    """registry_key -> (persona id, output_schema) for the personas this relation covers, in root's own contracts."""
     out: dict[str, tuple[str, dict[str, Any]]] = {}
-    for row in load_index().personas:
+    for row in load_index(root).personas:
         if row.persona in LISTS:
-            out[row.registry_key] = (row.persona, load_contract(ROOT / row.contract).output_schema)
+            out[row.registry_key] = (row.persona, load_contract(root / row.contract).output_schema)
     return out
 
 
@@ -190,9 +192,10 @@ def items(obj: dict[str, Any], path: str) -> list[dict[str, Any]]:
     return _items(obj, path)
 
 
-def restrict_result(persona: str, out: Any) -> dict[str, Any] | None:
+def restrict_result(persona: str, out: Any, root: Path) -> dict[str, Any] | None:
     """The schema-valid output cut to the verdict and the mapped finding keys, else None (persona id or registry key)."""
-    found = next((p for p in _personas().values() if p[0] == persona), _personas().get(persona))
+    known = _personas(root)
+    found = next((p for p in known.values() if p[0] == persona), known.get(persona))
     if found is None or not isinstance(out, dict):
         return None
     persona_id, output_schema = found
@@ -267,7 +270,7 @@ def project_result(
     run_outcome: str | None = None,
     failure_id: str | None = None,
 ) -> list[FindingRow]:
-    persona = _personas().get(identity.agent_type)
+    persona = _personas(current().project_root).get(identity.agent_type)
     if persona is None:
         return []
     persona_id, output_schema = persona

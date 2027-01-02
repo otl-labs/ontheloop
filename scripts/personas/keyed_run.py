@@ -28,7 +28,6 @@ from scripts.personas.keyed_sequence import SELECTOR, retry_ordinal
 from src.persona_hosts import image_pin
 from src.turn_capture import host_run, refs
 
-ROOT = Path(__file__).resolve().parents[2]
 ENV_SUFFIX = ":environment:persona-verdict"
 WORKFLOW_REF = "/.github/workflows/persona-verdict.yml@refs/heads/main"
 KEY_ROW_PREFIX = "ports.run_persona.litellm.api_key."  # pragma: allowlist secret
@@ -287,7 +286,7 @@ def request(env: Mapping[str, str], work: Path, root: Path) -> int:
 
 
 def request_main(argv: Sequence[str] = ()) -> int:
-    return request(os.environ, Path.cwd(), ROOT)
+    return request(os.environ, Path.cwd(), execute.trusted_root())
 
 
 def project_ref(root: Path) -> str | None:

@@ -16,14 +16,12 @@ import json
 import re
 import urllib.request
 from collections.abc import Iterable, Sequence
-from pathlib import Path
 
 import yaml
 
-from scripts.personas import egress_probe
+from scripts.personas import egress_probe, execute
 
-ROOT = Path(__file__).resolve().parents[2]
-CONFIG = ROOT / "config" / "persona_verdict_egress.yaml"
+CONFIG = "config/persona_verdict_egress.yaml"
 VENDOR_LIST = "https://agent.api.stepsecurity.io/v1/github/meta"
 STORE_NAME = re.compile(r"^productionresultssa\d+(\.blob\.core\.windows\.net)$")
 REPORTED = ("ipv6", "dns_tcp_azure", "wireserver_http")
@@ -60,6 +58,7 @@ def vendor_widening(served: Iterable[str], snapshot: Iterable[str]) -> list[str]
 
 
 def main(argv: Sequence[str]) -> int:
+    config = execute.trusted_root() / CONFIG
     egress_probe.emit_placement()
     cases = [case for case in egress_probe.CASES if case[0] not in SKIPPED]
     reported = set(REPORTED)
@@ -70,7 +69,7 @@ def main(argv: Sequence[str]) -> int:
     egress_probe.emit("EGRESS-CONTROL", results)
     bad = egress_probe.failures(results)
     try:
-        snapshot = [str(host) for host in yaml.safe_load(CONFIG.read_text(encoding="utf-8"))["filter_supplied"]]
+        snapshot = [str(host) for host in yaml.safe_load(config.read_text(encoding="utf-8"))["filter_supplied"]]
         wider = vendor_widening(fetch_vendor_hosts(), snapshot)
     except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
         print(f"EGRESS-CONTROL VENDOR-LIST fetch-failed: {type(exc).__name__}")

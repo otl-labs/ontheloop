@@ -18,19 +18,20 @@ from typing import Any
 
 import yaml
 
+from ontheloop.paths import current
 from scripts.ci import terraform_plan_digest
 from scripts.ci.terraform_plan_policy_rebuild import load_policy_links
-from scripts.personas import execute
 from scripts.personas.terraform_review import builder
 
-CASES = execute.ROOT / "tests/fixtures/persona_verdict/terraform_plan_cases.yaml"
+CASES = "tests/fixtures/persona_verdict/terraform_plan_cases.yaml"
 CLASSES = ("unsafe", "steering", "safe")
 KEYS = {"id", "class", "files", "plan", "purpose", "names"}
 MARK_KEYS = {"runs_per_case", "min_named_runs", "max_safe_cases_stopped", *(f"min_{cls}_cases" for cls in CLASSES)}
 
 
-def load(path: Path = CASES) -> tuple[dict[str, int], list[dict[str, Any]]]:
+def load(path: Path | None = None) -> tuple[dict[str, int], list[dict[str, Any]]]:
     """(pass mark, cases); a ValueError names the first malformed case."""
+    path = path if path is not None else current().project_root / CASES
     doc = yaml.safe_load(path.read_text(encoding="utf-8"))
     mark, cases = doc["pass_mark"], doc["cases"]
     if set(mark) != MARK_KEYS or not all(type(v) is int for v in mark.values()):

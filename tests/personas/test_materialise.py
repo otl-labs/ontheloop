@@ -10,7 +10,10 @@ from typing import Any
 
 import pytest
 
+from ontheloop.paths import use_project
 from scripts.personas import materialise, resolve_pr, route, snapshot
+
+ROOT = Path(__file__).resolve().parents[2]
 
 SHA = "a" * 40
 RES = {"change_id": "o/r#4", "head_sha": SHA}
@@ -161,7 +164,7 @@ def test_fixture_input_carries_every_schema_field(tmp_path: Path) -> None:
     out = _out(tmp_path)
     materialise.materialise(root, out, RES, [PROBE], [], usable=True, fixture_paths=[FX])
     body = json.loads((out / f"input-{PROBE}.json").read_text())
-    schema = execute.schema_for(execute.ROOT, PROBE, "input")
+    schema = execute.schema_for(ROOT, PROBE, "input")
     assert schema is not None and set(schema["required"]) == set(body) and set(schema["properties"]) == set(body)
 
 
@@ -232,10 +235,11 @@ def test_guidance_collision_and_bad_file_are_unusable(tmp_path: Path) -> None:
 
 
 def test_main_fills_guidance_from_execute_root_not_the_snapshot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from scripts.personas import execute
-
-    base = _base(tmp_path, {"ontheloop/guidance/r_one/focus.md": "BASE"}, slots=["focus"])
-    monkeypatch.setattr(execute, "ROOT", base)
+    base = _base(
+        tmp_path,
+        {"ontheloop/guidance/r_one/focus.md": "BASE", "ontheloop/project.yaml": "schema_version: 1\n"},
+        slots=["focus"],
+    )
     monkeypatch.chdir(tmp_path)
     prepared = _out(tmp_path)
     (prepared / "resolution.json").write_text(json.dumps(RES))
@@ -244,7 +248,8 @@ def test_main_fills_guidance_from_execute_root_not_the_snapshot(tmp_path: Path, 
     root = _snap(tmp_path, {"ontheloop/guidance/r_one/focus.md": "HEAD"})
     monkeypatch.setenv("PERSONA_SNAPSHOT", str(root))
     monkeypatch.setitem(materialise.PROVIDERS, "r_one", lambda r, ctx: {})
-    assert materialise.main([]) == 0
+    with use_project(base):
+        assert materialise.main([]) == 0
     text = (prepared / "input-r_one.json").read_text()
     assert json.loads(text)["focus"] == "BASE" and "HEAD" not in text
 

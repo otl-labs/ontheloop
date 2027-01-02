@@ -170,23 +170,21 @@ def test_origin_refuses_a_newer_run_from_the_verdict_app(api: Api) -> None:
         override.origin(REPO, "t", HEAD, ROUTE, 55)
 
 
-def test_origin_refuses_while_the_row_is_null(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_origin_refuses_while_the_row_is_null(api: Api, monkeypatch: pytest.MonkeyPatch, fixture_project: Path) -> None:
     monkeypatch.undo()
     monkeypatch.setattr(resolve_pr, "get_json", api)
-    monkeypatch.setattr(override, "ROOT", Path("/nonexistent-root"))
     with pytest.raises(override.Refused, match="no verdict App is set"):
         override.origin(REPO, "t", HEAD, ROUTE, 55)
 
 
 @pytest.mark.parametrize("value", ["null", "424242"])
-def test_app_id_reads_the_row_of_the_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str) -> None:
-    cfg = tmp_path / "docs/contracts"
+def test_app_id_reads_the_row_of_the_checkout(fixture_project: Path, value: str) -> None:
+    cfg = fixture_project / "docs/contracts"
     cfg.mkdir(parents=True)
     (cfg / "project-configuration.yaml").write_text(
         f"settings:\n  - id: {merge_checks.VERDICT_APP_ROW}\n    defaults: {{local: {value}, cloud: {value}}}\n",
         encoding="utf-8",
     )
-    monkeypatch.setattr(override, "ROOT", tmp_path)
     if value == "null":
         with pytest.raises(override.Refused, match="no verdict App is set"):
             override.app_id()

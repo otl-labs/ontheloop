@@ -11,8 +11,8 @@ from typing import Any
 import pytest
 
 from scripts.contracts import load_contract
-from scripts.persona_contracts import ROOT, load_index
 from scripts.persona_contracts import load_contract as load_persona_contract
+from scripts.persona_contracts import load_index
 from scripts.persona_contracts.findings import (
     BLOCK_MARKER,
     LISTS,
@@ -24,6 +24,7 @@ from scripts.persona_contracts.findings import (
 )
 
 FIXTURES = Path(__file__).parent / "fixtures" / "persona_findings"
+ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = ROOT / "docs" / "contracts" / "telemetry_persona_findings.yaml"
 SKILL = ROOT / ".claude" / "skills" / "code-review" / "SKILL.md"
 SHA = "1" * 40

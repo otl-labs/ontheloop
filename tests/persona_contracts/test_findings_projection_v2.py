@@ -8,9 +8,10 @@ from typing import Any
 
 import yaml
 
-from scripts.persona_contracts import ROOT, findings
+from scripts.persona_contracts import findings
 from scripts.persona_contracts.findings import BLOCK_MARKER, PROJECTION_VERSION, RunIdentity, project_result, restrict_result
 
+ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = ROOT / "docs" / "contracts" / "telemetry_persona_findings.yaml"
 REF = "litellm:gha:9/1/run/1/run"
 
@@ -52,10 +53,10 @@ def test_unreadable_blocks_and_restrict_result() -> None:
         "findings": [{**_finding(), "title": "t", "detail": "d"}],
         "extra": 1,
     }
-    assert restrict_result("code_reviewer", full) == {"verdict": "REVISE", "findings": [_finding()]}
-    assert restrict_result("code-review", full) == {"verdict": "REVISE", "findings": [_finding()]}
-    assert restrict_result("code_reviewer", {"verdict": "REVISE", "findings": [{"id": 3}]}) is None
-    assert restrict_result("canary_persona", full) is None and restrict_result("code_reviewer", "x") is None
+    assert restrict_result("code_reviewer", full, ROOT) == {"verdict": "REVISE", "findings": [_finding()]}
+    assert restrict_result("code-review", full, ROOT) == {"verdict": "REVISE", "findings": [_finding()]}
+    assert restrict_result("code_reviewer", {"verdict": "REVISE", "findings": [{"id": 3}]}, ROOT) is None
+    assert restrict_result("canary_persona", full, ROOT) is None and restrict_result("code_reviewer", "x", ROOT) is None
     scout = {
         "verdict": "FLAGS_FOUND",
         "cite": [{"decision": 7, "title": "t"}],
@@ -63,7 +64,7 @@ def test_unreadable_blocks_and_restrict_result() -> None:
         "spirit": [],
         "roadmap": {"status": "x", "rows": [{"id": "r:T1", "item": "T1", "lane": "CITE", "note": "n"}]},
     }
-    got = restrict_result("decision_scout", scout)
+    got = restrict_result("decision_scout", scout, ROOT)
     assert got is not None and got["roadmap"] == {"rows": [{"id": "r:T1", "item": "T1", "lane": "CITE"}]}
     assert got["cite"] == [{"decision": 7}] and "why" not in json.dumps(got)
     rows = project_result(_identity(agent="decision-scout"), result=got)
