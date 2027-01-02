@@ -16,10 +16,10 @@ from typing import TYPE_CHECKING
 
 import yaml
 
+from ontheloop.paths import PathRoleError, contract_rel, role_rel
+from ontheloop.paths.roles import table_from
+from ontheloop.paths.roots import files
 from scripts.decisions_md import extract_entry_envelope, iter_decision_sections
-from scripts.paths import PathRoleError, contract_rel, role_rel
-from scripts.paths.roles import table_from
-from scripts.paths.roots import files
 
 if TYPE_CHECKING:
     from scripts.checks._marker_guard import MarkerEntry, RegistrySpec, StateEntry
