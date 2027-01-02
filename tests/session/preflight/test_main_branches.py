@@ -46,7 +46,7 @@ class TestPytestCurrentTestAbsent:
             with (
                 patch("scripts.preflight.env_git.check_venv", return_value=True),
                 patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", False, [])),
-                patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+                patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
                 patch("scripts.preflight.aws_infra.check_credentials", return_value="unavailable"),
                 patch("scripts.preflight.recs_cache._count_recommendations_reader", return_value=(0, 0, 0, [])),
                 patch("scripts.preflight.context_docs.read_context_files", return_value={}),
@@ -75,7 +75,7 @@ class TestWrongVenvCriticalBranch:
             patch("scripts.preflight.env_git.check_venv", return_value=False),
             patch("scripts.preflight.env_git._print_activate_hint") as mock_hint,
             patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="unavailable"),
             patch("scripts.preflight.recs_cache._count_recommendations_reader", return_value=(0, 0, 0, [])),
             patch("scripts.preflight.context_docs.read_context_files", return_value={}),
@@ -103,7 +103,7 @@ class TestTerraformPendingTupleUnpack:
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", False, [])),
             patch(
-                "scripts.preflight.aws_infra.check_terraform_pending",
+                "scripts.preflight.convergence.check_terraform_pending",
                 return_value=(True, convergence_health),
             ),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="unavailable"),
@@ -131,7 +131,7 @@ class TestWarmSyncExceptionWhenCredsOk:
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
             patch("scripts.preflight.recs_cache._count_recommendations_reader", return_value=(0, 0, 0, [])),
             patch("scripts.preflight.context_docs.read_context_files", return_value={}),
@@ -162,7 +162,7 @@ class TestProvisionalContractsEmpty:
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="unavailable"),
             patch("scripts.preflight.recs_cache._count_recommendations_reader", return_value=(0, 0, 0, [])),
             patch("scripts.preflight.context_docs.read_context_files", return_value={}),
@@ -188,7 +188,7 @@ class TestCiRcaLivenessRenderer:
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="unavailable"),
             patch("scripts.preflight.context_docs.read_context_files", return_value={}),
             patch("scripts.preflight.recs_cache._count_recommendations_reader", return_value=(0, 0, 0, [])),
@@ -216,7 +216,7 @@ class TestRefusedClose:
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="unavailable"),
             patch("scripts.preflight.recs_cache._count_recommendations_reader", return_value=(0, 0, 0, [])),
             patch("scripts.preflight.context_docs.read_context_files", return_value={}),

@@ -1,13 +1,9 @@
 """Stdout presentation for session_preflight: the terse one-line summary plus the small set of
 alert print blocks that render a computed alert dict to stderr.
 
-Relocated out of scripts/session/preflight.py (PLAN-convergence-health-prod-drift-red) to create
-SLOC headroom for the convergence-sensor-liveness wiring -- preflight.py was at 498 effective
-lines against the hard 500 gate. Deliberately NOT folded into scripts/preflight/alerts.py: that
-module's docstring scopes it to "Recurrence and bypass alert concern" and every one of its seven
-functions is a pure derivation that prints nothing -- mixing presentation into it would blur that
-boundary. This module holds ONLY presentation (prints); every alert dict it renders is computed
-elsewhere (ci_rca_signals.py, alerts.py, context_docs.py) and passed in.
+This module holds ONLY presentation; every alert dict it renders is computed elsewhere (alerts.py, whose
+functions print nothing) and passed in. The summary line also says what the keys of a repository's own
+sections hold, where the report has them.
 """
 
 from __future__ import annotations
@@ -15,54 +11,10 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-_CLOSING_ESCALATIONS = ("ci_rca_probe_health_escalation", "dedup_effectiveness_escalation")
-
 
 def refused_closes(report: dict) -> list[str]:
-    """The report keys of the preflight escalations whose close update_rec's gate refused in this run."""
-    return [key for key in _CLOSING_ESCALATIONS if (report.get(key) or {}).get("action") == "refused"]
-
-
-def print_convergence_rca_gap_alert(alert: dict | None) -> None:
-    """Print the convergence-RCA-gap alert (see ci_rca_signals._check_convergence_rca_gap)."""
-    if alert is not None:
-        print(
-            f"Convergence RCA gap alert: record red {alert['red_age_hours']}h "
-            f"(commit {alert.get('commit_sha', '')[:8]}) with no matching ci_rca rec filed "
-            "since the red episode began -- file one manually or dispatch ci-rca.yml.",
-            file=sys.stderr,
-        )
-
-
-def print_convergence_sensor_liveness_alert(alert: dict | None) -> None:
-    """Print the convergence-sensor-liveness alert (see
-    ci_rca_signals._check_convergence_sensor_liveness). Distinct from
-    print_convergence_rca_gap_alert -- this fires on the WORKFLOW's own conclusion, independent of
-    the convergence record's colour, closing the blind spot where a dead sensor looks healthy
-    because the record it never reached stays green."""
-    if alert is not None:
-        print(
-            f"Convergence sensor liveness alert: latest convergence-health.yml run concluded "
-            f"'{alert.get('conclusion', '')}' (not success) -- {alert.get('run_url', '')}. "
-            "A dead sensor can look healthy if the convergence record stays green while only the "
-            "workflow itself fails; investigate the run log.",
-            file=sys.stderr,
-        )
-
-
-def print_ci_rca_liveness_alert(alert: dict | None) -> None:
-    """Print the ci-rca-liveness alert (see ci_rca_signals._check_ci_rca_liveness).
-
-    Fires when main CI has been red for over 30 minutes with no matching ci_rca rec filed --
-    the counterpart to print_convergence_sensor_liveness_alert, but for ci-rca.yml's own
-    liveness rather than convergence-health.yml's."""
-    if alert is not None:
-        print(
-            f"CI-RCA liveness alert: main CI run {alert.get('run_url', '')} has been red for "
-            f"{alert.get('elapsed_minutes', '')} minutes with no ci_rca rec filed -- "
-            "dispatch ci-rca.yml or file one manually.",
-            file=sys.stderr,
-        )
+    """The report keys of the sections' escalations whose close update_rec's gate refused in this run."""
+    return (report.get("repository_sections") or {}).get("refused_closes") or []
 
 
 def print_budget_bypass_alert(alert: dict | None) -> None:
@@ -86,50 +38,6 @@ def print_budget_breach_summary(summary: dict | None) -> None:
         )
 
 
-# The two fail-open reasons context_docs._check_endstate_drift returns when it could not compare
-# the fingerprint at all. Both used to render as SILENCE, which a consumer reads as "clean".
-_ENDSTATE_SKIPPED_REASONS = frozenset({"stamp_absent", "parse_error"})
-
-
-def print_endstate_drift_advisory(endstate_drift: dict) -> None:
-    """Print the Platform End-State fingerprint advisory (see context_docs._check_endstate_drift).
-
-    Always names WHY. The stale line carries its reason and the ref it resolved, so the three
-    previously byte-identical stale causes are three distinct lines; both fail-open branches print
-    a SKIPPED line saying drift is UNKNOWN, not clean, instead of nothing; and a reason neither
-    vocabulary names -- a legacy space-separated note from an older context_docs, or a value that
-    is not even a string -- also prints a SKIPPED line, because silence is what a consumer reads
-    as clean. SILENCE means IN-SYNC ALONE.
-
-    The reason is resolved through str() BEFORE the _ENDSTATE_SKIPPED_REASONS membership test:
-    membership on an unhashable value (a list- or dict-valued reason) raises TypeError, and this
-    renderer runs on main()'s thread. Reads every field with .get so a partial dict cannot raise.
-    """
-    reason = str(endstate_drift.get("reason") or endstate_drift.get("note") or "unspecified")
-    if endstate_drift.get("stale"):
-        new_ids = endstate_drift.get("new_ids") or []
-        ids_note = f" (new ids: {new_ids})" if new_ids else ""
-        print(
-            "Advisory: Platform End-State fingerprint stale -- roadmap has new tier_item IDs since "
-            f"the stamp.{ids_note} reason={reason} stamp_ref={endstate_drift.get('stamp_ref') or 'none'}",
-            file=sys.stderr,
-        )
-        return
-    if reason == "ok":
-        return
-    if reason in _ENDSTATE_SKIPPED_REASONS:
-        print(
-            f"Advisory: Platform End-State drift check SKIPPED -- reason={reason}; the fingerprint "
-            "could not be compared, so drift is UNKNOWN, not clean.",
-            file=sys.stderr,
-        )
-        return
-    print(
-        f"Advisory: Platform End-State drift check SKIPPED -- unrecognized reason={reason!r}; drift is UNKNOWN, not clean.",
-        file=sys.stderr,
-    )
-
-
 def _format_preflight_summary(report: dict, report_path: Path) -> str:
     """One-line summary for stdout. The full JSON is on disk -- duplicating it here
     forces every consuming agent to pay ~12-15k tokens for a payload already
@@ -140,7 +48,11 @@ def _format_preflight_summary(report: dict, report_path: Path) -> str:
     recs_status = report.get("recs_read_status", "ok")
     recs_status_suffix = "" if recs_status == "ok" else f" [DEGRADED: recs_read_status={recs_status}]"
     unresolved_recs = report.get("ci_rca_unresolved_recs")
-    if recs_status != "ok" or unresolved_recs is None:
+    if "ci_rca_unresolved_recs" not in report and recs_status == "ok":
+        recs_summary = (
+            f"open_recs={report.get('open_recommendations')} non_automatable={report.get('non_automatable_recommendations')}"
+        )
+    elif recs_status != "ok" or unresolved_recs is None:
         recs_summary = "open_recs=UNAVAILABLE non_automatable=UNAVAILABLE ci_rca=UNAVAILABLE"
     else:
         ci_rca_unresolved = len(unresolved_recs)

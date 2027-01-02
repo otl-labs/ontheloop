@@ -41,7 +41,7 @@ def _run_main_under_seams(preflight_report: Path) -> None:
     with (
         patch("scripts.preflight.env_git.check_venv", return_value=True),
         patch("scripts.preflight.env_git.get_git_status", return_value=("claude/test", False, [])),
-        patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+        patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
         patch("scripts.preflight.aws_infra.check_credentials", return_value="unavailable"),
         patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
         patch("scripts.preflight.ci_rca_signals._check_convergence_sensor_liveness", return_value=None),
@@ -72,7 +72,7 @@ class TestYamlParseBudget:
         _run_main_under_seams(preflight_report)
 
         assert "contracts.py:load_all_contracts" in log.libyaml_frames
-        assert "preflight/context_docs.py:_check_endstate_drift" in log.libyaml_frames
+        assert "preflight/endstate_drift.py:_check_endstate_drift" in log.libyaml_frames
 
         unmeasurable = [e for e in log.pure_entries if e.size is None]
         assert not unmeasurable, f"unmeasurable pure-Python YAML parse(s) (never treated as 0): {unmeasurable}"

@@ -45,11 +45,15 @@ from scripts.preflight import (
     awaiting_proof,
     aws_infra,
     ci_rca_gauges,
+    ci_rca_section,
     ci_rca_signals,
     context_docs,
+    convergence,
     correlation,
+    data_quality,
     dependabot,
     emergent_north_star,
+    endstate_drift,
     env_git,
     priority_queue,
     recs_cache,
@@ -173,14 +177,51 @@ FROZEN_EXPORTS = frozenset(
         "check_credentials",
         "_handle_credentials_startup",
         "_prime_reader_url",
-        "check_terraform_pending",
         # recs_cache
         "_derive_decisions_max_updated",
         "_tally_rec_counts",
         "_count_recommendations_reader",
         "_check_non_automatable_softcap",
         "_get_latest_decision_ts",
-        # ci_rca_signals
+        # alerts
+        "_derive_budget_bypass_recent",
+        "_check_budget_bypass_alert",
+        # priority_queue
+        "_shape_priority_queue_rows",
+        "_read_priority_queue_cache",
+        "read_priority_queue",
+        "print_priority_queue",
+        # context_docs
+        "read_context_files",
+        "_scan_provisional_contracts",
+        # facade-resident
+        "main",
+        "_format_preflight_summary",
+        "report_path",
+        # back-compat dead re-import (rec-2210) -- must keep resolving even though nothing calls it
+        "_sync_ops_pull",
+    }
+)
+
+# Names of this repository's own sections, each frozen in the module that holds it: the entry ships without them.
+SECTION_EXPORTS = {
+    "scripts.preflight.ci_rca_gauges": (
+        "_compute_ci_rca_abstention",
+        "_escalate_ci_rca_probe_health",
+        "print_ci_rca_abstention_gauge",
+        "_CI_RCA_TELEMETRY_WINDOW_DAYS",
+        "_CI_RCA_WARN_REJECT_ALERT_THRESHOLD",
+        "_CI_RCA_WARN_REJECT_PROMOTION_THRESHOLD",
+        "_compute_ci_rca_telemetry",
+        "print_ci_rca_telemetry",
+        "_derive_ci_rca_back_validation",
+        "print_ci_rca_back_validation",
+    ),
+    "scripts.preflight.ci_rca_section": (
+        "_derive_forward_fix_recursion",
+        "_check_forward_fix_recursion",
+    ),
+    "scripts.preflight.ci_rca_signals": (
         "_derive_ci_rca_open",
         "_derive_ci_rca_dispute_open",
         "_derive_ci_rca_undetermined_open",
@@ -196,54 +237,24 @@ FROZEN_EXPORTS = frozenset(
         "print_ci_rca_recs",
         "print_ci_rca_dispute_recs",
         "print_ci_rca_undetermined_recs",
-        # ci_rca_gauges
-        "_compute_ci_rca_abstention",
-        "_escalate_ci_rca_probe_health",
-        "print_ci_rca_abstention_gauge",
-        "_CI_RCA_TELEMETRY_WINDOW_DAYS",
-        "_CI_RCA_WARN_REJECT_ALERT_THRESHOLD",
-        "_CI_RCA_WARN_REJECT_PROMOTION_THRESHOLD",
-        "_compute_ci_rca_telemetry",
-        "print_ci_rca_telemetry",
-        "_derive_ci_rca_back_validation",
-        "print_ci_rca_back_validation",
-        # alerts
-        "_derive_forward_fix_recursion",
-        "_check_forward_fix_recursion",
-        "_derive_budget_bypass_recent",
-        "_check_budget_bypass_alert",
-        # priority_queue
-        "_shape_priority_queue_rows",
-        "_read_priority_queue_cache",
-        "read_priority_queue",
-        "print_priority_queue",
-        # correlation
+    ),
+    "scripts.preflight.convergence": ("check_terraform_pending",),
+    "scripts.preflight.correlation": (
         "_CI_TITLE_STOPWORDS",
         "_title_jaccard",
         "_file_paths_correlate",
         "correlate_recs_with_commits",
         "correlate_ci_rca_with_main",
         "surface_queue_relevance_triage",
-        # context_docs
-        "read_context_files",
-        "check_data_quality_coverage",
-        "_check_endstate_drift",
-        "_scan_provisional_contracts",
-        # facade-resident
-        "main",
-        "_format_preflight_summary",
-        "report_path",
-        # back-compat dead re-import (rec-2210) -- must keep resolving even though nothing calls it
-        "_sync_ops_pull",
-    }
-)
-
-# Names of this repository's own sections, each frozen in the module that holds it: the entry ships without them.
-SECTION_EXPORTS = {"scripts.preflight.roadmap_state": ("_slim_roadmap_state",)}
+    ),
+    "scripts.preflight.data_quality": ("check_data_quality_coverage",),
+    "scripts.preflight.endstate_drift": ("_check_endstate_drift",),
+    "scripts.preflight.roadmap_state": ("_slim_roadmap_state",),
+}
 
 # Symbols that MOVED into the scripts/preflight package (excludes facade-resident names and the
 # back-compat dead re-import, which never had a "new home" to migrate to).
-_MOVED_SYMBOLS = FROZEN_EXPORTS - {
+_MOVED_SYMBOLS = FROZEN_EXPORTS.union(*SECTION_EXPORTS.values()) - {
     "main",
     "report_path",
     "_sync_ops_pull",
@@ -281,7 +292,7 @@ def _base_stub_specs() -> list[tuple[object, str, object]]:
         (env_git, "get_git_status", ("claude/test", False, [])),
         (env_git, "check_main_freshness", _FRESHNESS_STUB),
         (env_git, "_get_recent_main_commits", []),
-        (aws_infra, "check_terraform_pending", (False, None)),
+        (convergence, "check_terraform_pending", (False, None)),
         (aws_infra, "check_credentials", "unavailable"),
         (recs_cache, "_count_recommendations_reader", (0, 0, 0, [])),
         (recs_cache, "_get_latest_decision_ts", None),
@@ -295,7 +306,7 @@ def _base_stub_specs() -> list[tuple[object, str, object]]:
         (ci_rca_gauges, "_escalate_ci_rca_probe_health", None),
         (ci_rca_gauges, "_compute_ci_rca_telemetry", None),
         (ci_rca_gauges, "_derive_ci_rca_back_validation", None),
-        (alerts, "_check_forward_fix_recursion", None),
+        (ci_rca_section, "_check_forward_fix_recursion", None),
         (alerts, "_check_budget_bypass_alert", None),
         (dependabot, "check_stranded_prs", None),
         (emergent_north_star, "preflight_bucket", {}),
@@ -313,9 +324,9 @@ def _base_stub_specs() -> list[tuple[object, str, object]]:
                 "recommendations_count": 0,
             },
         ),
-        (context_docs, "check_data_quality_coverage", {"tables_covered": 0, "checks_defined": 0, "last_run": None}),
+        (data_quality, "check_data_quality_coverage", {"tables_covered": 0, "checks_defined": 0, "last_run": None}),
         (
-            context_docs,
+            endstate_drift,
             "_check_endstate_drift",
             {"stale": False, "synthesized_hash": None, "current_hash": None, "new_ids": []},
         ),
@@ -412,7 +423,7 @@ class TestMockInterceptionThroughFacade:
         sentinel_reader = MagicMock()
         sentinel_reader.named.return_value = [{"id": "rec-common-intercept"}]
         with patch.object(_common, "_make_reader", return_value=sentinel_reader):
-            result = _preflight._fetch_ci_rca_recs()
+            result = ci_rca_signals._fetch_ci_rca_recs()
         assert result == [{"id": "rec-common-intercept"}]
 
     def test_one_home_module_function_per_domain_intercepts_via_main(
@@ -432,7 +443,7 @@ class TestMockInterceptionThroughFacade:
                 "total_count": 1000,
                 "rate": 0.999,
             },
-            (alerts, "_check_forward_fix_recursion"): {"marker": "alerts-intercept"},
+            (ci_rca_section, "_check_forward_fix_recursion"): {"marker": "alerts-intercept"},
             (priority_queue, "read_priority_queue"): [{"marker": "priority-queue-intercept"}],
             (correlation, "correlate_ci_rca_with_main"): {
                 "unresolved": [],

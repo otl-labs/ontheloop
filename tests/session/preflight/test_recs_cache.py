@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 import pytest
 
+from scripts.preflight import ci_rca_section
+
 boto3 = pytest.importorskip("boto3")
 
 from tests.fixtures.session_preflight_module import preflight as _preflight  # noqa: E402
@@ -23,7 +25,7 @@ class TestNonAutomatableRecommendations:
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("agent/test", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
             patch(
                 "scripts.preflight.recs_cache._count_recommendations_reader",
@@ -75,7 +77,7 @@ class TestForwardFixRecursion:
         rows = [{"file": "scripts/validate.py", "cnt": "3"}]
         with patch("scripts.preflight._common._make_reader") as MockReader:
             MockReader.return_value.named.return_value = rows
-            result = _preflight._check_forward_fix_recursion()
+            result = ci_rca_section._check_forward_fix_recursion()
         assert result is not None
         assert result["file"] == "scripts/validate.py"
         assert result["count"] == 3
@@ -87,13 +89,13 @@ class TestForwardFixRecursion:
     def test_alert_none_when_no_groups(self) -> None:
         with patch("scripts.preflight._common._make_reader") as MockReader:
             MockReader.return_value.named.return_value = []
-            result = _preflight._check_forward_fix_recursion()
+            result = ci_rca_section._check_forward_fix_recursion()
         assert result is None
 
     def test_alert_none_when_reader_unavailable(self) -> None:
         with patch("scripts.preflight._common._make_reader") as MockReader:
             MockReader.return_value.named.side_effect = RuntimeError("reader down")
-            result = _preflight._check_forward_fix_recursion()
+            result = ci_rca_section._check_forward_fix_recursion()
         assert result is None
 
 
@@ -182,7 +184,7 @@ class TestRecsReadStatusDegradation:
                     "main_files_changed_since_branch": [],
                 },
             ),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
             patch("scripts.preflight.recs_cache._count_recommendations_reader", return_value="reader_unreachable"),
             patch("session_preflight._sync_ops_pull", return_value={}),
@@ -198,7 +200,7 @@ class TestRecsReadStatusDegradation:
                 },
             ),
             patch(
-                "scripts.preflight.context_docs.check_data_quality_coverage",
+                "scripts.preflight.data_quality.check_data_quality_coverage",
                 return_value={"tables_covered": 0, "checks_defined": 0, "last_run": None},
             ),
             patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),

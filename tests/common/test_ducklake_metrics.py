@@ -173,3 +173,24 @@ class TestHandledFailures:
     @pytest.mark.parametrize("status", [200, 400, 404, 413])
     def test_any_other_line_carries_no_metric(self, capsys, monkeypatch, status):
         assert "_aws" not in self._line(capsys, monkeypatch, status)
+
+
+def test_connect_steps_are_recorded_inside_a_connect_and_nowhere_else(capsys, monkeypatch):
+    import json
+
+    from src.common import ducklake_metrics as metrics
+
+    monkeypatch.setattr(metrics, "_process_connects", 0)
+    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "")
+    with metrics.connect_step("outside"):
+        pass
+    with pytest.raises(RuntimeError, match="boom"), metrics.record_connect("ops"):
+        with metrics.connect_step("first"):
+            pass
+        with metrics.connect_step("second"):
+            raise RuntimeError("boom")
+    with metrics.record_connect("ops"):
+        pass
+    failed, empty = (json.loads(line) for line in capsys.readouterr().out.splitlines())
+    assert ([s["step"] for s in failed["steps"]], failed["ok"], failed["function"]) == (["first", "second"], False, "unknown")
+    assert (empty["steps"], empty["ok"], empty["process_connects"]) == ([], True, 1)
