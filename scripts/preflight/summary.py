@@ -23,38 +23,11 @@ def refused_closes(report: dict) -> list[str]:
     return [key for key in _CLOSING_ESCALATIONS if (report.get(key) or {}).get("action") == "refused"]
 
 
-def print_convergence_rca_gap_alert(alert: dict | None) -> None:
-    """Print the convergence-RCA-gap alert (see ci_rca_signals._check_convergence_rca_gap)."""
-    if alert is not None:
-        print(
-            f"Convergence RCA gap alert: record red {alert['red_age_hours']}h "
-            f"(commit {alert.get('commit_sha', '')[:8]}) with no matching ci_rca rec filed "
-            "since the red episode began -- file one manually or dispatch ci-rca.yml.",
-            file=sys.stderr,
-        )
-
-
-def print_convergence_sensor_liveness_alert(alert: dict | None) -> None:
-    """Print the convergence-sensor-liveness alert (see
-    ci_rca_signals._check_convergence_sensor_liveness). Distinct from
-    print_convergence_rca_gap_alert -- this fires on the WORKFLOW's own conclusion, independent of
-    the convergence record's colour, closing the blind spot where a dead sensor looks healthy
-    because the record it never reached stays green."""
-    if alert is not None:
-        print(
-            f"Convergence sensor liveness alert: latest convergence-health.yml run concluded "
-            f"'{alert.get('conclusion', '')}' (not success) -- {alert.get('run_url', '')}. "
-            "A dead sensor can look healthy if the convergence record stays green while only the "
-            "workflow itself fails; investigate the run log.",
-            file=sys.stderr,
-        )
-
-
 def print_ci_rca_liveness_alert(alert: dict | None) -> None:
     """Print the ci-rca-liveness alert (see ci_rca_signals._check_ci_rca_liveness).
 
     Fires when main CI has been red for over 30 minutes with no matching ci_rca rec filed --
-    the counterpart to print_convergence_sensor_liveness_alert, but for ci-rca.yml's own
+    the counterpart to convergence.print_convergence_sensor_liveness_alert, but for ci-rca.yml's own
     liveness rather than convergence-health.yml's."""
     if alert is not None:
         print(

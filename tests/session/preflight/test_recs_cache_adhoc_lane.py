@@ -181,7 +181,7 @@ def _base_main_patches() -> list:
                 "main_files_changed_since_branch": [],
             },
         ),
-        patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+        patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
         patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
         patch(
             "scripts.preflight.context_docs.read_context_files",

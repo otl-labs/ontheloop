@@ -23,7 +23,7 @@ class TestNonAutomatableRecommendations:
         with (
             patch("scripts.preflight.env_git.check_venv", return_value=True),
             patch("scripts.preflight.env_git.get_git_status", return_value=("agent/test", False, [])),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
             patch(
                 "scripts.preflight.recs_cache._count_recommendations_reader",
@@ -182,7 +182,7 @@ class TestRecsReadStatusDegradation:
                     "main_files_changed_since_branch": [],
                 },
             ),
-            patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+            patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
             patch("scripts.preflight.aws_infra.check_credentials", return_value="ok"),
             patch("scripts.preflight.recs_cache._count_recommendations_reader", return_value="reader_unreachable"),
             patch("session_preflight._sync_ops_pull", return_value={}),

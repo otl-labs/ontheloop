@@ -18,15 +18,28 @@ from typing import Any
 
 REPOSITORY_SECTIONS = "scripts.preflight._repository_sections"
 REPORT_KEY = "repository_sections"
-# The keys that the shipped skills read and that only a repository's own section provides.
-SECTION_KEYS = ("dependabot_stranded_prs", "platform_roadmap")
+# The report keys that only a repository's own section provides.
+SECTION_KEYS = (
+    "convergence_health",
+    "convergence_rca_gap_alert",
+    "convergence_sensor_liveness_alert",
+    "dependabot_stranded_prs",
+    "platform_roadmap",
+    "s3_log_bucket_set",
+    "terraform_pending",
+)
 
 
 @dataclass(frozen=True)
 class Inputs:
-    """What preflight hands to every section: the caller's choice of detail, and what it has already read."""
+    """What preflight hands to every section: the caller's choice of detail, and what it has already read.
+
+    recs_rows is None when the recs could not be read, never an empty list.
+    """
 
     roadmap_detail: str
+    creds_status: str
+    recs_rows: list[dict] | None
     latest_decision_ts: str | None
 
 

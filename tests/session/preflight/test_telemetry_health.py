@@ -129,7 +129,7 @@ def _run_main(tmp_path: Path, *, creds: str, telemetry: MagicMock) -> tuple[dict
         patch("scripts.preflight.env_git.get_git_status", return_value=("agent/test", False, [])),
         patch("scripts.preflight.env_git.check_main_freshness", return_value=freshness),
         patch("scripts.preflight.env_git._get_recent_main_commits", return_value=[]),
-        patch("scripts.preflight.aws_infra.check_terraform_pending", return_value=False),
+        patch("scripts.preflight.convergence.check_terraform_pending", return_value=(False, None)),
         patch("scripts.preflight.aws_infra.check_credentials", return_value=creds),
         patch("scripts.preflight.aws_infra._handle_credentials_startup", return_value=creds),
         patch("scripts.preflight.context_docs.print_data_quality_health"),
