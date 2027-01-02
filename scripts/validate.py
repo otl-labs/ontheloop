@@ -60,6 +60,7 @@ from scripts.checks._scaffolding import (  # noqa: F401,E402
     run_pytest_diff,
 )
 from scripts.checks._source_roots import import_env, require_source_roots  # noqa: E402
+from scripts.checks._suite_temp import suite_temp_root  # noqa: E402
 
 _REPOSITORY_STEPS = "scripts.checks._repository_steps"
 
@@ -136,7 +137,8 @@ def run_python_checks(failed: list[str]) -> None:
         run_lint_checks(failed)
 
     def _scaffold_unit_tests() -> None:
-        _common.invoke_step("Unit tests + coverage", _build_unit_test_cmd(), failed)
+        with suite_temp_root():
+            _common.invoke_step("Unit tests + coverage", _build_unit_test_cmd(), failed)
 
     def _scaffold_dependency_health() -> None:
         run_dependency_checks()
@@ -359,7 +361,8 @@ def main() -> None:
                     print("mypy: type errors found in changed files (informational - not blocking). Fix progressively.")
 
         def _scaffold_pytest_diff() -> None:
-            run_pytest_diff(changed_tests, failed)
+            with suite_temp_root():
+                run_pytest_diff(changed_tests, failed)
 
         def _scaffold_verifier_coverage_report() -> None:
             run_coverage_check(changed)
