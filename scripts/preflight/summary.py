@@ -15,27 +15,10 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-_CLOSING_ESCALATIONS = ("ci_rca_probe_health_escalation", "dedup_effectiveness_escalation")
-
 
 def refused_closes(report: dict) -> list[str]:
-    """The report keys of the preflight escalations whose close update_rec's gate refused in this run."""
-    return [key for key in _CLOSING_ESCALATIONS if (report.get(key) or {}).get("action") == "refused"]
-
-
-def print_ci_rca_liveness_alert(alert: dict | None) -> None:
-    """Print the ci-rca-liveness alert (see ci_rca_signals._check_ci_rca_liveness).
-
-    Fires when main CI has been red for over 30 minutes with no matching ci_rca rec filed --
-    the counterpart to convergence.print_convergence_sensor_liveness_alert, but for ci-rca.yml's own
-    liveness rather than convergence-health.yml's."""
-    if alert is not None:
-        print(
-            f"CI-RCA liveness alert: main CI run {alert.get('run_url', '')} has been red for "
-            f"{alert.get('elapsed_minutes', '')} minutes with no ci_rca rec filed -- "
-            "dispatch ci-rca.yml or file one manually.",
-            file=sys.stderr,
-        )
+    """The report keys of the sections' escalations whose close update_rec's gate refused in this run."""
+    return (report.get("repository_sections") or {}).get("refused_closes") or []
 
 
 def print_budget_bypass_alert(alert: dict | None) -> None:
@@ -113,7 +96,11 @@ def _format_preflight_summary(report: dict, report_path: Path) -> str:
     recs_status = report.get("recs_read_status", "ok")
     recs_status_suffix = "" if recs_status == "ok" else f" [DEGRADED: recs_read_status={recs_status}]"
     unresolved_recs = report.get("ci_rca_unresolved_recs")
-    if recs_status != "ok" or unresolved_recs is None:
+    if "ci_rca_unresolved_recs" not in report and recs_status == "ok":
+        recs_summary = (
+            f"open_recs={report.get('open_recommendations')} non_automatable={report.get('non_automatable_recommendations')}"
+        )
+    elif recs_status != "ok" or unresolved_recs is None:
         recs_summary = "open_recs=UNAVAILABLE non_automatable=UNAVAILABLE ci_rca=UNAVAILABLE"
     else:
         ci_rca_unresolved = len(unresolved_recs)

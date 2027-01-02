@@ -45,6 +45,7 @@ from scripts.preflight import (
     awaiting_proof,
     aws_infra,
     ci_rca_gauges,
+    ci_rca_section,
     ci_rca_signals,
     context_docs,
     convergence,
@@ -180,36 +181,7 @@ FROZEN_EXPORTS = frozenset(
         "_count_recommendations_reader",
         "_check_non_automatable_softcap",
         "_get_latest_decision_ts",
-        # ci_rca_signals
-        "_derive_ci_rca_open",
-        "_derive_ci_rca_dispute_open",
-        "_derive_ci_rca_undetermined_open",
-        "_derive_ci_rca_closed",
-        "_derive_ci_rca_since",
-        "_fetch_ci_rca_recs",
-        "_fetch_ci_rca_dispute_recs",
-        "_fetch_ci_rca_undetermined_recs",
-        "_fetch_ci_rca_recs_since",
-        "_check_ci_rca_liveness",
-        "_check_convergence_rca_gap",
-        "_CONVERGENCE_RCA_GAP_GRACE_MINUTES",
-        "print_ci_rca_recs",
-        "print_ci_rca_dispute_recs",
-        "print_ci_rca_undetermined_recs",
-        # ci_rca_gauges
-        "_compute_ci_rca_abstention",
-        "_escalate_ci_rca_probe_health",
-        "print_ci_rca_abstention_gauge",
-        "_CI_RCA_TELEMETRY_WINDOW_DAYS",
-        "_CI_RCA_WARN_REJECT_ALERT_THRESHOLD",
-        "_CI_RCA_WARN_REJECT_PROMOTION_THRESHOLD",
-        "_compute_ci_rca_telemetry",
-        "print_ci_rca_telemetry",
-        "_derive_ci_rca_back_validation",
-        "print_ci_rca_back_validation",
         # alerts
-        "_derive_forward_fix_recursion",
-        "_check_forward_fix_recursion",
         "_derive_budget_bypass_recent",
         "_check_budget_bypass_alert",
         # priority_queue
@@ -217,13 +189,6 @@ FROZEN_EXPORTS = frozenset(
         "_read_priority_queue_cache",
         "read_priority_queue",
         "print_priority_queue",
-        # correlation
-        "_CI_TITLE_STOPWORDS",
-        "_title_jaccard",
-        "_file_paths_correlate",
-        "correlate_recs_with_commits",
-        "correlate_ci_rca_with_main",
-        "surface_queue_relevance_triage",
         # context_docs
         "read_context_files",
         "check_data_quality_coverage",
@@ -240,7 +205,48 @@ FROZEN_EXPORTS = frozenset(
 
 # Names of this repository's own sections, each frozen in the module that holds it: the entry ships without them.
 SECTION_EXPORTS = {
+    "scripts.preflight.ci_rca_gauges": (
+        "_compute_ci_rca_abstention",
+        "_escalate_ci_rca_probe_health",
+        "print_ci_rca_abstention_gauge",
+        "_CI_RCA_TELEMETRY_WINDOW_DAYS",
+        "_CI_RCA_WARN_REJECT_ALERT_THRESHOLD",
+        "_CI_RCA_WARN_REJECT_PROMOTION_THRESHOLD",
+        "_compute_ci_rca_telemetry",
+        "print_ci_rca_telemetry",
+        "_derive_ci_rca_back_validation",
+        "print_ci_rca_back_validation",
+    ),
+    "scripts.preflight.ci_rca_section": (
+        "_derive_forward_fix_recursion",
+        "_check_forward_fix_recursion",
+    ),
+    "scripts.preflight.ci_rca_signals": (
+        "_derive_ci_rca_open",
+        "_derive_ci_rca_dispute_open",
+        "_derive_ci_rca_undetermined_open",
+        "_derive_ci_rca_closed",
+        "_derive_ci_rca_since",
+        "_fetch_ci_rca_recs",
+        "_fetch_ci_rca_dispute_recs",
+        "_fetch_ci_rca_undetermined_recs",
+        "_fetch_ci_rca_recs_since",
+        "_check_ci_rca_liveness",
+        "_check_convergence_rca_gap",
+        "_CONVERGENCE_RCA_GAP_GRACE_MINUTES",
+        "print_ci_rca_recs",
+        "print_ci_rca_dispute_recs",
+        "print_ci_rca_undetermined_recs",
+    ),
     "scripts.preflight.convergence": ("check_terraform_pending",),
+    "scripts.preflight.correlation": (
+        "_CI_TITLE_STOPWORDS",
+        "_title_jaccard",
+        "_file_paths_correlate",
+        "correlate_recs_with_commits",
+        "correlate_ci_rca_with_main",
+        "surface_queue_relevance_triage",
+    ),
     "scripts.preflight.roadmap_state": ("_slim_roadmap_state",),
 }
 
@@ -298,7 +304,7 @@ def _base_stub_specs() -> list[tuple[object, str, object]]:
         (ci_rca_gauges, "_escalate_ci_rca_probe_health", None),
         (ci_rca_gauges, "_compute_ci_rca_telemetry", None),
         (ci_rca_gauges, "_derive_ci_rca_back_validation", None),
-        (alerts, "_check_forward_fix_recursion", None),
+        (ci_rca_section, "_check_forward_fix_recursion", None),
         (alerts, "_check_budget_bypass_alert", None),
         (dependabot, "check_stranded_prs", None),
         (emergent_north_star, "preflight_bucket", {}),
@@ -415,7 +421,7 @@ class TestMockInterceptionThroughFacade:
         sentinel_reader = MagicMock()
         sentinel_reader.named.return_value = [{"id": "rec-common-intercept"}]
         with patch.object(_common, "_make_reader", return_value=sentinel_reader):
-            result = _preflight._fetch_ci_rca_recs()
+            result = ci_rca_signals._fetch_ci_rca_recs()
         assert result == [{"id": "rec-common-intercept"}]
 
     def test_one_home_module_function_per_domain_intercepts_via_main(
@@ -435,7 +441,7 @@ class TestMockInterceptionThroughFacade:
                 "total_count": 1000,
                 "rate": 0.999,
             },
-            (alerts, "_check_forward_fix_recursion"): {"marker": "alerts-intercept"},
+            (ci_rca_section, "_check_forward_fix_recursion"): {"marker": "alerts-intercept"},
             (priority_queue, "read_priority_queue"): [{"marker": "priority-queue-intercept"}],
             (correlation, "correlate_ci_rca_with_main"): {
                 "unresolved": [],

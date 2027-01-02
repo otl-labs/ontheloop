@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 import pytest
 
+from scripts.preflight import ci_rca_section
+
 boto3 = pytest.importorskip("boto3")
 
 from tests.fixtures.session_preflight_module import preflight as _preflight  # noqa: E402
@@ -75,7 +77,7 @@ class TestForwardFixRecursion:
         rows = [{"file": "scripts/validate.py", "cnt": "3"}]
         with patch("scripts.preflight._common._make_reader") as MockReader:
             MockReader.return_value.named.return_value = rows
-            result = _preflight._check_forward_fix_recursion()
+            result = ci_rca_section._check_forward_fix_recursion()
         assert result is not None
         assert result["file"] == "scripts/validate.py"
         assert result["count"] == 3
@@ -87,13 +89,13 @@ class TestForwardFixRecursion:
     def test_alert_none_when_no_groups(self) -> None:
         with patch("scripts.preflight._common._make_reader") as MockReader:
             MockReader.return_value.named.return_value = []
-            result = _preflight._check_forward_fix_recursion()
+            result = ci_rca_section._check_forward_fix_recursion()
         assert result is None
 
     def test_alert_none_when_reader_unavailable(self) -> None:
         with patch("scripts.preflight._common._make_reader") as MockReader:
             MockReader.return_value.named.side_effect = RuntimeError("reader down")
-            result = _preflight._check_forward_fix_recursion()
+            result = ci_rca_section._check_forward_fix_recursion()
         assert result is None
 
 
