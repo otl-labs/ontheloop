@@ -17,6 +17,7 @@ boto3 = pytest.importorskip("boto3")
 
 from scripts import contract_rules  # noqa: E402
 from scripts.preflight import recs_cache  # noqa: E402
+from scripts.roadmap import platform_roadmap  # noqa: E402
 from tests.fixtures import yaml_parse_spy  # noqa: E402
 from tests.fixtures.session_preflight_module import preflight as _preflight  # noqa: E402
 from tests.fixtures.yaml_parse_spy import install as install_yaml_parse_spy  # noqa: E402
@@ -27,7 +28,7 @@ PURE_PYTHON_YAML_BUDGET = 512 * 1024
 
 # Bound at import, before the package conftest's autouse fixture swaps compute_state_dict for the
 # live_state_dict memo and stubs _landed_followon_rec_ids.
-_REAL_COMPUTE_STATE_DICT = _preflight.platform_roadmap.compute_state_dict
+_REAL_COMPUTE_STATE_DICT = platform_roadmap.compute_state_dict
 _REAL_LANDED_FOLLOWON_REC_IDS = recs_cache._landed_followon_rec_ids
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -44,7 +45,7 @@ def _run_main_under_seams(preflight_report: Path) -> None:
         patch("scripts.preflight.aws_infra.check_credentials", return_value="unavailable"),
         patch("scripts.preflight.ci_rca_signals._check_ci_rca_liveness", return_value=None),
         patch("scripts.preflight.ci_rca_signals._check_convergence_sensor_liveness", return_value=None),
-        patch("session_preflight.platform_roadmap.compute_state_dict", return_value={}),
+        patch("scripts.roadmap.platform_roadmap.compute_state_dict", return_value={}),
         patch("session_preflight.write_report", return_value=preflight_report),
         patch("builtins.print"),
     ):
@@ -174,4 +175,4 @@ class TestPackageFixtureStubs:
         every main()-level test that does not override it."""
         from tests.fixtures.platform_roadmap_state import live_state_dict
 
-        assert _preflight.platform_roadmap.compute_state_dict is live_state_dict
+        assert platform_roadmap.compute_state_dict is live_state_dict

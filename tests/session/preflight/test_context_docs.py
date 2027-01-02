@@ -17,6 +17,7 @@ from scripts import paths
 from scripts.checks._common import status_diff_base
 from scripts.contract_rules import parse_yaml
 from scripts.history_scrub import commit_map
+from scripts.preflight.roadmap_state import _slim_roadmap_state
 
 boto3 = pytest.importorskip("boto3")
 
@@ -46,23 +47,23 @@ class TestSlimRoadmapState:
             "active_tier": "T-1",
             "platform_tier_item_consumers": {"T-1.6": ["product-A"]},
         }
-        slim = _preflight._slim_roadmap_state(full)
+        slim = _slim_roadmap_state(full)
         assert slim == {
             "next_eligible": [{"id": "T-1.6"}],
             "strategic_pending": [{"id": "T-2.1"}],
         }
 
     def test_handles_missing_fields(self) -> None:
-        slim = _preflight._slim_roadmap_state({})
+        slim = _slim_roadmap_state({})
         assert slim == {"next_eligible": [], "strategic_pending": []}
 
     def test_full_mode_includes_ratifiable_cds(self) -> None:
         full = {"ratifiable_cds": [{"id": "CD.6", "realization_evidence": "Realized."}]}
-        slim = _preflight._slim_roadmap_state(full, full=True)
+        slim = _slim_roadmap_state(full, full=True)
         assert slim["ratifiable_cds"] == [{"id": "CD.6", "realization_evidence": "Realized."}]
 
     def test_full_mode_defaults_ratifiable_cds_to_empty(self) -> None:
-        slim = _preflight._slim_roadmap_state({}, full=True)
+        slim = _slim_roadmap_state({}, full=True)
         assert slim["ratifiable_cds"] == []
 
 
