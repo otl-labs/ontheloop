@@ -14,7 +14,7 @@ from scripts.personas import gate_audit, gate_check
 from scripts.session import merge_checks
 
 APP = 5817535
-CRITIC = sorted(merge_checks.PERSONA_CLASSES)[2]
+CRITIC = "plan_critic"
 PLAN = "docs/plans/PLAN-x.yaml"
 IN_WINDOW = "2026-12-10T00:00:00Z"
 ARGS = ["--since", "2026-12-01T00:00:00Z", "--until", "2026-12-31T00:00:00Z"]
@@ -190,7 +190,7 @@ def test_the_gh_reader_returns_json_or_raises(monkeypatch: pytest.MonkeyPatch) -
 
 
 AGENT = 4242
-CODE_REVIEWER = sorted(merge_checks.PERSONA_CLASSES)[0]
+CODE_REVIEWER = "code_reviewer"
 AWAIT_LINE = gate_check.line({"applicable": [CRITIC], "awaited": [CODE_REVIEWER], "refusal": None})
 MERGED = "2026-12-10T01:00:00Z"
 

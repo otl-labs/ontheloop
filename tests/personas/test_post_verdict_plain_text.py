@@ -9,14 +9,26 @@ from typing import Any
 
 import pytest
 
-from scripts.personas import execute, override, post_verdict, shown_text
+from scripts.closing_list import document
+from scripts.personas import closing_list_input, execute, override, post_verdict, shown_text
 
 ROOT = Path(__file__).resolve().parents[2]
 SHA = "e" * 40
 SAMPLE = "[x](https://x.test) ![i](https://x.test/i.png) <img src=y> @octocat `tick` --> \u2028after"
 MARKS = ("x.test", "@octocat", "<img", "-->", "tick", "\u2028")
 FAILING = ("BLOCK", "REVISE")
-PATTERNED = ("line:1", "a.py:1:testing", "contradict:1", "spirit:1", "NS.1", "roadmap:T1", "none", "whole-plan")
+PATTERNED = (
+    "line:1",
+    "a.py:1:testing",
+    "contradict:1",
+    "spirit:1",
+    "NS.1",
+    "roadmap:T1",
+    "none",
+    "whole-plan",
+    "rec-1",
+    "whole-list",
+)
 
 
 def _instance(schema: dict[str, Any], key: str = "") -> Any:
@@ -68,11 +80,18 @@ def _assert_plain(body: dict[str, Any]) -> None:
         assert not any("`" in line for line in lines[1:-1]), body["text"]
 
 
+def _closing_list_report(root: Path, _resolution: Any, output: dict[str, Any], _repo: str, _token: str | None) -> str:
+    row = {"id": "rec-1", "claim": "done", "priority": "Low", "title": "t", "file": "", "context": "c", "acceptance": ""}
+    rel = f"{document.folder()}2027-01-04.yaml"
+    return "\n".join(closing_list_input.report(root, rel, document.dump("2027-01-04", [row]), output))
+
+
 @pytest.mark.parametrize("approved", [False, True])
 def test_every_reviewer_string_is_plain_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, approved: bool) -> None:
     approval = {"run_id": 70, "approver": "op", "approved_at": "t", "url": "https://example.invalid/70"}
     monkeypatch.setattr(override, "lookup", lambda *a: approval if approved else None)
     monkeypatch.setenv("GITHUB_RUN_ID", "900")
+    monkeypatch.setitem(shown_text.REPORTS, "closing_list_reviewer", _closing_list_report)
     routes = execute.keyed_personas(ROOT)
     assert routes
     for route in routes:

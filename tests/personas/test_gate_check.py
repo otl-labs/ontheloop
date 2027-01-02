@@ -19,11 +19,11 @@ ROOT = Path(__file__).resolve().parents[2]
 SHA = "a" * 40
 OTHER_SHA = "b" * 40
 APP = 5817535
-CODE, SCOUT, CRITIC = sorted(merge_checks.PERSONA_CLASSES)
+CODE, SCOUT, CRITIC = "code_reviewer", "decision_scout", "plan_critic"
 
 
 def _cfg(sources: dict[str, str] | None = None, app: Any = APP, dup_app: bool = False) -> str:
-    sources = sources or dict.fromkeys(merge_checks.PERSONA_CLASSES, "in_session")
+    sources = dict.fromkeys(merge_checks.PERSONA_CLASSES, "in_session") | (sources or {})
     rows: list[dict[str, Any]] = [
         {"id": f"gates.{p}.verdict_source", "defaults": {"local": v, "cloud": v}} for p, v in sources.items()
     ]
