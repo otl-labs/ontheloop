@@ -1,0 +1,368 @@
+schema_version: 7
+slug: persona-egress-reads-pinned-root
+intent: >-
+  The modules that lay the reviewers' network floor as root, and the jobs that check it, read only the checkout that the entry point names
+  (rec-5962, last child of rec-5951). Today two of them take the repository's root from their own place on disk. Afterwards they read
+  OTL_PROJECT_ROOT, which run.py sets to main's checkout, and refuse to run without it. Of all the reviewers' modules only run.py still finds the repository by itself. This closes T4.40 c20.
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-persona-egress-reads-pinned-root.yaml
+phase: >-
+  T4.40 (in_progress; the release-boundary pull-forward). Closes c20, rec-5577's criterion: rec-5962 is the last child of rec-5951, whose
+  sibling rec-5949 is the other half of rec-5577 and is closed.
+closes_criteria: [T4.40:c20]
+cites: [dec:224, dec:275, dec:292, dec:296, dec:301, dec:322, dec:343]
+amends: []
+introduces: []
+scope:
+  - file: scripts/personas/egress_floor_container.py
+    action: Modify
+    purpose: >-
+      ROOT goes. PROJECT_ROOT_ENV is OTL_PROJECT_ROOT, and project_root() reads it at call time and raises ValueError, naming the variable, when
+      it is unset, empty or not absolute: the job runs beside an untrusted tree, so a relative folder is no answer. read_image_ref,
+      manifest_text, install_files and install_main_tree keep their parameters; root now defaults to None and means project_root().
+      install_files asks before it makes a folder. install_main_tree asks inside its try, so a missing root prints MAIN-TREE-SKIPPED ValueError
+      there, as any failed copy does. IMAGE_FILE stays as text, because this runs on the system's Python without the package or PyYAML.
+      Size: 487 of 500 lines on main and 496 in the prototype. Measure after the edit with scripts.roadmap.plan_obligations --plan; over 500
+      is a stop and a plan defect, never a raise.
+    new_imports: []
+  - file: scripts/personas/egress_container_control.py
+    action: Modify
+    purpose: >-
+      ROOT goes. PROBE_FILE is the file beside the module. main calls read_image_ref() without a root, so it reads the pin of the named checkout
+      and stops before any docker call when none is named.
+    new_imports: []
+  - file: docs/contracts/project-configuration.yaml
+    action: Modify
+    purpose: >-
+      project.root's readers gain the floor (Decision 224 cl.6), its basis gains one sentence that says why it reads the variable itself, and
+      the amendment_log one row. The file is at its 500 lines, so the project.root row takes the flow form its neighbours have, with the same
+      values: 494 after.
+  - file: docs/ROADMAP-PLATFORM.yaml
+    action: Modify
+    purpose: >-
+      Bookkeeping only: T4.40 c20 open -> met, met_by persona-egress-reads-pinned-root. No line is added. The file's limit is the 10,000 lines
+      of validate_platform_roadmap (Decision 114), not the 500 of its class.
+  - file: tests/personas/test_egress_reads_pinned_root.py
+    action: Create
+    purpose: >-
+      test_floor_refuses_absent_project_root (the rec's acceptance; unset, empty and two relative values), test_floor_reads_the_pinned_root,
+      test_control_pulls_the_pinned_image (it also asserts ValueError and no second docker call once the variable is unset) and test_the_names_the_floor_writes_out_are_the_resolvers (the variable and the pin's path equal
+      the resolver's).
+    new_imports: []
+  - file: tests/personas/test_verdict_chain_reads_through_resolver.py
+    action: Modify
+    purpose: >-
+      rec-5960's three exceptions for later modules go: every module of the two folders is judged, run.py is the only one with a root and has
+      exactly one. The list of paths still written out gains the floor's pin, and its egress_control entry names rec-8279.
+  - file: tests/personas/test_egress_floor_container.py
+    action: Modify
+    purpose: >-
+      An autouse fixture names the checkout in OTL_PROJECT_ROOT, as run.py does. No assertion changes.
+  - file: tests/personas/test_egress_container_control.py
+    action: Modify
+    purpose: >-
+      The same fixture. No assertion changes.
+  - file: tests/roadmap/test_release_boundary_pull_forward.py
+    action: Modify
+    purpose: >-
+      _MET gains rec-5577 with this plan's slug.
+bundled_recommendations: [rec-5962, rec-5951, rec-5577]
+followon_recs: [rec-8279]
+infrastructure_dependencies:
+  - "LAMBDA-DEPLOY DEFERRED (Decision 79): compute_affected_artifacts(scope) names data-pipeline (active) alone, through docs/ROADMAP-PLATFORM.yaml, a data-only asset. The edit is one criterion's status and met_by, no packaged code. PROD_SOURCE_PATHSPECS (scripts/convergence_health/code_drift.py), the deploy gate's only path list, omits the roadmap, so no build, deploy or smoke step is owed; the packaged copy refreshes at that Lambda's next governed deploy."
+  - "Hold, rec-5961: the build starts only when PLAN-persona-host-reads-through-resolver's build is on main, because rec-5951 and rec-5577 close on tests/persona_hosts/test_adapter_reads_through_resolver.py, which it creates. rec-5960's build is on main (PR 4444)."
+acceptance_criteria:
+  - The egress floor and its control hold no root of their own location, read project data only from the checkout that OTL_PROJECT_ROOT names (the probe file beside the control is the control's own), and refuse an unset, empty or relative value by name.
+  - Of every module in scripts/personas/ and scripts/persona_contracts/, run.py alone holds a root of its own location, and exactly one.
+  - The egress floor and its control pass on a real runner.
+  - T4.40 c20 is met.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The pinned root, its refusals, the one root that is left and the criterion.
+    command: >-
+      bin/venv-python -m pytest -q
+      tests/personas/test_egress_reads_pinned_root.py::test_floor_refuses_absent_project_root
+      tests/personas/test_egress_reads_pinned_root.py::test_floor_reads_the_pinned_root
+      tests/personas/test_egress_reads_pinned_root.py::test_control_pulls_the_pinned_image
+      tests/personas/test_egress_reads_pinned_root.py::test_the_names_the_floor_writes_out_are_the_resolvers
+      tests/personas/test_verdict_chain_reads_through_resolver.py::test_no_module_finds_the_repository_from_its_own_location
+      tests/personas/test_verdict_chain_reads_through_resolver.py::test_the_paths_still_written_out_are_the_named_ones
+      tests/roadmap/test_release_boundary_pull_forward.py::test_closed_slices_are_recorded_met
+    expected: exit 0; red before (the first file does not exist).
+    fix_if: a module reads another tree than the named one; correct the module, never the test
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: persona-egress-reads-pinned-root
+  - step: 2
+    phase: pre-deploy
+    action: The suites of the reviewers' modules, of the criterion and of the checks that read the egress job.
+    command: >-
+      bin/venv-python -m pytest -q -n 4 tests/personas tests/roadmap/test_release_boundary_pull_forward.py tests/ci/test_persona_verdict_egress.py
+      tests/ci/test_persona_verdict_isolation.py
+    expected: exit 0. Run test_egress_floor_container.py and test_egress_container_control.py once more alone - another test can leave OTL_PROJECT_ROOT set and hide a missing pin.
+    fix_if: a test fails; fix inside the scope, and report a fix outside it as a plan defect
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Whole suites that the fast and the full tier already run.
+  - step: 3
+    phase: pre-deploy
+    action: The registered checks that judge roots, literals, settings, environment reads, sizes, the egress rules, the contract's log and the roadmap's criterion.
+    command: |-
+      bin/venv-python - <<'EOF'
+      from scripts.checks import registry
+
+      failed = []
+      for name in (
+          "validate_file_location_roots", "validate_project_configuration", "validate_pre_glob_closure", "validate_release_import_boundary",
+          "validate_persona_image_digest", "validate_persona_verdict_egress", "validate_environment_reads",
+          "validate_platform_roadmap", "validate_contract_drift", "validate_structural_size_limits", "validate_sloc_limits",
+      ):
+          registry.resolve(name)(failed)
+      assert not failed, failed
+      EOF
+      bin/venv-python -m scripts.roadmap.platform_roadmap docs/ROADMAP-PLATFORM.yaml
+    expected: both exit 0. They pass before the build too.
+    fix_if: a check fails; correct the module or the row, never the check
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Registered checks that every full tier runs.
+  - step: 4
+    phase: pre-deploy
+    action: >-
+      The floor as root on a real runner. The pull request starts persona-verdict-egress-probe by itself, because it changes
+      scripts/personas/egress_*.py, and that runs the pull request's own code under sudo. Read its two container jobs once they have ended.
+    command: |-
+      set -e
+      repo=repos/otl-labs/ontheloop
+      run=$(gh api -X GET "$repo/actions/workflows/persona-verdict-egress-probe.yml/runs?head_sha=$(git rev-parse HEAD)&per_page=1" --jq '.workflow_runs[0].id')
+      gh api "$repo/actions/runs/$run/jobs" --jq '[.jobs[] | select(.name == "egress-container" or .name == "egress-container-control") | .conclusion] | if . == ["success", "success"] then "FLOOR_OK" else error("\(.)") end'
+    expected: FLOOR_OK. The run as a whole reads cancelled, because its egress-fail-closed job is cut off on purpose.
+    fix_if: a step names OTL_PROJECT_ROOT or a missing helper; correct the module. A runner that never started is run again once and recorded.
+    hermetic: false
+    expected_literals: []
+    graduation: not-applicable
+test_obligations:
+  - source: scripts/personas/egress_floor_container.py
+    behavior: "the floor refuses to run when the checkout is not named, or named as an empty or a relative path"
+    verification_step: 1
+    test_selector: tests/personas/test_egress_reads_pinned_root.py::test_floor_refuses_absent_project_root
+    red_green_expectation: "red before (the floor reads beside its own file and never asks), green after"
+  - source: scripts/personas/egress_container_control.py
+    behavior: "the control pulls the image that the named checkout pins, and nothing when none is named"
+    verification_step: 1
+    test_selector: tests/personas/test_egress_reads_pinned_root.py::test_control_pulls_the_pinned_image
+    red_green_expectation: "red before (it pulls the image pinned beside its own file), green after"
+  - source: docs/contracts/project-configuration.yaml
+    behavior: "the variable the floor reads is the resolver's own"
+    verification_step: 1
+    test_selector: tests/personas/test_egress_reads_pinned_root.py::test_the_names_the_floor_writes_out_are_the_resolvers
+    red_green_expectation: "red before (the floor names no variable), green after"
+  - source: docs/ROADMAP-PLATFORM.yaml
+    behavior: "T4.40 c20 is met by this plan"
+    verification_step: 1
+    test_selector: tests/roadmap/test_release_boundary_pull_forward.py::test_closed_slices_are_recorded_met
+    red_green_expectation: "red before (c20 open), green after"
+constraints:
+  - egress_floor_container.py and egress_container_control.py import the standard library alone (tests/personas/test_run.py, ALLOWED).
+  - run.py, every workflow file, the rules in config/persona_verdict_egress.yaml and the image pin stay as they are.
+  - No check is loosened and no exemption grows; rec-5960's list of unjudged modules goes, and the one new row in its test records a literal that is judged from now on. run.py stays a counted root and joins no exemption.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "This replaces PLAN-persona-entry-egress-onto-resolver of 2026-12-04 (PR 2769), which is not built. That plan added run.py to the exempt set of validate_file_location_roots, a wider exemption that needed the operator. A blind consult on 2027-01-02 chose to leave run.py a counted root, held to exactly one by a test, until rec-6030 takes it away: no check changes, and no approval is needed for one."
+  - "Decision-scout verdict: NO_FLAGS (round 1, 2027-01-02). CITE 224, 275, 292, 296, 301, 343; no contradiction; roadmap RELATED: T4.32, T4.28, T4.30, T2.54, T4.23. Serves: the mission 2/5 -- the reviewers' chain reads one named root."
+  - "Why the floor reads the variable and no resolver: it runs under sudo on the system's Python, where neither the package nor PyYAML is installed. run.py overwrites OTL_PROJECT_ROOT with its own checkout before it loads a verb, so under sudo the floor reads the tree that ROOT named, and an inherited value never counts."
+  - "The floor's rules are laid before it reads the image pin, as today, so a missing root ends the job with the network already closed."
+  - "Build order: rec-5960 (built, PR 4444), rec-5961, then this. This edits tests/personas/test_verdict_chain_reads_through_resolver.py, which rec-5960 created; the hold on rec-5961 is in infrastructure_dependencies."
+  - "rec-5951 and rec-5577 are umbrellas with nothing left of their own: every other child is closed or builds before this, and their closing test is rec-5961's."
+  - "Image input: the reviewers' image copies project-configuration.yaml. What it does with the file does not change, so its update can wait for the next one."
+  - "Split at planning: egress_control.py keeps the path of its rules written out, as rec-5960 leaves it, until rec-8279 moves that row into the shipped role table. With the two role tables in scope the selection was 345 modules, a predicted breach."
+  - "Breadth declared: selection_budget 2027-01-02 reads breadth_waived, 129 modules, most of them from the roadmap line that records c20. Report a breach to the coordinator."
+  - "Coverage before the merge (PR 4435): the two modules in scope have no test home of their own in map_source_to_test, and the check passes on the prototype (none short, 15 s)."
+  - "Root-run security code: rec-5962 asks that the operator reads the final diff. The build asks for that once, with every check green."
+  - "Unbuilt plans that share files: docs/ROADMAP-PLATFORM.yaml and project-configuration.yaml are in many; whichever builds second takes main in."
+  - "Graduated shards whose tests this plan edits without renaming them, all kept as they are: container-floor-dockerd-wait-units, harden-runner-default-route-pin, persona-chain-reads-through-resolver, persona-verdict-fallback-run-units, persona-verdict-fixture-run-guards."
+  - "red_overlap 2027-01-02: blocked by rec-8157 (slo_breached, no shared file). Deferral: its fix is on main (PR 4326) and only the closure is open, with Agents in GitHub. The build runs it again."
+  - "Prototype: /mnt/project-files/resolver-migrations/rec-5962/PROTOTYPE.diff (outside the repository; refreshed on main 83ab72d0e, which holds rec-5960's build). Steps 1 to 3 pass there; step 4 needs the pull request."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, scout_input_fingerprint: "v1:ad1a9fe80fce3f0167155aa77550b3f593c76f7d3c3e1bfdd84e05fcc5dcbee6", gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165228339268"}
+  - gate: plan-critique
+    round: 1
+    verdict: PROCEED
+    blocking: 0
+    nits: 8
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165233983359"
+    findings:
+      - id: "12n:scope[scripts/personas/egress_floor_container.py]"
+        severity: nit
+        origin: mechanical
+        anchor: "scope[scripts/personas/egress_floor_container.py]"
+        subject: "Measure the file before and after: 487 on main, 496 of 500 in the prototype. Keep project_root() that short; over 500 is a stop and a plan defect, never a raise."
+        disposition: build-note
+      - id: "12n:scope[docs/contracts/project-configuration.yaml]"
+        severity: nit
+        origin: mechanical
+        anchor: "scope[docs/contracts/project-configuration.yaml]"
+        subject: "The prototype measures 494: its flow row takes four lines. Any figure under 500 is right; measure again at build."
+        disposition: build-note
+      - id: "5d:context[12]"
+        severity: nit
+        origin: judgement
+        anchor: "context[12]"
+        subject: "The list of kept shards also holds one that rec-5960's build creates and one that is retired. Only those that name test_egress_floor_container.py bind this build."
+        disposition: build-note
+      - id: "5d:scope[tests/personas/test_verdict_chain_reads_through_resolver.py]"
+        severity: nit
+        origin: judgement
+        anchor: "scope[tests/personas/test_verdict_chain_reads_through_resolver.py]"
+        subject: "Read rec-5960's test as it was merged. In the prototype the counter reports the floor's pin as the one new path; name any other that it reports with its reason."
+        disposition: build-note
+      - id: "5d:verification_plan[step=4].expected"
+        severity: nit
+        origin: judgement
+        anchor: "verification_plan[step=4].expected"
+        subject: "Traced: the six newest runs of persona-verdict-egress-probe all read cancelled, with both container jobs at success. Step 4 judges the two jobs only."
+        disposition: build-note
+      - id: "12c-1:test_obligations[0]"
+        severity: nit
+        origin: judgement
+        anchor: "test_obligations[0]"
+        subject: "The refusal is proven by the named test, the read by test_floor_reads_the_pinned_root; step 1 runs both."
+        disposition: build-note
+      - id: "10:context[16]"
+        severity: nit
+        origin: judgement
+        anchor: "context[16]"
+        subject: "Before the merge step: get the head green, ask the coordinator for the operator's read of the final diff, and wait for their word."
+        disposition: build-note
+      - id: "10:context[0]"
+        severity: nit
+        origin: judgement
+        anchor: "context[0]"
+        subject: "The coordinator is having the three replaced plans removed or marked. Never build PLAN-persona-entry-egress-onto-resolver, and say in the report that this plan replaced it."
+        disposition: build-note
+  - gate: plan-critique
+    round: 2
+    verdict: REVISE
+    blocking: 1
+    nits: 7
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165238926634"
+    findings:
+      - id: "12b:infrastructure_dependencies"
+        severity: blocking
+        origin: mechanical
+        anchor: "infrastructure_dependencies"
+        subject: "data-pipeline, reached only through the roadmap asset, was named in context alone; its Decision 79 no-deploy row is added"
+        disposition: fixed
+      - id: "12n:scope[scripts/personas/egress_floor_container.py]"
+        severity: nit
+        origin: mechanical
+        anchor: "scope[scripts/personas/egress_floor_container.py]"
+        subject: "the row states 487 and 496 of 500, how to measure and when to stop; the roadmap row states its own limit"
+        disposition: fixed
+      - id: "12c:verification_plan[step=3].command"
+        severity: nit
+        origin: judgement
+        anchor: "verification_plan[step=3].command"
+        subject: "the roadmap, contract drift, structural size and line limit checks join step 3; all pass on the prototype"
+        disposition: fixed
+      - id: "12c-1:test_obligations[1]"
+        severity: nit
+        origin: judgement
+        anchor: "test_obligations[1]"
+        subject: "the named test asserts both halves, and its scope row says so; obligation 0 is reworded to the refusal"
+        disposition: fixed
+      - id: "5d:context[4]"
+        severity: nit
+        origin: judgement
+        anchor: "context[4]"
+        subject: "the clause on execute.trusted_project is gone"
+        disposition: fixed
+      - id: "5d:acceptance_criteria[0]"
+        severity: nit
+        origin: judgement
+        anchor: "acceptance_criteria[0]"
+        subject: "the criterion speaks of project data and names the probe file beside the control"
+        disposition: fixed
+      - id: "5d:constraints[2]"
+        severity: nit
+        origin: judgement
+        anchor: "constraints[2]"
+        subject: "the constraint names the list that goes and the one record that is added"
+        disposition: fixed
+      - id: "9:context[4]"
+        severity: nit
+        origin: judgement
+        anchor: "context[4]"
+        subject: "the hold on rec-5961 is a row of infrastructure_dependencies"
+        disposition: fixed
+  - gate: plan-critique
+    round: 3
+    verdict: PROCEED
+    blocking: 0
+    nits: 7
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165248319473"
+    findings:
+      - id: "12b:infrastructure_dependencies"
+        severity: nit
+        origin: judgement
+        anchor: "infrastructure_dependencies"
+        subject: "Nothing is owed. The basis is that the roadmap is a manifest asset, which validate_tier_floor keeps out of the deploy floor; say that in the report, not Decision 79's stub rule."
+        disposition: build-note
+      - id: "5b:scope[docs/contracts/project-configuration.yaml]"
+        severity: nit
+        origin: mechanical
+        anchor: "scope[docs/contracts/project-configuration.yaml]"
+        subject: "The prototype measures 43,922 of 49,152 bytes and 494 of 500 lines. Measure both again at build; over either limit is a stop."
+        disposition: build-note
+      - id: "5d:scope[tests/personas/test_verdict_chain_reads_through_resolver.py]"
+        severity: nit
+        origin: judgement
+        anchor: "scope[tests/personas/test_verdict_chain_reads_through_resolver.py]"
+        subject: "The floor's pin is the one new entry, as on the prototype over rec-5960's build. Name any other path the counter reports in the report."
+        disposition: build-note
+      - id: "5d:context[5]"
+        severity: nit
+        origin: judgement
+        anchor: "context[5]"
+        subject: "Read rec-5951 and rec-5577 before the merge, and stop if rec-5961's build is not on main."
+        disposition: build-note
+      - id: "5d:context[8]"
+        severity: nit
+        origin: judgement
+        anchor: "context[8]"
+        subject: "Run the selection budget again at build and report a breach to the coordinator."
+        disposition: build-note
+      - id: "5d:context[13]"
+        severity: nit
+        origin: judgement
+        anchor: "context[13]"
+        subject: "Apply the prototype with git apply -3 and measure both sizes again; a conflict outside the scope is a plan defect."
+        disposition: build-note
+      - id: "10:context[10]"
+        severity: nit
+        origin: judgement
+        anchor: "context[10]"
+        subject: "Before the merge step: get the head green, ask the coordinator for the operator's read of the final diff, wait for their word and record it in the report."
+        disposition: build-note
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - The builds of rec-5960 and rec-5961 are on main; if one is not, stop and tell the coordinator
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan. Apply the prototype with git apply -3; a conflict outside the scope is a plan defect."
+  - "Tests first: the new test file, the two fixtures and the changed exceptions. Post: step 1 fails."
+  - "The floor and its control; then the registry row, the criterion and _MET. Post: step 1 passes."
+  - "The graduation shard ontheloop/verification_registry/entries/persona-egress-reads-pinned-root.yaml, in the form of its neighbours."
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - 'Merge per git-ops.yaml with the trailer "Resolves: rec-5962, rec-5951, rec-5577"; read the three back as closed.'
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. The modules go back to roots taken from their own location; no stored data changes, and c20 opens again.
