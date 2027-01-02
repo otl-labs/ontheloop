@@ -9,10 +9,10 @@ from pathlib import Path
 import pytest
 
 from scripts import dependency_graph, import_governance, test_coverage_checker
-from scripts.checks import _common, _pytest_diff, _scaffolding, _schema
+from scripts.checks import _common, _scaffolding, _schema
 from scripts.checks._source_roots import SourceRoot, SourceRootsError, path_to_module, require_source_roots
 from scripts.checks.deps import affected_tests, validate_pre_glob_closure, validate_vendor_sdk_boundary
-from scripts.checks.misc.validate_diff_coverage import added_line_numbers_by_file
+from scripts.checks.misc import validate_diff_coverage
 from scripts.checks.typing import mypy_baseline
 from tests.fixtures.declared_testpaths import declare_source_roots, declare_testpaths
 
@@ -67,25 +67,27 @@ def test_a_package_module_is_typed_covered_selected_and_import_checked(tree: Pat
     assert import_governance.run_import_contracts()[0]
 
 
-def test_a_changed_package_module_is_traced_for_coverage(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_changed_package_module_is_measured_for_coverage(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_common, "get_status_aware_diff", lambda *a, **k: [("M", PROBE), ("M", "docs/x.py")])
-    assert _pytest_diff.changed_source_files(root=tree) == [PROBE]
+    assert test_coverage_checker.get_changed_source_files(root=tree) == [tree / PROBE]
 
 
-def test_an_undeclared_list_stops_the_diff_run_by_name(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_undeclared_list_stops_the_measurement_by_name(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_common, "get_status_aware_diff", lambda root=None: [("M", "scripts/tool.py")])
+    monkeypatch.delenv("_COVERAGE_SUBPROCESS", raising=False)
+    monkeypatch.setattr(validate_diff_coverage, "_change_is_readable", lambda: True)
     (tree / "pyproject.toml").write_text("[tool.pytest.ini_options]\ntestpaths = ['tests']\n", encoding="utf-8")
     with pytest.raises(SourceRootsError, match=r"\[tool\.mypy\] files is not declared"):
-        _pytest_diff.run_pytest_diff(["tests/area/test_probe.py"], [])
+        validate_diff_coverage.measure_changed_files(tests_failed=False)
 
 
-def test_changed_and_new_package_lines_reach_diff_coverage(tree: Path) -> None:
+def test_a_changed_and_a_new_package_module_are_measured_for_coverage(tree: Path) -> None:
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
     for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "base"]):
         subprocess.run([*git, *args], cwd=tree, check=True)
     _write(tree, PROBE, (tree / PROBE).read_text(encoding="utf-8") + "\n\nLAST = 1\n")
     _write(tree, f"{PACKAGE}/area/new.py", "NEW = 1\n")
-    assert set(added_line_numbers_by_file(tree, "HEAD")) == {PROBE, f"{PACKAGE}/area/new.py"}
+    assert set(test_coverage_checker.get_changed_source_files(root=tree)) == {tree / PROBE, tree / PACKAGE / "area/new.py"}
 
 
 def test_a_package_module_and_its_imports_are_in_the_graph(tree: Path) -> None:
@@ -132,7 +134,7 @@ def test_every_declared_root_is_seen_live(root: SourceRoot) -> None:
     assert "/" not in root.directory or f"{root.base}/**" in _schema.PACKAGE_GLOBS
     assert init.startswith(_scaffolding._LINT_TARGETS)
     assert root.name in dependency_graph.build_graph(_common.ROOT)
-    assert "--" not in _pytest_diff.changed_source_files(root=_common.ROOT)
+    assert test_coverage_checker.get_changed_source_files([f"{root.directory}/probe.py"], root=_common.ROOT) == []
 
 
 def test_a_package_module_has_one_import_name_in_a_fresh_interpreter() -> None:
