@@ -252,7 +252,7 @@ def _load_pin() -> Any:
 
 def _persona_required() -> tuple[str, ...]:
     try:
-        paths = importlib.import_module("ontheloop.paths")
+        paths = importlib.import_module("scripts.paths")
         pin_rel = paths.role_rel("persona_image")
     except (ImportError, ValueError, RuntimeError, OSError) as exc:
         raise GateError(f"persona image pin role unreadable: {exc}") from exc

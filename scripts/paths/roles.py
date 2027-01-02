@@ -5,9 +5,10 @@ root (which resolver root it sits under) and a default relative path. roles.yaml
 shipping code asks for, as package data; a project's own roles, which only its own code asks for, sit in its optional
 table at PROJECT_ROLES under the instance root. That table adds names and never redefines a shipped one: an override of a
 shipped role's path is a settings row (rec-5581).
-Nothing here raises at import; role() fails loudly on an unknown name. Stdlib, PyYAML and ontheloop.paths.roots only.
+Nothing here raises at import; role() fails loudly on an unknown name. Stdlib, PyYAML and scripts.paths.roots only: this
+package moves into ontheloop unchanged (Decision 292 cl.5).
 
-A release role is read from a checkout only, until its file is package data too (Decision 292 cl.7).
+Move-time change: a release role becomes an importlib.resources read too, never release_root / path (Decision 292 cl.7).
 """
 
 from __future__ import annotations
@@ -19,20 +20,15 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePath, PurePosixPath
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import yaml
 
-from ontheloop.paths.roots import TABLES_REL, ProjectPaths, _lazy_attr, current, files, release_root, table_source
-
-CONTRACTS_REL: str  # served by _lazy_attr, for importers that take it from this module
-
-if not TYPE_CHECKING:
-    __getattr__ = _lazy_attr
+from scripts.paths.roots import CONTRACTS_REL, TABLES_REL, ProjectPaths, current, table_source
 
 ROLES_REL = PurePosixPath(TABLES_REL, "roles.yaml").as_posix()
-# Where a ref from before the resolver's move into the package keeps the shipped table (rec-7811).
-FORMER_TABLE = "scripts/paths/roles.yaml"
+# Where the one table sat before it was split; goes once no ref a caller reads predates rec-6813.
+FORMER_TABLE = PurePosixPath(CONTRACTS_REL, "path-roles.yaml").as_posix()
 PROJECT_ROLES = "paths/roles.yaml"
 _ROOT_ATTR = {
     "release_root": "release_root",
@@ -206,7 +202,6 @@ def project_roles_rel(instance_rel: str) -> str:
 
 
 def reset_cache() -> None:
-    files.cache_clear()
     shipped_roles.cache_clear()
     load_roles.cache_clear()
 
@@ -216,31 +211,22 @@ def _lookup(name: str, active: ProjectPaths) -> tuple[RoleTable, Role]:
     found = table.roles.get(name)
     if found is None:
         raise UnknownRole(
-            f"unknown role {name!r} in {table_source('roles.yaml', active.tables)} and "
-            f"{active.instance_root / PROJECT_ROLES}; known roles: {', '.join(sorted(table.roles))}"
+            f"unknown role {name!r} in {ROLES_REL} and {active.instance_root / PROJECT_ROLES}; known roles: "
+            f"{', '.join(sorted(table.roles))}"
         )
     return table, found
-
-
-def shipped_from(read: Callable[[str], str | None]) -> tuple[str, str | None]:
-    """(path, text) of the shipped table at a ref, whichever side of its move the ref is on; (ROLES_REL, None) without one."""
-    return next(((rel, text) for rel in (ROLES_REL, FORMER_TABLE) if (text := read(rel)) is not None), (ROLES_REL, None))
-
-
-def table_rels(instance_rel: str) -> tuple[str, ...]:
-    """Every path table_from may read, for a caller that fetches a ref's files in one batch."""
-    return (ROLES_REL, FORMER_TABLE, project_roles_rel(instance_rel))
 
 
 def table_from(read: Callable[[str], str | None], instance_rel: str, label: str) -> RoleTable | None:
     """One tree's role table through read(project-relative path) -> text or None; None when it holds no table.
 
-    The shipped table, from whichever side of the resolver's move the tree is on, merged with the project's own.
+    The shipped table merged with the project's own, or the one table a tree from before the split held.
     """
-    shipped_rel, text = shipped_from(read)
+    text = read(ROLES_REL)
     if text is None:
-        return None
-    shipped = parse_roles(text, f"{label}:{shipped_rel}")
+        former = read(FORMER_TABLE)
+        return parse_roles(former, f"{label}:{FORMER_TABLE}") if former is not None else None
+    shipped = parse_roles(text, f"{label}:{ROLES_REL}")
     own_rel = project_roles_rel(instance_rel)
     own = read(own_rel)
     return parse_project_roles(own, f"{label}:{own_rel}", shipped) if own is not None else shipped
@@ -249,8 +235,7 @@ def table_from(read: Callable[[str], str | None], instance_rel: str, label: str)
 def role(name: str, paths: ProjectPaths | None = None) -> Path:
     active = paths if paths is not None else current()
     table, found = _lookup(name, active)
-    root = table.roots[found.root]
-    return (release_root(active) if root == "release_root" else getattr(active, _ROOT_ATTR[root])) / found.path
+    return getattr(active, _ROOT_ATTR[table.roots[found.root]]) / found.path
 
 
 def role_rel(name: str, paths: ProjectPaths | None = None) -> str:

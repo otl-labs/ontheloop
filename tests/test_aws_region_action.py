@@ -112,7 +112,7 @@ class TestResolveBehaviour:
 
         passed = re.search(r'"\$ROOT/(ontheloop/[^"]+)"', RESOLVE_SH.read_text(encoding="utf-8"))
         assert passed is not None
-        table = yaml.safe_load((ROOT / "packages/ontheloop-py/src/ontheloop/paths/files.yaml").read_text(encoding="utf-8"))
+        table = yaml.safe_load((ROOT / "scripts/paths/files.yaml").read_text(encoding="utf-8"))
         assert passed.group(1) == table["files"]["project_file"]
 
     def test_missing_file_fails_closed(self, tmp_path: Path) -> None:

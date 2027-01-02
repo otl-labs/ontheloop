@@ -64,7 +64,6 @@ def test_shared_globs_carry_resolver() -> None:
         "scripts/checks/_enforces.py",
         "scripts/checks/_source_roots.py",
         "scripts/checks/_testpaths.py",
-        "packages/ontheloop-py/src/ontheloop/paths/**",
         "scripts/paths/**",
     )
     package = "packages/ontheloop-py/src/**"

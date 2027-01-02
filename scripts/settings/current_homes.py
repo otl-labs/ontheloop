@@ -3,7 +3,7 @@
 The registry (docs/contracts/project-configuration.yaml) says what a setting is; the file this module reads says where
 this repository holds it today, keyed by the registry's row id. An entry is null when this repository does not use the
 setting. Every failure is a SettingsError that names the file and key, never a value. Nothing here reads a file at
-import. Stdlib, PyYAML and ontheloop.paths only, as the rest of the package.
+import. Stdlib, PyYAML and scripts.paths only, as the rest of the package.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ontheloop.paths import ProjectPaths, current, role
+from scripts.paths import ProjectPaths, current, role
 from scripts.settings.schema import SettingsError, parse_text
 
 ROLE = "current_homes"

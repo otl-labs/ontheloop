@@ -2,8 +2,8 @@
 
 Each project and machine row of the registry carries a type (and optionally layers); settings_file names the version
 key. validate_document checks a parsed tracked file or clone file against them and returns findings (errors) and
-warnings as strings that name the dotted key and never echo a value. Stdlib, PyYAML and ontheloop.paths only; nothing
-at import reads a file or raises (moves into ontheloop later, Decision 292 cl.5).
+warnings as strings that name the dotted key and never echo a value. Stdlib, PyYAML and scripts.paths only; nothing
+at import reads a file or raises (moves into ontheloop with scripts/paths, Decision 292 cl.5).
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from typing import Any, Literal
 
 import yaml
 
-from ontheloop.paths import roots
+from scripts.paths.roots import CONTRACT_REL, current
 
 FILE_HOMES = ("project_file", "clone_file")
 FileRole = Literal["project_file", "clone_file"]
@@ -122,7 +122,7 @@ def schema_from_contract(body: Mapping[str, Any]) -> Schema:
 
 
 def load_schema(release_root: Path) -> Schema:
-    path = Path(release_root) / roots.CONTRACT_REL
+    path = Path(release_root) / CONTRACT_REL
     try:
         body = yaml.safe_load(path.read_text(encoding="utf-8"))
         return schema_from_contract(body)
@@ -272,7 +272,7 @@ def validate_document(data: Any, file_role: FileRole, schema: Schema | None = No
     """Return (findings, warnings) for a parsed tracked file (project_file) or clone file (clone_file)."""
     if file_role not in FILE_HOMES:
         raise ValueError(f"file_role must be one of {FILE_HOMES}")
-    sch = schema if schema is not None else load_schema(roots.release_root(roots.current()))
+    sch = schema if schema is not None else load_schema(current().release_root)
     if not isinstance(data, Mapping):
         return ["the top level must be a mapping"], []
     walker = _Walker(sch, file_role)

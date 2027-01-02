@@ -135,7 +135,7 @@ def test_test_file_and_deleted_file_do_not_count(tmp_path: Path) -> None:
 
 
 def test_resolver_module_is_exempt(tmp_path: Path) -> None:
-    root = _repo(tmp_path, {"README.md": "x"}, {"packages/ontheloop-py/src/ontheloop/paths/roots.py": TWO_ROOTS})
+    root = _repo(tmp_path, {"README.md": "x"}, {"scripts/paths/roots.py": TWO_ROOTS})
     assert _run(root) == []
 
 
@@ -150,7 +150,7 @@ def test_fix_text_names_remedy_per_tree(tmp_path: Path) -> None:
     by_path = {f.split(":")[0]: f for f in failed}
     assert "CLAUDE_PROJECT_DIR" in by_path[".claude/hooks/h.py"]
     assert "importlib.resources" in by_path["src/m.py"]
-    assert "ontheloop.paths" in by_path[SRC] and "keep the root in the module" in by_path[SRC]
+    assert "scripts.paths" in by_path[SRC] and "keep the root in the module" in by_path[SRC]
 
 
 def test_push_context_base_is_used_when_set(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -497,13 +497,3 @@ def test_the_docstring_names_the_stopped_check() -> None:
     text = " ".join((mod.__doc__ or "").split())
     assert "stops the check with one finding that names the file" in text
     assert "at the base it is not compared, so a repair of a broken module stays mergeable" in text
-
-
-def test_a_new_use_of_a_moved_name_fails_and_an_old_one_stays(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    gone = mod._moved_imports.Move("scripts/gone", "ontheloop.gone", "2030-01-01", "test_gone_alias.py")
-    monkeypatch.setattr(mod._moved_imports, "MOVES", (gone,))
-    old = "from scripts.gone import a\n"
-    base = {"scripts/kept.py": old, "scripts/more.py": old}
-    head = {"scripts/kept.py": old + "x = 1\n", "scripts/more.py": old + "import scripts.gone\n", "tests/test_new.py": old}
-    findings = [f.split(":")[0] for f in _run(_repo(tmp_path, base, head)) if "a moved module's old name rose" in f]
-    assert sorted(findings) == ["scripts/more.py", "tests/test_new.py"]

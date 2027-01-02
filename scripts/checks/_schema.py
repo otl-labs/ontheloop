@@ -53,7 +53,6 @@ COMMON_GLOBS: tuple[str, ...] = (
     "scripts/checks/_enforces.py",
     "scripts/checks/_source_roots.py",
     "scripts/checks/_testpaths.py",
-    "packages/ontheloop-py/src/ontheloop/paths/**",
     "scripts/paths/**",
 )
 CHECKS_TOP_GLOBS: tuple[str, ...] = (

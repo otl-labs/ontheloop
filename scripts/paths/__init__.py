@@ -1,20 +1,36 @@
-"""The path resolver's old name: an alias of ontheloop.paths, for branches opened before the move (Decision 292 cl.5).
+"""Facade for the path resolver (rec-5824); the logic lives in scripts.paths.roots."""
 
-It goes on the day scripts/checks/hygiene/_moved_imports.py names. Both names are one module, submodules included: a second
-copy would have its own caches and its own use_project.
-"""
+from scripts.paths.contracts import BadContractName, contract, contract_rel, contract_schema, contracts_dir
+from scripts.paths.roles import PathRoleError, Role, UnknownRole, role, role_rel, role_table
+from scripts.paths.roots import (
+    CONTRACTS_REL,
+    ENV_VAR,
+    ProjectPaths,
+    ProjectRootNotFound,
+    current,
+    release_root,
+    resolve,
+    use_project,
+)
 
-import sys
-import warnings
-from typing import TYPE_CHECKING
-
-import ontheloop.paths
-from ontheloop.paths import at_ref, contracts, roles, roots
-
-if TYPE_CHECKING:
-    from ontheloop.paths import *  # noqa: F403
-
-warnings.warn("scripts.paths is now ontheloop.paths", DeprecationWarning, stacklevel=2)
-for _module in (at_ref, contracts, roles, roots):
-    sys.modules[f"{__name__}.{_module.__name__.rpartition('.')[2]}"] = _module
-sys.modules[__name__] = ontheloop.paths
+__all__ = [
+    "BadContractName",
+    "CONTRACTS_REL",
+    "ENV_VAR",
+    "PathRoleError",
+    "ProjectPaths",
+    "ProjectRootNotFound",
+    "Role",
+    "UnknownRole",
+    "contract",
+    "contract_rel",
+    "contract_schema",
+    "contracts_dir",
+    "current",
+    "release_root",
+    "resolve",
+    "role",
+    "role_rel",
+    "role_table",
+    "use_project",
+]

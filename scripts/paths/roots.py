@@ -6,12 +6,13 @@ directory holding the settings file (files.yaml files.project_file), never the b
 295 cl.3). A settings-file candidate whose folder holds __init__.py is a Python package, never a project (Decision 292
 cl.6). Roles: release_root, project_root, project_file (the settings file), instance_root (the tracked folder holding
 it) and runtime_root (files.yaml files.local_root, each clone's ignored state).
-Nothing here raises at import; resolve() fails loudly instead. Stdlib and PyYAML only.
+Nothing here raises at import; resolve() fails loudly instead. Stdlib and PyYAML only: this package moves into
+ontheloop unchanged (Decision 292 cl.5).
 
 use_project is a ContextVar override: a thread started inside the block does not inherit it, so a test that spawns
 threads or a pool passes the project root explicitly or sets OTL_PROJECT_ROOT instead.
 
-The package's own tables, files.yaml here and roles.yaml in ontheloop.paths.roles, are package data beside this module
+The package's own tables, files.yaml here and roles.yaml in scripts.paths.roles, are package data beside this module
 (Decision 292 cl.7): table_source finds them through importlib.resources, so they load from a wheel or a zip. A caller
 that checks another tree's tables passes their folder as tables.
 """
@@ -27,42 +28,26 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from importlib.resources.abc import Traversable
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
 
 import yaml
 
 ENV_VAR = "OTL_PROJECT_ROOT"
-# Both are read from files.yaml on first use (_lazy_attr), so importing this module reads nothing.
-CONTRACTS_REL: str
-CONTRACT_REL: str
-# Where the package's own repository keeps these tables; a project that installed the package has no such folder.
-TABLES_REL = "packages/ontheloop-py/src/ontheloop/paths"
+CONTRACTS_REL = "docs/contracts"
+CONTRACT_REL = PurePosixPath(CONTRACTS_REL, "project-configuration.yaml").as_posix()
+TABLES_REL = "scripts/paths"
 FILES_REL = PurePosixPath(TABLES_REL, "files.yaml").as_posix()
 _PACKAGE = __name__.rpartition(".")[0]
+_RELEASE_ROOT = Path(__file__).resolve().parents[2]
 _override: contextvars.ContextVar[Path | None] = contextvars.ContextVar("otl_project_root_override", default=None)
-
-
-def _checkout() -> Path | None:
-    """The repository this module runs from the source tree of, or None for an installed package."""
-    here = Path(__file__).resolve()
-    levels = len(PurePosixPath(TABLES_REL).parts)
-    return here.parents[levels] if here.parent.as_posix().endswith(f"/{TABLES_REL}") else None
-
-
-_CHECKOUT = _checkout()
 
 
 class ProjectRootNotFound(RuntimeError):
     """No project root could be resolved; the message names where the search ran and what it looked for."""
 
 
-class ReleaseFilesNotInstalled(RuntimeError):
-    """A shipped file that is not package data yet was asked for outside a checkout of the package's repository."""
-
-
 @dataclass(frozen=True)
 class ProjectPaths:
-    release_root: Path | None
+    release_root: Path
     project_root: Path
     project_file: Path
     instance_root: Path
@@ -75,7 +60,6 @@ class ProjectPaths:
 class Files:
     project_file: str
     local_root: str
-    contracts: str
 
 
 def table_source(name: str, tables: Path | None = None) -> Traversable:
@@ -90,26 +74,12 @@ def files(tables: Path | None = None) -> Files:
         body = yaml.safe_load(source.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise ProjectRootNotFound(f"cannot read the files table {source}: {exc}") from exc
-    top = body if isinstance(body, dict) else {}
-    found = top.get("files")
-    values = {f"files.{k}": found.get(k) if isinstance(found, dict) else None for k in ("project_file", "local_root")}
-    values["contracts"] = top.get("contracts")
+    found = body.get("files") if isinstance(body, dict) else None
+    values = {k: found.get(k) if isinstance(found, dict) else None for k in ("project_file", "local_root")}
     bad = [k for k, v in values.items() if not isinstance(v, str) or not v or PurePosixPath(v).is_absolute()]
     if bad:
-        raise ProjectRootNotFound(f"{source}: {', '.join(bad)} missing or not a relative path")
-    return Files(*map(str, values.values()))
-
-
-def _lazy_attr(name: str) -> str:
-    if name == "CONTRACTS_REL":
-        return files().contracts
-    if name == "CONTRACT_REL":
-        return PurePosixPath(files().contracts, "project-configuration.yaml").as_posix()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-if not TYPE_CHECKING:
-    __getattr__ = _lazy_attr
+        raise ProjectRootNotFound(f"{source}: files.{', files.'.join(bad)} missing or not a relative path")
+    return Files(str(values["project_file"]), str(values["local_root"]))
 
 
 def _marker(directory: Path, files: Files) -> bool:
@@ -125,7 +95,7 @@ def resolve(
     release_root: Path | None = None,
     tables: Path | None = None,
 ) -> ProjectPaths:
-    release = release_root or _CHECKOUT
+    release = release_root or _RELEASE_ROOT
     names = files(tables)
     environ = os.environ if env is None else env
     explicit, source = (project_root, "argument") if project_root is not None else (environ.get(ENV_VAR) or None, "env")
@@ -147,18 +117,14 @@ def resolve(
     return ProjectPaths(release, root, settings, settings.parent, root / names.local_root, source, tables)
 
 
-def release_root(paths: ProjectPaths | None = None) -> Path:
+def release_root() -> Path:
     """The folder holding shipped files that are not package data yet, resolving no project and reading nothing.
 
     For the settings schema, the release roles and shipped skill files only; code that means the checkout it runs on
-    asks current().project_root. Read shipped contracts through ontheloop.paths.contract_schema, never by joining onto
-    this. An installed package has no such folder and raises; the name goes once each of those files is package data
-    (Decision 292 cl.7).
+    asks current().project_root. Read shipped contracts through scripts.paths.contract_schema, never by joining onto
+    this. In a wheel there is no such folder, so the package move retires this name (Decision 292 cl.7, rec-6818).
     """
-    found = paths.release_root if paths is not None else _CHECKOUT
-    if found is None:
-        raise ReleaseFilesNotInstalled("this file ships with a checkout of the repository only, not yet with the package")
-    return found
+    return _RELEASE_ROOT
 
 
 def current(*, env: Mapping[str, str] | None = None) -> ProjectPaths:

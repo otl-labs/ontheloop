@@ -48,11 +48,11 @@ from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
 from typing import Callable, cast
 
-from ontheloop.paths.at_ref import rel_or, tree_reader, tree_rel
-from ontheloop.paths.roles import table_rels
-from ontheloop.paths.roots import files
 from scripts.checks import _common, _manifest_globs, _marker_guard, registry
 from scripts.decisions.ids import DEC_ID_TEXT
+from scripts.paths.at_ref import rel_or, tree_reader, tree_rel
+from scripts.paths.roles import FORMER_TABLE, ROLES_REL, project_roles_rel
+from scripts.paths.roots import files
 
 # The marker token this gate binds to (docs/contracts/marker-grammar.yaml). A plain module-level
 # string constant, never a check-name roster -- and the ONE thing scanned for at derivation time
@@ -215,7 +215,7 @@ def _make_weakened(
 
 def _role_tables() -> list[str]:
     instance_rel = PurePosixPath(files().project_file).parent.as_posix()
-    return list(table_rels(instance_rel))
+    return [ROLES_REL, project_roles_rel(instance_rel), FORMER_TABLE]
 
 
 def _role_readings(root: Path, read_base: Callable[[str], str]) -> tuple[RelOf, RelOf]:

@@ -7,10 +7,10 @@ from typing import Any
 
 import yaml
 
-from ontheloop.paths import PathRoleError, role_rel
-from ontheloop.paths.at_ref import table_from
-from ontheloop.paths.roots import files
 from scripts.checks import _common
+from scripts.paths import PathRoleError, role_rel
+from scripts.paths.at_ref import table_from
+from scripts.paths.roots import files
 
 
 def base_sidecar_rel(root: Path) -> str:

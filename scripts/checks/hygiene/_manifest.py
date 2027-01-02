@@ -157,7 +157,7 @@ ENTRIES: tuple[Entry, ...] = (
             "docs/contracts/release-classification.yaml",
             "config/release/classification_rows.yaml",
             "docs/contracts/structural-assumptions.yaml",
-            "packages/ontheloop-py/src/ontheloop/paths/roles.yaml",
+            "scripts/paths/roles.yaml",
             "ontheloop/paths/roles.yaml",
         ),
         full_segment="full_after_lint",

@@ -494,7 +494,7 @@ class TestExaminedDeclaration:
             _REG,
             "docs/DECISIONS.md",
             "docs/DECISIONS_ARCHIVE.md",
-            "packages/ontheloop-py/src/ontheloop/paths/roles.yaml",
+            "scripts/paths/roles.yaml",
         }
 
     def test_live_registry_examines_every_entry(self) -> None:

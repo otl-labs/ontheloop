@@ -181,7 +181,7 @@ class TestPassLineOutput:
 
 _REAL_CONTRACTS = Path(__file__).resolve().parents[3] / "docs" / "contracts"
 _PROJECT_CONFIG_NAME = "project-configuration.yaml"
-_FILES = "packages/ontheloop-py/src/ontheloop/paths/files.yaml"
+_FILES = "scripts/paths/files.yaml"
 _SETTINGS = "ontheloop/project.yaml"
 
 

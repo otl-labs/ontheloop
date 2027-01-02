@@ -64,7 +64,7 @@ def test_the_file_router_sends_a_size_question_to_both_files() -> None:
 def test_base_read_follows_an_instance_row(name: str) -> None:
     row = f"  {name}: {{root: instance, path: old/x.yaml, required: true}}\n"
     table = f"roots: {{project: project_root, instance: instance_root}}\nroles:\n{row}"
-    reader = {"packages/ontheloop-py/src/ontheloop/paths/roles.yaml": table}.get
+    reader = {"scripts/paths/roles.yaml": table}.get
     assert base_role_rel(name, reader) == "ontheloop/old/x.yaml"
 
 

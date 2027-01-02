@@ -23,7 +23,7 @@ from typing import Any
 
 import yaml
 
-from ontheloop.paths import ProjectRootNotFound
+from scripts.paths import ProjectRootNotFound
 from scripts.settings import SettingsError
 from scripts.settings import load as load_settings
 from scripts.settings.schema import load_schema

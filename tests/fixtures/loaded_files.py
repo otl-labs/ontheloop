@@ -10,8 +10,6 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-# The folders of this repository that the merge gate's code imports from, as run.py and merge_gate.py put them on sys.path.
-TOPS = ("", "packages/ontheloop-py/src")
 WATCH = """
 import json, os, runpy, sys
 opened = []
@@ -35,12 +33,11 @@ with open(report, "w") as out:
 def _module_files(name: str) -> set[str]:
     """The repository files importing the dotted name loads: each package's __init__ and the module; none for a library."""
     parts, found = name.split("."), set()
-    for top in TOPS:
-        for depth in range(1, len(parts) + 1):
-            base = Path(top, *parts[:depth])
-            for rel in (base / "__init__.py", base.with_suffix(".py")):
-                if (ROOT / rel).is_file():
-                    found.add(rel.as_posix())
+    for depth in range(1, len(parts) + 1):
+        base = Path(*parts[:depth])
+        for rel in (base / "__init__.py", base.with_suffix(".py")):
+            if (ROOT / rel).is_file():
+                found.add(rel.as_posix())
     return found
 
 

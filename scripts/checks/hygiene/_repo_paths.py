@@ -19,9 +19,9 @@ from typing import Callable, Iterable, Sequence
 
 import yaml
 
-from ontheloop.paths import CONTRACTS_REL
 from scripts.checks import _common
 from scripts.checks.contracts import _structural_assumptions, release_table
+from scripts.paths import CONTRACTS_REL
 
 TREES = ("scripts", "src", ".claude/hooks", "packages/ontheloop-py/src")
 GLOBS = tuple(f"{tree}/*.py" for tree in TREES)
@@ -44,8 +44,8 @@ _CTORS = frozenset({"Path", "PurePath"})
 _PLAIN = {**{f"pathlib.{name}": name for name in _CTORS}, "os.path.join": "os.path.join", "posixpath.join": "posixpath.join"}
 LOAD_ERRORS = (ValueError, OSError, KeyError, TypeError, yaml.YAMLError)
 REMEDY = (
-    "name it through ontheloop.paths.role and add the role to the package's paths/roles.yaml (ontheloop/paths/roles.yaml when "
-    "no shipping code asks for it); for a location an adopter cannot reconfigure, a structural-assumptions.yaml row whose "
+    "name it through scripts.paths.role and add the role to scripts/paths/roles.yaml (ontheloop/paths/roles.yaml when no "
+    "shipping code asks for it); for a location an adopter cannot reconfigure, a structural-assumptions.yaml row whose "
     "paths names it; a release_schema_defaults target is a release role; a core_engine or optional_profile non-code "
     "target is package data read through importlib.resources (Decision 292 cl.7); "
     "a contract that does not ship is not read by code that does"

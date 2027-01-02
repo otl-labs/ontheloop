@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ontheloop.paths import roots
+from scripts.paths import roots
 from scripts.settings.schema import (
     FILE_HOMES,
     FileRole,
@@ -64,7 +64,7 @@ class Settings:
         if row.kind in ("secret", "private"):
             raise SettingsError(f"{key}: a {row.kind} setting is read through the secrets port, never the settings loader")
         if not row.file_homes:
-            raise SettingsError(f"{key}: has no settings-file home; read it through the path resolver (ontheloop.paths)")
+            raise SettingsError(f"{key}: has no settings-file home; read it through the path resolver (scripts.paths)")
         for layer in self.schema.layers(row):
             found = self._layer(layer, key, row)
             if found is not None:
@@ -209,7 +209,7 @@ def load(
     if substrate not in SUBSTRATES:
         raise SettingsError(f"substrate {substrate!r} is not one of {SUBSTRATES}")
     paths = _paths(project_root, env)
-    sch = schema if schema is not None else load_schema(roots.release_root(paths))
+    sch = schema if schema is not None else load_schema(paths.release_root)
     clone_path = paths.runtime_root / "config.yaml"
     project, errors, _ = _read(paths.project_file, "project_file", sch, required=True)
     clone, clone_errors, warnings = _read(clone_path, "clone_file", sch, required=False)

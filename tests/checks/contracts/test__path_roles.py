@@ -12,10 +12,10 @@ from scripts.checks.contracts._path_roles import check_path_roles
 from tests.fixtures.project_root import make_fixture_project, project_file_rel
 
 _REPO = Path(__file__).resolve().parents[3]
-_ROLES = "packages/ontheloop-py/src/ontheloop/paths/roles.yaml"
+_ROLES = "scripts/paths/roles.yaml"
 _OWN = "ontheloop/paths/roles.yaml"
 _CONTRACT = "docs/contracts/path-roles.yaml"
-_FILES = "packages/ontheloop-py/src/ontheloop/paths/files.yaml"
+_FILES = "scripts/paths/files.yaml"
 _COPIED = (
     _ROLES,
     _OWN,

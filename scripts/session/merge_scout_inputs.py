@@ -22,9 +22,9 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from ontheloop import paths
-from ontheloop.paths.at_ref import rel_in_table
-from ontheloop.paths.roles import FORMER_TABLE, ROLES_REL, PathRoleError, parse_roles, shipped_from
+from scripts import paths
+from scripts.paths.at_ref import rel_in_table
+from scripts.paths.roles import ROLES_REL, PathRoleError, parse_roles
 
 CLEAR = "CLEAR"
 STALE = "STALE"
@@ -108,16 +108,11 @@ def _layout(root: Path, rev: str, dl: _Deadline | None = None) -> _Layout:
     The change that lets a project's settings override a role path must read rev's settings here too.
     """
     here = {name: paths.role_rel(name) for name in (PLANS, *TREE_ROLES)}
-
-    def read(rel: str) -> str | None:
-        raw = _show(root, rev, rel, dl, "role table")
-        return None if raw is None else raw.decode("utf-8")
-
+    raw = _show(root, rev, ROLES_REL, dl, "role table")
+    if raw is None:
+        return _Layout(here, False)
     try:
-        table_rel, text = shipped_from(read)
-        if text is None:
-            return _Layout(here, False)
-        table = parse_roles(text, f"{rev}:{table_rel}")
+        table = parse_roles(raw.decode("utf-8"), f"{rev}:{ROLES_REL}")
     except (PathRoleError, UnicodeDecodeError) as exc:
         raise _Unavailable(f"{rev}: the role table does not parse: {exc}") from exc
     project = paths.current()
@@ -346,7 +341,7 @@ def _judge(root: Path, head_ref: str, base_ref: str, merge_base: str, timeout: f
     if _quiet_diff(root, merge_base, base_ref, sorted(watched), dl):
         return Verdict(CLEAR, path="inputs-unchanged", candidates=len(candidates))
     tree_id, conflicts = _conflicts(root, merge_base, head_ref, base_ref, dl)
-    _guard_conflicts(conflicts, watched | {ROLES_REL, FORMER_TABLE})
+    _guard_conflicts(conflicts, watched | {ROLES_REL})
     places = (head, _layout(root, tree_id, dl))
     moved = _compare(root, merge_base, head_ref, tree_id, places, candidates, dl)
     if not moved and any(head.rels[name] != old.rels[name] for name in TREE_ROLES):

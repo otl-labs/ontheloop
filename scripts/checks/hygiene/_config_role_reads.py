@@ -1,6 +1,6 @@
 """Literal reads of roled config files, the fourth counter of validate_file_location_roots (rec-6110; Decision 301 cl.5).
 
-A roled target is a row of the path role tables at head (the package's paths/roles.yaml and the project's own,
+A roled target is a row of the path role tables at head (scripts/paths/roles.yaml and the project's own,
 ontheloop/paths/roles.yaml) that is a project role under config/, or an instance or release role (the tracked homes
 T4.40 moves config files to), at its repository-relative path; a directory row covers every path under it. Over the
 diff's changed .py pairs under _repo_paths.TREES (Lambda-packaged files left out), each module's count on both sides,
@@ -19,17 +19,17 @@ from typing import cast
 
 import yaml
 
-from ontheloop.paths import ProjectRootNotFound, resolve
-from ontheloop.paths.at_ref import table_from, tree_reader
-from ontheloop.paths.roles import ROLES_REL, PathRoleError, RoleTable
 from scripts.checks.contracts import _path_roles, release_table
 from scripts.checks.hygiene import _repo_paths
+from scripts.paths import ProjectRootNotFound, resolve
+from scripts.paths.at_ref import table_from, tree_reader
+from scripts.paths.roles import ROLES_REL, PathRoleError, RoleTable
 
 _LABEL = "config role reads"
 _COUNTED = ("project_root", "instance_root", "release_root")
 _ROLE_CALLS = frozenset({"role", "role_rel"})
 REMEDY = (
-    "read it through ontheloop.paths.role or role_rel (the per-file role, not a folder role joined to its file name); a "
+    "read it through scripts.paths.role or role_rel (the per-file role, not a folder role joined to its file name); a "
     "stdlib-only runner takes the path as an argument from its caller instead"
 )
 

@@ -102,8 +102,8 @@ def _engine_root() -> Path:
     root = _project_dir()
     if root is None:
         raise _Unavailable("CLAUDE_PROJECT_DIR is unset or not an absolute path")
-    own = [str(root), str(root / "packages/ontheloop-py/src")]
-    sys.path[:] = own + [entry for entry in sys.path if entry not in own]
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
     return root
 
 
@@ -309,7 +309,7 @@ def _checks_denial(
 
 
 def _config_rel() -> str:
-    from ontheloop.paths import contract_rel  # noqa: PLC0415
+    from scripts.paths import contract_rel  # noqa: PLC0415
 
     return contract_rel("project-configuration.yaml")
 

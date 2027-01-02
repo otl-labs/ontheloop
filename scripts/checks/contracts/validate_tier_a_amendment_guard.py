@@ -16,10 +16,10 @@ from typing import Any, NamedTuple
 
 import yaml
 
-from ontheloop.paths.roles import FORMER_TABLE, ROLES_REL
 from scripts.checks import _common, _marker_guard, registry
 from scripts.checks._marker_guard_state_options import base_role_rel
 from scripts.checks.misc.sensitive_value_detectors import narrowing_violations, ownership_violations
+from scripts.paths.roles import ROLES_REL
 
 TOKEN = "tier-a-amendment-approved"
 LABEL = "Tier A amendment guard"
@@ -222,7 +222,7 @@ class _BaseReader:
 
     def __init__(self, root: Path, ref: str) -> None:
         self.root, self.ref = root, ref
-        first = _cat_batch(root, ref, [_REL, _SELF_REL, _CODEOWNERS, _CAPS, ROLES_REL, FORMER_TABLE])
+        first = _cat_batch(root, ref, [_REL, _SELF_REL, _CODEOWNERS, _CAPS, ROLES_REL])
         self.ok = first is not None
         self.files: dict[str, str | None] = dict(first or {})
         self.corpus_failed = False

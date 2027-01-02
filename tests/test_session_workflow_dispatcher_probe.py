@@ -208,7 +208,6 @@ _ALLOWED_THIRD_PARTY = {
     "cffi",
     "pycparser",
     "cython_runtime",
-    "ontheloop",
     "scripts",
     "src",
 }

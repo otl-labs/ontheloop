@@ -14,7 +14,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from ontheloop.paths import contract, roots
+from scripts.paths import contract, roots
 from scripts.personas import github_client
 from scripts.session import merge_checks
 

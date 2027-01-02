@@ -398,7 +398,7 @@ def expand(glob: str, rel_of: Callable[[str], str]) -> str:
 
 
 def expander(rel_of: Callable[[str], str]) -> Callable[[str], str]:
-    """expand() over one reading of the roles: role_rel for this project, ontheloop.paths.at_ref.tree_rel for one tree."""
+    """expand() over one reading of the roles: role_rel for the running project, scripts.paths.at_ref.tree_rel for one tree."""
     return lambda glob: expand(glob, rel_of)
 
 

@@ -573,7 +573,7 @@ class TestInPlaceAndExemptionWiring:
         role = "decision_options_exemptions: {root: project, path: old/exempt.yaml, required: true}"
         base = {
             "docs/contracts/decision-entry.yaml": FULL,
-            "packages/ontheloop-py/src/ontheloop/paths/roles.yaml": f"roots: {{project: project_root}}\nroles:\n  {role}\n",
+            "scripts/paths/roles.yaml": f"roots: {{project: project_root}}\nroles:\n  {role}\n",
             "old/exempt.yaml": f"exempt_sidecars:\n- {{slug: {row}, title: Persona entry}}\n",
         }
         assert bool(_run(root, base_text_reader=lambda r, rel: base.get(rel))) is bool(needle)

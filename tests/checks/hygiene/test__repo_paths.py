@@ -141,7 +141,7 @@ def _no_push_context(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_planted_quoted_contract_path_in_core_module_fails(tmp_path: Path) -> None:
     root = _repo(tmp_path, {}, {"scripts/core.py": 'X = "docs/contracts/foo.yaml"\n'})
     joined = "\n".join(_run(root))
-    assert "scripts/core.py:1 docs/contracts/foo.yaml" in joined and "ontheloop.paths.role" in joined
+    assert "scripts/core.py:1 docs/contracts/foo.yaml" in joined and "scripts.paths.role" in joined
 
 
 def test_a_read_of_a_contract_by_name_is_counted(tmp_path: Path) -> None:

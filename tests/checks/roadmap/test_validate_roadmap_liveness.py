@@ -152,7 +152,7 @@ class TestRatchet:
         root = with_own_roles(make_fixture_project(tmp_path))
         _write_root_fixtures(root, _doc_dict(), ["T4.9"])
         base = {
-            "packages/ontheloop-py/src/ontheloop/paths/roles.yaml": (
+            "scripts/paths/roles.yaml": (
                 "roots: {project: project_root}\nroles:\n"
                 "  roadmap_liveness_baseline: {root: project, path: old/liveness.yaml, required: true}\n"
             ),

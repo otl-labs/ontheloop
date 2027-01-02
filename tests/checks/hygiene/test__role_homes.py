@@ -13,7 +13,7 @@ from scripts.checks.hygiene import _manifest
 from scripts.checks.hygiene import _role_homes as leg
 
 _REPO = Path(__file__).resolve().parents[3]
-SHIPPED = "packages/ontheloop-py/src/ontheloop/paths/roles.yaml"
+SHIPPED = "scripts/paths/roles.yaml"
 OWN = "ontheloop/paths/roles.yaml"
 ROOTS = "roots: {project: project_root, instance: instance_root, release: release_root}\n"
 BASE = {
@@ -51,7 +51,7 @@ def test_the_shipped_tables_ship_and_their_contract_does_not() -> None:
     table = release_table.load(_REPO / release_table.CONTRACT_REL)
     want = {
         SHIPPED: "release_schema_defaults",
-        "packages/ontheloop-py/src/ontheloop/paths/files.yaml": "release_schema_defaults",
+        "scripts/paths/files.yaml": "release_schema_defaults",
         "docs/contracts/path-roles.yaml": "repository_only",
         "scripts/checks/hygiene/_role_homes.py": "repository_only",
     }

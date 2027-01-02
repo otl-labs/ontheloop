@@ -10,9 +10,9 @@ import pytest
 
 leg = importlib.import_module("scripts.checks.hygiene._config_role_reads")
 rp = importlib.import_module("scripts.checks.hygiene._repo_paths")
-ROLES_PATH = "packages/ontheloop-py/src/ontheloop/paths/roles.yaml"
+ROLES_PATH = "scripts/paths/roles.yaml"
 CLS_PATH = "docs/contracts/release-classification.yaml"
-FILES_PATH = "packages/ontheloop-py/src/ontheloop/paths/files.yaml"
+FILES_PATH = "scripts/paths/files.yaml"
 CLS = "directories:\n  scripts/: repository_only\n  src/: repository_only\n  config/: repository_only\nfiles: {}\n"
 ROOTS = "roots: {project: project_root, instance: instance_root, runtime: runtime_root, release: release_root}\n"
 ROLES = (

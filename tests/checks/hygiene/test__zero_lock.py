@@ -19,14 +19,12 @@ CLS_PATH = "docs/contracts/release-classification.yaml"
 SA_PATH = "docs/contracts/structural-assumptions.yaml"
 CLS = """directories:
   scripts/: core_engine
-  packages/: core_engine
   docs/: repository_only
 exact_only: [docs/contracts/]
 """
 SITE = 'X = "docs/a.md"\n'
 ROOT = "from pathlib import Path\n\nR = Path(__file__).parent.parent.parent\n"
 BULK = "".join(f"def f{i}() -> int:\n    return {i}\n\n" for i in range(12))
-PKG = "packages/ontheloop-py/src/ontheloop/paths"
 TRACKED = {
     "docs/a.md": "x\n",
     "docs/b.md": "x\n",
@@ -35,8 +33,8 @@ TRACKED = {
     "scripts/hot/r.py": ROOT + BULK,
     "scripts/hot/sub/s.py": "x = 1\n",
     "scripts/cold/c.py": SITE + BULK,
-    f"{PKG}/roots.py": "x = 1\n",
-    f"{PKG}/other.py": "x = 1\n",
+    "scripts/paths/roots.py": "x = 1\n",
+    "scripts/paths/other.py": "x = 1\n",
     "scripts/gone/g.py": SITE,
     CLS_PATH: CLS,
     SA_PATH: "structural_assumptions: []\n",
@@ -139,14 +137,14 @@ def test_new_directory_without_zero_ancestor_is_not_locked(tmp_path: Path) -> No
 
 
 def test_exempt_module_is_skipped(tmp_path: Path) -> None:
-    root = _repo(tmp_path, {f"{PKG}/roots.py": ROOT, f"{PKG}/other.py": "x = 2\n"})
+    root = _repo(tmp_path, {"scripts/paths/roots.py": ROOT, "scripts/paths/other.py": "x = 2\n"})
     assert _locks(_run(root)) == []
 
 
 def test_exempt_module_counts_for_gated_lock(tmp_path: Path) -> None:
-    root = _repo(tmp_path, {f"{PKG}/roots.py": SITE, f"{PKG}/other.py": "x = 2\n"})
+    root = _repo(tmp_path, {"scripts/paths/roots.py": SITE, "scripts/paths/other.py": "x = 2\n"})
     (finding,) = _locks(_run(root))
-    assert PKG in finding and "gated repository paths" in finding and f"{PKG}/roots.py:1" in finding
+    assert "scripts/paths" in finding and "gated repository paths" in finding and "scripts/paths/roots.py:1" in finding
 
 
 def test_unparseable_module_drops_from_totals(tmp_path: Path) -> None:

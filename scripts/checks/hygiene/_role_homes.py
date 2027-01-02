@@ -1,6 +1,6 @@
 """Which path role table a row belongs in, a leg of validate_file_location_roots (rec-6813; Decision 301 cl.1).
 
-The package's paths/roles.yaml ships, so it holds a role shipping code asks for and nothing else; the project's own table holds
+scripts/paths/roles.yaml ships, so it holds a role shipping code asks for and nothing else; the project's own table holds
 the rest. A shipping module (scripts/checks/hygiene/_repo_paths.py) asks for a role by a literal name in role() or
 role_rel() (positional or name=), role_table()[...] or role_table().get(...), under the imported name or an alias.
 (a) A name so asked for and declared only in the project table fails: an adopter, who has no such table, would get
@@ -22,20 +22,18 @@ from pathlib import Path
 
 import yaml
 
-from ontheloop.paths.at_ref import rel_in_table, tree_reader
-from ontheloop.paths.roles import ROLES_REL, RoleTable, parse_project_roles, parse_roles, project_roles_rel
-from ontheloop.paths.roots import TABLES_REL
 from scripts.checks import _manifest_globs
 from scripts.checks.contracts import release_table
 from scripts.checks.contracts._path_roles import instance_rel
-from scripts.checks.hygiene import _moved_imports, _repo_paths
+from scripts.checks.hygiene import _repo_paths
 from scripts.checks.registry import ROLE_PREFIX, role_name
+from scripts.paths.at_ref import rel_in_table, tree_reader
+from scripts.paths.roles import ROLES_REL, RoleTable, parse_project_roles, parse_roles, project_roles_rel
 
 _LABEL = "role homes"
 _CALLS = frozenset({"role", "role_rel"})
 _ACCESSORS = _CALLS | {"role_table"}
-_RESOLVER = f"{TABLES_REL}/"
-_RESOLVER_NAMES = _moved_imports.names("ontheloop.paths")
+_RESOLVER = "scripts/paths/"
 _SCHEMA = "scripts/checks/_schema.py"
 _MANIFEST = re.compile(r"scripts/checks/[^/]+/_manifest\.py")
 
@@ -49,8 +47,8 @@ def _imports_resolver(node: ast.AST) -> bool:
         module = node.module or ""
         if node.level:
             return module.split(".")[0] == "paths" or (not module and any(a.name == "paths" for a in node.names))
-        return any(f"{module}.{a.name}".startswith(_RESOLVER_NAMES) for a in node.names)
-    return isinstance(node, ast.Import) and any(a.name.startswith(_RESOLVER_NAMES) for a in node.names)
+        return module.startswith("scripts.paths") or (module == "scripts" and any(a.name == "paths" for a in node.names))
+    return isinstance(node, ast.Import) and any(a.name.startswith("scripts.paths") for a in node.names)
 
 
 def asked(text: str) -> tuple[set[str], set[str]]:

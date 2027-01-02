@@ -26,7 +26,7 @@ from scripts.checks.structural import _byte_raises, budget_raises
 from scripts.paths import contract_rel, role_rel
 
 REPO = Path(__file__).resolve().parents[3]
-PATH_ROLES = "packages/ontheloop-py/src/ontheloop/paths/roles.yaml"
+PATH_ROLES = "scripts/paths/roles.yaml"
 OWN_ROLES = "ontheloop/paths/roles.yaml"
 DOMAINS = tuple(f"scripts/checks/{d}/" for d in ("hygiene", "structural", "sloc", "prose", "typing"))
 

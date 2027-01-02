@@ -33,9 +33,9 @@ from scripts.checks.deps.package_install import PACKAGE
 from scripts.ci.recorded_versions import INSTALLED_RE
 from scripts.paths import current
 
-# Packages the split of rec-5593 moves next (rec-6819). Each move deletes its own entry: from then on
+# Packages the split of rec-5593 moves next (rec-6817, rec-6818, rec-6819). Each move deletes its own entry: from then on
 # the old path imports ontheloop, which _uses_package sees by itself.
-MOVING: tuple[str, ...] = ("scripts.decisions_md",)
+MOVING: tuple[str, ...] = ("scripts.decisions_md", "scripts.paths")
 
 _PYTHON = r"(?P<py>[^\s\"'=|(]*(?:bin/venv-python|\.venv/bin/python|\bpython3?))\"?"
 _RUN_RE = re.compile(

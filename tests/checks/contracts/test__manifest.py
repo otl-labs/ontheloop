@@ -272,11 +272,9 @@ class TestProjectConfigurationRuleLInputs:
         assert any(fnmatch(path, glob) for glob in globs)
 
     def test_contract_files_paths_match_a_pre_glob(self) -> None:
-        files = yaml.safe_load(
-            (Path(__file__).resolve().parents[3] / "packages/ontheloop-py/src/ontheloop/paths/files.yaml").read_text(
-                encoding="utf-8"
-            )
-        )["files"]
+        files = yaml.safe_load((Path(__file__).resolve().parents[3] / "scripts/paths/files.yaml").read_text(encoding="utf-8"))[
+            "files"
+        ]
         globs = registry.entry_globs(next(e for e in _manifest.ENTRIES if e.name == "validate_project_configuration")) or ()
         for path in [files["project_file"], *files["retired"]]:
             assert any(fnmatch(path, glob) for glob in globs), path
@@ -289,8 +287,8 @@ class TestPathRolesGlob:
         "path",
         [
             "docs/contracts/path-roles.yaml",
-            "packages/ontheloop-py/src/ontheloop/paths/files.yaml",
-            "packages/ontheloop-py/src/ontheloop/paths/roles.yaml",
+            "scripts/paths/files.yaml",
+            "scripts/paths/roles.yaml",
             "ontheloop/paths/roles.yaml",
             "docs/contracts/release-classification.yaml",
             "config/release/classification_rows.yaml",
@@ -317,10 +315,7 @@ def test_role_reading_entries_select_on_the_role_table() -> None:
     assert names <= set(entries)
     shipped_only = {"validate_ops_rule_source", "validate_write_time_enforcement_conformance"}
     for name in sorted(names):
-        assert any(
-            fnmatch("packages/ontheloop-py/src/ontheloop/paths/roles.yaml", g)
-            for g in registry.entry_globs(entries[name]) or ()
-        ), name
+        assert any(fnmatch("scripts/paths/roles.yaml", g) for g in registry.entry_globs(entries[name]) or ()), name
         assert name in shipped_only or any(
             fnmatch("ontheloop/paths/roles.yaml", g) for g in registry.entry_globs(entries[name]) or ()
         ), name

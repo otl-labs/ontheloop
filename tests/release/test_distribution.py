@@ -129,16 +129,13 @@ def test_a_deleted_package_file_stops_the_build_until_it_is_staged(tmp_path: Pat
 
 _DATA = distribution.SOURCE + "ontheloop/rules.yaml"
 _DEFAULT = {distribution.BUILD_ROOT: "core_engine"}
-_OWN_DATA = {f"{distribution.SOURCE}ontheloop/paths/{name}.yaml": "release_schema_defaults" for name in ("files", "roles")}
 
 
 @pytest.fixture(scope="module")
 def with_data(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, tuple[Path, Path]]:
     """A project whose package carries one declared data file, and its built archives."""
     manifest = (ROOT / distribution.BUILD_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    table = "[tool.setuptools.package-data]\n"
-    declared = manifest.replace(table, table + 'ontheloop = ["rules.yaml"]\n')
-    assert declared != manifest
+    declared = manifest + '\n[tool.setuptools.package-data]\nontheloop = ["rules.yaml"]\n'
     top = tmp_path_factory.mktemp("with_data")
     root = _project(top / "repo", {_DATA: "a: 1\n", distribution.BUILD_ROOT + "pyproject.toml": declared})
     return root, distribution.build(top / "dist", root)
@@ -158,7 +155,7 @@ def test_a_data_file_ships_only_with_its_own_row(
     with_data: tuple[Path, tuple[Path, Path]], files: dict, problem: str | None
 ) -> None:
     root, archives = with_data
-    table = release_table.loads(yaml.safe_dump({"directories": _DEFAULT, "files": {**_OWN_DATA, **files}}))
+    table = release_table.loads(yaml.safe_dump({"directories": _DEFAULT, "files": files}))
     found = distribution.content_problems(*archives, root=root, table=table)
     assert len(found) == (problem is not None)
     assert all(f.startswith(str(problem)) for f in found)
@@ -166,9 +163,7 @@ def test_a_data_file_ships_only_with_its_own_row(
 
 def test_an_undeclared_data_file_is_reported_missing(tmp_path: Path) -> None:
     root = _project(tmp_path / "repo", {_DATA: "a: 1\n"})
-    table = release_table.loads(
-        yaml.safe_dump({"directories": _DEFAULT, "files": {**_OWN_DATA, _DATA: "release_schema_defaults"}})
-    )
+    table = release_table.loads(yaml.safe_dump({"directories": _DEFAULT, "files": {_DATA: "release_schema_defaults"}}))
     found = distribution.content_problems(*distribution.build(tmp_path / "dist", root), root=root, table=table)
     assert found == ["the wheel leaves out ontheloop/rules.yaml", "the sdist leaves out src/ontheloop/rules.yaml"]
 
