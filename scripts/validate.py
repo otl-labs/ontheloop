@@ -385,8 +385,13 @@ def main() -> None:
             _gate_derivation_ok = False
             print(f"pre_globs: diff derivation failed ({exc}); running all gated checks (fail-closed).")
 
+        from scripts import _phase_io_probe as probe
+
+        probe.install()
         for step in registry.pre_sequence():
             step_t0 = time.monotonic()
+            probe_step = probe.Step(step.name)
+            probe_step.__enter__()
             if step.kind == "check":
                 if _should_run_in_pre(step.pre_globs, _gate_changed_paths, _gate_derivation_ok):
                     _dispatch_check(step.name, failed)
@@ -395,6 +400,8 @@ def main() -> None:
             else:
                 validation_result.run_scaffold(step.name, failed, scaffold_fns[step.name])
             budget_run.phase_times[step.name] = time.monotonic() - step_t0
+            probe_step.__exit__()
+        probe.experiments()
 
         print("\n=== Validation Summary (scope: pre) ===")
         if not failed:
