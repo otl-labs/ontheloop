@@ -443,6 +443,7 @@ def plan_all(root: Path, work: Path, repo: str, read_token: str | None) -> list[
             line = plan_critic_carry.input_line(root, work, routes_doc, route_id, head, fresh, run_id)
             text = rescout.with_input(text, line) if line else text
             text = verdict_inputs.with_binding(root, work, route_id, routes_doc.get("binding"), text)
+            text = shown_text.reported(text, route_id, root, resolution, fresh, repo, read_token)
         if allowlisted and route_id in findings.LISTS:
             outcome = outcome_of(root, route_id, result)
             line = findings_line(root, route_id, result, resolution["head_sha"], outcome)

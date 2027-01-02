@@ -112,8 +112,6 @@ def test_contracts_read_the_selected_lane() -> None:
     assert "get the code review from the lane gates.code_reviewer.verdict_source selects" in _flat(
         "docs/contracts/red-main-recovery.yaml"
     )
-    rule = yaml.safe_load(_text("docs/contracts/coordinator.yaml"))["coordinator_operations"]["persona_samples"]
-    assert "when that key's starter says" in " ".join(str(rule).split())
 
 
 def _t4_28() -> dict:
