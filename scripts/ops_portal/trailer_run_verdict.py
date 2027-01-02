@@ -22,7 +22,7 @@ from typing import Any, Optional, Protocol
 
 import yaml
 
-from scripts import repo_identity
+from scripts import github_repository
 from scripts.ci import trailer_range
 from scripts.ops_portal import trailer_rejoin
 from scripts.paths import contract
@@ -139,7 +139,10 @@ def _fetch_doc(transport: Transport, repo: str, artifact: dict[str, Any]) -> dic
 def read_run_verdict(
     rec_id: str, run_id: int, *, repo: Optional[str] = None, transport: Optional[Transport] = None
 ) -> RunVerdict:
-    repo = repo or repo_identity.full_name()
+    try:
+        repo = repo or github_repository.full_name()
+    except github_repository.RepositoryUnknown as exc:
+        return _refuse("", str(exc))
     run_url = f"https://github.com/{repo}/actions/runs/{run_id}"
     if transport is None:
         token = os.environ.get("GITHUB_TOKEN")

@@ -9,7 +9,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from scripts import repo_identity
+from scripts import github_repository
 from scripts.convergence_health.approvals import _make_github_caller
 
 
@@ -21,7 +21,7 @@ def assert_workflow_green(workflow: str, gh_caller: Optional[Callable[[str], Any
             print(f"{name}: UNMEASURABLE (no GitHub token)")
             return 2
         caller = gh_caller or _make_github_caller(token)
-        owner, repo = repo_identity.resolve(None, None)
+        owner, repo = github_repository.resolve(None, None)
         url = (
             f"https://api.github.com/repos/{owner}/{repo}/actions/workflows/{urllib.parse.quote(name)}/runs"
             "?branch=main&status=completed&per_page=1"

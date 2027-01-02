@@ -15,9 +15,11 @@ from typing import Any
 import pytest
 import yaml
 
+from ontheloop.paths import use_project
 from scripts.ops_portal import trailer_run_verdict as trv
 from scripts.ops_portal.closure_gate import HOLDS
 from scripts.rec_trailer_acceptance_junit import ROUTE_JUNIT, ROUTE_STATIC
+from tests.fixtures.project_root import make_fixture_project
 
 REPO = "otl-labs/ontheloop"
 RUN = 777
@@ -170,7 +172,7 @@ def test_cli_stdout_is_one_json_object(monkeypatch, capsys, tmp_path):
     monkeypatch.setenv("GITHUB_TOKEN", "t")
     fake = Fake(census, verdict)
     monkeypatch.setattr(trv, "UrllibTransport", lambda token: fake)
-    monkeypatch.setattr(trv.repo_identity, "full_name", lambda: REPO)
+    monkeypatch.setattr(trv.github_repository, "full_name", lambda: REPO)
     assert trv.main(["--rec", "rec-1", "--run", str(RUN)]) == 1
     out, err = capsys.readouterr()
     assert json.loads(out)["refusal"] and "rec-1 left OPEN" in err
@@ -285,3 +287,11 @@ def test_urllib_transport_json_archive_and_redirect_hops(monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", boom)
     assert t.get_archive("https://api/zip") == (404, b"")
     assert trv._NoRedirect().redirect_request() is None
+
+
+def test_without_a_repository_name_the_read_is_refused(monkeypatch, tmp_path):
+    monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
+    transport = Fake(*_docs())
+    with use_project(make_fixture_project(tmp_path)):
+        got = trv.read_run_verdict("rec-1", RUN, transport=transport)
+    assert "ports.change_surface.github.repository" in got.refusal

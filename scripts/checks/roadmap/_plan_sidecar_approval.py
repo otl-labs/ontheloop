@@ -13,6 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from scripts import github_repository
 from scripts.history_scrub import commit_map
 from scripts.roadmap import approved_text_github, approved_words, review_page
 from scripts.roadmap import approved_text_provenance as prov
@@ -26,7 +27,9 @@ def sidecar_provenance(slug: str, root: Path, in_push: bool, deadline: prov.Dead
     text = (root / approved_words.sidecar_rel(slug)).read_text(encoding="utf-8")
     sidecar = approved_words.parse_sidecar(text)
     translate = commit_map.translator(root)
-    return approved_text_github.resolve(slug, sidecar, root, in_push, deadline, informational=False, translate=translate)
+    return approved_text_github.resolve(
+        slug, sidecar, root, in_push, deadline, informational=False, repo=github_repository.find(), translate=translate
+    )
 
 
 def _head_sha(root: Path) -> str:

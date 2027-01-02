@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 import yaml
 
-from scripts import repo_identity
+from scripts import github_repository
 from scripts.checks.verification import proof_evidence as pe
 from scripts.paths import contract_rel
 from scripts.personas import resolve_pr
@@ -48,7 +48,7 @@ def _shapes() -> pe.Shapes:
 
 
 def _repo() -> str:
-    return repo_identity.full_name()
+    return github_repository.full_name()
 
 
 def _run(**over: Any) -> dict[str, Any]:

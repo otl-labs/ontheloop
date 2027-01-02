@@ -8,7 +8,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from scripts import repo_identity
+from scripts import github_repository
 from scripts.paths import current
 
 
@@ -35,8 +35,11 @@ def _authenticated_read(timeout: int = 15) -> tuple[str, str]:
         token = token_path.read_text(encoding="utf-8").strip()
         if not token:
             return "unknown", "token unavailable"
+        repository = github_repository.find()
+        if repository is None:
+            return "unknown", "repository name not configured"
         request = urllib.request.Request(
-            f"https://api.github.com/repos/{repo_identity.full_name()}",
+            f"https://api.github.com/repos/{repository}",
             headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
         )
         with urllib.request.urlopen(request, timeout=timeout) as response:

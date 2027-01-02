@@ -15,7 +15,7 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
-from scripts import repo_identity
+from scripts import github_repository
 
 API = "https://api.github.com"
 PAGE = 100
@@ -114,11 +114,11 @@ def run(argv: list[str], get: Get | None = None) -> int:
     group.add_argument("--sha")
     parser.add_argument("--repo", default=None)
     args = parser.parse_args(argv)
-    repo = args.repo or repo_identity.full_name()
     try:
+        repo = args.repo or github_repository.full_name()
         sha = args.sha or head_sha_of_pr(get, repo, args.pr)
         found = find_startup_failures(get, repo, sha)
-    except ReadError as exc:
+    except (ReadError, github_repository.RepositoryUnknown) as exc:
         print(f"startup_failure_reason: UNKNOWN, read failed: {exc}", file=sys.stderr)
         return 2
     print("\n".join(render(found, repo)))

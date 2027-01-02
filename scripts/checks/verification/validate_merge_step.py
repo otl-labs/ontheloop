@@ -24,6 +24,7 @@ from typing import Any
 
 import yaml
 
+from scripts import github_repository
 from scripts.checks import _common, registry
 from scripts.checks.verification import _implementation_merge, post_merge_proof, proof_file
 from scripts.history_scrub import commit_map
@@ -108,7 +109,9 @@ def _sidecar_provenance(
 ) -> tuple[provenance.Verdict | None, str, str | None]:
     """The core over the base sidecar with the GitHub lookup: (verdict, mode, info); verdict None when skipped."""
     translate = commit_map.translator(root)
-    return approved_text_github.resolve(slug, sidecar, root, in_push, deadline, informational=True, translate=translate)
+    return approved_text_github.resolve(
+        slug, sidecar, root, in_push, deadline, informational=True, repo=github_repository.find(), translate=translate
+    )
 
 
 def _head_sha(root: Path) -> str:

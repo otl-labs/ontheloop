@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+from ontheloop.paths import use_project
 from scripts.session import github_readiness
+from tests.fixtures.project_root import make_fixture_project
 
 
 def _result(code: int = 0, stdout: str = "work\n") -> MagicMock:
@@ -89,3 +91,12 @@ def test_authenticated_read_targets_the_ci_repository(tmp_path, monkeypatch) -> 
     ):
         assert github_readiness._authenticated_read() == ("pass", "")
     assert urlopen.call_args.args[0].full_url == "https://api.github.com/repos/example-org/example-repo"
+
+
+def test_authenticated_read_is_unknown_when_nothing_names_the_repository(tmp_path, monkeypatch) -> None:
+    token = tmp_path / ".config" / "gh-mcp" / "token"
+    token.parent.mkdir(parents=True)
+    token.write_text("value", encoding="utf-8")
+    monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
+    with patch("pathlib.Path.home", return_value=tmp_path), use_project(make_fixture_project(tmp_path)):
+        assert github_readiness._authenticated_read() == ("unknown", "repository name not configured")

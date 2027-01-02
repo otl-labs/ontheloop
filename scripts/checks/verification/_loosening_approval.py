@@ -13,6 +13,7 @@ import subprocess
 import weakref
 from pathlib import Path
 
+from scripts import github_repository
 from scripts.checks._common import PLAN_PATH_RE
 from scripts.history_scrub import commit_map
 from scripts.roadmap import approved_text_github, approved_words, review_page
@@ -48,7 +49,14 @@ def read_approval(
     cache = _memo.setdefault(deadline, {})
     if slug not in cache:
         verdict, mode, _ = approved_text_github.resolve(
-            slug, sidecar, root, in_push, deadline, informational=False, translate=commit_map.translator(root)
+            slug,
+            sidecar,
+            root,
+            in_push,
+            deadline,
+            informational=False,
+            repo=github_repository.find(),
+            translate=commit_map.translator(root),
         )
         cache[slug] = (verdict, mode)
     return cache[slug]

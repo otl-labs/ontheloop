@@ -22,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from scripts import repo_identity
+from scripts import github_repository
 from scripts.telemetry_verify import compare
 from scripts.telemetry_verify.rows import decode_rows, read_tree
 from src.telemetry.identity import derive_entity_key
@@ -142,7 +142,7 @@ def session_id_for(tenant_id: str, project_id: str, identity: RunIdentity) -> st
 
 
 def _runs_url(suffix: str) -> str:
-    owner, repo = repo_identity.owner_and_name()
+    owner, repo = github_repository.owner_and_name()
     return f"https://api.github.com/repos/{owner}/{repo}/actions/{suffix}"
 
 

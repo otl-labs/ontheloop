@@ -26,7 +26,7 @@ import os
 import urllib.error
 from urllib.request import Request, urlopen
 
-from scripts import repo_identity
+from scripts import github_repository
 from scripts.checks import registry
 
 _API_BASE = "https://api.github.com"
@@ -45,7 +45,7 @@ class ProbeTransportError(Exception):
 
 
 def _repo() -> str:
-    return repo_identity.full_name()
+    return github_repository.full_name()
 
 
 def _headers(token: str) -> dict[str, str]:
@@ -133,7 +133,10 @@ def _probe(token: str | None) -> dict:
     if not token:
         raise ProbeTokenMissing("probe token not set")
 
-    repo = _repo()
+    try:
+        repo = _repo()
+    except github_repository.RepositoryUnknown as exc:
+        raise ProbeTransportError(str(exc)) from exc
 
     repo_status, repo_body = _get(f"/repos/{repo}", token)
     try:

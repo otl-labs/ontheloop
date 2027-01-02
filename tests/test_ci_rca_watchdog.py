@@ -276,7 +276,8 @@ def test_reads_page_to_the_end() -> None:
     assert wd.known_markers(fake, REPO, NOW) == {"<!-- ci-rca-watchdog:rca_failed:100 -->"}
 
 
-def test_truncation_and_gh_failure_exit_one(capsys: pytest.CaptureFixture[str]) -> None:
+def test_truncation_and_gh_failure_exit_one(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
     fake = Fake()
     fake.reds = [red(i) for i in range(1000)]
     assert wd.main(["--dry-run"], gh=fake) == 1
@@ -381,7 +382,22 @@ def test_long_alarm_lists_split_under_the_body_limit() -> None:
     assert sum(1 for w in fake.writes if w[1].endswith("/comments")) == len(bodies) - 1
 
 
-def test_dry_run_posts_nothing_and_main_prints_the_summary(capsys: pytest.CaptureFixture[str]) -> None:
+def test_without_a_repository_name_the_watchdog_says_so_and_asks_github_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
+
+    def unexpected(*_a, **_k):
+        raise AssertionError("GitHub was asked without a repository name")
+
+    assert wd.main(["--dry-run"], gh=unexpected) == 1
+    assert "GITHUB_REPOSITORY is not an owner/name" in capsys.readouterr().err
+
+
+def test_dry_run_posts_nothing_and_main_prints_the_summary(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
     fake = failed_fake()
     assert wd.main(["--dry-run", "--lookback-hours", "48"], gh=fake) == 0
     out = capsys.readouterr().out.splitlines()

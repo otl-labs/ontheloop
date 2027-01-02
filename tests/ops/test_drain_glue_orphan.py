@@ -26,11 +26,10 @@ from typing import Any
 import pytest
 import yaml
 
+from scripts import github_repository
 from scripts.ops.drain_glue_orphan._github import (
     _APPLY_SANDBOX_DISPATCH_FILE,
     _RECONCILE_DISPATCH_FILE,
-    _REPO_NAME,
-    _REPO_OWNER,
 )
 from scripts.ops.drain_glue_orphan._phases import (
     PhaseOutcome,
@@ -116,8 +115,8 @@ class TestRemoveGate:
         assert outcome.next_action == {
             "tool": "mcp__github__actions_run_trigger",
             "method": "run_workflow",
-            "owner": _REPO_OWNER,
-            "repo": _REPO_NAME,
+            "owner": github_repository.owner_and_name()[0],
+            "repo": github_repository.owner_and_name()[1],
             "workflow_id": _RECONCILE_DISPATCH_FILE,
             "ref": "main",
         }
@@ -213,8 +212,8 @@ class TestConvergeGate:
         assert outcome.next_action == {
             "tool": "mcp__github__actions_run_trigger",
             "method": "run_workflow",
-            "owner": _REPO_OWNER,
-            "repo": _REPO_NAME,
+            "owner": github_repository.owner_and_name()[0],
+            "repo": github_repository.owner_and_name()[1],
             "workflow_id": _APPLY_SANDBOX_DISPATCH_FILE,
             "ref": "main",
             "inputs": {"acknowledge_red_commit": RED_RECORD["commit_sha"]},

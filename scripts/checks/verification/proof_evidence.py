@@ -24,7 +24,7 @@ from typing import Any
 
 import yaml
 
-from scripts import repo_identity
+from scripts import github_repository
 from scripts.checks.verification import post_merge_proof as pmp
 from scripts.checks.verification import proof_file
 from scripts.paths import contract_rel, current
@@ -140,7 +140,7 @@ def default_get(deadline: prov.Deadline) -> Getter:
 
 
 def _repo() -> str:
-    return repo_identity.full_name()
+    return github_repository.full_name()
 
 
 def default_recorded(root: Path) -> Recorded:

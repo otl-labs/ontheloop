@@ -4,8 +4,7 @@ The operator approves a sidecar on the `approved-text` Environment gate of an ap
 dispatched from main; this adapter reads GitHub's record of that approval from the approval workflow's own runs list.
 Imports only the standard library, approved_words, approved_text_provenance and scripts.repo_identity.
 
-CLI (each subcommand takes --repo OWNER/NAME; omitted, it defaults to repo_identity.full_name(): GITHUB_REPOSITORY in
-CI, the repository fallback elsewhere):
+CLI (each subcommand takes --repo OWNER/NAME; omitted, it is GITHUB_REPOSITORY, which Actions sets; elsewhere pass it):
   check --slug S [--digest H]                    print the grandfather and lookup verdicts
   approvals --run-id N                           print each approval of a run (the read-only shape probe)
   wake --slug S --sha X --digest H --run-id R    comment on open PRs whose head is X, once run R records an approver
@@ -172,7 +171,10 @@ def lookup(
     the lookup. At most CANDIDATE_RUNS viable runs are checked across pages; once spent no further page is read and
     no further git placement is made. A run's head_sha passes through `translate` before it is placed. UNVERIFIED on
     any transport, deadline, git or translation failure before a match; else MISSING."""
-    repo = repo or repo_identity.full_name()
+    try:
+        repo = repo or repo_identity.full_name()
+    except repo_identity.RepositoryUnknown as exc:
+        return Verdict(prov.UNVERIFIED, str(exc))
     title = run_title(slug, approved)
     checked = 0
     try:
@@ -208,20 +210,22 @@ def resolve(
     deadline: prov.Deadline,
     *,
     informational: bool,
+    repo: str | None = None,
     event_name: str | None = None,
     translate: prov.Translate | None = None,
 ) -> tuple[Verdict | None, str, str | None]:
     """The two checks' shared seam: (verdict, mode, info). A push skips the lookup (verdict None). `translate` (old SHA
-    to new) reaches the grandfather ref and every approval run's head_sha."""
+    to new) reaches the grandfather ref and every approval run's head_sha. `repo` is the repository the caller names;
+    without it the lookup takes GITHUB_REPOSITORY."""
     event = os.environ.get("GITHUB_EVENT_NAME") if event_name is None else event_name
     check_mode = prov.mode(in_push, event == "pull_request")
     if check_mode == prov.SKIP:
         return None, check_mode, None
     verdict = prov.provenance(
-        slug, sidecar, root, lambda s, d: lookup(s, d, root, deadline, translate=translate), translate=translate
+        slug, sidecar, root, lambda s, d: lookup(s, d, root, deadline, repo, translate=translate), translate=translate
     )
     if verdict.kind == prov.GRANDFATHERED and informational and check_mode == prov.ENFORCE:
-        seen = lookup(slug, approved_words.approved_digest(sidecar), root, deadline, translate=translate)
+        seen = lookup(slug, approved_words.approved_digest(sidecar), root, deadline, repo, translate=translate)
         return verdict, check_mode, f"lookup (informational): {seen.kind} auth={auth_label()}"
     return verdict, check_mode, None
 
@@ -245,7 +249,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
 def _cmd_approvals(args: argparse.Namespace) -> int:
     try:
         entries = approvals(args.repo or repo_identity.full_name(), args.run_id, prov.Deadline(prov.DEADLINE_SECONDS))
-    except GitHubError as exc:
+    except (GitHubError, repo_identity.RepositoryUnknown) as exc:
         print(f"approvals: ERROR {exc}")
         return 2
     for entry in entries:
@@ -257,9 +261,9 @@ def _cmd_approvals(args: argparse.Namespace) -> int:
 
 
 def _cmd_wake(args: argparse.Namespace) -> int:
-    repo = args.repo or repo_identity.full_name()
     deadline = prov.Deadline(prov.DEADLINE_SECONDS)
     try:
+        repo = args.repo or repo_identity.full_name()
         if _approver(approvals(repo, int(args.run_id), deadline)) is None:
             print(f"wake: no approver recorded for run {args.run_id}; nothing posted")
             return 1

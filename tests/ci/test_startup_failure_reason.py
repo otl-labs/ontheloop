@@ -11,7 +11,9 @@ from typing import Any
 import pytest
 import yaml
 
+from ontheloop.paths import use_project
 from scripts.ci import startup_failure_reason as sfr
+from tests.fixtures.project_root import make_fixture_project
 
 REPO = "otl-labs/ontheloop"
 SHA = "a" * 40
@@ -177,3 +179,12 @@ def test_main_and_paging_and_missing_head(monkeypatch: pytest.MonkeyPatch) -> No
         sfr.head_sha_of_pr(lambda p: {"head": {}}, REPO, 1)
     with pytest.raises(sfr.ReadError):
         sfr._paged(lambda p: {"total_count": 3, "check_suites": []}, "/p", "check_suites")
+
+
+def test_without_a_repository_name_the_reason_is_unknown(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
+    with use_project(make_fixture_project(tmp_path)):
+        assert sfr.run(["--sha", SHA], fake([], [])) == 2
+    assert "ports.change_surface.github.repository" in capsys.readouterr().err
