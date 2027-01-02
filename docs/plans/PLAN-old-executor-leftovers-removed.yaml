@@ -6,13 +6,13 @@ intent: >-
   nothing today. Both modules, their own tests and the lines about the two calls in other tests go, as the operator approved (rec-8239,
   split of rec-6718).
 plan_type: IMPLEMENTATION
-verification_tier: V2
+verification_tier: V3
 plan_path: docs/plans/PLAN-old-executor-leftovers-removed.yaml
 phase: >-
   ad_hoc_rec (soft-warn exception category): rec-8239 (ws-release-prep), split from rec-6718. No tier_item is targeted and no exit
   criterion closes.
 closes_criteria: []
-cites: [dec:235, dec:247, dec:282, dec:327]
+cites: [dec:79, dec:235, dec:247, dec:282, dec:327]
 amends: []
 introduces: []
 scope:
@@ -88,13 +88,21 @@ scope:
     purpose: clear_checkpoint leaves FROZEN_EXPORTS.
   - file: tests/release/test_old_executor_modules_removed.py
     action: Create
-    purpose: The rec's acceptance tests - no shipped import of either module, and no file under scripts/, src/, bin/, .claude/ or .github/ names them, the checkpoint file or THESEUS_CONFIG.
+    purpose: The rec's acceptance tests - neither file exists and no shipped code imports either module, and no file under scripts/, src/, bin/, .claude/ or .github/ names them, the checkpoint file or THESEUS_CONFIG.
 bundled_recommendations: [rec-8239]
 followon_recs: []
 item_outcomes:
   pipeline: false
   not_pipeline_reason: Two unused modules and their calls are deleted; nothing takes items from a source and acts on each.
-infrastructure_dependencies: []
+infrastructure_dependencies:
+  - >-
+    Lambda (Decision 79): compute_affected_artifacts maps src/common/config.py and src/lambdas/data-pipeline/manifest.yaml to
+    data-pipeline (status active), the first only through its includes src/ wildcard. LAMBDA-DEPLOY DEFERRED for data-pipeline,
+    per-artifact reason: no code in the zip imports the deleted loader, the asset entry names a file that does not exist, and the
+    prod deploy channel watches neither path, so deploy-prod-lambdas.yml does not fire and the zip drops the unused file at its next
+    governed deploy, which smoke-tests the function itself. The function calls no model, so there is no model id to check. Step 3
+    proves each of these (precedents PLAN-aws-profile-url-discovery VP 4 and PLAN-reader-busy-retry VP 7). No other artifact, and no
+    Terraform, IAM, table or schema change.
 acceptance_criteria:
   - scripts/execution_state.py and src/common/config.py do not exist, and no file under scripts/, src/, bin/, .claude/ or .github/ names them, clear_checkpoint, the checkpoint file or THESEUS_CONFIG.
   - The two edges that go from the release boundary's list are the two named in context; no edge is new.
@@ -150,14 +158,45 @@ verification_plan:
     graduation_waiver_reason: A claim about this branch's own diff; step 1 and the registered boundary check hold the result afterwards.
   - step: 3
     phase: pre-deploy
-    action: Each Lambda package is staged as the build stages it, and its handlers import from the staged copy. The workflow dispatcher's zip takes all of src/, so it loses one file.
-    command: bin/venv-python -m scripts.lambda_manifest --check-bundles
-    expected: exit 0, and every package reads "handlers import-resolved, assets present". It passes before the build too, because it holds what must stay true.
-    fix_if: a handler misses a module; that handler used the loader, which is a plan defect
+    action: >-
+      Deploy disposition (Decision 79). Each Lambda package is staged as the build stages it, and its handlers import from the staged copy;
+      nothing in a package imports the loader; no deploy channel watches a path that this plan changes.
+    command: |-
+      set -e
+      bin/venv-python -m scripts.lambda_manifest --check-bundles
+      bin/venv-python - <<'EOF'
+      import subprocess
+      import tempfile
+      from pathlib import Path
+
+      from scripts.lambda_manifest import compute_affected_artifacts, load_all, stage_bundle
+
+      changed = subprocess.run(["git", "diff", "--name-only", "origin/main...HEAD"], capture_output=True, check=True, text=True).stdout.split()
+      affected = {slug: sorted(files) for slug, files in compute_affected_artifacts(changed).items()}
+      assert affected == {"data-pipeline": ["src/common/config.py", "src/lambdas/data-pipeline/manifest.yaml"]}, affected
+      users = []
+      for manifest in load_all().values():
+          if manifest.status == "stub":
+              continue
+          with tempfile.TemporaryDirectory() as stage:
+              stage_bundle(manifest, Path(stage))
+              for path in Path(stage).rglob("*.py"):
+                  if "src.common.config" in path.read_text(encoding="utf-8") or "src.common import config" in path.read_text(encoding="utf-8"):
+                      users.append((manifest.artifact, str(path)))
+      assert not users, users
+      for channel in ("prod", "ducklake", "telemetry-content"):
+          command = ["bin/venv-python", "-m", "scripts.ci.deploy_gate", "pathspecs", "--channel", channel]
+          specs = subprocess.run(command, capture_output=True, check=True, text=True).stdout.split()
+          watched = subprocess.run(["git", "diff", "--name-only", "origin/main...HEAD", "--", *specs], capture_output=True, check=True, text=True).stdout
+          assert specs and not watched, (channel, watched)
+      print("no deploy is owed")
+      EOF
+    expected: exit 0, every package reads "handlers import-resolved, assets present", and the last line is printed. Red before (the affected list is empty).
+    fix_if: a handler misses a module, a packaged file imports the loader, or a channel watches a changed path; each is a plan defect, because a deploy step is then owed
     hermetic: false
     expected_literals: []
     graduation: waive
-    graduation_waiver_reason: The bundle check is an existing command of the repository that its own tests cover.
+    graduation_waiver_reason: The bundle check has its own tests and a full-tier check; the rest is a claim about this branch's own diff.
   - step: 4
     phase: pre-deploy
     action: The stale-reference sweep outside code, over the live contracts, settings and Terraform.
@@ -324,10 +363,10 @@ context:
   - "Why clearing does nothing: save_checkpoint and load_checkpoint have had no caller since PR 2697 (7913c00fc), so logs/.execution-state.json is never written and clear_checkpoint always finds nothing."
   - "Why the loader answers nothing: without THESEUS_CONFIG or ENVIRONMENT it reads config/config.yaml, which is not tracked and which nothing creates; nothing in the repository sets either name. CI sets S3_LOG_BUCKET, so CI never gets that far."
   - "Callers of the deleted writer: clear_checkpoint's three calls are removed, and nothing takes their place (planning skill, Closure Obligation)."
-  - "Lambda: the workflow dispatcher's zip (data-pipeline) takes all of src/, so it loses one file that nothing in it imports. src/common/ is not in PROD_SOURCE_PATHSPECS, so this merge starts no deploy; the next deploy leaves the file out. That is why the tier is V2 and no step waits for a deploy."
+  - "Lambda: the workflow dispatcher's zip (data-pipeline) takes all of src/, so it loses one file that nothing in it imports. src/common/ is not in PROD_SOURCE_PATHSPECS, so this merge starts no deploy; infrastructure_dependencies and step 3 hold the Decision 79 disposition."
   - "weakening_dispositions was made from validate_weakening_candidates on the prototype: 33 tests of the two modules, two renamed tests, one moved test, one assertion, two whole files."
   - "Left as they are: tests that use src/common/config.py as made-up input (test_extract_imports, test_plan_scope_entry, test_pytest_diff_coverage, test_affected_channels, test_coverage_checker_map) pass without the file. config/agent/fast_tier/module_costs.json and its test fixture name the two test files and are generated. scripts/postflight/housekeeping.py reads an optional config/config.yaml for itself, so .gitignore keeps that line."
-  - "rec-6117 keeps the retirement of config/config.personal.yaml; its note hands the loader to rec-8239. rec-7873 owns the bucket's setting, and its unbuilt plan PLAN-data-lake-bucket-one-setting edits environment-reads.yaml and current_homes.yaml too. Of the other unbuilt plans on the same files (plan_obligations lists them), whichever builds second takes main in."
+  - "rec-6117 keeps the retirement of config/config.personal.yaml; its note hands the loader to rec-8239. rec-7873 owns the bucket's setting, and its unbuilt plan PLAN-data-lake-bucket-one-setting edits environment-reads.yaml and current_homes.yaml too. Another unbuilt plan may edit one of these files; whichever builds second takes main in."
   - "rec-4404's stored acceptance reads src/common/config.py, so it can't hold once the file is gone. The coordinator has been told; the build doesn't touch that rec."
   - "Same files, open: PR 4204 (rec-7811) and PR 4311 edit both classification files; PR 4324 and PR 3909 edit environment-reads.yaml. The build takes its turn after PR 4204, takes main in and keeps every row that is not about the two modules."
   - "Unbuilt plans that name the files: private-values-outside-checkout allows src/common/config.py's docstring by name in a sweep (a path that matches nothing), and test-decomp-foundation uses it as an example."
@@ -339,6 +378,38 @@ context:
   - "Decision scout (GitHub, 2027-01-02): FLAGS_FOUND, one WARN on Decision 282, accepted as it is: the rule asks for one more compaction only while the tool can select a row, and amendment_compact --check reads compactable=0 on all three contracts. The three new rows are terse, so no full row is added, and validate_contract_drift, which enforces the rule, passes on the prototype. CITE list: dec:235, dec:247, dec:327. Decisions triaged: 288 of 288. Serves: NS.4 (score 3)."
 gate_rounds:
   - {gate: decision-scout, round: 1, verdict: FLAGS_FOUND, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165161354251", scout_input_fingerprint: "v1:278e7b90fd3174d41205e2a1dcbe74a1dec099d23bcc0cd07fa8c6113d20f4a9"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 2
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165168506584"
+    findings:
+      - id: "12m:verification_tier"
+        severity: blocking
+        origin: mechanical
+        anchor: "verification_tier"
+        subject: "The tier is V3 and Decision 79 is cited, because the scope holds a packaged file and the manifest of data-pipeline."
+        disposition: fixed
+      - id: "12b:affected_artifacts"
+        severity: blocking
+        origin: mechanical
+        anchor: "affected_artifacts"
+        subject: "infrastructure_dependencies names data-pipeline, its two files and why no deploy is owed; step 3 proves each reason."
+        disposition: fixed
+      - id: "5d:context"
+        severity: nit
+        origin: judgement
+        anchor: "context"
+        subject: "The line no longer says that plan_obligations lists the unbuilt plans."
+        disposition: applied-wording
+      - id: "12c-1:test_obligations[source=scripts/execution_state.py]"
+        severity: nit
+        origin: judgement
+        anchor: "test_obligations[source=scripts/execution_state.py]"
+        subject: "The scope row says that the named test asserts that neither file exists, as the prototype's test does."
+        disposition: applied-wording
+    category_consistency: []
 pre_implementation_checklist:
   - Branch confirmed not on main
   - docs/PROJECT_CONTEXT.md read
