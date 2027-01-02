@@ -1,4 +1,4 @@
-"""Standing re-run of graduated verification records, full tier only (rec-4831).
+"""Standing re-run of graduated verification records: every live record, in the full tier (rec-4831).
 
 Every live record is a standing regression guard. Records the test suite already runs (test_selector, and
 command_exit_zero over exactly [bin/venv-python|python, -m, pytest, ...], or over [bash, -c, script] holding only
@@ -23,6 +23,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -37,6 +38,7 @@ from scripts.paths import ENV_VAR, current
 from scripts.verification_graduation import GraduationError, load_entries, materialize_check_in_tree
 
 RECORD_TIMEOUT_S = 300
+_NOT_STARTED = "not started in time"
 _CHILD_SLOTS = frozenset({"command_exit_zero", "command_output_matches", "metric_under_threshold", "test_selector"})
 _MODULE = "scripts.checks.verification.validate_graduated_rerun"
 _PYTEST_HEADS = ("bin/venv-python", "python")
@@ -55,6 +57,11 @@ class Outcome:
     red: bool
     detail: str = ""
     load_sensitive: bool = False
+    over_limit: bool = False
+
+
+def _timeout_detail(seconds: float) -> str:
+    return f"timed out after {seconds} s"
 
 
 def _first_line(text: str) -> str:
@@ -97,17 +104,18 @@ def _make_rg_stub_dir() -> str:
     return directory
 
 
-def _run_child(row: dict, root: Path, rg_stub_dir: str | None = None) -> tuple[bool, str]:
+def _run_child(row: dict, root: Path, rg_stub_dir: str | None = None, limit_s: float | None = None) -> tuple[bool, str]:
     owned = rg_stub_dir is None
     stub_dir = _make_rg_stub_dir() if rg_stub_dir is None else rg_stub_dir
     try:
-        return _run_child_with_stub(row, root, stub_dir)
+        return _run_child_with_stub(row, root, stub_dir, limit_s)
     finally:
         if owned:
             shutil.rmtree(stub_dir, ignore_errors=True)
 
 
-def _run_child_with_stub(row: dict, root: Path, stub_dir: str) -> tuple[bool, str]:
+def _run_child_with_stub(row: dict, root: Path, stub_dir: str, limit_s: float | None = None) -> tuple[bool, str]:
+    limit = RECORD_TIMEOUT_S if limit_s is None else limit_s
     cmd = [sys.executable, "-m", _MODULE, "--check-id", str(row["check_id"]), "--root", str(root)]
     proc = subprocess.Popen(
         cmd,
@@ -121,12 +129,12 @@ def _run_child_with_stub(row: dict, root: Path, stub_dir: str) -> tuple[bool, st
         env={**os.environ, "PATH": stub_dir + os.pathsep + os.environ.get("PATH", ""), ENV_VAR: str(root)},
     )
     try:
-        out, err = proc.communicate(timeout=RECORD_TIMEOUT_S)
+        out, err = proc.communicate(timeout=limit)
     except subprocess.TimeoutExpired:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(proc.pid, signal.SIGKILL)
         proc.communicate()
-        return False, f"timed out after {RECORD_TIMEOUT_S} s"
+        return False, _timeout_detail(limit)
     try:
         payload = json.loads(out.strip().splitlines()[-1])
     except (IndexError, ValueError):
@@ -134,14 +142,26 @@ def _run_child_with_stub(row: dict, root: Path, stub_dir: str) -> tuple[bool, st
     return bool(payload["passed"]), str(payload.get("detail", ""))
 
 
-def _run_record(row: dict, root: Path, rg_stub_dir: str | None = None) -> tuple[bool, str]:
+def _run_record(row: dict, root: Path, rg_stub_dir: str | None = None, limit_s: float | None = None) -> tuple[bool, str]:
     if row.get("primitive_slot") in _CHILD_SLOTS:
-        return _run_child(row, root, rg_stub_dir)
+        return _run_child(row, root, rg_stub_dir, limit_s)
     return _run_in_process(row, root)
 
 
-def evaluate(root: Path, *, select: Callable[[dict], bool] | None = None) -> list[Outcome]:
-    """Every live record's outcome at `root`, in check_id order; with `select`, only the rows it accepts."""
+def evaluate(
+    root: Path,
+    *,
+    select: Callable[[dict], bool] | None = None,
+    limit_s: float | None = None,
+    start_within_s: float | None = None,
+) -> list[Outcome]:
+    """Every live record's outcome at `root`, in check_id order; with `select`, only the rows it accepts.
+
+    With `limit_s`, a record still running after that many seconds is stopped and reported over_limit, not red. With
+    `start_within_s`, so is a record whose turn comes later than that many seconds after the first one started.
+    Only a record that runs in a child process has either clock: file_presence and grep_count records read files in this
+    process, in well under a second each.
+    """
     rows = sorted(load_entries(root), key=lambda r: str(r.get("check_id", "")))
     if select is not None:
         rows = [r for r in rows if select(r)]
@@ -154,19 +174,27 @@ def evaluate(root: Path, *, select: Callable[[dict], bool] | None = None) -> lis
         else:
             outcomes[verdict.check_id] = verdict
     stub_dir = _make_rg_stub_dir()
+    last_start = None if start_within_s is None else time.monotonic() + start_within_s
+
+    def run_pooled(row: dict) -> tuple[bool, str]:
+        if last_start is not None and time.monotonic() > last_start:
+            return False, _NOT_STARTED
+        return _run_record(row, root, stub_dir, limit_s)
+
     try:
         with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
-            pooled = list(pool.map(lambda r: _run_record(r, root, stub_dir), to_run))
+            pooled = list(pool.map(run_pooled, to_run))
         for row, (passed, detail) in zip(to_run, pooled, strict=True):
             ident = (row.get("check_id", "?"), row.get("guard_target", ""))
-            if passed:
-                outcomes[ident[0]] = Outcome(*ident, red=False)
-                continue
-            again, detail2 = _run_record(row, root, stub_dir)
-            outcomes[ident[0]] = (
-                Outcome(*ident, red=False, load_sensitive=True)
-                if again
-                else Outcome(*ident, red=True, detail=detail2 or detail)
+            stopped = detail == _NOT_STARTED or (limit_s is not None and detail == _timeout_detail(limit_s))
+            alone = False
+            if not passed and not stopped:
+                alone, detail2 = _run_record(row, root, stub_dir, limit_s)
+                detail = detail2 or detail
+                stopped = not alone and limit_s is not None and detail == _timeout_detail(limit_s)
+            red = not (passed or alone or stopped)
+            outcomes[ident[0]] = Outcome(
+                *ident, red=red, detail=detail if red or stopped else "", load_sensitive=alone, over_limit=stopped
             )
     finally:
         shutil.rmtree(stub_dir, ignore_errors=True)
