@@ -1,0 +1,298 @@
+schema_version: 7
+implementation_declared: false
+slug: agent-api-compressed-answers
+intent: Agents read the operational data through one signed API, and it sends its answers uncompressed. The operator accepted
+  compression on 2026-12-29 and asked for it on 2027-01-02. This plan has the API compress answers of 1,024 bytes or more
+  for callers that accept gzip, which every client in the repository already does. Who may call the API, what it answers and
+  what is logged stay as they are. The operator alone applies it, as Decision 255 clause 1 requires.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-agent-api-compressed-answers.yaml
+phase: 'ad_hoc_rec (soft-warn exception category): rec-7727 (Medium, ws-ci-reform), an item of the operator''s accepted cost
+  audit of 2026-12-29. No tier_item criterion is claimed.'
+closes_criteria: []
+cites:
+- dec:255
+- dec:257
+- dec:283
+- dec:290
+- dec:235
+amends: []
+introduces: []
+scope:
+- file: terraform/bootstrap/agent_ducklake_api.tf
+  action: Modify
+  purpose: aws_api_gateway_rest_api.agent_ducklake gains minimum_compression_size = "1024", with a short comment that deleting
+    the line leaves compression on and "-1" turns it off. The redeployment hash of aws_api_gateway_deployment.agent_ducklake
+    gains aws_api_gateway_rest_api.agent_ducklake[0].minimum_compression_size on its own line after the policy, because API
+    Gateway serves the setting only from a new deployment. Nothing else in the file changes.
+- file: tests/checks/iam_tf/_agent_ducklake_api_predicates.py
+  action: Modify
+  purpose: 'New compression_problems(t), registered in _PREDICATES as "compression": one problem when the REST API''s minimum_compression_size
+    is not "1024", one when the exact reference with [0] is missing from the redeployment trigger. redeploy_problems and every
+    other predicate stay as they are.'
+- file: tests/checks/iam_tf/test_agent_ducklake_api.py
+  action: Modify
+  purpose: 'Adds test_compression_is_set_and_in_the_redeployment_trigger (rec-7727''s acceptance node) and two _MUTATIONS
+    rows: the size set to "-1", and the trigger line removed.'
+bundled_recommendations:
+- rec-7727
+followon_recs: []
+infrastructure_dependencies:
+- The CI bootstrap apply takes IAM resource types only (CI_TYPES in scripts/ci/terraform_bootstrap_apply_classify.py), and
+  DenyApiGatewayWrite binds every CI role (Decision 255 cl.2). The merge push's preview therefore ends CLOUDSHELL_REQUIRED,
+  as expected, and the operator applies the whole plan from CloudShell (VP 5), never split and never with -target.
+- 'One merged-unapplied bootstrap change at a time: the build merges only when no other terraform/bootstrap change is merged
+  and unapplied and the operator can run VP 5 in the same sitting.'
+- 'Expected detector emails: the setting, the new deployment, the stage''s move to it and the old deployment''s removal are
+  API Gateway writes, which platform-security-ducklake-api-change matches by design. The operator is told before VP 5 to expect
+  one ALARM and one OK email from that name.'
+- 'The API id, host, route URLs, permissions, policy, log format and throttles do not change, so no client setting or parameter
+  moves and calls keep working through the apply: the new deployment exists before the stage moves to it.'
+acceptance_criteria:
+- The REST API declares a compression size of 1024 and the redeployment trigger hashes it; removing either turns a test red
+  (VP 1).
+- 'Covers: the setting and its exact reference in the trigger, as literal text in agent_ducklake_api.tf. Not covered: whether
+  the live API compresses (VP 6 is the live check), and a size set on the API by hand, which the apply''s re-plan would show.'
+- The operator's plan at the PR head shows exactly one deployment replacement and in-place updates of the REST API and its
+  stage (VP 4), and after the apply a fresh plan shows no change (VP 5).
+- A signed read that accepts gzip comes back compressed and, unpacked, holds the same rows as the same read without compression
+  (VP 6), and the decisions sync through the ordinary client still completes (VP 7).
+verification_plan:
+- step: 1
+  phase: pre-deploy
+  action: The acceptance node, and the mutation table with its two new rows.
+  command: bin/venv-python -m pytest tests/checks/iam_tf/test_agent_ducklake_api.py::test_compression_is_set_and_in_the_redeployment_trigger
+    tests/checks/iam_tf/test_agent_ducklake_api.py::test_api_predicates_are_red_on_each_mutation
+  expected: 'exit 0. Red before: the first node does not exist, so pytest exits 4.'
+  fix_if: a node fails; fix the Terraform, never an assertion's meaning (Decision 235)
+  hermetic: true
+  expected_literals: []
+  graduation: graduate
+  graduation_check_id: agent-api-compressed-answers
+- step: 2
+  phase: pre-deploy
+  action: Provider-free formatting accepts the changed root.
+  command: grep -q minimum_compression_size terraform/bootstrap/agent_ducklake_api.tf && terraform fmt -check -recursive terraform/bootstrap
+    && echo FMT_OK
+  expected: FMT_OK prints
+  fix_if: run terraform fmt on the file and check again
+  hermetic: false
+  graduation: waive
+  graduation_waiver_reason: terraform-validate in PR CI already runs fmt on the root; this step only runs it early.
+- step: 3
+  phase: pre-deploy
+  action: ENVIRONMENT CHECK (deploy-paths.yaml admin_out_of_band.pre_merge_live_plan), operator-run in AWS CloudShell in the
+    PROD account as the break-glass user, posted once the PR is CI green.
+  command: '( printf ''caller-arn check: ''; aws sts get-caller-identity --query Arn --output text 2> /dev/null | grep -q
+    '':user/platform-breakglass$'' && echo ADMIN_CHAIN_OK || echo ADMIN_CHAIN_ABSENT )'
+  expected: caller-arn check, ADMIN_CHAIN_OK. The ARN itself is never printed.
+  fix_if: ADMIN_CHAIN_ABSENT; the operator signs in as the break-glass user and re-runs, and VP 6 waits.
+  hermetic: false
+  graduation: not-applicable
+- step: 4
+  phase: pre-deploy
+  action: 'PRE-MERGE GATE (ADMIN), operator-run in CloudShell after VP 3 at the PR''s full CI-green head (the build fills
+    PR_HEAD_SHA): fetch, screen that only this plan''s Terraform file changed, install the pinned terraform, read the variables,
+    init, and a read-only plan. Names, counts and the size only.'
+  command: '( set -o pipefail; PR_HEAD_SHA=__PR_HEAD_SHA__; case "$PR_HEAD_SHA" in *__*) echo BLOCK_NOT_FILLED; exit 1 ;;
+    esac; W="${TMPDIR:-/tmp}/apc"; L="$HOME/apc-tf.err"; rm -rf "$W"; mkdir -p "$W/bin"; : > "$L"; trap ''rm -rf "$W"'' EXIT;
+    unset AWS_PROFILE; git init -q "$W/repo" 2>> "$L"; { git -C "$W/repo" fetch -q --depth 1 https://github.com/otl-labs/ontheloop.git
+    +refs/heads/main:refs/o/main && git -C "$W/repo" fetch -q --depth 1 https://github.com/otl-labs/ontheloop.git "$PR_HEAD_SHA"
+    && git -C "$W/repo" checkout -q --detach FETCH_HEAD; } 2>> "$L" || { echo CLONE_FAILED; exit 1; }; F=$(git -C "$W/repo"
+    diff --name-only refs/o/main HEAD -- terraform ontheloop/project.yaml config/terraform-version 2>> "$L" | LC_ALL=C sort
+    | tr ''\n'' '' ''); X=$(git -C "$W/repo" diff refs/o/main HEAD -- ''terraform/*.tf'' 2>> "$L" | grep -E ''^\+'' | grep
+    -cE ''data "(external|http)"|provider "|required_providers|module "|provisioner|local-exec|^\+\s*(data|import|removed|check|terraform)\b'');
+    [ "$F" = "terraform/bootstrap/agent_ducklake_api.tf " ] && [ "$X" = 0 ] || { echo SCREEN_REFUSED; exit 1; }; echo SCREEN_OK;
+    R=$(python3 -I "$W/repo/scripts/settings/read_setting.py" "$W/repo/ontheloop/project.yaml" clouds.aws.region 2>> "$L");
+    test -n "$R" || { echo REGION_ABSENT; exit 1; }; export AWS_REGION="$R" AWS_DEFAULT_REGION="$R"; V=$(tr -d ''[:space:]''
+    < "$W/repo/config/terraform-version"); case "$(uname -m)" in aarch64) P=linux_arm64 ;; *) P=linux_amd64 ;; esac; Z="terraform_${V}_${P}.zip";
+    { curl -fsSL -o "$W/$Z" "https://releases.hashicorp.com/terraform/$V/$Z" && curl -fsSL -o "$W/sums" "https://releases.hashicorp.com/terraform/$V/terraform_${V}_SHA256SUMS"
+    && ( cd "$W" && grep " $Z\$" sums | sha256sum -c --quiet - ) && unzip -qo "$W/$Z" -d "$W/bin"; } >> "$L" 2>&1 || { echo
+    TERRAFORM_INSTALL_FAILED; exit 1; }; export PATH="$W/bin:$PATH"; command -v jq > /dev/null || { echo JQ_ABSENT; exit 1;
+    }; aws ssm get-parameter --name /secret/agent-platform-terraform-personal-tfvars --with-decryption --query Parameter.Value
+    --output text > "$W/vars.tfvars" 2>> "$L" && test -s "$W/vars.tfvars" || { echo TFVARS_ABSENT; exit 1; }; A=$(aws sts
+    get-caller-identity --query Account --output text 2>> "$L"); test -n "$A" || { echo IDENTITY_FAILED; exit 1; }; B="$W/repo/terraform/bootstrap";
+    terraform -chdir="$B" init -input=false -lockfile=readonly -backend-config="region=$R" > /dev/null 2>> "$L" || { echo
+    INIT_FAILED; exit 1; }; terraform -chdir="$B" plan -lock=false -input=false -no-color -detailed-exitcode -var-file="$W/vars.tfvars"
+    -var "account_id=$A" -var "aws_profile=" -out="$W/head.bin" > "$W/plan.txt" 2>> "$L"; echo "HEAD_PLAN_EXIT $?"; grep -E
+    ''^Plan: '' "$W/plan.txt"; terraform -chdir="$B" show -json "$W/head.bin" > "$W/plan.json" 2>> "$L"; jq -r ''.resource_changes[]
+    | select(.change.actions != ["no-op"]) | "\(.change.actions | join(",")) \(.address)"'' "$W/plan.json" | LC_ALL=C sort;
+    jq -r ''.resource_changes[] | select(.type == "aws_api_gateway_rest_api") | .change | "SIZE \(.before.minimum_compression_size
+    | if . == null or . == "" then "none" else . end) -> \(.after.minimum_compression_size)"'' "$W/plan.json"; echo "PR_HEAD_SHA
+    $PR_HEAD_SHA" )'
+  expected: 'SCREEN_OK; HEAD_PLAN_EXIT 2; Plan: 1 to add, 2 to change, 1 to destroy.; exactly three lines: create,delete aws_api_gateway_deployment.agent_ducklake[0],
+    update aws_api_gateway_rest_api.agent_ducklake[0] and update aws_api_gateway_stage.agent_ducklake[0]; SIZE none -> 1024;
+    the sha. The operator sends the build thread the printed lines.'
+  fix_if: 'SCREEN_REFUSED: nothing was initialised; if main moved under terraform/ the build updates the branch and re-posts,
+    else the head carries files beyond scope and the build stops. A setup line: the operator reads $HOME/apc-tf.err in CloudShell
+    and pastes again. Any other address or action (another merged-unapplied change, or drift): stop, do not merge, report
+    to the coordinator.'
+  hermetic: false
+  graduation: not-applicable
+- step: 5
+  phase: post-deploy
+  action: 'OPERATOR STEP, CloudShell in the PROD account, in the same sitting as the merge, at merge sha M: VP 4''s fetch,
+    screen (on HEAD^..HEAD), install, variable and init lines at M; a saved plan applied only when it is exactly VP 4''s three
+    changes; then a fresh plan. The operator''s paste is the direction for the apply (Decision 283 cl.3).'
+  command: '( set -o pipefail; M=__MERGE_SHA__; case "$M" in *__*) echo BLOCK_NOT_FILLED; exit 1 ;; esac; W="${TMPDIR:-/tmp}/apc";
+    L="$HOME/apc-tf.err"; rm -rf "$W"; mkdir -p "$W/bin"; : > "$L"; trap ''rm -rf "$W"'' EXIT; unset AWS_PROFILE; git init
+    -q "$W/repo" 2>> "$L"; { git -C "$W/repo" fetch -q --depth 2 https://github.com/otl-labs/ontheloop.git "$M" && git -C
+    "$W/repo" checkout -q --detach FETCH_HEAD; } 2>> "$L" || { echo CLONE_FAILED; exit 1; }; F=$(git -C "$W/repo" diff --name-only
+    HEAD^ HEAD -- terraform ontheloop/project.yaml config/terraform-version 2>> "$L" | LC_ALL=C sort | tr ''\n'' '' ''); X=$(git
+    -C "$W/repo" diff HEAD^ HEAD -- ''terraform/*.tf'' 2>> "$L" | grep -E ''^\+'' | grep -cE ''data "(external|http)"|provider
+    "|required_providers|module "|provisioner|local-exec|^\+\s*(data|import|removed|check|terraform)\b''); [ "$F" = "terraform/bootstrap/agent_ducklake_api.tf
+    " ] && [ "$X" = 0 ] || { echo SCREEN_REFUSED; exit 1; }; echo SCREEN_OK; R=$(python3 -I "$W/repo/scripts/settings/read_setting.py"
+    "$W/repo/ontheloop/project.yaml" clouds.aws.region 2>> "$L"); test -n "$R" || { echo REGION_ABSENT; exit 1; }; export
+    AWS_REGION="$R" AWS_DEFAULT_REGION="$R"; V=$(tr -d ''[:space:]'' < "$W/repo/config/terraform-version"); case "$(uname
+    -m)" in aarch64) P=linux_arm64 ;; *) P=linux_amd64 ;; esac; Z="terraform_${V}_${P}.zip"; { curl -fsSL -o "$W/$Z" "https://releases.hashicorp.com/terraform/$V/$Z"
+    && curl -fsSL -o "$W/sums" "https://releases.hashicorp.com/terraform/$V/terraform_${V}_SHA256SUMS" && ( cd "$W" && grep
+    " $Z\$" sums | sha256sum -c --quiet - ) && unzip -qo "$W/$Z" -d "$W/bin"; } >> "$L" 2>&1 || { echo TERRAFORM_INSTALL_FAILED;
+    exit 1; }; export PATH="$W/bin:$PATH"; command -v jq > /dev/null || { echo JQ_ABSENT; exit 1; }; aws ssm get-parameter
+    --name /secret/agent-platform-terraform-personal-tfvars --with-decryption --query Parameter.Value --output text > "$W/vars.tfvars"
+    2>> "$L" && test -s "$W/vars.tfvars" || { echo TFVARS_ABSENT; exit 1; }; A=$(aws sts get-caller-identity --query Account
+    --output text 2>> "$L"); test -n "$A" || { echo IDENTITY_FAILED; exit 1; }; B="$W/repo/terraform/bootstrap"; terraform
+    -chdir="$B" init -input=false -lockfile=readonly -backend-config="region=$R" > /dev/null 2>> "$L" || { echo INIT_FAILED;
+    exit 1; }; terraform -chdir="$B" plan -input=false -no-color -var-file="$W/vars.tfvars" -var "account_id=$A" -var "aws_profile="
+    -out="$W/apply.bin" > "$W/plan.txt" 2>> "$L"; S=$(grep -E ''^Plan: '' "$W/plan.txt"); echo "$S"; terraform -chdir="$B"
+    show -json "$W/apply.bin" > "$W/plan.json" 2>> "$L"; G=$(jq -r ''.resource_changes[] | select(.change.actions != ["no-op"])
+    | "\(.change.actions | join(",")) \(.address)"'' "$W/plan.json" | LC_ALL=C sort | tr ''\n'' '';''); N=$(jq -r ''.resource_changes[]
+    | select(.type == "aws_api_gateway_rest_api") | .change.after.minimum_compression_size'' "$W/plan.json"); [ "$S" = "Plan:
+    1 to add, 2 to change, 1 to destroy." ] && [ "$G" = "create,delete aws_api_gateway_deployment.agent_ducklake[0];update
+    aws_api_gateway_rest_api.agent_ducklake[0];update aws_api_gateway_stage.agent_ducklake[0];" ] && [ "$N" = 1024 ] || {
+    echo "APPLY_SKIPPED $G"; exit 1; }; date -u +APPLY_START_%Y-%m-%dT%H:%MZ; terraform -chdir="$B" apply -input=false -no-color
+    "$W/apply.bin" > /dev/null 2>> "$L" && echo APPLY_DONE || { echo APPLY_FAILED; exit 1; }; terraform -chdir="$B" plan -lock=false
+    -input=false -no-color -detailed-exitcode -var-file="$W/vars.tfvars" -var "account_id=$A" -var "aws_profile=" > /dev/null
+    2>> "$L"; echo "REPLAN_EXIT $?"; echo "M $M" )'
+  expected: 'SCREEN_OK; Plan: 1 to add, 2 to change, 1 to destroy.; an APPLY_START time; APPLY_DONE; REPLAN_EXIT 0; M'
+  fix_if: 'SCREEN_REFUSED or a setup line: nothing initialised; as VP 4. APPLY_SKIPPED: nothing applied; stop and report the
+    line. APPLY_FAILED or REPLAN_EXIT 2: report the error class in words; the API keeps serving its old deployment until the
+    stage moves, and a partial apply is finished by a plan amendment''s CloudShell block, never by -target.'
+  hermetic: false
+  graduation: not-applicable
+  after_merge: true
+  after_merge_reason: terraform/bootstrap is applied by the operator from CloudShell at the merge sha (Decision 257 cl.3),
+    so the setting is live only after the merge.
+  after_merge_due_days: 3
+- step: 6
+  phase: post-deploy
+  action: 'Behavioural proof, run by the build session after VP 5: the same signed read twice, once accepting gzip and once
+    refusing it, with the bytes counted before unpacking.'
+  command: |-
+    OTL_OPS_VERBS_TRANSPORT=execute_api bin/venv-python - <<'PY'
+    import gzip, hashlib, json, boto3, requests
+    from botocore.auth import SigV4Auth
+    from botocore.awsrequest import AWSRequest
+    from src.common.ducklake_reader_client import make_reader, signing_scope
+    session = boto3.Session(profile_name="agent_platform")
+    url = make_reader()._reader_url()
+    def read(accept, rows):
+        params = {"tag": "ws-ci-reform", "status": "closed", "since_ts": "", "priority": "", "source": "", "before": "", "max_rows": rows}
+        body = json.dumps({"action": "named_read", "verb": "recs_by_tag", "params": params})
+        request = AWSRequest(method="POST", url=url, data=body, headers={"Content-Type": "application/json"})
+        SigV4Auth(session.get_credentials(), *signing_scope(url, session.region_name)).add_auth(request)
+        headers = {**dict(request.headers), "Accept-Encoding": accept}
+        answer = requests.post(url, data=body, headers=headers, timeout=180, stream=True)
+        wire = answer.raw.read(decode_content=False)
+        coding = answer.headers.get("Content-Encoding")
+        plain = gzip.decompress(wire) if coding == "gzip" else wire
+        found = json.loads(plain).get("rows") or []
+        digest = hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()[:12]
+        print("READ", accept, answer.status_code, coding, "wire", len(wire), "plain", len(plain), "rows", len(found), digest)
+    read("gzip", "100")
+    read("identity", "100")
+    PY
+  expected: Two READ lines with status 200, the same plain size, row count and digest. The gzip line says gzip and its wire
+    size is under half its plain size; the identity line says None and its two sizes are equal.
+  fix_if: 'The gzip line says None: if VP 5''s re-plan was clean, run it once more a few minutes later, then stop and report.
+    Different digests: run once more, since a rec may have changed between the two reads; if they differ again, stop and report.
+    A non-200 status or a signature error on either line: report it, and the operator applies the rollback.'
+  hermetic: false
+  graduation: not-applicable
+  after_merge: true
+  after_merge_reason: The live API compresses only after the operator's post-merge apply.
+  after_merge_due_days: 3
+- step: 7
+  phase: post-deploy
+  action: The ordinary client still works end to end, and the expected alarm fired and cleared.
+  command: bin/venv-python -m scripts.sync.ops sync; echo "SYNC_EXIT $?"; aws cloudwatch describe-alarms --profile agent_platform
+    --region "$(python3 -I scripts/settings/read_setting.py ontheloop/project.yaml clouds.aws.region)" --alarm-names platform-security-ducklake-api-change
+    --query 'MetricAlarms[].[AlarmName, StateValue, StateUpdatedTimestamp]' --output text
+  expected: SYNC_EXIT 0 with no table in the failed list; one alarm line in state OK whose time is after VP 5's APPLY_START.
+    The operator's ALARM and OK emails are the record that it fired.
+  fix_if: 'The sync fails: read its error; an unpacking error means the rollback, any other is triaged as its own fault. The
+    alarm''s time is before the apply or it stays in ALARM after 30 minutes: triage it as a detector alert.'
+  hermetic: false
+  graduation: not-applicable
+  after_merge: true
+  after_merge_reason: Both facts exist only after the operator's post-merge apply.
+  after_merge_due_days: 3
+test_obligations:
+- source: terraform/bootstrap/agent_ducklake_api.tf
+  behavior: the API compresses answers of 1,024 bytes or more, and a change of that size makes a new deployment
+  verification_step: 1
+  test_selector: tests/checks/iam_tf/test_agent_ducklake_api.py::test_compression_is_set_and_in_the_redeployment_trigger
+  red_green_expectation: red before (the test and the setting do not exist), green after
+constraints:
+- No rescue agents or workaround loops (Decision 55). Live admin calls run only in the operator's CloudShell (VP 3-5).
+- No account id, ARN, API id, host or billing figure goes into the repo, a PR or a comment (Decision 290 cl.2); every VP prints
+  names, counts and sizes only.
+- No route, permission, policy, stage setting, log format or throttle changes, and no client file changes.
+- 'No assertion is loosened (Decision 235): predicates and mutations only grow.'
+context:
+- 'Operator choice: Benjamin, project thread, 2027-01-02 17:21Z: ''proceed with the old packages and compression''. Old packages
+  are rec-7720, a separate plan.'
+- 'Value (decided with notice): 1024 bytes, the audit note''s figure. Smaller answers gain little, and the test pins it so
+  a change is deliberate.'
+- API Gateway's guide (api-gateway-enable-compression) says the API must be deployed again before the setting takes effect;
+  hence the trigger line.
+- 'Provider source v5.100.0 (the locked version), internal/service/apigateway/rest_api.go: the argument is optional and computed,
+  so deleting it plans no change; "-1" clears it. Hence the comment and the rollback.'
+- 'Clients, read 2027-01-02: src/common/ducklake_reader_client.py and scripts/ops_portal/writer_transport.py call requests.post
+  with the signed headers; requests adds Accept-Encoding: gzip, deflate and unpacks the answer. The signature covers the request
+  only. Nothing sends a compressed request body.'
+- 'Before (2027-01-02, VP 6''s command on the live API): both lines status 200, no encoding, wire and plain 22041, 50 rows,
+  equal digests. gzip level 6 on a 41937-byte answer of the same verb gives 8347 bytes.'
+- 'UNPROVEN until VP 6: that the session''s signing proxy passes Accept-Encoding and a compressed answer through unchanged,
+  and how API Gateway sets its gzip level. If the proxy strips the header, answers stay uncompressed and correct.'
+- CI calls the Function URLs, which this setting does not touch.
+- Expected plan rows follow PLAN-telemetry-content-reader-api-lock.yaml, where a changed trigger replaced this deployment
+  and updated this stage in place.
+- 'Tested prototype: /mnt/project-files/aws-bill/rec-7727-prototype.diff (project folder, not in the repository): three new
+  cases fail on today''s Terraform and all 61 in the file pass with the change; fmt passes.'
+- 'Approvals at build start: none for the build session. It runs no secret read, admin credential or terraform command beyond
+  fmt; VP 3-5 are the operator''s own CloudShell blocks, and VP 6-7 use the routine agent_platform profile.'
+- 'V3 resolution: VP 4''s operator-run pre-merge plan at the PR head substitutes for pre-merge post-deploy evidence; behavioural
+  acceptance is VP 5-7, the operator''s post-merge apply walk and the live reads, recorded in a counts-only comment on the
+  merged PR naming the applied sha and cited by the proof rows.'
+- 'red_overlap 2027-01-02 on main e59cb7c5b: blocked on age only, nothing shared. Deferral: rec-8157 was fixed by PR 4326
+  (45ca3e49b); only its closing is left.'
+- When VP 6 passes, the build tells the coordinator, who passes it to the other projects that use this API.
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: The plan changes one setting of an existing API and its text tests. No code takes items from a source
+    and acts on each.
+gate_rounds: []
+pre_implementation_checklist:
+- Branch confirmed not on main
+- docs/PROJECT_CONTEXT.md read
+- only the plan-cited decision sections
+- All files in scope located and readable
+- Acceptance criteria understood and verifiable
+- 'Start condition: no other terraform/bootstrap change is merged and unapplied'
+execution_steps:
+- Write the new test, the predicate and the two mutation rows; see them fail on the unchanged Terraform.
+- Change terraform/bootstrap/agent_ducklake_api.tf as its scope row says; VP 1 and 2 pass.
+- Break step -- try to change the size or its trigger line in a way the two new problems miss.
+- 'Graduation walk for step 1 -- write its entry under ontheloop/verification_registry/entries/ as the implement skill says;
+  then commit, push, open the PR; CI green, the code_reviewer check''s PROCEED on the final head and the operator''s GitHub
+  review (CODEOWNERS: terraform/bootstrap).'
+- Post VP 3 and VP 4 to the operator in one message with the full head sha and the alarm email notice; record the returned
+  lines on the PR; once VP 4 matches, merge with scripts.session.merge_pr and post VP 5 at the merge sha in the same sitting.
+- 'Run VP 6 and 7 after APPLY_DONE, record all lines in one PR comment naming M, then the proof PR (docs/plans/proof/, one
+  row per after-merge step) with Resolves: rec-7727.'
+- Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55).
+- 'Report: what was implemented, and VP 4-7''s lines with the merge SHA.'
+rollback: 'A PR sets minimum_compression_size to "-1" and the pinned test value with it, and the operator applies it from
+  CloudShell; the trigger makes the new deployment. Reverting the merge alone is not enough: it deletes the line, which leaves
+  compression on.'
