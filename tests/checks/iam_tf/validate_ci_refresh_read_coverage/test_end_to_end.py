@@ -151,13 +151,13 @@ resource "aws_lambda_function" "mystery_fn" {
 
         bootstrap_dir = tmp_path / "terraform" / "bootstrap"
         full_bootstrap = (bootstrap_dir / "github_ci_apply.tf").read_text(encoding="utf-8")
-        boundary_marker = 'resource "aws_iam_policy" "github_ci_apply_boundary"'
+        boundary_marker = 'resource "aws_iam_policy" "github_ci_apply_role_boundary"'
         split_idx = full_bootstrap.index(boundary_marker)
         (bootstrap_dir / "github_ci_apply.tf").write_text(
             "# retained -- role/trust only in the real split\n", encoding="utf-8"
         )
         (bootstrap_dir / "github_ci_apply_policy.tf").write_text(full_bootstrap[:split_idx], encoding="utf-8")
-        (bootstrap_dir / "github_ci_apply_boundary.tf").write_text(full_bootstrap[split_idx:], encoding="utf-8")
+        (bootstrap_dir / "github_ci_apply_role_boundary.tf").write_text(full_bootstrap[split_idx:], encoding="utf-8")
 
         personal_dir = tmp_path / "terraform" / "personal"
         full_oidc = (personal_dir / "oidc.tf").read_text(encoding="utf-8")

@@ -54,6 +54,7 @@ _SCANNED_BOOTSTRAP_FILES = (
     _BOOTSTRAP_DIR / "bootstrap_pr_plan.tf",
     _BOOTSTRAP_DIR / "bootstrap_preview_analyzer.tf",
     _CI_APPLY_FILE,
+    _BOOTSTRAP_DIR / "bootstrap_ci_attachments.tf",
     _BOOTSTRAP_DIR / "github_ci_apply.tf",
     _POLICY_FILE,
     _READS_FILE,
