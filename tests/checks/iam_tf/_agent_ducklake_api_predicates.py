@@ -48,6 +48,7 @@ _METHOD_HASH = "{ for k, m in aws_api_gateway_method.agent_ducklake_route : k =>
 _INTEGRATION_HASH = (
     "{ for k, i in aws_api_gateway_integration.agent_ducklake_route : k => [i.id, i.type, i.uri, i.timeout_milliseconds] }"
 )
+_COMPRESSION_REF = "aws_api_gateway_rest_api.agent_ducklake[0].minimum_compression_size,"
 _ROLE_REF = re.compile(r'aws_iam_role\.agent_ducklake_api_logs\b|"ducklake-api-access-logs"')
 _ATTACH_TYPES = ("aws_iam_role_policy_attachment", "aws_iam_policy_attachment", "aws_iam_role_policy_attachments_exclusive")
 
@@ -206,6 +207,18 @@ def redeploy_problems(t: dict[str, Any]) -> list[str]:
     return problems
 
 
+def compression_problems(t: dict[str, Any]) -> list[str]:
+    problems = []
+    api = re.sub(r"^\s*/\*.*?\*/", "", t["api"], flags=re.S | re.M)  # line-leading only: ARN strings hold "/*"
+    if _attr(_res(api, "aws_api_gateway_rest_api", "agent_ducklake"), "minimum_compression_size") != '"1024"':
+        problems.append("compression: minimum_compression_size is not 1024")
+    body = _res(api, "aws_api_gateway_deployment", "agent_ducklake")
+    trig = re.search(r"triggers\s*=\s*\{(.*?)\n  \}", body, re.S)
+    if _COMPRESSION_REF not in (_norm(trig.group(1)) if trig else ""):
+        problems.append("compression: the redeployment trigger omits the size, so a change never goes live")
+    return problems
+
+
 def _blocks(text: str, rtype: str) -> list[str]:
     clean = _strip_comments(text)
     return [_block_body(clean, m.end() - 1) for m in re.finditer(rf'resource\s+"{rtype}"\s+"[\w-]+"\s*\{{', clean)]
@@ -295,6 +308,7 @@ _PREDICATES = {
     "policy": policy_problems,
     "stage": stage_problems,
     "redeploy": redeploy_problems,
+    "compression": compression_problems,
     "log role": log_role_problems,
     "url": route_url_problems,
     "boundary": boundary_problems,

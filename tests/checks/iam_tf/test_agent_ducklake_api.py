@@ -19,6 +19,7 @@ from tests.checks.iam_tf._agent_ducklake_api_predicates import (
     _METHOD_HASH,
     _PREDICATES,
     boundary_problems,
+    compression_problems,
     integrations_problems,
     log_role_problems,
     methods_problems,
@@ -104,6 +105,10 @@ def test_api_stage_logs_no_bodies() -> None:
 
 def test_api_redeploys_on_change() -> None:
     assert redeploy_problems(_real()) == []
+
+
+def test_compression_is_set_and_in_the_redeployment_trigger() -> None:
+    assert compression_problems(_real()) == []
 
 
 def test_api_log_role_is_scoped() -> None:
@@ -220,6 +225,23 @@ _MUTATIONS: list[tuple[str, str, str, str, str, str]] = [
         "create_before_destroy = true",
         "create_before_destroy = false",
         "create_before_destroy",
+    ),
+    ("compression off", "compression", _A, '= "1024"', '= "-1"', "not 1024"),
+    (
+        "compression dropped from trigger",
+        "compression",
+        _A,
+        "      aws_api_gateway_rest_api.agent_ducklake[0].minimum_compression_size,\n",
+        "",
+        "trigger omits the size",
+    ),
+    (
+        "compression block-commented out of trigger",
+        "compression",
+        _A,
+        "      aws_api_gateway_rest_api.agent_ducklake[0].minimum_compression_size,\n",
+        "      /* aws_api_gateway_rest_api.agent_ducklake[0].minimum_compression_size, */\n",
+        "trigger omits the size",
     ),
     (
         "boundary on log role",
