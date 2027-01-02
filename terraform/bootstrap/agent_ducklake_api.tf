@@ -54,6 +54,10 @@ resource "aws_api_gateway_rest_api" "agent_ducklake" {
   name        = "agent-platform-ducklake-api"
   description = "IAM-authorised front door for the four DuckLake verb Lambdas (Decision 255)"
 
+  # Answers of this many bytes or more are compressed for a caller that accepts gzip. Deleting the line leaves
+  # compression on, because the provider keeps the live value: "-1" turns it off.
+  minimum_compression_size = "1024"
+
   endpoint_configuration {
     types = ["REGIONAL"]
   }
@@ -204,6 +208,7 @@ resource "aws_api_gateway_deployment" "agent_ducklake" {
     redeployment = sha1(jsonencode([
       local.ducklake_api_routes,
       aws_api_gateway_rest_api_policy.agent_ducklake[0].policy,
+      aws_api_gateway_rest_api.agent_ducklake[0].minimum_compression_size,
       { for k, m in aws_api_gateway_method.agent_ducklake_route : k => [m.id, m.http_method, m.authorization] },
       { for k, i in aws_api_gateway_integration.agent_ducklake_route : k => [i.id, i.type, i.uri, i.timeout_milliseconds] },
     ]))
