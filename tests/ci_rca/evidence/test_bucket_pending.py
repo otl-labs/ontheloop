@@ -29,16 +29,10 @@ class TestResolveBucket:
         result = _resolve_bucket()
         assert isinstance(result, str)
 
-    def test_config_value_and_config_failure_fallback(self, monkeypatch, tmp_path):
+    def test_personal_file_value_and_invalid_shape(self, monkeypatch, tmp_path):
         import scripts.ci_rca.evidence as ev_mod
 
         monkeypatch.delenv("S3_LOG_BUCKET", raising=False)
-        config = type("Config", (), {"get": lambda self, _key, _default: "configured-bucket"})
-        monkeypatch.setitem(sys.modules, "src.common.config", SimpleNamespace(Config=config))
-        assert _resolve_bucket() == "configured-bucket"
-
-        config = type("Config", (), {"__init__": lambda self: (_ for _ in ()).throw(RuntimeError("bad config"))})
-        monkeypatch.setitem(sys.modules, "src.common.config", SimpleNamespace(Config=config))
         personal = tmp_path / "config" / "config.personal.yaml"
         personal.parent.mkdir()
         personal.write_text("aws:\n  s3_agent_logs_bucket: personal-bucket\n", encoding="utf-8")

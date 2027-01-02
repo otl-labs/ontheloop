@@ -93,7 +93,6 @@ def run_push() -> int:
                         pass  # Some checks still running — keep polling
                     elif failures:
                         failed_names = [c.get("workflowName", c.get("name", "?")) for c in failures]
-                        _common.clear_checkpoint()
                         output = {
                             "status": "ci_failed",
                             "run_id": run_id,
@@ -105,7 +104,6 @@ def run_push() -> int:
                     else:
                         # All checks completed with passing conclusions — safe to merge
                         merge_result = _common._run(["gh", "pr", "merge", pr_number, "--squash", "--auto", "--delete-branch"])
-                        _common.clear_checkpoint()
                         if merge_result.returncode == 0:
                             output = {"status": "merged", "pr_url": pr_url, "run_id": run_id}
                         else:
@@ -116,8 +114,6 @@ def run_push() -> int:
                 pass
         time.sleep(_common.CI_POLL_INTERVAL_SECONDS)
 
-    # Timeout — clear checkpoint so the next session isn't blocked
-    _common.clear_checkpoint()
     output = {
         "status": "ci_timeout",
         "run_id": run_id,
