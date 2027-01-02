@@ -6,7 +6,7 @@ intent: >-
   register row (Decision 297), in a check mode that never reaches the apply job. It fails when Terraform would change
   something, the rule every Terraform root shares (operator, 2026-12-21). The same run reads two things a plan does not
   compare: the branches each Environment admits (rec-5001), and four settings the coverage list keeps by hand that a
-  read-only token can read. Settings GitHub does not let a read-only token read stay uncovered, and the check's header
+  read-only token can read. Settings GitHub does not let a read-only token read stay uncovered, and the workflow's header
   names them. The model is terraform/bootstrap's daily check (rec-3358). No role, trust, token, permission or GitHub setting changes, and
   every apply still waits for the operator's approval (Decision 248).
 plan_type: IMPLEMENTATION
@@ -22,87 +22,330 @@ scope:
   - file: .github/workflows/terraform-github-apply.yml
     action: Modify
     purpose: >-
-      on gains schedule with one cron, "33 */24 * * *", the register row's. A scheduled run, or a dispatch with both inputs
-      empty, is a check: the preview job alone runs. The preview job's if keeps refs/heads/main and drops the
-      dispatcher-bot clause, which a register workflow may not hold. The apply job's if admits only a push or a dispatch
-      with gate_change or approval_probe_run_id filled in, and still needs has_changes. The concurrency group moves from
-      the workflow to the apply job, so a check neither queues behind an apply that waits for approval nor replaces one. A
-      step after the gate step runs the live reads on check runs, also when the gate step failed. The header says
-      what a check run is, and that an apply by hand names each address in gate_change.
+      (1) on gains schedule with one cron, "33 */24 * * *", the register row's. A scheduled run, or a dispatch with both
+      inputs empty, is a check: the preview job alone runs. (2) The preview job's if keeps github.ref == 'refs/heads/main'
+      and drops the dispatcher-bot clause, which a register workflow may not hold (test_dispatch_bot_guard.py). (3) The gate
+      step's run line adds --check-runs on its existing last continuation line, so its body stays at 12 lines. (4) A new
+      step right after the gate step, "Read the settings a plan does not compare", runs on check runs only, also when the
+      gate step found a change: if ${{ !cancelled() && steps.gate.outputs.check == 'true' }}, env GH_TOKEN from the
+      app_token step, run python3 -I scripts/ci/terraform_github_apply_gate.py live --plan-json "$RUNNER_TEMP/plan.json".
+      (5) The apply job's if is exactly ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' ||
+      inputs.gate_change != '' || inputs.approval_probe_run_id != '') && needs.preview.outputs.has_changes == 'true' }}.
+      (6) The concurrency block moves unchanged from the workflow to the apply job, so a check neither queues behind an
+      apply that waits for approval nor replaces one. (7) The header says what a check run is, what it does not read, and
+      that an apply by hand names each address in gate_change.
   - file: scripts/ci/terraform_github_apply_gate.py
     action: Modify
     purpose: >-
-      preview gains the check mode: NO_CHANGES and VISIBILITY_GATED_ONLY pass and say so; any other row fails, is listed by
-      address as out_of_band (also in resource_drift) or unapplied, and names the way back (undo the hand edit, or a
-      dispatch that names the address). has_changes is always false. Push runs and dispatches with an input stay as they are.
-  - file: scripts/ci/github_settings_live.py
-    action: Create
-    purpose: >-
-      Standard library only. Takes the plan JSON. For each Environment the plan declares with custom branch policies, it
-      reads the live list and fails unless it equals the declared one. Then it reads the four by-hand settings against the
-      value their row in config/change_surface/github/settings_coverage.yaml says to keep - private_vulnerability_reporting,
-      pull_request_creation_policy, ruleset.dismissal_restriction and
-      ruleset.require_extra_approval_for_unattributed_changes. An unreadable or cut-off answer fails. It prints setting
-      names and counts only, never a value.
-  - file: .github/CODEOWNERS
+      preview gains the flag --check-runs. With it, a run that is neither a push nor carries an input is a check
+      (check_run): no planned change, or only rows the plan App cannot read, prints TF_GITHUB_CHECK_CONVERGED and exits 0;
+      any other row exits 1 after one line per address saying out_of_band (also in resource_drift) or unapplied, the
+      marker ::error::TF_GITHUB_CHECK_NOT_CONVERGED with the counts, and the way back (undo the hand edit, or a dispatch
+      that names the address). Both outcomes write has_changes=false and check=true to GITHUB_OUTPUT. Without the flag, on
+      a push and with an input, nothing changes. A fourth subcommand, live, takes the plan JSON. For each Environment the
+      plan declares with custom branch policies it reads the live list and fails unless it equals the declared one; then
+      it reads the four settings of KEPT (private_vulnerability_reporting, pull_request_creation_policy,
+      ruleset.dismissal_restriction, ruleset.require_extra_approval_for_unattributed_changes) against the value each row
+      of the coverage list keeps. An unreadable, misshapen or cut-off answer fails, and one failure does not stop the
+      other reads. It prints setting names and counts, never a value. The HTTP read is environment_reviewer_preflight's
+      _get, loaded on first use, because the apply script's tests copy the gate without that file. Standard library only.
+  - file: scripts/checks/ci_guards/_github_settings_mirror.py
     action: Modify
-    purpose: The new script gets an owner, as every script this job runs has.
+    purpose: >-
+      The code-owned helper of the guard below takes the new predicates, so CODEOWNERS does not change. (m), the gate
+      step's event wiring, moves here unchanged. (o) on.schedule is exactly the cron of the one register row that names the
+      workflow. (p) the apply job's if is exactly the expression above, and the concurrency group sits on the apply job
+      alone with cancel-in-progress false. (q) one preview step after the gate step runs the live reads in exactly the
+      form above, the gate step passes --check-runs, and neither step nor the job continues on error. The docstring says so.
+    new_imports: [scripts.paths]
   - file: scripts/checks/ci_guards/validate_github_settings_apply.py
     action: Modify
     purpose: >-
-      Rule (b) admits the one schedule, equal to the register row's cron. A new rule holds the apply job's if to the one
-      allowed expression, the concurrency group to the apply job, and the live-read step to the preview job's check runs.
+      Relief for a file 9 lines under its cap: (m) leaves for the helper, and the file ends at or below today's 491 SLOC.
+      check_workflow calls the helper's two functions. Rule (b) leaves schedule to (o) and keeps its message, so the
+      existing tests stay as they are. The docstring and the PASS line name (o) to (q).
+    new_imports: []
+  - file: scripts/checks/ci_guards/_manifest.py
+    action: Modify
+    purpose: >-
+      validate_github_settings_apply's pre_globs gain the schedule register,
+      config/lambda/scheduled_workflow_dispatcher/schedules.yaml, which rule (o) reads.
+  - file: ontheloop/checks/composite_action_body_baseline.yaml
+    action: Modify
+    purpose: One row for the new step's one-line body, preview::read-the-settings-a-plan-does-not-compare at 1.
+  - file: config/change_surface/github/settings_coverage.yaml
+    action: Modify
+    purpose: >-
+      The verify text of the two ruleset rows ends with the value to keep (dismissal_restriction.enabled false;
+      require_extra_approval_for_unattributed_changes true), as repo.tf's comment already says and the other two rows do.
+      No row, state or setting changes.
   - file: config/lambda/scheduled_workflow_dispatcher/schedules.yaml
     action: Modify
-    purpose: New row terraform-github-apply, shaped as terraform-bootstrap-apply's.
+    purpose: >-
+      New row terraform-github-apply, shaped as terraform-bootstrap-apply's: cron "33 */24 * * *", aws_cron
+      "cron(33 0 * * ? *)", skip_window_seconds 900, alarm_period_seconds 86400, alarm_evaluation_periods 2,
+      liveness_floor tight.
   - file: terraform/personal/scheduled_workflow_dispatch_daily.tf
     action: Modify
-    purpose: The row's event rule, target, Lambda permission and not-fired alarm, as literals. No IAM role or policy.
+    purpose: >-
+      The row's four literal blocks, shaped as terraform_bootstrap_apply's: the event rule
+      workflow_dispatch_terraform_github_apply at cron(33 0 * * ? *), its target (input schedule =
+      "terraform-github-apply"), the Lambda permission and the two-day not-fired alarm. No IAM role or policy.
   - file: .github/workflows/deploy-prod-lambdas.yml
     action: Modify
-    purpose: The dispatcher smoke step's list of register names gains terraform-github-apply.
+    purpose: The dispatcher smoke step's literal list of register names gains terraform-github-apply, last in sorted order.
   - file: ontheloop/ci_rca/taxonomy.yaml
     action: Modify
-    purpose: The terraform-github-apply row stays excluded; its rationale says who hears of a red daily check.
+    purpose: >-
+      The terraform-github-apply row stays excluded; its rationale adds that a red daily check reaches an owner through the
+      loop liveness success leg, as the terraform-bootstrap-apply row says.
   - file: tests/test_terraform_github_drift.py
     action: Create
-    purpose: rec-4530's four acceptance nodes and the check mode's other cases.
-  - file: tests/test_github_settings_live.py
+    purpose: rec-4530's four acceptance nodes, and which runs are a check.
+  - file: tests/test_terraform_github_live_settings.py
     action: Create
-    purpose: The branch comparison's cases, the four settings' cases, and a test that each of the four is a by_hand row of the coverage list.
-  - file: tests/checks/ci_guards/test_validate_github_settings_apply.py
+    purpose: >-
+      The live subcommand - a longer, empty, different or tag list fails; an unreadable or cut-off list fails; each of the
+      four settings fails when changed and when unreadable; an unreadable plan still reads the four; each KEPT entry is a
+      by_hand row whose verify text ends with its value; no live value is printed.
+  - file: tests/checks/ci_guards/test__github_settings_mirror.py
     action: Modify
-    purpose: Red cases for the schedule, the apply job's reach, the concurrency group and the live-read step.
+    purpose: Red cases for (o), (p) and (q), and one that the guard runs them. Existing tests stay as they are.
 bundled_recommendations: [rec-4530, rec-5001]
+followon_recs: []
+infrastructure_dependencies:
+  - "terraform/personal: four new resources (event rule, target, Lambda permission, CloudWatch alarm), applied by the merge's terraform-apply-sandbox run after the operator's approval (Decision 329); no IAM role or policy change"
+  - "data-pipeline.zip carries the register (src/lambdas/data-pipeline/manifest.yaml); deploy-prod-lambdas deploys it after main's CI. Until it has, the dispatcher refuses the new name and its Errors alarm turns red; GitHub's own cron runs the check from the merge on"
+  - "terraform-plan-trusted and terraform-validate are the PR's verifiers for the .tf file (Decision 119); no terraform/bootstrap or terraform/github file changes"
 acceptance_criteria:
   - A scheduled run, or a dispatch with no input, runs only the preview job, and fails when terraform/github's plan holds a change Terraform would make.
   - A plan whose only rows are drift with no planned change, or a field the read-only App cannot read, passes.
   - The same run fails when an Environment's live branch policies differ from the declared ones, or one of the four by-hand settings differs from the value its row keeps.
-  - "Covers: managed settings of terraform/github a plan would change; the branch policies of each Environment declared with custom policies; the four named by-hand settings. Not covered: every other by_hand row, the ruleset's bypass_actors, organisation and App settings, and an object made by hand that terraform/github does not declare."
+  - "Covers: settings managed in terraform/github that a plan would change; the branch policies of each Environment the plan declares with custom policies; the four named by-hand settings. Not covered: every other by_hand row, the ruleset's bypass_actors, organisation and App settings, and an object made by hand that terraform/github does not declare."
+  - "Covers, for predicates (o) to (q): the workflow's parsed on.schedule, the apply job's if, the three places a concurrency block can sit, and the gate and live steps of the preview job. Not covered: what a step's script does when it runs, which the two new test files hold."
   - A push run, and a dispatch with an input, behave as before; every apply waits for the operator's approval.
+item_outcomes:
+  pipeline: true
+  denominator: >-
+    the daily 00:33Z slots of the new register row, one per UTC day, counted outside the pipeline by the calendar; step 8
+    reconciles the first seven closed days after the merge day
+  outcomes:
+    - {outcome: "a check run, started by the dispatcher or by GitHub's cron, finds nothing and passes", ends: delivered}
+    - {outcome: "a check run finds a planned change or a live difference, or cannot read one: the run fails, and the loop liveness success leg files a loop_liveness_stale rec when no check passes within its floor", ends: red}
+    - {outcome: "the dispatcher skips the slot because a run started within 900 s; that run did the slot's work, or was an apply run whose preview listed the same rows", ends: delivered}
+    - {outcome: "two check runs a day until rec-5974, because GitHub's cron fires hours after the dispatcher; both read the same settings", ends: delivered}
+    - {outcome: "the event rule does not fire: the two-day not-fired alarm turns red", ends: red}
+    - {outcome: "the dispatcher raises (the register not deployed yet, a token or GitHub error): its Errors alarm turns red", ends: red}
+    - {outcome: "the rule fires and nothing starts a run: GitHub's cron still does until rec-5974; after it the hourly sensor files a loop_liveness_stale rec", ends: named_loss, bound: {kind: age, limit: "172800 s since the last credited run, the row's cadence threshold, plus one sensor tick", failing_step: 3}}
+    - {outcome: "the SIT copy of the rule is DISABLED and starts nothing", ends: named_loss, accepted_by: "dec:267"}
+  reconcile_step: 8
 verification_plan:
   - step: 1
     phase: pre-deploy
     action: Run the check mode's tests, rec-4530's acceptance.
     command: >-
-      bin/venv-python -m pytest tests/test_terraform_github_drift.py::test_drift_only_plan_passes
+      bin/venv-python -m pytest -q tests/test_terraform_github_drift.py::test_drift_only_plan_passes
       tests/test_terraform_github_drift.py::test_visibility_gated_only_plan_passes
       tests/test_terraform_github_drift.py::test_planned_change_fails
-      tests/test_terraform_github_drift.py::test_real_tree_runs_a_daily_check -q
-    expected: The four nodes pass; red before, because the file does not exist.
-    expected_literals: ["4 passed"]
+      tests/test_terraform_github_drift.py::test_real_tree_runs_a_daily_check
+    expected: All pass; red before, because the file does not exist.
+    expected_literals: [passed]
     fix_if: A planned change exits 0 - fix the gate, never the case.
     hermetic: true
-test_obligations: []
+    graduation: graduate
+    graduation_check_id: terraform-github-daily-check
+  - step: 2
+    phase: pre-deploy
+    action: Run the live reads' tests and the fence's, with the gate's, the guard's and the apply script's existing tests.
+    command: >-
+      bin/venv-python -m pytest -q -n 4 tests/test_terraform_github_live_settings.py tests/test_terraform_github_drift.py
+      tests/checks/ci_guards/test__github_settings_mirror.py tests/checks/ci_guards/test_validate_github_settings_apply.py
+      tests/test_terraform_github_apply_gate.py tests/test_terraform_github_apply_script.py
+    expected: All pass, the four existing suites with no edited test; red before, because two files do not exist.
+    expected_literals: [passed]
+    fix_if: A red case passes on its bad input - fix the predicate. An existing test fails - the change reached a push or apply run; fix the change.
+    hermetic: true
+    graduation: waive
+    graduation_waiver_reason: The fast tier selects these files on every change to the gate, the helper, the guard or the workflow.
+  - step: 3
+    phase: pre-deploy
+    action: Run what holds the register, the Terraform stack, the smoke list, the dispatch rules and the liveness threshold together.
+    command: >-
+      bin/venv-python -m pytest -q -n 4 tests/checks/iam_tf/test_scheduled_workflow_dispatch.py
+      tests/verify_ci_workflow/test_deploy_gate_wiring.py tests/verify_ci_workflow/test_dispatch_bot_guard.py
+      tests/convergence_health/test_sensor_liveness_dispatch.py tests/checks/ci_guards/test_validate_ci_rca_adjudication.py
+      tests/checks/ci_guards/test_validate_trusted_plan_environment.py
+      tests/checks/ci_guards/test_validate_environment_reviewer_preflight.py &&
+      bin/venv-python -c "from scripts.convergence_health.sensor_liveness_dispatch import cadence_floor as c; from
+      scripts.convergence_health.sensor_liveness import staleness_threshold_seconds as s;
+      print('CADENCE_FLOOR', c('terraform-github-apply.yml', s('33 */24 * * *'), 86400))"
+    expected: >-
+      All pass and CADENCE_FLOOR 172800 prints. The suites also pass before the change, when the register has no row; with
+      the row and without the rest they fail (the four blocks, the smoke list, the bot clause).
+    fix_if: A row lacks a rule or alarm, or a name or cron differs - align the three, never the test.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The graduated record scheduled-workflow-dispatch-stack and the fast tier's register check hold these on every change.
+  - step: 4
+    phase: pre-deploy
+    action: Run the fast tier (advisory locally; PR CI is authoritative, Decision 73).
+    command: bin/venv-python -m scripts.validate --pre
+    expected: Exits 0.
+    fix_if: Diagnose and fix on the branch; never skip, disable or quarantine a test (Decision 235).
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: The step invokes scripts.validate, which the graduate partition refuses (recursion, vp-red-before.yaml); PR CI runs the fast tier on every PR.
+  - step: 5
+    phase: pre-deploy
+    action: Read the trusted terraform/personal plan comment for the PR's head.
+    command: >-
+      PR=$(gh api "repos/otl-labs/ontheloop/pulls?head=otl-labs:$(git branch --show-current)&state=open" --jq '.[0].number') &&
+      HEAD=$(git rev-parse HEAD) && gh api "repos/otl-labs/ontheloop/issues/$PR/comments?per_page=100" | jq -r --arg h "$HEAD"
+      '[.[] | select(.body | contains("terraform/personal speculative plan (trusted")) | select(.body | contains($h))] |
+      last | .body // "NO_COMMENT_FOR_HEAD"' | grep -E "NO_COMMENT_FOR_HEAD|^State:|^Predicted guard verdict:|to import, |^[|] aws_"
+    expected: >-
+      0 to import, 4 to add, 0 to change, 0 to destroy, and exactly four aws_ rows - the event rule, target and Lambda
+      permission workflow_dispatch_terraform_github_apply, and the alarm workflow_dispatch_not_fired_terraform_github_apply.
+      The predicted guard verdict goes in the PR body.
+    fix_if: NO_COMMENT_FOR_HEAD - wait for the trusted plan run. Any other address, or a change or destroy - stop and read the HCL again.
+    hermetic: false
+    graduation: not-applicable
+  - step: 6
+    phase: post-deploy
+    action: Confirm that the register is deployed and the rule is applied.
+    command: >-
+      M=<merge sha>; A=repos/otl-labs/ontheloop/actions; git fetch -q origin main; for W in deploy-prod-lambdas
+      terraform-apply-sandbox; do for L in $(gh api "$A/workflows/$W.yml/runs?branch=main&status=completed&per_page=50" --jq
+      '.workflow_runs | reverse | .[] | select(.conclusion != "skipped") | "\(.head_sha):\(.conclusion)"'); do git merge-base
+      --is-ancestor "$M" "${L%%:*}" && echo "$W ${L#*:}" && break; done; done
+    expected: deploy-prod-lambdas success and terraform-apply-sandbox success, one line each.
+    fix_if: >-
+      No line for the apply - it waits for the operator's approval; report the run and read again. A failure - read that run's
+      log and go to the plan's owner.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The deploy and the apply run only on main after the merge.
+    after_merge_due_days: 3
+  - step: 7
+    phase: post-deploy
+    action: Read the newest check run started by the dispatcher after the merge.
+    command: >-
+      A=repos/otl-labs/ontheloop/actions; R=$(gh api
+      "$A/workflows/terraform-github-apply.yml/runs?event=workflow_dispatch&branch=main&status=completed&per_page=20" --jq
+      '[.workflow_runs[] | select(.actor.login == "otl-workflow-dispatcher[bot]")] | first | .id // empty'); test -n "$R" &&
+      gh api "$A/runs/$R/jobs" --jq '.jobs[] | "\(.name) \(.conclusion)"' && J=$(gh api "$A/runs/$R/jobs" --jq '.jobs[] |
+      select(.name == "preview") | .id') && gh api "$A/jobs/$J/logs" | grep -E
+      'TF_GITHUB_CHECK_(CONVERGED|NOT_CONVERGED)|GITHUB_SETTINGS_LIVE_(OK|FAILED)|branch policies: |unreadable'
+    expected: >-
+      preview success, apply skipped, TF_GITHUB_CHECK_CONVERGED, one ok line per Environment that terraform/github declares
+      with custom branch policies, and GITHUB_SETTINGS_LIVE_OK. This is the first read of the Environments' live lists with
+      the plan App's token.
+    fix_if: >-
+      No dispatcher run by the due date - read the not-fired and Errors alarms. apply ran or waits - stop and go to the
+      plan's owner. A difference or an unapplied row - the check works; its lines go to the coordinator, never to a comment,
+      and this step is run again after the next check. Unreadable with status 403 - the plan App lacks the read; stop and go
+      to the plan's owner, never widen the App.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The first slot is at 00:33Z after the apply.
+    after_merge_due_days: 5
+  - step: 8
+    phase: post-deploy
+    action: Reconcile the first seven closed UTC days after the merge day.
+    command: >-
+      M=<merge sha>; D0=$(TZ=UTC git log -1 --date=format-local:%F --format=%cd "$M"); U=0; for i in 1 2 3 4 5 6 7; do
+      D=$(date -u -d "$D0 +$i day" +%F); L=$(gh api
+      "repos/otl-labs/ontheloop/actions/workflows/terraform-github-apply.yml/runs?branch=main&created=${D}T00:00:00Z..${D}T23:59:59Z&per_page=100"
+      --jq '[.workflow_runs[] | select(.event == "schedule" or .actor.login == "otl-workflow-dispatcher[bot]") |
+      select(.conclusion == "success" or .conclusion == "failure") | .conclusion] | join(",")'); echo "SLOT $D ${L:-none}";
+      test -n "$L" || U=$((U+1)); done; echo "UNACCOUNTED $U"
+    expected: Seven SLOT lines and UNACCOUNTED 0. A failure is the red outcome, and its lines go to the coordinator.
+    fix_if: A slot reads none - read that day's not-fired and Errors alarm history to name its outcome; RCA if neither turned red.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The window opens the day after the merge.
+    after_merge_due_days: 9
+test_obligations:
+  - source: scripts/ci/terraform_github_apply_gate.py
+    behavior: a check fails on a planned change and passes on drift alone; the live reads fail on a difference or an unreadable answer
+    verification_step: 2
+    command: bin/venv-python -m pytest -q -n 4 tests/test_terraform_github_live_settings.py tests/test_terraform_github_drift.py
+    red_green_expectation: red before (neither file nor mode exists), green after
+  - source: .github/workflows/terraform-github-apply.yml
+    behavior: the workflow runs a daily check that never reaches the apply job
+    verification_step: 1
+    test_selector: tests/test_terraform_github_drift.py::test_real_tree_runs_a_daily_check
+    red_green_expectation: red before (no schedule), green after
+  - source: scripts/checks/ci_guards/_github_settings_mirror.py
+    behavior: predicates (o), (p) and (q) refuse each wrong schedule, apply condition, concurrency place and step
+    verification_step: 2
+    test_selector: tests/checks/ci_guards/test__github_settings_mirror.py::test_p_apply_job_out_of_a_checks_reach
+    red_green_expectation: red before (no such predicate), green after
+  - source: scripts/checks/ci_guards/validate_github_settings_apply.py
+    behavior: the registered guard runs the new predicates
+    verification_step: 2
+    test_selector: tests/checks/ci_guards/test__github_settings_mirror.py::test_daily_check_is_green_and_wired_into_the_guard
+    red_green_expectation: red before, green after
+  - source: scripts/checks/ci_guards/_manifest.py
+    behavior: the guard is selected when the register changes
+    verification_step: 2
+    test_selector: tests/checks/ci_guards/test__github_settings_mirror.py::test_the_guard_is_selected_when_the_register_changes
+    red_green_expectation: red before (the globs lack the register), green after
+  - source: config/change_surface/github/settings_coverage.yaml
+    behavior: each kept setting's row says the value the check holds it to
+    verification_step: 2
+    test_selector: tests/test_terraform_github_live_settings.py::test_each_kept_setting_is_a_by_hand_row_that_says_its_value
+    red_green_expectation: red with the old verify text, green after
+  - source: config/lambda/scheduled_workflow_dispatcher/schedules.yaml
+    behavior: the workflow's cron is the register row's
+    verification_step: 1
+    test_selector: tests/test_terraform_github_drift.py::test_real_tree_runs_a_daily_check
+    red_green_expectation: red before (no row), green after
+  - source: terraform/personal/scheduled_workflow_dispatch_daily.tf
+    behavior: the row's four literal blocks match the register
+    verification_step: 3
+    test_selector: tests/checks/iam_tf/test_scheduled_workflow_dispatch.py::test_every_register_row_has_a_rule_and_dead_man
+    red_green_expectation: red with the row and no blocks, green after
+  - source: .github/workflows/deploy-prod-lambdas.yml
+    behavior: the dispatcher smoke list names every register row
+    verification_step: 3
+    test_selector: tests/verify_ci_workflow/test_deploy_gate_wiring.py::test_prod_smoke_job_freshness_and_smoke_cover_the_workflow_dispatcher
+    red_green_expectation: red with the row and the old list, green after
+  - source: ontheloop/ci_rca/taxonomy.yaml
+    behavior: the workflow stays excluded, with a rationale that names who hears of a red check
+    verification_step: 3
+    test_selector: tests/checks/ci_guards/test_validate_ci_rca_adjudication.py::TestHappyPath::test_real_repo_state_passes
+    waiver_reason: Rationale text only; the check requires the row and a non-empty rationale and reads none of its words.
+  - source: ontheloop/checks/composite_action_body_baseline.yaml
+    behavior: the new step's body is registered
+    verification_step: 4
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: A data row that validate_composite_action_shell_bodies compares with the workflow.
 constraints:
   - No GitHub setting, IAM role, trust, token or permission changes, and no new workflow or job.
-  - The check prints names and counts only (Decision 238 cl.4).
-  - Agents never run terraform apply (Decision 283).
+  - The check prints names and counts only (Decision 238 cl.4). What a run finds goes to the coordinator, never to a pull request, comment or rec text.
+  - No file whose wording needs an approval run changes (approval-routing.yaml names .github/CODEOWNERS and every CLAUDE.md).
+  - Agents never run terraform apply, and never dispatch terraform-apply-sandbox or reconcile (Decision 283).
   - No rescue agents or workaround loops (Decision 55).
 context:
-  - "DRAFT for the decision scout; the verification plan and test obligations are completed after the operator's sign-off."
+  - "Operator approval, 2027-01-02 17:30Z, card option 'Daily check, plus extra readings' (cmsg_01DE2cGfmCsT1URMgE9SxkYh8t1zm422XMDqszvGD4BpLp). The card named what stays uncovered, that an agent task is filed after about two days of failing with no email, and one GitHub review and one Terraform approval at build."
   - "Drift rule: operator ruling 2026-12-21 13:05Z, every Terraform root fails only on changes Terraform would make."
-  - "rec-4966 is the same work and is superseded by rec-4530. rec-4965 (the apply job's own Environment) is a separate plan after this one: it changes an AWS role's trust."
+  - "Model: PLAN-bootstrap-drift-check.yaml and its build d20c7c1f2."
+  - "rec-5001 asked for the branch-list read before each job; the operator chose it in the daily run. Its stored acceptance, which could not be decided, now names test_a_changed_branch_list_fails."
+  - "rec-4966 is the same work and is superseded by rec-4530. rec-4965 (the apply job's own Environment) is a separate plan after this one: it changes an AWS role's trust and edits the same workflow."
+  - "Kept graduated shards, whose tests do not change: github-settings-mirror-step-wiring, github-settings-apply-event-wiring, github-settings-apply-guard, github-settings-apply-guard-ci, github-settings-mirror-grant-exact, terraform-github-apply-gate. tests/checks/ci_guards/test_validate_github_settings_apply.py kept: no test in it changes."
+  - "Prototype on main e59cb7c5b (not evidence): the suites of steps 2 and 3 pass (326 and 323), the gate and the helper are at 100% coverage, and the files end at 416, 110 and 491 SLOC."
+  - "Probes, 2027-01-02: the four by-hand settings read live with a session token, each at its kept value. GitHub's documentation lists the branch-policy list under Actions read and the other three reads under metadata, all of which the app_token step already asks for. UNPROVEN until step 7: the plan App's own read of the Environments' lists, which the session proxy refuses."
+  - "The merge itself starts a push run of this workflow, because its push paths name the workflow and the gate; it plans as today and applies nothing unless main holds an unapplied change."
+  - "A dispatch with no input used to apply non-gate changes. It is now a check whose output names the dispatch to use; the sentence in terraform/github/CLAUDE.md stays true of a dispatch that names a change."
+  - "Alert path: scripts/convergence_health/sensor_liveness.py derives its peers from on.schedule. Its first hourly ticks after the merge may file loop_liveness_stale recs before the first slot; the proof session closes them once step 7 passes, with their own stored acceptance."
+  - "Build order (coordinator, 2027-01-02): after PRs 3909 and 4324 and the rec-8189 build, because each applies terraform/personal. Tell the coordinator before the merge."
+  - "Unbuilt plans sharing a file, whichever builds second starts from main after the first: agent-role-state-fence, ci-rca-taxonomy-split, ducklake-layers-side-by-side, one-approval-per-apply, telemetry-alarm-stop and test-runs-hold-no-sign-in (taxonomy.yaml; some also the shell-body baseline), data-lake-bucket-one-setting (deploy-prod-lambdas.yml), dispatched-loop-liveness-floor (schedules.yaml)."
+  - "red_overlap, 2027-01-02: blocked by rec-8157 (slo_breached, no shared file). Deferral: repaired on main by 45ca3e49b (PR 4326); only the rec's closure is outstanding."
+  - "Decision-scout round 1 (71542bcbb): NO_FLAGS; CITE 235, 238, 248, 277, 297, 329; RELATED T4.23, T2.54."
 gate_rounds:
   - gate: decision-scout
     round: 1
@@ -116,4 +359,15 @@ pre_implementation_checklist:
   - All files in scope located and readable
   - Acceptance criteria understood and verifiable
 execution_steps:
-  - Completed after the operator's sign-off.
+  - "The gate: write tests/test_terraform_github_drift.py and tests/test_terraform_github_live_settings.py first and see them fail; then --check-runs, check_run and live."
+  - "The register row, the four Terraform blocks (terraform fmt), the smoke list, the taxonomy rationale and the two coverage rows."
+  - "The workflow per its scope row, with the shell-body baseline row."
+  - "The fence: move (m) to the helper, add (o) to (q) there with their red cases, call both from check_workflow, and add the pre_glob. Keep every existing test as it is."
+  - Break step -- try to get a wrong schedule, apply condition or step past (o) to (q), and a difference past the live reads, within what the Covers criteria say.
+  - Execute Verification Plan -- run each step; loop until pass; on unrecoverable V3 failure stop and RCA (Decision 55)
+  - Graduation walk for step 1 -- write its entry under ontheloop/verification_registry/entries/ as the implement skill says
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says
+  - "Report: what was implemented, verification results, and the printed lines of steps 5 to 8"
+rollback: >-
+  Revert the merge. Its apply, after the operator's approval, destroys the four resources; the workflow loses its schedule
+  and the apply job's condition and concurrency return to today's. Nothing in terraform/github changes either way.
