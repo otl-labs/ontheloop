@@ -254,7 +254,7 @@ SECTION_EXPORTS = {
 
 # Symbols that MOVED into the scripts/preflight package (excludes facade-resident names and the
 # back-compat dead re-import, which never had a "new home" to migrate to).
-_MOVED_SYMBOLS = FROZEN_EXPORTS - {
+_MOVED_SYMBOLS = FROZEN_EXPORTS.union(*SECTION_EXPORTS.values()) - {
     "main",
     "report_path",
     "_sync_ops_pull",
