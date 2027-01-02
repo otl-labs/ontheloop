@@ -420,7 +420,6 @@ def test_bootstrap_detector_resources_denied() -> None:
 
 def test_boundary_denies_protected_role_writes() -> None:
     assert boundary_deny_problems(_bootstrap_texts()) == []
-    assert not any(fnmatch.fnmatch("arn:aws:iam::1:role/telemetry-content-reader", p) for p in _BOUNDARY_WRITABLE)
 
 
 def test_bootstrap_lock_pins_aws() -> None:

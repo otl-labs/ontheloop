@@ -111,6 +111,12 @@ def test_the_shared_fences_are_the_same_in_both_boundaries() -> None:
     assert fence_problems(_docs()) == []
 
 
+def test_the_apply_role_cannot_write_the_content_reader() -> None:
+    deny = _statements(_docs()[_OWN])["DenyBoundedWriteOnProtectedRoles"]
+    reader = f"arn:aws:iam::{_env()['var.account_id']}:role/telemetry-content-reader"
+    assert deny["Effect"] == "Deny" and not any(fnmatch.fnmatchcase(reader, p) for p in deny["NotResource"])
+
+
 def test_only_the_apply_role_boundary_allows_an_iam_write() -> None:
     assert ceiling_problems(_docs()) == []
 
