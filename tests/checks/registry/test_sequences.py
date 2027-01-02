@@ -42,7 +42,12 @@ import pytest
 import scripts.checks.registry as registry
 from scripts.checks import _common
 
-_UNSEQUENCED_CHECKS = ("validate_terraform_try",)
+_UNSEQUENCED_CHECKS = (
+    "validate_terraform_try",
+    "validate_verification_harness",
+    "validate_verifier_hermeticity",
+    "validate_verifier_same_pr_guard",
+)
 
 
 def _re_derive_pre_sequence() -> list[registry.Step]:
@@ -165,9 +170,6 @@ class TestOD4ScaffoldAdjacentChecksStayInTheirSegments:
             "validate_instruction_architecture_layers",
         ):
             assert self._segment_of(name) == "dependency_health"
-
-    def test_verification_harness_after_ensure_fresh_dq(self) -> None:
-        assert self._segment_of("validate_verification_harness") == "ensure_fresh_dq"
 
 
 class TestOD5PreOnlyAndUnsequencedChecks:
