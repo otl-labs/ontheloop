@@ -44,7 +44,7 @@ def _git(repo: str, *args: str, timeout: int = 5) -> subprocess.CompletedProcess
 def _load_contract(repo: str) -> tuple[dict[str, Any] | None, str]:
     import yaml
 
-    from scripts.paths import contract_rel
+    from ontheloop.paths import contract_rel
 
     try:
         shown = _git(repo, "show", f"origin/main:{contract_rel('protected-actions.yaml')}")

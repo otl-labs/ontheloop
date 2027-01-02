@@ -1,4 +1,4 @@
-"""Mirror tests for scripts/paths/roles.py (rec-5908)."""
+"""Mirror tests for packages/ontheloop-py/src/ontheloop/paths/roles.py (rec-5908)."""
 
 from __future__ import annotations
 
@@ -10,8 +10,8 @@ from pathlib import Path, PurePosixPath
 import pytest
 import yaml
 
-from scripts.paths import PathRoleError, UnknownRole, resolve, role, role_rel, role_table
-from scripts.paths.roles import (
+from ontheloop.paths import PathRoleError, UnknownRole, resolve, role, role_rel, role_table
+from ontheloop.paths.roles import (
     DIRECTORY_ROOTS,
     FORMER_TABLE,
     PROJECT_ROLES,
@@ -23,8 +23,9 @@ from scripts.paths.roles import (
     reset_cache,
     shipped_roles,
     table_from,
+    table_rels,
 )
-from scripts.paths.roots import FILES_REL
+from ontheloop.paths.roots import FILES_REL, files
 from tests.fixtures.project_root import fixture_project as fixture_project  # noqa: F401
 from tests.fixtures.project_root import make_fixture_project
 
@@ -111,16 +112,20 @@ def test_valid_table_parses() -> None:
 
 
 def test_imports_nothing_first_party_but_roots() -> None:
-    tree = ast.parse((Path(__file__).resolve().parents[1] / "scripts/paths/roles.py").read_text(encoding="utf-8"))
+    tree = ast.parse(
+        (Path(__file__).resolve().parents[1] / "packages/ontheloop-py/src/ontheloop/paths/roles.py").read_text(
+            encoding="utf-8"
+        )
+    )
     modules: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             modules.update(a.name.split(".")[0] for a in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module:
-            modules.add(node.module if node.module.startswith("scripts") else node.module.split(".")[0])
-    first_party = {m for m in modules if m.split(".")[0] in {"scripts", "src", "tests"}}
-    assert first_party == {"scripts.paths.roots"}
-    assert all(m in sys.stdlib_module_names or m in {"yaml", "scripts.paths.roots"} for m in modules)
+            modules.add(node.module if node.module.startswith("ontheloop") else node.module.split(".")[0])
+    first_party = {m for m in modules if m.split(".")[0] in {"ontheloop", "scripts", "src", "tests"}}
+    assert first_party == {"ontheloop.paths.roots"}
+    assert all(m in sys.stdlib_module_names or m in {"yaml", "ontheloop.paths.roots"} for m in modules)
 
 
 def test_seed_roles_present(fixture_project: Path) -> None:
@@ -185,6 +190,27 @@ def test_cache_reset_rereads_table(tmp_path: Path) -> None:
         reset_cache()
 
 
+def test_cache_reset_rereads_the_files_table(tmp_path: Path) -> None:
+    table = tmp_path / "files.yaml"
+    body = "files: {{project_file: {0}/project.yaml, local_root: {0}/.local/}}\ncontracts: docs/contracts\n"
+    table.write_text(body.format("a"), encoding="utf-8")
+    try:
+        assert files(tmp_path).project_file == "a/project.yaml"
+        table.write_text(body.format("b"), encoding="utf-8")
+        assert files(tmp_path).project_file == "a/project.yaml"
+        reset_cache()
+        assert files(tmp_path).project_file == "b/project.yaml"
+    finally:
+        reset_cache()
+
+
+def test_a_batch_reader_fetches_each_table_that_table_from_may_read() -> None:
+    asked: list[str] = []
+    assert table_from(lambda rel: asked.append(rel), "ontheloop/", "ref") is None
+    assert table_rels("ontheloop/") == (*asked, project_roles_rel("ontheloop/"))
+    assert asked == [ROLES_REL, FORMER_TABLE]
+
+
 @pytest.mark.parametrize("path", ["C:/x", "D:x.yaml"])
 def test_drive_letter_path_refused(path: str) -> None:
     with pytest.raises(PathRoleError):
@@ -192,7 +218,7 @@ def test_drive_letter_path_refused(path: str) -> None:
 
 
 def test_roles_rel_unchanged() -> None:
-    assert ROLES_REL == "scripts/paths/roles.yaml" and PROJECT_ROLES == "paths/roles.yaml"
+    assert ROLES_REL == "packages/ontheloop-py/src/ontheloop/paths/roles.yaml" and PROJECT_ROLES == "paths/roles.yaml"
 
 
 _REL_TABLE = (
@@ -272,7 +298,7 @@ def test_sa19_ties_the_relative_accessors() -> None:
     rows = yaml.safe_load((_REPO / "docs/contracts/structural-assumptions.yaml").read_text(encoding="utf-8"))
     found = [r for r in rows["structural_assumptions"] if r["id"] == "SA-19"]
     assert len(found) == 1
-    assert found[0]["location"] == "scripts/paths/roles.py"
+    assert found[0]["location"] == "packages/ontheloop-py/src/ontheloop/paths/roles.py"
     assert found[0]["owning_item"] == "T4.40:c31"
     assert "role_rel" in found[0]["assumption"] and "contract_rel" in found[0]["assumption"]
     assert "SA-19" in (role_rel.__doc__ or "")

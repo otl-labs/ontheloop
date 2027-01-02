@@ -1,8 +1,8 @@
 """Where a role's path sat at another commit (rec-6113).
 
 Pure, no subprocess: callers pass a reader of one commit's text. FORMER holds each moved role's path before its move; the
-role table's own old path is roles.FORMER_TABLE. A ref whose table is missing or unparseable falls back to FORMER, then
-to head's path, so a tree without a role table (a fixture repository) still finds its files.
+shipped role table's own old path is roles.FORMER_TABLE. A ref whose table is missing or unparseable
+falls back to FORMER, then to head's path, so a tree without a role table (a fixture repository) still finds its files.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import MappingProxyType
 
-from scripts.paths.roles import FORMER_TABLE, PathRoleError, RoleTable, UnknownRole, table_from
+from ontheloop.paths.roles import FORMER_TABLE, PathRoleError, RoleTable, UnknownRole, table_from
 
 FORMER: Mapping[str, str] = MappingProxyType(
     {

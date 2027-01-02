@@ -22,8 +22,8 @@ if TYPE_CHECKING:
     from mcp.client.stdio import StdioServerParameters
 
 _ROOT = str(Path(__file__).resolve().parents[1])
-if _ROOT not in sys.path:
-    sys.path.insert(0, _ROOT)
+_OWN = [_ROOT, str(Path(_ROOT, "packages/ontheloop-py/src"))]
+sys.path[:0] = [entry for entry in _OWN if entry not in sys.path]
 
 from scripts.llm import litellm_transport  # noqa: E402
 from src.persona_backends import RunAborted, RunRefused, run_persona, write_atomic  # noqa: E402

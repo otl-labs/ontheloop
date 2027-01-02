@@ -351,8 +351,8 @@ def test_guidance_sources_are_declared_or_left_out_by_name() -> None:
         "config/agents/source_registry.yaml",
         "ontheloop/agents/source_registry.yaml",
         "docs/contracts/project-configuration.yaml",
-        "scripts/paths/files.yaml",
-        "scripts/paths/roles.yaml",
+        "packages/ontheloop-py/src/ontheloop/paths/files.yaml",
+        "packages/ontheloop-py/src/ontheloop/paths/roles.yaml",
         "ontheloop/paths/roles.yaml",
     }
     declared = coverage.load().declared("rca::rca_agent")
