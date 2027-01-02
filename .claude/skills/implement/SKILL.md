@@ -323,12 +323,11 @@ re-check** -- never a `sleep`/`/loop` (Decision 76). If the apply reds the recor
 commit/rec) after the rec is reviewed -- never an inline workaround (Decision 55). Unsubscribe once the record
 is green or the next planning session has the baseline.
 
-**Gated set (out-of-budget IAM / trust / destroy -- CD.35 Wave 3 / T2.22 + T2.25 narrowing):** if the
-change hits the guard's gated set (guard exits 2), the post-merge path routes to the `gated-apply` job, which needs a
-second approval; every apply waits for a first one (Decision 329). In-budget IAM policy UPDATEs on managed boundary-carrying CI roles
-exit 0; role CREATES, trust diffs, destroys and out-of-budget IAM exit 2 and route here. Both jobs declare `environment: tf-gated-apply` and **block
-until benjamin-blake approves in GitHub Actions**. This is NOT a PR required status check -- the PR merges normally; the gated apply is a separate
-post-merge job that, once approved, applies the same saved plan.bin and writes the convergence record.
+**One approval (Decision 339):** the apply run plans main itself with the read-only plan role and writes its approval page;
+then its `gated-apply` job (`environment: tf-gated-apply`) **blocks until benjamin-blake approves in GitHub Actions**, applies exactly
+that plan and writes the convergence record. The guard's verdict is on the page and decides no route: out-of-budget IAM, role CREATES,
+trust diffs and destroys exit 2, shown as BLOCKED; in-budget IAM policy UPDATEs on managed boundary-carrying CI roles exit 0. This is
+NOT a PR required status check -- the PR merges normally. A run is used once: the retry is a new dispatch, never a re-run.
 
 ### Pre-Push Rebase
 See `docs/contracts/git-ops.yaml#rebase_phase_distinction.commit_flow_time`; once pushed, use

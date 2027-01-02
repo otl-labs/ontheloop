@@ -154,7 +154,9 @@ def test_the_recorded_value_is_the_one_readers_and_the_contract_name(tmp_path: P
     assert set(row["route_reason"]["values"]) == {ROUTE_REASON_GUARD, ROUTE_REASON_REVISE}
 
 
-def test_the_gated_wake_reads_the_recorded_reason() -> None:
+def test_the_approved_job_sends_no_route_to_the_wake_or_the_record() -> None:
     steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["gated-apply"]["steps"]
     wake = next(step for step in steps if "apply_wake" in str(step.get("run", "")))
-    assert wake["env"]["ROUTE_REASON"] == "${{ steps.drift_guard.outputs.route_reason }}"
+    assert "ROUTE_REASON" not in wake["env"]
+    writer = next(step for step in steps if step.get("id") == "record_write")
+    assert "routed" not in writer["with"] and "review-outcome" not in writer["with"]

@@ -5,7 +5,9 @@ trusted workflow file. This guard keeps that premise true on the repo side. Pred
 data (workflows as {filename: parsed yaml}, terraform as {filename: text}, CODEOWNERS text) so the red cases run
 on synthetic input; the registered check loads the real tree.
 
-  (a) only ENV_WORKFLOWS reference ENV, and no environment name is an expression
+  (a) only ENV_WORKFLOWS reference ENV, and no environment name is an expression; in terraform-apply-sandbox.yml only
+      the job named preview references it, and every disjunct of its condition excludes pull_request events and asks
+      for main
   (b) only TRUSTED_WORKFLOWS combine pull_request_target with a token-minting job
   (c) no ENV_WORKFLOWS file declares workflow_call; every one exists
   (d) token-minting jobs that can run on pull_request_target declare ENV and a same-repo or dispatch guard
@@ -47,7 +49,11 @@ TRUSTED_WORKFLOWS = frozenset({"terraform-plan-trusted.yml", "terraform-github-p
 # pull_request_target set; the trusted-plan role's job_workflow_ref names PERSONAL_WORKFLOW alone
 # (_trusted_plan_role_partition), and terraform-github-apply.yml's preview job uses its own role.
 # Decision 257 (amends Decision 238 cl.2): terraform-bootstrap-apply.yml's preview job also declares it.
-ENV_WORKFLOWS = TRUSTED_WORKFLOWS | {"terraform-github-apply.yml", "terraform-bootstrap-apply.yml"}
+# Decision 339 (amends Decision 238 cl.2): terraform-apply-sandbox.yml's preview job declares it and makes the plan its
+# run applies, under the trusted plan role (_trusted_plan_role_partition).
+ENV_WORKFLOWS = TRUSTED_WORKFLOWS | {"terraform-github-apply.yml", "terraform-bootstrap-apply.yml", _partition.APPLY_WORKFLOW}
+_NOT_PR = "github.event_name != 'pull_request'"
+_ON_MAIN = "github.ref == 'refs/heads/main'"
 TEMP_NO_ENV_JOBS: frozenset[tuple[str, str]] = frozenset()
 
 _PRT = "pull_request_target"
@@ -187,6 +193,18 @@ def _disjuncts(condition: object) -> list[list[str]]:
     ]
 
 
+def _flat(conjuncts: list[str]) -> list[str]:
+    """The conjuncts with every bracketed pure conjunction opened up; a bracketed choice stays one conjunct."""
+    out: list[str] = []
+    for conjunct in conjuncts:
+        inner = _split_outside_parens(conjunct, "&&")
+        if len(inner) > 1 and len(_split_outside_parens(conjunct, "||")) == 1:
+            out += _flat([_strip_parens(part) for part in inner])
+        else:
+            out.append(conjunct)
+    return out
+
+
 def _can_run_on_prt(wf: dict[str, Any], job: dict[str, Any]) -> bool:
     return _PRT in _triggers(wf) and any(_DISPATCH not in d for d in _disjuncts(job.get("if")))
 
@@ -213,6 +231,15 @@ def check_environment_references(workflows: dict[str, dict[str, Any]]) -> list[s
                 out.append(f"a: {name}:{jid} names an environment by expression")
             if env == ENV and name not in ENV_WORKFLOWS:
                 out.append(f"a: {name}:{jid} references {ENV}")
+            if env == ENV and name == _partition.APPLY_WORKFLOW:
+                if jid != _partition.PREVIEW_JOB:
+                    out.append(f"a: {name}:{jid} references {ENV}; only the {_partition.PREVIEW_JOB} job may")
+                # Each || alternative is a list of conjuncts, so `in` is membership: an alternative needs one conjunct
+                # equal to each text, whatever others it holds. No condition is one empty list, which is refused.
+                elif not all(
+                    _NOT_PR in conjuncts and _ON_MAIN in conjuncts for conjuncts in map(_flat, _disjuncts(job.get("if")))
+                ):
+                    out.append(f"a: {name}:{jid} can run for a pull request or off main")
     return out
 
 

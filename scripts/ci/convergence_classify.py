@@ -314,10 +314,10 @@ def should_skip_on_prior_red(prior_status: str, record: dict[str, Any], verdict:
     return not (record.get(STALE_GATED_APPROVAL) and verdict == OUT_OF_BAND_DRIFT)
 
 
-def drift_guard_refuses(rc: int, record_text: str, stderr: str) -> bool:
+def drift_guard_refuses(rc: int, record_text: str, stderr: str, checked_at: str = "") -> bool:
     """FAIL-CLOSED gated-apply drift guard: True blocks the green write. Passes only when it
     positively clears it (absent record, green, red without drift fields, stale-gated red, or a
-    drift red that does not postdate pending_gated.routed_at)."""
+    drift red that does not postdate checked_at, the precondition's own read, else pending_gated.routed_at)."""
     if rc != 0:
         return re.search(r"NoSuchKey|404", stderr, re.IGNORECASE) is None
     if not record_text.strip():
@@ -334,7 +334,7 @@ def drift_guard_refuses(rc: int, record_text: str, stderr: str) -> bool:
         return False
     pending = record.get("pending_gated")
     detected = _strict_ts(record.get("drift_detected_at"))
-    routed = _strict_ts(pending.get("routed_at")) if isinstance(pending, dict) else None
+    routed = _strict_ts(checked_at) or (_strict_ts(pending.get("routed_at")) if isinstance(pending, dict) else None)
     if detected is None or routed is None:
         return True
     return detected > routed
@@ -442,7 +442,7 @@ def _cmd_drift_guard() -> int:
     if err_file and os.path.exists(err_file):
         with open(err_file, encoding="utf-8", errors="replace") as handle:
             stderr = handle.read()
-    refused = drift_guard_refuses(rc, os.environ.get("REC_JSON", ""), stderr)
+    refused = drift_guard_refuses(rc, os.environ.get("REC_JSON", ""), stderr, os.environ.get("CHECKED_AT", ""))
     line = f"refused={'true' if refused else 'false'}"
     reason = pending_route_reason(os.environ.get("REC_JSON", ""))
     if reason:
@@ -455,7 +455,7 @@ def _cmd_drift_guard() -> int:
         print(line)
     if refused:
         print(
-            "::warning::gated-apply drift guard REFUSED the green write: a drift red postdates the route (or the "
+            "::warning::gated-apply drift guard REFUSED the green write: a drift red postdates the precondition (or the "
             "record read failed). The record stays as it was; review the drift, then use the acknowledge-and-retry "
             "dispatch (Decision 183)."
         )

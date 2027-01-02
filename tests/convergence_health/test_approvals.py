@@ -1,6 +1,6 @@
 """Unit tests for scripts.convergence_health.approvals (rec-2709 Wave 6 package-mirror).
 
-GitHub-Actions stuck-approval / Reconcile-episode signal helpers. Free of live network
+GitHub-Actions stuck-approval / heal-dispatch signal helpers. Free of live network
 dependencies: the GitHub API caller is injected.
 """
 
@@ -36,7 +36,7 @@ class TestFindReconcileRunsSince:
         assert len(result) == 2
         assert result[0]["id"] == 1
 
-    def test_url_targets_reconcile_workflow(self) -> None:
+    def test_url_targets_the_heal_dispatch_on_main(self) -> None:
         captured: list[str] = []
 
         def _capture(url: str) -> Any:
@@ -45,7 +45,7 @@ class TestFindReconcileRunsSince:
 
         find_reconcile_runs_since(gh_caller=_capture)
         assert captured
-        assert "reconcile.yml/runs" in captured[0]
+        assert "/terraform-apply-sandbox.yml/runs?event=workflow_dispatch&branch=main&" in captured[0]
         # Deliberately no status= filter -- any status counts as "in-flight/recent" (T2.37 c4).
         assert "status=" not in captured[0]
 

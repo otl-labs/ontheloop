@@ -27,6 +27,7 @@ contract:
     check: validate_environment_taxonomy
 
 amendment_log:
+  - {date: "2027-01-01", semantic_break: false, change_class: correction, summary: "PLAN-one-approval-per-apply (Decision 339)"}
   - {date: "2026-12-30", semantic_break: true, change_class: correction, summary: "PLAN-automatic-promotion-decision (Decision 330): a promotion to PROD needs no operator approval."}
   - {date: "2026-12-30", semantic_break: false, change_class: correction, summary: "PLAN-applies-wait-for-approval (Decision 329)"}
   - {date: "2026-12-28", semantic_break: false, change_class: correction, summary: "PLAN-ci-role-trust-as-code (rec-7543)"}
@@ -122,10 +123,10 @@ axis_a:
     money_real: "no capital (no trading code remains); hosts the operator deployment's production workload, e.g. the production telemetry catalog (Decision 249)"
     code_vs_infra: same code path, real externals
     apply_gating: >-
-      every apply waits for the tf-gated-apply Environment reviewer before its job holds the apply role (Decision 329).
-      The deterministic guard (Decision 77) and the plan review inform it and never replace it: a plan the guard blocks
-      (IAM/trust/destroy), a pushed plan the reviewer answers REVISE (Decision 265) and a plan made fresh in the run are
-      applied only by the gated-apply job, after its own approval (CD.35 Wave 3 / T2.22)
+      every apply asks for one approval of the tf-gated-apply Environment reviewer, before its job holds the apply role
+      (Decision 339). The run makes the plan first with the read-only plan role, and its approval page lists the plan's
+      risky changes first. The deterministic guard (Decision 77) informs the approval and never replaces it; no plan
+      review runs on an apply (Decision 339 ended the REVISE route of Decision 265)
     code_deploy_gating: "governed code-deploy channels ship only the newest main commit whose full tier passed (Decision 249; mechanism in build-lambda.yaml deploy_channels)"
     account: current personal account
   SIT:
@@ -150,34 +151,26 @@ axis_a:
     real externals for the operator deployment's production workload (Decision 249); it is the account that becomes
     PROD, and its label retires last (Decision 252 cl.9). SIT is not yet stood up (single_account_rule).
   sandbox_gated_apply: >-
-    Sandbox gated-apply path (CD.35 Wave 3 / T2.22 / Decision 92, trust corrected by Decision 94;
-    reach widened by Decision 183): when the deterministic guard exits 2 (IAM/trust/destroy diff),
-    the apply-sandbox job sets routed=true and exits green (routing is not a failure). This is
-    reachable from EITHER heal verb: a push to main (T2.21 apply-the-saved-plan), or a
-    workflow_dispatch acknowledge-and-retry, whose plan is made fresh at main HEAD and is
-    routed whatever the guard says, unless the reviewer stops it (Decision 329). apply-sandbox itself waits for the same
-    Environment before it holds the apply role; its approval lets the run read, plan and check, and a
-    routed plan needs a second one, given with the plan's names in the run summary. A gated-apply
-    job (needs: apply-sandbox, environment: tf-gated-apply) blocks
-    until benjamin-blake approves in GitHub Actions -- the SOLE authorization boundary on BOTH
-    routes, no second approval mechanism. On approval, it applies the SAME plan.bin the guard
-    inspected (no re-plan, Decision 77 no-TOCTOU): on push, the digest-verified saved plan.bin
-    fetched from S3 (DEP-07); on a workflow_dispatch, the run's own fresh plan.bin handed
-    over as SANDBOX_FRESH_PLAN_ARTIFACT, one create-only object per run attempt under
-    tfplan/dispatch/ in the same private bucket (the apply role's existing grants, no new IAM; a
-    lifecycle rule expires it), with a symmetric sha256 EMIT (apply-sandbox) / VERIFY
-    (gated-apply) pair, mirroring reconcile.yml's RECONCILE_FRESH_PLAN_ARTIFACT hand-off (Decision
-    158 route (ii)) verbatim -- Decision 77 artifact identity holds on every route. No GitHub
-    artifact or cache carries a plan or state file. The two plan sources are mutually exclusive
-    per run; a saved plan.bin is never fetched on a dispatch. It then writes the convergence
+    Sandbox apply path (Decision 339): every push to main under terraform/personal and every workflow_dispatch of
+    terraform-apply-sandbox.yml runs two jobs. preview (environment tf-trusted-plan, role
+    agent-platform-github-ci-trusted-plan, which reads and cannot apply) screens main's Terraform as text before any
+    credential, plans the run's own commit from the provider mirror, stores plan.bin as one create-only object per
+    run attempt under tfplan/personal/apply/ and writes the approval page to the run summary: the guard's verdict
+    and every change by name, risky ones first. gated-apply (needs: preview, environment: tf-gated-apply) blocks
+    until benjamin-blake approves in GitHub Actions -- the SOLE authorization boundary, one approval for every plan.
+    On approval, it fetches that plan.bin, compares its sha256 with the one preview emitted, rebuilds the page and
+    applies only when both match (no re-plan, Decision 77 no-TOCTOU: the plan applied is the plan shown). The
+    guard's verdict is shown and never decides who applies; guard exit 1 fails the job. The pull request's plan
+    (terraform-plan-trusted.yml) is a preview and is not applied. No GitHub artifact or cache carries a plan or
+    state file. gated-apply then writes the convergence
     record via the T2.20 always-run write, whose write
     semantics are THREE-BRANCH (Decision 154 / rec-2862, amends Decision 92 by forward reference):
     status=green on apply success, unless the gated-apply drift guard refuses that write (a drift red
-    whose drift_detected_at is later than pending_gated.routed_at, or a guard read error -- fail-closed),
+    whose drift_detected_at is later than the run's own check of the record, or a guard read error -- fail-closed),
     which leaves the record red for acknowledge-and-retry (Decision 183); status=red on a genuine apply
     failure (an apply step ran and
-    infrastructure may be in an unknown state); or, on a PRE-apply failure (artifact fetch / tfvars
-    / terraform init / saved-plan fetch failed with NO apply step having run at all), a non-status
+    infrastructure may be in an unknown state); or, on a PRE-apply failure (terraform init / the
+    packages' commit lookup or build / the plan fetch failed with NO apply step having run at all), a non-status
     infra_error MARKER merged via the same read-modify-write shape as the pending_gated marker --
     status is left UNCHANGED and the write verifies via read-back, so a pre-apply failure never
     latches the repository-halting red that only a genuine apply failure should latch. The
@@ -192,23 +185,20 @@ axis_a:
     check (adding it to required checks would wedge autonomous fix-merges, Decision 83). The
     bootstrap root (CD.35 Wave 4 / T2.23) owns github_ci_apply's own IAM + authority budget
     (permissions boundary + propagation condition keys) in terraform/bootstrap/. The guard's
-    pass for in-budget IAM landed in T2.25 -- see guard_classification below. Decision
-    265 adds a second route into the same job, on the push path only: a subagent plan-review
-    REVISE on a guard-PASS saved plan sets routed the same way, the record keeps its status with
-    a pending_gated marker, and gated-apply applies the saved plan.bin after the same approval. The dispatch and both reconcile.yml review sites
-    still fail a REVISE closed (rec-5213).
+    pass for in-budget IAM landed in T2.25 -- see guard_classification below. No plan review
+    runs on an apply, so the push path has no REVISE route (Decision 339), and reconcile.yml applies nothing.
 
 # Convergence-record marker vocabulary (Decision 77 clause 1 / Decision 92 point 5 -- SOLE SoT;
 # Decision 190 adds pending_codification). Table keyed by marker name; each row uses the domain
 # terms meaning / status_effect / written_by (verified safe against the smuggling detector).
 convergence_marker_vocabulary:
   pending_gated:
-    meaning: a routed-pending gated-apply awaiting human review (DEP-11, Decision 183)
+    meaning: a marker of an apply sent to a second approval; no run writes it (Decision 339), and readers keep the key
     status_effect: "none -- status is read-modify-written UNCHANGED (routed_at overwrites unconditionally)"
-    written_by: write-convergence-record composite action (routed input)
+    written_by: write-convergence-record composite action (routed input), which no workflow sets
     routed_at_role: >-
-      the gated-apply drift guard's comparison anchor -- a drift red whose drift_detected_at is later
-      than routed_at blocks the approved apply's green write
+      none for a new run -- the gated-apply drift guard compares a drift red's drift_detected_at with the time the
+      run checked the record
     route_reason:
       meaning: who sent the change for approval; a marker without the key reads as guard
       values:
@@ -295,10 +285,10 @@ guard_classification:
       resource type in in_budget_resource_types, every action in in_budget_actions
       (["create","update"], subset-matched), target role name matches
       in_budget_managed_role_prefix ("agent-platform-") with the apply role self-excluded
-    guard_verdict: "exit 0 (on a push, applied by the approved apply-sandbox job, still subject to subagent review)"
+    guard_verdict: "exit 0 (shown as PASS on the approval page)"
   out_of_budget:
     criteria: any IAM-sensitive type+action not matching all three in-budget criteria
-    guard_verdict: "exit 2 -> tf-gated-apply Environment"
+    guard_verdict: "exit 2 (shown as BLOCKED on the approval page)"
   trust_diff:
     criteria: "assume_role_policy differs on ANY resource (checked BEFORE IAM)"
     guard_verdict: exit 2 always, even on in-budget resource types
@@ -313,14 +303,14 @@ guard_classification:
       aws_lambda_permission change whose principal == events.amazonaws.com (exact) AND action ==
       lambda:InvokeFunction (exact) AND function_name starts with agent-platform-, ALL THREE
       conjunctively -- the routine EventBridge-rule-invokes-Lambda wiring pattern
-    guard_verdict: "exit 0 (on a push, applied by the approved apply-sandbox job, still subject to subagent review)"
+    guard_verdict: "exit 0 (shown as PASS on the approval page)"
   resource_policy_blocked:
     criteria: >-
       any non-inert change on aws_lambda_permission, aws_s3_bucket_policy, aws_sns_topic_policy,
       aws_secretsmanager_secret_policy, aws_glue_resource_policy, or aws_lambda_function_url that
       does not match the safe shape above (evaluated LAST, after IAM, so a delete or trust diff on
       one of these types is still caught by the earlier rows)
-    guard_verdict: "exit 2 -> tf-gated-apply Environment"
+    guard_verdict: "exit 2 (shown as BLOCKED on the approval page)"
   budget_table: >-
     The machine-readable budget table lives at terraform/bootstrap/authority_budget.json (override
     via TF_AUTHORITY_BUDGET env var for testing). Missing or unparseable table = fail closed (all
@@ -335,11 +325,11 @@ guard_classification:
     per-service agent-platform-* read prefix to writes. The guard's in-budget predicate
     (_classify_iam_change) widens to READ the v2 budget shape (subset-match on actions;
     prefix-match on the target role) with an explicit apply-role self-exclusion (the widened
-    prefix matches agent-platform-github-ci-apply itself, so a write on the apply role routes to
-    gated -- the guard-side counterpart to DenySelfInlinePolicyWrite). This is a predicate
+    prefix matches agent-platform-github-ci-apply itself, so a write on the apply role is
+    BLOCKED -- the guard-side counterpart to DenySelfInlinePolicyWrite). This is a predicate
     widening only: NO new classification stage, and the CD.35 fail-closed control theory
     (saved-plan no-TOCTOU, evaluation order, missing-budget = fail-closed) is retained verbatim.
-    Role CREATE (aws_iam_role type) stays gated (routes to tf-gated-apply -- a new trust surface)
+    Role CREATE (aws_iam_role type) stays BLOCKED (guard exit 2 -- a new trust surface)
     but is now EXECUTABLE by the gated job because new roles declare the mandatory boundary. The
     ratchet widens on track record (Decision 92 point 5): budget amendments via the bootstrap tier
     only; subagent review advises, never locks.
@@ -350,8 +340,8 @@ guard_classification:
     one of them could previously guard-PASS unreviewed without ever touching an aws_iam_* type. The
     guard now fails closed on all six except the one known-safe aws_lambda_permission shape.
     Intentional over-block, expected to be a steady-state no-op: a NEW S3-trigger
-    aws_lambda_permission (principal s3.amazonaws.com) or a NEW aws_lambda_function_url now routes
-    to tf-gated-apply on any non-inert change, since neither matches the EventBridge safe shape nor
+    aws_lambda_permission (principal s3.amazonaws.com) or a NEW aws_lambda_function_url is now
+    BLOCKED on any non-inert change, since neither matches the EventBridge safe shape nor
     has an allowlisted shape of its own -- once such a resource is applied, the Lambda code/infra
     decoupling principle (see conformance below) means a routine code-only redeploy never produces
     a Terraform diff on it again, so in steady state this gate is a one-time review, not recurring
@@ -409,7 +399,7 @@ conformance:
     When personal-account Lambdas are introduced under terraform/personal/, decouple code deploys
     from infra applies: set lifecycle { ignore_changes = [source_code_hash] } (or the equivalent
     filename/handler attributes) on the aws_lambda_function resource so that a code-only redeploy
-    does not surface as a Terraform diff on the guarded auto-apply path. Code ships via the build
+    does not surface as a Terraform diff on the apply path. Code ships via the build
     pipeline; infra ships via Terraform. Keeping them decoupled means the deterministic apply guard
     sees only genuine infra changes, not routine code-hash churn.
     Terraform never reads a build artifact; function and layer code is addressed only by
@@ -430,16 +420,15 @@ conformance:
     DECOUPLED, conformant: every aws_lambda_function resource in terraform/personal/
     ducklake_lambdas.tf, ducklake_catalog_dr.tf, ducklake_maintenance.tf, and
     ducklake_maintenance_smoke.tf, ducklake_telemetry_writer.tf, ducklake_telemetry_writer_smoke.tf, and ducklake_telemetry_reader.tf carries a lifecycle { ignore_changes = [source_code_hash] }
-    block, so a code-only redeploy no longer surfaces as a Terraform diff on the guarded auto-apply
+    block, so a code-only redeploy no longer surfaces as a Terraform diff on the apply
     path. Layers (ducklake-deps-layer, ducklake-extensions-layer, ducklake-pgclient-layer) are ALSO
     decoupled, as of T2.42 c1: every aws_lambda_layer_version resource for the three layers carries
     the same lifecycle { ignore_changes = [source_code_hash] } block -- a routine rebuild's
     non-reproducible zip bytes no longer surface as a layer create+delete (replace) diff on the
-    guarded auto-apply path. Decision 154 / rec-2862's fetch_reviewed() route
-    (scripts/ci/ducklake_artifacts.py): the human-gated apply paths (gated-apply, both
-    Reconcile jobs) fetch the per-sha artifacts the push or dispatch run built, or the merge commit's
-    artifacts when the push run left a superseded-by.json pointer because the PR-time zips
-    predate inputs that moved on main (rec-4372), and server-side copy them onto the fixed key
+    apply path. Decision 154 / rec-2862's fetch_reviewed() route
+    (scripts/ci/ducklake_artifacts.py) serves no apply job now (Decision 339): the one apply job (gated-apply)
+    rebuilds the packages after its approval and, on a push, stops unless the bytes match the pull request's or differ
+    only by inputs that moved on main (rec-4372). Where it runs, the route copies reviewed artifacts onto the fixed key
     instead of rebuilding; only main's jobs write either key (a pull request uploads to lambda-packages/pr/, rec-6662); Terraform reads none of them (see the never-read rule in
     conformance.description). The governed code-deploy channel for the five functions landed at
     T2.38: .github/workflows/deploy-ducklake-lambdas.yml; local
@@ -469,9 +458,9 @@ lockfile: >-
   providers this root depends on (hashicorp/aws, kislerdm/neon) -- narrowed from three by
   PLAN-terraform-lock-coherence (2026-09-28) after #969 (7b67e21d) deleted the root's last
   provider-requiring resource and left an orphaned, undeclared lock entry undetected. The pin is
-  load-bearing, not decorative: terraform init in all three workflows that touch this root
-  (terraform-apply-sandbox.yml, reconcile.yml, terraform-drift.yml) carries no -upgrade flag, so
-  every init -- on the highest-privilege sandbox auto-apply path included -- resolves provider
+  load-bearing, not decorative: terraform init in the three workflows that plan or apply this root
+  (terraform-apply-sandbox.yml, terraform-plan-trusted.yml, terraform-drift.yml) carries no -upgrade flag, so
+  every init -- the approved apply job's included -- resolves provider
   versions from the committed lock rather than re-resolving fresh on every run. A provider version
   bump is therefore always an explicit, reviewed lock-file diff (terraform providers lock,
   committed in a PR), never silent drift picked up mid-run. Two guard layers keep the committed
@@ -481,9 +470,9 @@ lockfile: >-
   (scripts/checks/_terraform.py, both the creds-free gate and the informational backend init)
   carries `-lockfile=readonly`, so it can never again silently rewrite a committed lock -- this is
   authoritative wherever terraform actually runs, since it also catches hash-only drift the
-  hermetic parser cannot see. The deterministic guard plus subagent review remain the compensating
-  controls for what the lock does not cover (the plan content itself, not the provider binary
-  supply chain).
+  hermetic parser cannot see. The deterministic guard, the Terraform reviewer on the pull request and the
+  operator's approval are the controls for what the lock does not cover (the plan content itself, not the
+  provider binary supply chain).
 
 general_conformance:
   - New docs/configs MUST follow the reservation in vocabulary above.

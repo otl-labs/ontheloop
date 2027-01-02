@@ -1,30 +1,20 @@
 #!/usr/bin/env python3
 """DEP-10 stale-plan stderr signature classifier (Decision 158).
 
-reconcile.yml's apply-reconcile job already matches terraform's stale-plan stderr signature
-inline (`saved plan is stale|plan file can no longer be applied|state was changed`) to decide
-whether to fall through to a same-run fresh re-plan (STALE_PLAN_FRESH_REPLAN). That inline match
-is proven correct by the incident that motivated this module -- Terraform's own native apply
-already detects the staleness class correctly.
+One named, tested function holds terraform's stale-plan stderr signature (`saved plan is stale|plan file
+can no longer be applied|state was changed`). The one apply step, in terraform-apply-sandbox.yml's
+gated-apply job, runs terraform through `--wrap`, which prints a distinguishable
+PLAN_STALE_CONCURRENT_WRITER marker on a match, so ci-rca gets a stable, declared signature instead of a
+generic failure_category=unknown.
 
-This module extracts the SAME signature into a single named, tested function so the three
-human-gated verbatim-apply sites that currently have no stale-plan detection at all
-(terraform-apply-sandbox.yml's apply-sandbox and gated-apply jobs, reconcile.yml's
-gated-apply-reconcile job) can emit a distinguishable PLAN_STALE_CONCURRENT_WRITER marker on a
-match, giving ci-rca a stable, declared signature instead of a generic failure_category=unknown.
-reconcile.yml's own apply-reconcile step is NOT refactored to call this module -- it already works
-and is untouched; this module's job is to give the three currently-bare sites the SAME proven
-signature, not to consolidate the fourth, already-working one.
-
-No same-run fresh-replan is added at any of the three newly-covered sites: they stay fail-closed
-exactly as before this module's addition (Decision 92 Environment-gates-execution / Decision 77
-no-TOCTOU) -- this module is a diagnostic classifier only.
+No re-plan follows a match: the step stays fail-closed (Decision 77 no-TOCTOU) -- this module is a
+diagnostic classifier only.
 
 The `--wrap -- <command...>` CLI mode (below) runs the wrapped command AS A SUBPROCESS, capturing
 and re-emitting its stderr, classifying it on a non-zero exit, and always returning the wrapped
 command's own exit code. Chosen over a separate delegate script (Decision 59 scope-boundary
 discipline: this module was already the plan's sole new file) or an inline multi-line `run:`
-block (Decision 162 R3 / Decision 166 structural-size: each of the three call sites' `run:` body
+block (Decision 162 R3 / Decision 166 structural-size: a call site's `run:` body
 must stay small): the wrapped command stays LITERAL, real argv in the workflow step's own `run:`
 text, so a structural guard that substring-matches a step body for `terraform apply ... plan.bin`
 (e.g. validate_dispatch_gated_apply_topology.py's invariant (ii)) is satisfied honestly by the

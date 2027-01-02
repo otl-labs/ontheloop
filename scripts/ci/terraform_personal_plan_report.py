@@ -26,8 +26,10 @@ sys.path.append(str(_ROOT))
 from scripts.ci import plan_names_core as core  # noqa: E402
 
 HEADER = "### terraform/personal speculative plan (trusted, Decision 238)"
-NO_SAVED_PLAN = "No saved plan: after merge, apply by a blank workflow_dispatch of terraform-apply-sandbox."
-SAVED_PLAN = "This saved plan is applied at merge (apply-the-saved-plan path); a stale plan fails closed at merge."
+NO_SAVED_PLAN = (
+    "No saved plan. After the merge the apply run plans main itself, behind the same screen, and asks for one approval."
+)
+SAVED_PLAN = "This plan is a preview. After the merge the apply run plans main again and asks for one approval of that plan."
 FAILURE_CATEGORIES = (
     "OVERLAY_REFUSED",
     "SCREEN_REFUSED",
@@ -117,7 +119,9 @@ def render_plan(args: argparse.Namespace, plan: dict[str, Any] | None) -> tuple[
         state = "CHANGES" if info["rows"] or outputs else "NO_CHANGES"
     lines.append(f"State: {state}")
     if args.verdict in ("PASS", "BLOCKED") and category in ("OK", "PERSIST_FAILED"):
-        lines.append(f"Predicted guard verdict: {args.verdict} (BLOCKED routes to tf-gated-apply at merge).")
+        lines.append(
+            f"Predicted guard verdict: {args.verdict} (shown on the approval page at merge; one approval either way)."
+        )
     if plan is not None and category in ("OK", "GUARD_ERROR", "PERSIST_FAILED"):
         info = _resource_rows(plan)
         c = info["counts"]

@@ -1,55 +1,38 @@
 name: terraform-apply-sandbox
 
-# Sandbox PLATFORM-environment apply (Decision 77, docs/contracts/environment-taxonomy.yaml). Every job that holds the
-# apply role waits for the tf-gated-apply approval first; the checks below inform it (Decision 329).
+# Sandbox PLATFORM-environment apply (Decision 77, docs/contracts/environment-taxonomy.yaml). One approval per run
+# (Decision 339): preview makes the plan with the read-only plan role and prints its approval page, and gated-apply,
+# the only job that holds the apply role, waits for the tf-gated-apply approval and then applies exactly that plan.
 #
-# On push to main touching terraform/personal/**, this workflow plans the personal root module,
-# runs scripts/terraform_apply_guard.py (deterministic, fail-closed) over the plan JSON, then a
-# subagent plan review, then applies the SAME plan file the guard inspected (no re-plan -- avoids
-# TOCTOU). Branch protection is now active (main-protection ruleset, Decision 83 / CD.20), but
-# deliberately non-wedging -- the guard plus the subagent review ARE the plan-content gate; the
-# guard fails closed and a push REVISE routes to tf-gated-apply (Decision 265).
+# preview runs on a push to main and on a workflow_dispatch, in the tf-trusted-plan Environment (deployment: false, so
+# it creates no deployment record) under agent-platform-github-ci-trusted-plan. It screens main's Terraform as text
+# before any credential exists, plans it from the S3 provider mirror, stores plan.bin under a key of this run attempt
+# and writes the page to the run summary: the guard's verdict and every change by name, risky ones first. The plan's
+# sha256, the page's sha256 and the key reach gated-apply as job outputs. gated-apply fetches the plan, compares its
+# sha256, builds the page again from the plan and stops on any difference, so what was approved is what is applied.
+# The pull request's own plan (terraform-plan-trusted.yml, Decision 238) is the reviewer's preview and is not applied.
+# validate_trusted_plan_environment governs the preview job; every local path it executes is code-owned.
 #
-# CD.35 / T2.20 (Wave 1) adds the server-side convergence anchor on top of the above:
-#   - A read-PRECONDITION before apply REFUSES (distinguishable marker CONVERGENCE_RED, record NOT
-#     overwritten) when the durable convergence record is red -- the SOLE hard block, unbypassable
-#     by any merge-path actor. An absent record = first-apply-allowed (pass-on-absent).
-#   - An ALWAYS-run record-write after apply writes status=green on success / status=red on failure
-#     to s3://agent-platform-data-lake/convergence/personal/sandbox.json (its OWN prefix, NOT under
-#     tfstate/), so a failed apply can never leave a stale green. Write-IAM is apply-identity-only.
-#   - A red record clears ONLY via the workflow_dispatch acknowledge-and-retry path (input names the
-#     red commit or rec id); a plain push never clears red (auto-allow-descendants is rejected --
-#     on linear-history main every commit is a descendant, so the latch would never latch).
-#   - A read-only pull_request job posts the ADVISORY terraform-converged commit status (NOT a
-#     required check, Decision 83) under the PR role.
-#   - A best-effort post-merge SHA->PR wake (Decision 76 poll-free; next-planning-session re-check
-#     is the authoritative baseline). Apply failures wire into ci-rca.yml (Decision 72/55).
+# The convergence record (s3://agent-platform-data-lake/convergence/personal/sandbox.json) is the sole hard block:
+#   - gated-apply refuses, without overwriting the record, when it is red (marker CONVERGENCE_RED). An absent record
+#     allows the first apply; a read or parse error refuses.
+#   - A red record clears only through a workflow_dispatch whose acknowledge_red_commit names the red commit or an open
+#     rec id, and whose apply succeeds. A plain push never clears red.
+#   - The always-run record write sets green on a successful apply and red on a failed one; a failure before the apply
+#     step leaves a marker and the status as it was (Decision 154). Apply failures reach ci-rca.yml (Decision 72/55).
+#   - A drift red that arrives while the apply runs refuses the green write (drift_guard).
+# The deterministic guard runs in both jobs: its verdict is part of the page and an internal error fails the job.
+# It does not decide which job applies, and no plan review runs here.
 #
-# CD.35 / T2.22 (Wave 3) adds a human-gated CD apply path for the guard fail-closed set:
-#   - The guard BLOCK verdict (exit 2) now sets a job output routed=true and exits 0 -- routing is
-#     not a failure; the apply-sandbox job stays green and the convergence record is NOT touched.
-#   - A new gated-apply job (needs: apply-sandbox, if: routed == 'true', environment:
-#     tf-gated-apply) fetches the SAME plan.bin the guard inspected and applies it VERBATIM after a
-#     human reviewer approves in GitHub Actions (no re-plan -- Decision 77 no-TOCTOU).
-#   - The gated-apply job reuses the T2.20 always-run red-on-failure convergence record write so a
-#     failed gated apply writes red and files a ci-rca rec (Decision 55/72 anti-masking preserved).
-#   - The gated-apply job is NOT a PR required check (Decision 83 / T2.22 constraint).
-#   - A guard-PASS saved plan is applied by apply-sandbox itself, after that job's own approval.
+# Order: push and dispatch runs share one concurrency group that cancels none and keeps up to 100 waiting runs (queue: max).
+# A run plans its own commit when it holds the group, and it is used once: both jobs first refuse a second attempt, so
+# an approval never reaches another plan, and a run that a newer one has overtaken, so an older plan never lands over a
+# newer one. The heal is a dispatch on main.
 #
-# Decision 183: TWO heal verbs reach gated-apply, both fed by Decision 77 artifact identity --
-#   - push: the digest-verified saved plan.bin fetched from S3 (fetch_plan, T2.21/DEP-07).
-#   - workflow_dispatch acknowledge-and-retry, whatever the guard says: the SAME run's fresh plan.bin the
-#     guard inspected, handed over as SANDBOX_FRESH_PLAN_ARTIFACT under tfplan/dispatch/ in the
-#     private bucket (sha256 EMIT in apply-sandbox, VERIFY in gated-apply -- reconcile.yml's
-#     RECONCILE_FRESH_PLAN_ARTIFACT pattern, verbatim). The two plan sources are mutually exclusive per run (fetch_plan is
-#     gated on push AND fresh_plan_pending != 'true'); a saved plan.bin is NEVER fetched on a
-#     dispatch. See docs/contracts/environment-taxonomy.yaml axis_a.sandbox_gated_apply and
-#     docs/contracts/deploy-paths.yaml's reconcile row for the routing rule between this path and
-#     reconcile.yml's red-commit replay.
+# Pull requests: a read-only job posts the advisory terraform-converged status and another builds the DuckLake packages,
+# both under agent-platform-github-ci-pr. Neither is a required check (Decision 83).
 #
-# Trust: assumes agent-platform-github-ci-apply, which trusts the tf-gated-apply Environment ONLY
-# (terraform/bootstrap). A PR or agent/* branch cannot assume it. The
-# advisory and artifact PR jobs assume the agent-platform-github-ci-pr role (refs/pull/*).
+# Trust: agent-platform-github-ci-apply trusts the tf-gated-apply Environment only (terraform/bootstrap).
 
 on:
   push:
@@ -63,10 +46,9 @@ on:
     inputs:
       acknowledge_red_commit:
         description: >-
-          Unlatch a RED convergence record: name the red commit SHA (or the open rec id, rec-NNNN).
-          This is the ONLY sanctioned path to clear red; a successful apply from this run writes
-          green. Plans fresh at main HEAD after one tf-gated-apply approval, shows the plan's names, and
-          applies it in THIS run via SANDBOX_FRESH_PLAN_ARTIFACT (Decision 183) after a second one. Leave blank for a routine manual apply (refused if the record is red).
+          Unlatch a RED convergence record: name the red commit SHA (or the open rec id, rec-NNNN). This is the ONLY
+          sanctioned path to clear red; a successful apply from this run writes green. Leave blank for a routine
+          manual apply (refused if the record is red).
         required: false
         type: string
 
@@ -74,85 +56,66 @@ permissions:
   contents: read
 
 concurrency:
-  # Event-keyed (T2.35 hardening, incident #559/#560): pull_request runs get a per-PR key so a
-  # gated-apply approval held on one PR's run can no longer cancel a follow-on PR's saved
-  # speculative plan.bin. push/workflow_dispatch runs keep the EXISTING shared key (NOT renamed
-  # -- reconcile.yml deliberately joins it, Decision 77/92/94 no-TOCTOU cross-workflow
-  # serialization) with cancel-in-progress OFF, held for the whole run (apply-sandbox through the
-  # gated-apply approval wait) -- serialising applies against shared S3 state and closing the
-  # read-precondition -> apply -> write-record race between rapid merges (CD.35 5.5b).
+  # Push and dispatch runs share one group for the whole run, the approval wait included, so applies never overlap on
+  # the shared state; queue: max keeps up to 100 waiting runs. A pull request run gets a group of its own here, and its
+  # two jobs cancel their predecessors of the same pull request through their own job-level groups.
   group: >-
-    ${{ github.event_name == 'pull_request' && format('terraform-apply-plan-pr-{0}',
-    github.event.pull_request.number) || 'terraform-apply-sandbox' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    ${{ github.event_name == 'pull_request' && format('terraform-apply-plan-pr-{0}-{1}',
+    github.event.pull_request.number, github.run_id) || 'terraform-apply-sandbox' }}
+  cancel-in-progress: false
+  queue: max
 
 env:
   # The convergence record lives in its OWN S3 prefix, OUTSIDE tfstate/ (CD.35 5.5c): the
   # PR role gets read on this prefix only and must never gain tfstate read.
   CONVERGENCE_BUCKET: agent-platform-data-lake
   CONVERGENCE_KEY: convergence/personal/sandbox.json
-  MASK_AWS_ROLE_ID_ACCOUNT_PART: ${{ secrets.AWS_ROLE_ID_ACCOUNT_PART }}
 
 jobs:
   # ---------------------------------------------------------------------------
-  # Apply job: push to main + the sanctioned workflow_dispatch unlatch ONLY.
-  # NOT pull_request (PRs get the read-only advisory job below; a PR cannot assume the apply role).
+  # preview: push to main and workflow_dispatch. Read-only plan role; no approval. Makes the plan, stores it and
+  # prints its approval page, so the approval of gated-apply follows the page.
   # ---------------------------------------------------------------------------
-  apply-sandbox:
-    if: ${{ (github.event_name != 'workflow_dispatch' || github.actor != 'otl-workflow-dispatcher[bot]') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+  preview:
+    if: (github.event_name != 'workflow_dispatch' || github.actor != 'otl-workflow-dispatcher[bot]') && (github.event_name != 'pull_request' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment: tf-gated-apply
+    environment: {name: tf-trusted-plan, deployment: false}
     outputs:
-      # routed=true when the guard exits 2 (IAM/trust/destroy diff) -- signals the gated-apply
-      # job to fetch the SAME plan (saved, on push; the fresh SANDBOX_FRESH_PLAN_ARTIFACT, on a
-      # routed workflow_dispatch) and wait for human approval. The convergence record is NOT
-      # touched while routed (anti-masking, T2.22 / Decision 55).
-      routed: ${{ steps.guard.outputs.routed == 'true' || (github.event_name == 'push' && steps.review.outcome == 'success' && steps.review.outputs.outcome == 'revise') || steps.store_fresh_plan.outcome == 'success' }}
-      # artifact_sha: the SAME content-addressed sha the plan.bin (saved or fresh) was built
-      # against -- gated-apply's artifact_sha step echoes this verbatim instead of re-resolving it
-      # (Decision 183; a re-resolution would fail on a dispatch commit with no originating PR).
-      artifact_sha: ${{ steps.artifact_sha.outputs.value }}
-      # fresh_plan_pending/fresh_plan_sha256: the SANDBOX_FRESH_PLAN_ARTIFACT hand-off (Decision
-      # 183, mirrors reconcile.yml's RECONCILE_FRESH_PLAN_ARTIFACT). fresh_plan_pending is true
-      # only on a guard-ROUTED workflow_dispatch (the EMIT step below only runs on that path);
-      # gated-apply's fetch_plan step is gated on its negation so the two plan sources stay
-      # mutually exclusive.
-      fresh_plan_pending: ${{ steps.upload_fresh_plan_sha256.outcome == 'success' }}
-      fresh_plan_sha256: ${{ steps.upload_fresh_plan_sha256.outputs.sha256 }}
-      fresh_plan_key: ${{ steps.store_fresh_plan.outputs.key }}
+      plan_sha256: ${{ steps.digest.outputs.sha256 }}
+      page_sha256: ${{ steps.page.outputs.page_sha256 }}
+      plan_key: ${{ steps.persist.outputs.key }}
     permissions:
-      id-token: write       # REQUIRED for OIDC token minting
       contents: read
-      pull-requests: write  # best-effort post-merge SHA->PR wake comment (CD.35 5.3)
-      actions: write        # self-dispatch ci-rca on a re-run failure (workflow_run re-run gap)
-
+      id-token: write       # OIDC for the plan role
+      actions: read         # this workflow's run listing, for the order check
     env:
-      # The personal provider defaults profile = var.aws_profile (agent_platform_admin), which does
-      # not exist on a GitHub-hosted runner. Blank it so the AWS provider uses the OIDC-exported
-      # credential env vars (configure-aws-credentials) instead of a named profile.
       TF_VAR_aws_profile: ""
-      # All other required root-module variables are sourced from the
-      # /secret/agent-platform-terraform-personal-tfvars SSM parameter (fetched by the
-      # "Materialise tfvars" step below). New no-default vars only require updating that parameter.
-      WORKDIR: terraform/personal
-
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Check the reviewer approval for tf-gated-apply
-        # Fail closed (rec-4979): runs before any credential, so a refusal cannot reach AWS.
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REVIEWER_LOGINS: ${{ vars.TF_GITHUB_GATED_APPLY_REVIEWER_LOGINS }}
-        run: python3 -I scripts/ci/environment_reviewer_preflight.py approvals --environment tf-gated-apply
+        with:
+          persist-credentials: false
 
       - uses: ./.github/actions/aws-region
 
-      - name: Configure AWS credentials (OIDC -- apply role, main only)
+      - name: Refuse a second attempt, and a run that a newer run has overtaken
+        id: order
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci/approval_page.py order
+
+      - name: Screen main's Terraform
+        id: screen
+        run: python3 -I scripts/ci/terraform_hcl_screen.py screen --root terraform/personal
+
+      - name: Assume the trusted plan role
+        id: assume
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        env:
+          MASK_AWS_ROLE_ID_ACCOUNT_PART: ${{ secrets.AWS_ROLE_ID_ACCOUNT_PART }}
         with:
-          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/agent-platform-github-ci-apply
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/agent-platform-github-ci-trusted-plan
+          role-session-name: tf-apply-preview
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Read pinned Terraform version
@@ -165,327 +128,61 @@ jobs:
           terraform_version: ${{ steps.tfver.outputs.version }}
           terraform_wrapper: false
 
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version-file: '.python-version'
+      - name: Sync the provider mirror
+        id: mirror
+        run: aws s3 sync "s3://agent-platform-data-lake/tf-provider-mirror/" "$RUNNER_TEMP/tf-mirror" --only-show-errors
 
-      - name: Convergence precondition (refuse on red record -- sole hard block)
-        id: precond
-        # CD.35 5.5: the SOLE server-side hard block. Read the durable convergence record; if main
-        # is non-converged (status=red) REFUSE this run and do NOT overwrite the record -- UNLESS
-        # this is the workflow_dispatch acknowledge-and-retry path naming the red commit/rec. An
-        # absent record = first-apply-allowed (pass-on-absent). The refusal emits a distinguishable
-        # marker (CONVERGENCE_RED) so ci-rca can dedupe refusals against the open red-record rec.
-        # Decision 190: the refusal message names the MEASURED cause via
-        # `python3 -m scripts.ci.convergence_classify --refusal` (this job already has
-        # actions/checkout@v7 as its first step, so the -m form resolves) -- never presenting a
-        # stale last-successful-apply commit as the cause of a drift-flip red.
-        env:
-          ACK: ${{ github.event.inputs.acknowledge_red_commit }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          # Fail-CLOSED read: the precondition is the SOLE hard block, so a read it cannot complete
-          # must NOT silently degrade to pass-on-absent. Distinguish a genuinely-absent record
-          # (NoSuchKey/404 -> first-apply-allowed) from any other error (transient / AccessDenied ->
-          # REFUSE without overwriting; the operator re-runs once S3 is reachable). s3api get-object
-          # (not `s3 cp`) so the error class is inspectable.
-          set +e
-          READ_ERR=$(aws s3api get-object --bucket "$CONVERGENCE_BUCKET" --key "$CONVERGENCE_KEY" /tmp/convergence-record.json 2>&1 1>/dev/null)
-          READ_RC=$?
-          set -e
-          if [ "$READ_RC" -ne 0 ]; then
-            if printf '%s' "$READ_ERR" | grep -qiE 'NoSuchKey|Not Found|404'; then
-              echo "No convergence record (pass-on-absent): first apply allowed."
-              echo "refused=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            echo "refused=true" >> "$GITHUB_OUTPUT"
-            echo "::error::CONVERGENCE_READ_ERROR could not read the convergence record; failing CLOSED (NOT pass-on-absent) and NOT overwriting it. Re-run once S3 is reachable. Details: ${READ_ERR}"
-            exit 1
-          fi
-          REC_JSON=$(cat /tmp/convergence-record.json)
-          # rec-2209: guard against a non-empty but malformed record (explicit refusal, not an unguarded
-          # set -e abort). On parse failure emit a distinguishable marker, write refused=true, and exit 1
-          # WITHOUT overwriting the record -- ci-rca can then dedupe it like a CONVERGENCE_RED refusal.
-          # Both fields extracted in a single python3 call: a second json.load on the same bytes cannot
-          # fail independently, so two separate guards was dead code and a misleading second error marker.
-          if ! PARSE_OUT=$(printf '%s' "$REC_JSON" | python3 -c "import json,sys; r=json.load(sys.stdin); print(r.get('status','')); print(r.get('commit_sha',''))" 2>/dev/null); then
-            echo "refused=true" >> "$GITHUB_OUTPUT"
-            echo "::error::CONVERGENCE_PARSE_ERROR convergence record exists but could not be parsed as JSON; failing CLOSED and NOT overwriting it. Inspect s3://${CONVERGENCE_BUCKET}/${CONVERGENCE_KEY} and re-file if corrupt."
-            exit 1
-          fi
-          STATUS=$(printf '%s' "$PARSE_OUT" | sed -n '1p')
-          RED_COMMIT=$(printf '%s' "$PARSE_OUT" | sed -n '2p')
-          echo "Convergence record: status=${STATUS} commit=${RED_COMMIT}"
-          if [ "$STATUS" != "red" ]; then
-            echo "Main is converged (status=${STATUS}); proceeding."
-            echo "refused=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # status == red. The ONLY clear path is a workflow_dispatch acknowledge-and-retry whose
-          # input names the red record's commit SHA or an open rec id (rec-NNNN). The dispatch actor
-          # + input are the audit trail (Decision 55/72); the agent may dispatch after rec review.
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$ACK" ] && { [ "$ACK" = "$RED_COMMIT" ] || printf '%s' "$ACK" | grep -qiE '^rec-[0-9]+$'; }; then
-            echo "::notice::CONVERGENCE_ACK acknowledge-and-retry for red commit ${RED_COMMIT} (input=${ACK}); proceeding to clear red on a successful apply."
-            echo "refused=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "refused=true" >> "$GITHUB_OUTPUT"
-          echo "::error::$(REC_JSON="$REC_JSON" python3 -m scripts.ci.convergence_classify --refusal | sed -n '3p')"
-          exit 1
-
-      - name: Materialise tfvars from Secrets Manager
-        # Fetch the /secret/agent-platform-terraform-personal-tfvars SSM parameter (apply role
-        # SecretParameterValueRead grant) and write it to the gitignored terraform.personal.tfvars. Fail-closed: if the fetch
-        # fails the step exits non-zero and blocks all downstream steps (no continue-on-error).
-        # id: tfvars is in the CLOSED pre-apply-failure allow-list (Decision 154 / rec-2862).
-        id: tfvars
-        if: success()
-        uses: ./.github/actions/materialise-tfvars
-
-      - name: Terraform init (S3 backend, sandbox)
-        # id: tf_init is in the CLOSED pre-apply-failure allow-list (Decision 154 / rec-2862).
-        id: tf_init
-        if: success()
+      - name: Terraform init (hermetic, from the mirror)
+        id: init
         uses: ./.github/actions/terraform-init-retry
         with:
-          working-directory: ${{ env.WORKDIR }}
+          working-directory: terraform/personal
+          plugin-dir: ${{ runner.temp }}/tf-mirror
 
-      - name: Resolve DuckLake artifact sha (content-addressed key, T2.42 c3)
-        # PR-head-sha on push (same sha tfplan/personal/<pr>/<sha>.bin is keyed by; resolved the
-        # same way as the "Fetch saved plan from S3" step below) and the dispatch commit sha on
-        # workflow_dispatch (no originating PR to resolve).
-        id: artifact_sha
-        if: success()
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
-        run: bash scripts/ci/resolve_artifact_sha.sh >> "$GITHUB_OUTPUT"
-
-      - name: Build DuckLake lambda packages (rebuild before plan/apply, rec-2512)
-        id: build_ducklake
-        # rec-2512: lambda-packages/ is gitignored and Terraform reads no local zip (the configuration
-        # addresses code by s3_key). Rebuild the DuckLake artifacts here, before plan/apply, using the
-        # profile-less env-credential path (this GitHub-hosted OIDC runner has no named AWS
-        # profile). On push (apply-the-saved-plan path, Decision 77 no-TOCTOU): the plan.bin about
-        # to be applied was reviewed against the PR job's uploaded S3 objects, so assert the
-        # freshly rebuilt zips are byte-identical to those objects BEFORE re-uploading -- a
-        # mismatch means the applied layer content would skew from the reviewed plan and must fail
-        # closed rather than silently apply divergent bytes. workflow_dispatch (fresh plan) skips
-        # the assert since there is no prior trusted-plan artifact to compare against.
-        #
-        # rec-4372 (Decision 154 Update): that reference can go stale -- its window runs from the
-        # PR's last speculative plan to this merge, with no upper bound, and main can edit a
-        # packaged file in between. When every differing artifact's bytes trace to a tracked input
-        # that moved on main (scripts/ci/ducklake_artifacts.py assert_and_upload, keyed on
-        # GITHUB_SHA as the merge sha), this step applies the reviewed plan.bin unchanged on the
-        # merge-tree zips, uploaded to the fixed key and lambda-packages/<merge sha>/, and writes a
-        # superseded-by.json pointer under the PR head sha's key. A pre-existing pointer at
-        # this sha refuses an identical-bytes re-upload (only the moved branch may create one).
-        #
-        # T2.42 c3 (DEP-03): the byte-assert reads the pull request's own upload
-        # (lambda-packages/pr/<sha>/<name>, rec-6662: only main's jobs write the others), not the fixed
-        # key -- a later, concurrent PR's push can no longer skew this PR's reviewed artifact bytes
-        # out from under the assert. The upload dual-writes BOTH the fixed key (keeps terraform's
-        # static s3_key genuine-republish read fed) AND the per-sha key.
-        if: success()
-        uses: ./.github/actions/build-ducklake-artifacts
-        with:
-          mode: ${{ github.event_name == 'push' && 'assert' || 'skip-assert' }}
-          artifact-sha: ${{ steps.artifact_sha.outputs.value }}
-
-      - name: Fetch saved plan from S3 (push -- apply-the-saved-plan path, T2.21)
-        id: fetch_plan
-        # CD.35 Wave 2: on push to main, apply the SAME plan.bin reviewed on the PR (no re-plan).
-        # Resolves the originating PR (number + head sha) from the merge commit, fetches the
-        # content-addressed tfplan/personal/<pr>/<sha>.bin object (DEP-07 c3), verifies its sha256
-        # digest against the terraform-plan-digest commit status (DEP-07 c2, fail-closed on
-        # mismatch/missing), and runs terraform show -json to produce plan.json for the guard.
-        # Fail closed if no PR is found or no saved plan object exists -- recovery is the
-        # workflow_dispatch acknowledge-and-retry (dispatch re-plans fresh; push NEVER re-plans
-        # autonomously).
-        if: success() && github.event_name == 'push'
-        uses: ./.github/actions/fetch-saved-plan
-        with:
-          resolve-from-sha: ${{ github.sha }}
-          produce-plan-json: 'true'
-          working-directory: ${{ env.WORKDIR }}
-
-      - name: Terraform plan (workflow_dispatch -- fresh plan)
+      - name: Terraform plan (full refresh, output to a private log)
         id: plan
-        if: success() && github.event_name == 'workflow_dispatch'
-        working-directory: ${{ env.WORKDIR }}
-        run: |
-          bash "$GITHUB_WORKSPACE/scripts/ci/neon_api_key.sh" run -- terraform plan -input=false -lock-timeout=120s -var-file=terraform.personal.tfvars -out=plan.bin
-          terraform show -json plan.bin > plan.json
+        working-directory: terraform/personal
+        run: >-
+          bash "$GITHUB_WORKSPACE/scripts/ci/trusted_plan_env.sh" --
+          bash "$GITHUB_WORKSPACE/scripts/ci/neon_api_key.sh" run --
+          bash "$GITHUB_WORKSPACE/scripts/ci/quiet_run.sh" "$RUNNER_TEMP/tf-plan.log" --
+          terraform plan -lock=false -input=false -out=plan.bin
 
-      - name: Deterministic apply guard (fail-closed)
+      - name: Render the plan as JSON (private file)
+        id: show
+        working-directory: terraform/personal
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/quiet_run.sh" "$RUNNER_TEMP/tf-show.log" --stdout "$RUNNER_TEMP/plan.json" -- terraform show -json plan.bin
+
+      - name: Backstop (Terraform's own parsed configuration)
+        id: backstop
+        run: python3 -I scripts/ci/terraform_hcl_screen.py backstop --plan-json "$RUNNER_TEMP/plan.json"
+
+      - name: Deterministic apply guard (the verdict the page shows)
         id: guard
-        # Three-way exit code branch (CD.35 Wave 3 / T2.22 + T2.25 guard narrowing):
-        #   exit 0 -- guard PASS; non-IAM or in-budget IAM (inline-policy/attachment UPDATE on
-        #             managed boundary-carrying role, T2.25 / Decision 92 point 5); apply proceeds
-        #   exit 2 -- guard BLOCKED (out-of-budget IAM / trust diff / destroy); sets routed=true
-        #             output and exits 0 (routing is not a failure -- the gated-apply job takes
-        #             over); record_write and apply SKIP when routed (anti-masking, Decision 55)
-        #   exit 1 -- internal guard error; apply blocked, record_write writes red (fail-closed,
-        #             Decision 77 / Decision 55 anti-masking)
-        if: success()
-        uses: ./.github/actions/deterministic-guard
-        with:
-          working-directory: ${{ env.WORKDIR }}
+        run: bash scripts/ci/guard_verdict.sh "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT"
 
-      - name: Persona dispatch gate (Decision 205 cl.1)
-        id: persona_gate
-        # Fails (refused=true) a dispatch not issued by a maintainer's user identity before the review, so no apply
-        # follows. A push apply never runs it (the Decision 77 hard-block path).
-        if: success() && steps.guard.outputs.routed != 'true' && github.event_name == 'workflow_dispatch'
-        env: {GH_TOKEN: "${{ github.token }}"}
-        run: pip install -q pyyaml -c requirements.txt && PYTHONPATH=. python3 scripts/ci/persona_dispatch_gate.py --root .
-
-      - name: Subagent plan review (digest-fed, JSON-classified)
-        # Second gate: only runs if the guard passed (not routed). rec-2658 forward-fix (T2.39):
-        # the reviewer used to be handed only the plan.json FILENAME with nothing on stdin, so it
-        # burned its entire turn budget reading the raw terraform show -json dump before reaching
-        # a verdict (--output-format text also discarded the turn trace -- zero diagnosability).
-        # Fix: feed a bounded, names-only scripts/ci/terraform_plan_digest.py digest on stdin (no
-        # Terraform values reach the reviewer), run the reviewer with no tools from an empty
-        # directory, classify the verdict from --output-format json via
-        # scripts/ci/review_verdict.py (not a grep over combined stdout/stderr), and keep a small
-        # FIXED turn budget. A STARVED verdict (max-turns / no-verdict / API-exhausted) retries the
-        # reviewer exactly ONCE at the SAME budget (never a larger one, T2.39 c2); a still-STARVED
-        # outcome after the retry blocks apply and is surfaced via steps.review.outputs.outcome so
-        # the record-write step below can skip the red write (Decision 55 anti-masking --
-        # starvation is a reviewer-infra failure, not a plan rejection). An explicit REVISE on a push
-        # routes to tf-gated-apply (Decision 265, revise-routes); on a dispatch it fails closed and reds the record.
-        id: review
-        if: success() && steps.guard.outputs.routed != 'true' && steps.persona_gate.outputs.refused != 'true'
-        uses: ./.github/actions/subagent-plan-review
-        with:
-          claude-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          working-directory: ${{ env.WORKDIR }}
-          revise-routes: ${{ github.event_name == 'push' }}
-
-      - name: Terraform apply (same plan file the guard inspected)
-        id: apply
-        # Gated on success() of all prior steps (precondition + guard + subagent review). Applies
-        # plan.bin -- the exact artefact the guard parsed via plan.json -- with no intervening
-        # re-plan (no TOCTOU). Runs only on an explicit PROCEED (Decision 265). Skipped when routed=true: the gated-apply job handles the apply
-        # after human approval via the tf-gated-apply Environment (Decision 92).
-        #
-        # Wrapped via scripts/ci/stale_plan_signature.py's --wrap mode (Decision 59 scope
-        # discipline -- no new delegate script; the wrapped command stays literal, real argv in
-        # this run: text, satisfying structural guards that inspect it, e.g.
-        # validate_dispatch_gated_apply_topology.py's invariant (ii)): the wrapper runs terraform
-        # apply as a subprocess, re-emits its stderr, preserves its exit code as this step's own
-        # (steps.apply.outcome is unchanged for every other reader -- write-convergence-record,
-        # the pre-apply-failure predicate, best-effort PR wake), and on a DEP-10 stale-plan stderr
-        # match emits a distinguishable PLAN_STALE_CONCURRENT_WRITER ::error:: marker (diagnostic
-        # only; this is a Decision 55/154 anti-masking guard -- it must never be folded into
-        # Decision 154's pre-apply-failure allow-list below) so ci-rca gets a stable signature
-        # instead of a generic failure_category=unknown. FAILS CLOSED exactly as before this
-        # wrapper existed -- no same-run fresh-replan fallthrough is added (Decision 77 no-TOCTOU
-        # is preserved by design at this push-path site).
-        if: success() && github.event_name == 'push' && steps.guard.outputs.routed != 'true' && steps.review.outputs.outcome == 'proceed'
-        working-directory: ${{ env.WORKDIR }}
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/neon_api_key.sh" run -- python3 "$GITHUB_WORKSPACE/scripts/ci/stale_plan_signature.py" --wrap -- terraform apply -input=false -lock-timeout=120s plan.bin
-
-      - name: Show the plan to the approver
-        # Names only, and refused when a value slips through. Every plan this job leaves unapplied, saved or fresh:
-        # the approval of gated-apply follows this summary.
-        id: show_plan
-        if: success() && steps.apply.outcome == 'skipped'
-        run: bash scripts/ci/show_plan_names.sh "$WORKDIR" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Emit fresh plan.bin sha256 (SANDBOX_FRESH_PLAN_ARTIFACT sha256 job-output EMIT)
-        # Decision 183, mirrors reconcile.yml's RECONCILE_FRESH_PLAN_ARTIFACT EMIT verbatim: the
-        # byte-integrity gate that crosses the job boundary to gated-apply must be independently
-        # checkable, not merely "an artifact exists" -- this job output is verified again on
-        # download in gated-apply (VERIFY, symmetric with this EMIT).
-        id: upload_fresh_plan_sha256
-        if: success() && github.event_name == 'workflow_dispatch'
-        run: echo "sha256=$(sha256sum ${{ env.WORKDIR }}/plan.bin | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-
-      - name: Store fresh plan.bin for the approved job (SANDBOX_FRESH_PLAN_ARTIFACT)
-        # Decision 277: guard-ROUTE on a workflow_dispatch acknowledge-and-retry (out-of-budget
-        # IAM/trust/destroy) -- hand the fresh plan.bin to gated-apply below through the private
-        # bucket the push route already uses, so the episode completes in THIS SAME dispatch after
-        # one Environment approval, instead of stranding (rec-3522/rec-3135/rec-2918). The write is
-        # create-only and the attempt number names a re-run's own object. The lifecycle rule
-        # dispatch-plan-expiry (terraform/personal/main.tf) gives the approval two days.
-        id: store_fresh_plan
-        if: success() && github.event_name == 'workflow_dispatch'
+      - name: Write the approval page
+        id: page
         env:
-          KEY: tfplan/dispatch/sandbox/${{ github.run_id }}-${{ github.run_attempt }}.bin
-        run: aws s3api put-object --bucket "$CONVERGENCE_BUCKET" --key "$KEY" --body "$WORKDIR/plan.bin" --if-none-match '*' >/dev/null && echo "key=$KEY" >> "$GITHUB_OUTPUT"
+          VERDICT: ${{ steps.guard.outputs.verdict }}
+        run: python3 -I scripts/ci/approval_page.py show --root terraform/personal --plan-json "$RUNNER_TEMP/plan.json" --verdict "$VERDICT" --out "$RUNNER_TEMP/page.md" >> "$GITHUB_OUTPUT"
 
-      - name: Write convergence record (always-run, red-on-failure)
-        id: record_write
-        # CD.35 5.5 integrity anchor: apply-identity-only write, ALWAYS-run so a failed apply writes
-        # red (never leaves a stale green that would defeat the precondition). The step itself is
-        # `if: always()`; it SKIPS the S3 write when the precondition refused, the guard routed, OR
-        # the subagent reviewer was STARVED (T2.39 / rec-2658 -- see below), so none of those cases
-        # overwrite/corrupt the record. green iff apply succeeded; red on any genuine non-success
-        # (plan/guard internal error/a dispatch REVISE/apply failure; a push REVISE routes, Decision 265). Guard BLOCK (exit 2 ->
-        # routed=true) is NOT a failure -- the record is not latched red on this path; the
-        # gated-apply job writes the record after the human-approved apply (Decision 55 anti-masking).
-        # Decision 154 / rec-2862: pre-apply-failure is the CLOSED-allow-list conjunction, computed
-        # INLINE (never via an aggregator) -- (a) the SOLE apply step reports 'skipped' (safety-
-        # critical: if it ran, infrastructure may have been mutated and the record must latch red)
-        # AND (b) one of {artifact_sha, tfvars, tf_init, build_ducklake, fetch_plan} reports
-        # 'failure'. `plan` and `guard`/`review` are deliberately EXCLUDED -- they must keep
-        # latching red (a plan failure, a fail-closed guard verdict, or a fail-closed reviewer
-        # REVISE are not infra errors).
-        if: always()
-        uses: ./.github/actions/write-convergence-record
-        with:
-          sha: ${{ github.sha }}
-          apply-outcome: ${{ steps.apply.outcome }}
-          refused: ${{ steps.precond.outputs.refused }}
-          dispatch-refused: ${{ steps.persona_gate.outputs.refused }}
-          routed: ${{ steps.guard.outputs.routed == 'true' || (github.event_name == 'push' && steps.review.outcome == 'success' && steps.review.outputs.outcome == 'revise') || steps.store_fresh_plan.outcome == 'success' }}
-          review-outcome: ${{ steps.review.outputs.outcome }}
-          review-step-outcome: ${{ steps.review.outcome }}
-          pre-apply-failure: >-
-            ${{ steps.apply.outcome == 'skipped' && (steps.artifact_sha.outcome == 'failure' || steps.tfvars.outcome == 'failure' || steps.tf_init.outcome == 'failure' || steps.build_ducklake.outcome == 'failure' || steps.fetch_plan.outcome == 'failure') }}
-          failed-step: >-
-            ${{ steps.artifact_sha.outcome == 'failure' && 'artifact_sha' || (steps.tfvars.outcome == 'failure' && 'tfvars' || (steps.tf_init.outcome == 'failure' && 'tf_init' || (steps.build_ducklake.outcome == 'failure' && 'build_ducklake' || (steps.fetch_plan.outcome == 'failure' && 'fetch_plan' || '')))) }}
-
-      - name: Best-effort post-merge SHA->PR wake
-        # CD.35 5.3 / Decision 76 (poll-free): the push event's workflow_run.pull_requests[] is
-        # empty, so resolve the originating PR from the merge commit SHA and comment to re-engage a
-        # held subscription. Decision 183: on a routed workflow_dispatch, resolve from the
-        # ACKNOWLEDGED RED COMMIT instead -- that is the PR humans are actually watching for this
-        # incident, not whatever merge happens to sit at github.sha when the dispatch runs.
-        # BEST-EFFORT ONLY (continue-on-error) -- the authoritative baseline is the
-        # next-planning-session record re-check; nothing depends on this wake. Skipped on refusal
-        # (no apply ran) and on an un-routed dispatch (no PR to notify).
-        if: ${{ always() && steps.precond.outputs.refused != 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && steps.guard.outputs.routed == 'true')) }}
-        continue-on-error: true
+      - name: Store the plan for the approved job
+        id: persist
+        working-directory: terraform/personal
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.event_name == 'push' && github.sha || github.event.inputs.acknowledge_red_commit }}
-          ROUTED: ${{ (github.event_name == 'push' && steps.review.outcome == 'success' && steps.review.outputs.outcome == 'revise') && 'revise' || steps.guard.outputs.routed }}
-          APPLY_OUTCOME: ${{ steps.apply.outcome }}
-          HEAD_SHA: ${{ github.sha }}
-        run: python3 -m scripts.ci.apply_wake --job apply-sandbox
+          KEY: tfplan/personal/apply/${{ github.run_id }}-${{ github.run_attempt }}.bin
+        # Create-only: no later write replaces a stored plan.
+        run: aws s3api put-object --bucket "$CONVERGENCE_BUCKET" --key "$KEY" --body plan.bin --if-none-match '*' >/dev/null && echo "key=$KEY" >> "$GITHUB_OUTPUT"
 
-      - name: Self-dispatch ci-rca on re-run failure (workflow_run re-run gap)
-        # PLAN-gated-apply-rca-trigger: ci-rca.yml triggers SOLELY on the workflow_run:
-        # [terraform-apply-sandbox] completed event, but GitHub does not reliably re-dispatch
-        # workflow_run-triggered workflows on a manual RE-RUN's completion (run_attempt >= 2) --
-        # the exact class of gap that left run 28379330706 (gated-apply, run_attempt=2) with zero
-        # RCA signal. Gated on run_attempt != '1' so the fresh-push attempt-1 path (already covered
-        # by workflow_run) never double-fires; force_rca is omitted so any residual overlap
-        # collapses via ci-rca's existing per-category commit-status dedup (Decision 74).
-        # failure()-only, runs after the record write -- never touches the plan/apply data path
-        # (Decision 77 no-TOCTOU preserved).
-        if: ${{ failure() && github.run_attempt != '1' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run ci-rca.yml -f run_id=${{ github.run_id }}
+      - name: Emit the plan digest
+        id: digest
+        working-directory: terraform/personal
+        run: echo "sha256=$(python3 -I "$GITHUB_WORKSPACE/scripts/ci/plan_digest.py" emit plan.bin)" >> "$GITHUB_OUTPUT"
+
+      - name: Show the page to the approver
+        id: summary
+        run: cat "$RUNNER_TEMP/page.md" >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------------
   # DuckLake artifacts job: pull_request ONLY, same-repo gated (Decision 238 cutover, rec-4637).
@@ -503,9 +200,14 @@ jobs:
     if: ${{ (github.event_name != 'workflow_dispatch' || github.actor != 'otl-workflow-dispatcher[bot]') && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    concurrency:
+      group: terraform-apply-plan-pr-${{ github.event.pull_request.number }}-ducklake-artifacts
+      cancel-in-progress: true
     permissions:
       id-token: write       # OIDC for the PR role
       contents: read
+    env:
+      MASK_AWS_ROLE_ID_ACCOUNT_PART: ${{ secrets.AWS_ROLE_ID_ACCOUNT_PART }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -562,14 +264,17 @@ jobs:
     if: ${{ (github.event_name != 'workflow_dispatch' || github.actor != 'otl-workflow-dispatcher[bot]') && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: terraform-apply-plan-pr-${{ github.event.pull_request.number }}-advisory-status
+      cancel-in-progress: true
     permissions:
       id-token: write     # OIDC for the PR role
       contents: read
       statuses: write     # post the advisory terraform-converged commit status
+    env:
+      MASK_AWS_ROLE_ID_ACCOUNT_PART: ${{ secrets.AWS_ROLE_ID_ACCOUNT_PART }}
     steps:
-      # Required for `python3 -m scripts.ci.convergence_advisory` below to resolve: this job
-      # previously had no checkout (it was two steps -- assume + inline body). scripts/ci/ has no
-      # __init__.py; the -m form works via PEP 420 from the repo root, but ONLY after checkout.
+      # Required for `python3 -m scripts.ci.convergence_advisory` below: the -m form resolves from the checkout's root.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: ./.github/actions/aws-region
@@ -603,58 +308,34 @@ jobs:
           OIDC_FAILED: ${{ steps.oidc_advisory.outcome != 'success' }}
         run: python3 -m scripts.ci.convergence_advisory --post
 
+
   # ---------------------------------------------------------------------------
-  # Gated-apply job: reachable on EITHER heal verb, when guard exits 2 (CD.35 Wave 3 / T2.22;
-  # Decision 183 widens the reach from post-merge push ONLY to also admit a guard-ROUTED
-  # workflow_dispatch acknowledge-and-retry).
-  #
-  # Triggered when apply-sandbox sets routed=true (guard exit 2: IAM/trust/destroy diff), on
-  # EITHER a push or a workflow_dispatch acknowledge-and-retry. Declares environment:
-  # tf-gated-apply so the job does NOT start until a required reviewer approves in GitHub Actions
-  # -- the Environment is the sole authorization boundary on both routes (Decision 92, Decision 183).
-  #
-  # Key invariants:
-  #   - No re-plan: applies the SAME plan.bin the guard inspected (Decision 77 no-TOCTOU) -- the
-  #     digest-verified saved plan.bin on push, the sha256-verified SANDBOX_FRESH_PLAN_ARTIFACT on
-  #     a routed dispatch (the two sources are mutually exclusive per run). A stale or corrupted
-  #     plan fails closed -> red convergence record -> ci-rca rec; recovery is the workflow_dispatch
-  #     acknowledge-and-retry path only.
-  #   - Always-run red-on-failure record write: a failed gated apply writes red (ci-rca files
-  #     a rec). Decision 55 / 72 anti-masking: nothing auto-remediates.
-  #   - NOT a PR required check (Decision 83 / T2.22): the gated-apply job is an out-of-band
-  #     apply path, not a merge gate. Adding it to required_status_checks would wedge the
-  #     autonomous fix-merge or be admin-bypassed.
-  #   - Trust: assumes agent-platform-github-ci-apply, which trusts this Environment only (terraform/bootstrap).
-  #   - Serialised by the shared concurrency group (cancel-in-progress: false): a pending
-  #     gated-apply approval holds the group, so later applies queue behind it. This is
-  #     correct (serialisation prevents plan.bin from going stale; applies must serialise on
-  #     shared tfstate). If an approval is abandoned, reject it in the GitHub Actions UI to
-  #     release the queue.
-  #   - Approval-window expiry: when the Environment approval window expires (GitHub default
-  #     30 days -- adequate for this workflow's cadence) the waiting job transitions to failure,
-  #     the workflow concludes failure, and the concurrency group releases normally. The
-  #     "waiting" state during the review window is NOT a failure.
-  #   - PLAN-gated-apply-rca-trigger: the workflow_run:[terraform-apply-sandbox] trigger that
-  #     ci-rca.yml relies on is NOT reliably re-dispatched on a manual RE-RUN's completion
-  #     (run_attempt >= 2) -- the normal way this job executes after Environment approval, and
-  #     also how an approval-window expiry concludes. The workflow_run trigger stays in place
-  #     for the fresh-push attempt-1 path; the job's own failure-path self-dispatch step
-  #     (below) is the reliable path for the re-run / expiry path (Decision 92 point 6).
+  # gated-apply: the one job that applies. It declares environment: tf-gated-apply, so it starts only after a required
+  # reviewer approves in GitHub Actions, and it checks that approval itself before it signs in (Decision 310).
+  #   - No re-plan: it applies the plan the preview job stored and showed. A stale or changed plan fails closed; the
+  #     heal is a dispatch on main, which plans again.
+  #   - Packages: built here after the approval. On a push the bytes must match the pull request's own upload, or
+  #     differ only by inputs that moved on main (rec-4372); a dispatch has nothing to compare with.
+  #   - Not a required check (Decision 83). An abandoned approval is rejected in the GitHub Actions UI, which
+  #     releases the queue; an expired one fails the run.
+  #   - ci-rca.yml's workflow_run trigger is not reliably re-dispatched on a re-run, so the last step dispatches it.
   # ---------------------------------------------------------------------------
   gated-apply:
-    needs: [apply-sandbox]
-    if: (github.event_name != 'workflow_dispatch' || github.actor != 'otl-workflow-dispatcher[bot]') && (always() && needs.apply-sandbox.result == 'success' && needs.apply-sandbox.outputs.routed == 'true')
+    needs: [preview]
+    if: (github.event_name != 'workflow_dispatch' || github.actor != 'otl-workflow-dispatcher[bot]') && needs.preview.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: tf-gated-apply
     permissions:
-      id-token: write       # OIDC for the apply role (same as apply-sandbox)
+      id-token: write       # OIDC for the apply role
       contents: read
       pull-requests: write  # best-effort post-merge wake comment
-      actions: write        # self-dispatch ci-rca on a re-run failure (workflow_run re-run gap)
+      actions: write        # the run listing for the order check; the ci-rca dispatch on a re-run failure
     env:
+      # The personal provider defaults profile = var.aws_profile, which a GitHub-hosted runner does not have.
       TF_VAR_aws_profile: ""
       WORKDIR: terraform/personal
+      MASK_AWS_ROLE_ID_ACCOUNT_PART: ${{ secrets.AWS_ROLE_ID_ACCOUNT_PART }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -666,6 +347,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REVIEWER_LOGINS: ${{ vars.TF_GITHUB_GATED_APPLY_REVIEWER_LOGINS }}
         run: python3 -I scripts/ci/environment_reviewer_preflight.py approvals --environment tf-gated-apply
+
+      - name: Refuse a second attempt, and a run that a newer run has overtaken
+        id: order
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci/approval_page.py order
 
       - uses: ./.github/actions/aws-region
 
@@ -690,156 +377,105 @@ jobs:
         with:
           python-version-file: '.python-version'
 
+      - name: Convergence precondition (refuse on red record -- sole hard block)
+        id: precond
+        env:
+          ACK: ${{ github.event.inputs.acknowledge_red_commit }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: bash scripts/ci/convergence_precondition.sh
+
       - name: Terraform init (S3 backend, sandbox)
         # id: tf_init is in the CLOSED pre-apply-failure allow-list (Decision 154 / rec-2862).
         id: tf_init
+        if: success()
         uses: ./.github/actions/terraform-init-retry
         with:
           working-directory: ${{ env.WORKDIR }}
 
       - name: Resolve DuckLake artifact sha (content-addressed key, T2.42 c3)
-        # Decision 183: this job is reachable on EITHER heal verb now, so it can no longer
-        # re-resolve the originating PR itself (a workflow_dispatch commit has none). Echo the
-        # SAME value apply-sandbox already resolved (PR head sha on push, github.sha on dispatch,
-        # which apply-sandbox's skip-assert build dual-wrote to lambda-packages/<sha>/* in the
-        # same run) -- the identical content-addressed sha the plan.bin (saved or fresh) was built
-        # against, so mode: fetch below resolves on every route.
         id: artifact_sha
         if: success()
-        run: echo "value=${{ needs.apply-sandbox.outputs.artifact_sha }}" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: bash scripts/ci/resolve_artifact_sha.sh >> "$GITHUB_OUTPUT"
 
-      - name: Fetch reviewed DuckLake lambda packages (no rebuild, Decision 154 / rec-2862)
+      - name: Build DuckLake lambda packages (rebuild before apply, rec-2512)
         id: build_ducklake
-        # This job sits behind an UNBOUNDED human-approval wait (tf-gated-apply Environment). A
-        # rebuild after that wait can resolve a dependency to a version published DURING the
-        # wait, producing bytes nobody reviewed -- the exact rec-2862 hit (pytz 2026.3.post1
-        # published between the PR's byte-identical assert and the human's approval). Fetch the
-        # already-reviewed per-sha artifacts instead and server-side copy them onto the fixed key
-        # (scripts/ci/ducklake_artifacts.py fetch_reviewed(), fail-closed on any missing per-sha
-        # object -- Decision 77 no-TOCTOU is preserved by the ORIGINAL PR-time assert plus this
-        # fetch's own fail-closed missing-object check, not by a repeated rebuild-assert here).
-        #
-        # rec-4372: fetch first reads lambda-packages/<artifact-sha>/superseded-by.json. Absent,
-        # the usual route, fetches from artifact-sha's own prefix as above. Present, it follows the
-        # pointer one hop to the merge sha the push run rebuilt from when the PR-time zips predated
-        # an input that moved on main -- identity there rests on that push run's input attribution,
-        # not on a byte match against the PR-time assert.
+        # Terraform reads no local zip (the configuration addresses code by s3_key), so the packages are rebuilt and
+        # uploaded here. On a push the rebuilt zips must be byte-identical to the pull request's own upload
+        # (lambda-packages/pr/<sha>/, rec-6662) before they are uploaded; a difference that tracked inputs moved on
+        # main explain still applies (rec-4372, scripts/ci/ducklake_artifacts.py), any other fails closed.
         if: success()
         uses: ./.github/actions/build-ducklake-artifacts
         with:
-          mode: fetch
+          mode: ${{ github.event_name == 'push' && 'assert' || 'skip-assert' }}
           artifact-sha: ${{ steps.artifact_sha.outputs.value }}
 
-      - name: Fetch fresh plan.bin (SANDBOX_FRESH_PLAN_ARTIFACT handoff)
-        # Decision 277: the guard-ROUTEd workflow_dispatch's fresh re-plan was stored by
-        # apply-sandbox above -- fetch the SAME plan.bin by the key it emitted. An expired or missing
-        # object fails the job; the heal is a new acknowledge-and-retry dispatch.
-        id: fetch_fresh_plan
-        if: needs.apply-sandbox.outputs.fresh_plan_pending == 'true'
+      - name: Fetch the plan the page was written for
+        id: fetch_plan
+        # The object the preview job of this run stored; never a re-plan.
+        if: success()
         env:
-          KEY: ${{ needs.apply-sandbox.outputs.fresh_plan_key }}
+          KEY: ${{ needs.preview.outputs.plan_key }}
         run: aws s3api get-object --bucket "$CONVERGENCE_BUCKET" --key "$KEY" "$WORKDIR/plan.bin" >/dev/null
 
-      - name: Verify downloaded fresh plan.bin sha256 (SANDBOX_FRESH_PLAN_ARTIFACT sha256 download-side VERIFY)
-        # Decision 183, symmetric with apply-sandbox's EMIT: re-derive the file's sha256 here
-        # and compare against the job output it emitted, so byte-integrity across the job boundary
-        # is independently checkable, not merely "an object was fetched".
-        id: verify_fresh_plan_sha256
-        if: needs.apply-sandbox.outputs.fresh_plan_pending == 'true'
+      - name: Refuse a plan other than the one shown
+        id: same_plan
+        if: success()
         working-directory: ${{ env.WORKDIR }}
         env:
-          FRESH_PLAN_SHA256: ${{ needs.apply-sandbox.outputs.fresh_plan_sha256 }}
-        run: python3 "$GITHUB_WORKSPACE/scripts/ci/verify_plan_sha256.py" --label SANDBOX_FRESH_PLAN_ARTIFACT --plan plan.bin
+          FRESH_PLAN_SHA256: ${{ needs.preview.outputs.plan_sha256 }}
+        run: python3 "$GITHUB_WORKSPACE/scripts/ci/verify_plan_sha256.py" --label SHOWN_PLAN --plan plan.bin && terraform show -json plan.bin > plan.json
 
-      - name: Fetch saved plan from S3 (gated-apply path, T2.22)
-        # Resolve the PR (number + head sha) from the merge commit and fetch the content-addressed
-        # plan.bin from S3 (DEP-07 c3), digest-verified (DEP-07 c2). Same logic as apply-sandbox's
-        # "Fetch saved plan" step. No re-plan -- applies the guard-inspected plan verbatim (Decision
-        # 77 no-TOCTOU). No plan.json needed here (no re-guard in this job). Decision 183: skipped
-        # when the SANDBOX_FRESH_PLAN_ARTIFACT above already supplied plan.bin -- the two plan
-        # sources stay mutually exclusive, and this push-only path never runs on a dispatch.
-        # id: fetch_plan is in the CLOSED pre-apply-failure allow-list (Decision 154 / rec-2862).
-        id: fetch_plan
-        if: needs.apply-sandbox.outputs.fresh_plan_pending != 'true' && github.event_name == 'push'
-        uses: ./.github/actions/fetch-saved-plan
+      - name: Deterministic apply guard (fail-closed on an internal error)
+        id: guard
+        # Exit 0 and exit 2 are the verdict the page shows; exit 1 fails the job and the record turns red.
+        if: success()
+        uses: ./.github/actions/deterministic-guard
         with:
-          resolve-from-sha: ${{ github.sha }}
-          produce-plan-json: 'false'
           working-directory: ${{ env.WORKDIR }}
+
+      - name: Refuse a page other than the one shown
+        id: same_page
+        if: success()
+        env:
+          PAGE_SHA256: ${{ needs.preview.outputs.page_sha256 }}
+          VERDICT: ${{ steps.guard.outputs.routed == 'true' && 'BLOCKED' || 'PASS' }}
+        run: python3 -I scripts/ci/approval_page.py check --root "$WORKDIR" --plan-json "$WORKDIR/plan.json" --verdict "$VERDICT"
 
       - name: Terraform apply (gated -- plan.bin verbatim, no re-plan)
         id: apply
-        # Applies the exact plan.bin the guard inspected -- on push, the same plan.bin the
-        # trusted plan job showed on the originating PR; on a routed workflow_dispatch, the
-        # SANDBOX_FRESH_PLAN_ARTIFACT this run's apply-sandbox job planned, guard-routed, and
-        # uploaded (Decision 183). Human approval via tf-gated-apply Environment is the
-        # authorization on EITHER route. No re-plan after approval (Decision 77 no-TOCTOU). A
-        # stale or corrupted plan fails closed -> record write below sets red -> ci-rca rec files.
-        # Recovery: workflow_dispatch acknowledge-and-retry path only.
-        #
-        # Wrapped via scripts/ci/stale_plan_signature.py's --wrap mode (Decision 59 scope
-        # discipline -- no new delegate script; the wrapped command stays literal, real argv in
-        # this run: text, satisfying structural guards that inspect it, e.g.
-        # validate_dispatch_gated_apply_topology.py's invariant (ii)): the wrapper runs terraform
-        # apply as a subprocess, re-emits its stderr, preserves its exit code as this step's own
-        # (steps.apply.outcome is unchanged for every other reader), and on a DEP-10 stale-plan
-        # stderr match emits a distinguishable PLAN_STALE_CONCURRENT_WRITER ::error:: marker
-        # (diagnostic only; this is a Decision 55/154 anti-masking guard -- it must never be
-        # folded into Decision 154's pre-apply-failure allow-list below) so ci-rca gets a stable
-        # signature instead of a generic failure_category=unknown. FAILS CLOSED exactly as before
-        # this wrapper existed -- no same-run fresh-replan fallthrough is added. A silent
-        # post-approval re-plan-and-apply at this human-gated site would violate Decision 92's
-        # Environment-gates-execution security model (approval was granted for specific reviewed
-        # content); recovery stays the workflow_dispatch acknowledge-and-retry path only.
+        # The wrapper (scripts/ci/stale_plan_signature.py --wrap) keeps terraform's exit code and, on a stale-plan
+        # error, prints the PLAN_STALE_CONCURRENT_WRITER marker for ci-rca. It never re-plans.
         if: success()
         working-directory: ${{ env.WORKDIR }}
         run: bash "$GITHUB_WORKSPACE/scripts/ci/neon_api_key.sh" run -- python3 "$GITHUB_WORKSPACE/scripts/ci/stale_plan_signature.py" --wrap -- terraform apply -input=false -lock-timeout=120s plan.bin
 
-      - name: Drift guard (refuse green over a post-route drift red)
+      - name: Drift guard (refuse green over a drift red that arrived during the apply)
         id: drift_guard
         if: steps.apply.outcome == 'success'
+        env:
+          CHECKED_AT: ${{ steps.precond.outputs.checked_at }}
         run: |
           RC=0; REC_JSON=$(aws s3 cp "s3://${CONVERGENCE_BUCKET}/${CONVERGENCE_KEY}" - 2>"$RUNNER_TEMP/drift_guard.err") || RC=$?
           RC="$RC" REC_JSON="$REC_JSON" ERR_FILE="$RUNNER_TEMP/drift_guard.err" python3 -m scripts.ci.convergence_classify --drift-guard
 
       - name: Write convergence record (always-run, red-on-failure)
         id: record_write
-        # Reuses the T2.20 always-run red-on-failure record write. apply-identity-only write.
-        # A failed gated apply writes red -> ci-rca files a source=ci_rca rec (Decision 55/72).
-        # Recovery: dispatch-ack path (naming the red commit or rec-id) after rec review -- nothing
-        # auto-remediates. plan_sha: sha256 of the applied plan.bin (same convention as apply-sandbox
-        # push path; proves the saved plan -- not a re-plan -- was applied).
-        #
-        # No convergence-record precondition check here (unlike apply-sandbox's hard-block at Step 1):
-        # the shared concurrency group (cancel-in-progress: false) serializes the CD applies on the
-        # same tfstate. The drift workflow is OUTSIDE that group, so a drift red can arrive during the
-        # approval wait: the drift_guard step above refuses the green write in that case (fail-closed,
-        # Decision 92 pt 2) and the heal is acknowledge-and-retry (Decision 183).
-        #
-        # Red-write dependency (VP10, 2026-06-22): this step writes the red record using the SAME
-        # OIDC apply-role creds configured in the "Configure AWS credentials" step. If the failure
-        # occurs AT OR BEFORE that creds step (e.g. the OIDC trust regresses, as VP9 first found),
-        # this step cannot reach S3 ("Unable to locate credentials") and the record stays at its
-        # prior value rather than going red. Failures AT the apply stage (creds already configured)
-        # DO red the record here as intended.
-        #
-        # PLAN-gated-apply-rca-trigger (repairs the VP10 backstop clause above): the pre-creds
-        # backstop is NOT solely the workflow_run trigger -- confirmed run 28379330706 (run_attempt
-        # 2, a normal post-approval re-run) failed and produced zero ci-rca signal because GitHub
-        # does not reliably re-dispatch workflow_run-triggered workflows on a re-run's completion.
-        # The job's own failure-path self-dispatch step (below, gated on run_attempt != '1') is the
-        # reliable backstop for the re-run path; workflow_run remains the attempt-1 path.
-        #
-        # Decision 154 / rec-2862: pre-apply-failure is the CLOSED-allow-list conjunction, computed
-        # INLINE -- (a) the SOLE apply step reports 'skipped' AND (b) one of {artifact_sha, tf_init,
-        # build_ducklake, fetch_plan} reports 'failure' (no tfvars step in this job -- the applied
-        # plan.bin is self-contained and needs no -var-file).
+        # Green iff the apply succeeded and the drift guard did not refuse; red on any other failure once the
+        # precondition has passed. Skipped, without overwriting, when the precondition refused. A failure at or before
+        # the sign-in leaves no credential for this write; ci-rca still fires on the failed run.
+        # Decision 154 / rec-2862: pre-apply-failure is the CLOSED-allow-list conjunction, computed INLINE -- the SOLE
+        # apply step reports 'skipped' AND one of {artifact_sha, tf_init, build_ducklake, fetch_plan} reports 'failure'.
+        # same_plan, guard and same_page are deliberately not in it: they keep latching red.
         if: always()
         uses: ./.github/actions/write-convergence-record
         with:
           sha: ${{ github.sha }}
           apply-outcome: ${{ steps.apply.outcome }}
-          refused: ${{ steps.apply.outcome == 'success' && steps.drift_guard.outputs.refused != 'false' }}
+          refused: ${{ steps.precond.outputs.refused == 'true' || (steps.apply.outcome == 'success' && steps.drift_guard.outputs.refused != 'false') }}
           working-directory: ${{ env.WORKDIR }}
           review-step-outcome: ""
           pre-apply-failure: >-
@@ -848,12 +484,9 @@ jobs:
             ${{ steps.artifact_sha.outcome == 'failure' && 'artifact_sha' || (steps.tf_init.outcome == 'failure' && 'tf_init' || (steps.build_ducklake.outcome == 'failure' && 'build_ducklake' || (steps.fetch_plan.outcome == 'failure' && 'fetch_plan' || ''))) }}
 
       - name: Best-effort post-merge SHA->PR wake
-        # Best-effort wake to re-engage a held subscription after the gated apply completes.
-        # Same poll-free pattern as apply-sandbox (Decision 76). Decision 183: resolve the PR from
-        # the ACKNOWLEDGED RED COMMIT on a routed dispatch (the incident PR humans are watching),
-        # push's merge commit SHA otherwise -- same split as apply-sandbox's wake step. The
-        # authoritative baseline is the next-planning-session convergence-record re-check.
-        if: always()
+        # Decision 76 (poll-free): a comment on the pull request of the push's merge commit, or of the acknowledged
+        # red commit on a dispatch. Nothing depends on it. Skipped when the approval, order or precondition check refused.
+        if: ${{ always() && steps.order.outcome == 'success' && steps.precond.outputs.refused != 'true' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -861,18 +494,12 @@ jobs:
           SHA: ${{ github.event_name == 'push' && github.sha || github.event.inputs.acknowledge_red_commit }}
           APPLY_OUTCOME: ${{ steps.apply.outcome == 'success' && steps.drift_guard.outputs.refused != 'false' && 'refused' || steps.apply.outcome }}
           HEAD_SHA: ${{ github.sha }}
-          ROUTE_REASON: ${{ steps.drift_guard.outputs.route_reason }}
         run: python3 -m scripts.ci.apply_wake --job gated-apply
 
       - name: Self-dispatch ci-rca on re-run failure (workflow_run re-run gap)
-        # PLAN-gated-apply-rca-trigger: confirmed run 28379330706 (gated-apply, run_attempt=2)
-        # failed with zero RCA signal -- ci-rca.yml's workflow_run:[terraform-apply-sandbox]
-        # trigger is not reliably re-dispatched on a re-run's completion, and this job's normal
-        # execution mode (post-approval) IS a re-run (run_attempt >= 2), as is an approval-window
-        # expiry conclusion. Gated on run_attempt != '1' for parity with apply-sandbox's
-        # self-dispatch; force_rca is omitted so any residual overlap collapses via ci-rca's
-        # existing per-category commit-status dedup (Decision 74). failure()-only, after the
-        # record write -- never touches the plan/apply data path (Decision 77 no-TOCTOU preserved).
+        # ci-rca.yml's workflow_run trigger is not reliably re-dispatched when a re-run completes, so a refused second
+        # attempt is reported from here. An approved job runs as attempt 1, which workflow_run covers; ci-rca's
+        # commit-status dedup (Decision 74) collapses any overlap.
         if: ${{ failure() && github.run_attempt != '1' }}
         env:
           GH_TOKEN: ${{ github.token }}

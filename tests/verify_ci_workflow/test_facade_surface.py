@@ -37,13 +37,6 @@ _NAME_TO_DEFINING_SUBMODULE = {
     "_check_ci_rca_fetch_classification": _ci_rca,
     "_check_apply_rca_fallback": _apply,
     "_check_terraform_apply_concurrency": _apply,
-    "_RECOVERY_FALLTHROUGH_STEP_IDS": _apply,
-    "_RECOVERY_FRESH_PLAN_SIGNAL": _apply,
-    "_RECOVERY_LEGACY_STALE_SIGNAL": _apply,
-    "_RECOVERY_STALE_DETECTION_MARKERS": _apply,
-    "_RECOVERY_FRESH_PLAN_PENDING": _apply,
-    "_RECOVERY_FRESH_PLAN_NOT_PENDING": _apply,
-    "_recovery_step_body": _apply,
     "_check_recovery_workflow_topology": _apply,
     "_COMMANDS": _cli,
     "main": _cli,
@@ -51,8 +44,8 @@ _NAME_TO_DEFINING_SUBMODULE = {
 
 
 class TestFacadeSurface:
-    def test_name_to_defining_submodule_map_covers_all_37_names(self) -> None:
-        assert len(_NAME_TO_DEFINING_SUBMODULE) == 37
+    def test_name_to_defining_submodule_map_covers_all_30_names(self) -> None:
+        assert len(_NAME_TO_DEFINING_SUBMODULE) == 30
         assert set(_NAME_TO_DEFINING_SUBMODULE) == set(facade.__all__)
 
     def test_every_all_entry_resolves_through_the_facade(self) -> None:

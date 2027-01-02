@@ -8,16 +8,9 @@ keeps working unchanged.
 from __future__ import annotations
 
 from scripts.verify_ci_workflow._apply import (
-    _RECOVERY_FALLTHROUGH_STEP_IDS,
-    _RECOVERY_FRESH_PLAN_NOT_PENDING,
-    _RECOVERY_FRESH_PLAN_PENDING,
-    _RECOVERY_FRESH_PLAN_SIGNAL,
-    _RECOVERY_LEGACY_STALE_SIGNAL,
-    _RECOVERY_STALE_DETECTION_MARKERS,
     _check_apply_rca_fallback,
     _check_recovery_workflow_topology,
     _check_terraform_apply_concurrency,
-    _recovery_step_body,
 )
 from scripts.verify_ci_workflow._blocking import _check_validate_blocks
 from scripts.verify_ci_workflow._ci_rca import (
@@ -53,12 +46,6 @@ __all__ = [
     "_COMMANDS",
     "_MODULE_INVOCATION_RE",
     "_PATTERN_MATCHING_CONSTRUCT_RE",
-    "_RECOVERY_FALLTHROUGH_STEP_IDS",
-    "_RECOVERY_FRESH_PLAN_NOT_PENDING",
-    "_RECOVERY_FRESH_PLAN_PENDING",
-    "_RECOVERY_FRESH_PLAN_SIGNAL",
-    "_RECOVERY_LEGACY_STALE_SIGNAL",
-    "_RECOVERY_STALE_DETECTION_MARKERS",
     "_REQUIRED_CI_RCA_WORKFLOWS",
     "_admits_pull_request",
     "_assert_runtime_lock",
@@ -83,6 +70,5 @@ __all__ = [
     "_is_truthy_concurrency_flag",
     "_load",
     "_read_ci_rca_authority_sources",
-    "_recovery_step_body",
     "main",
 ]

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Deterministic guard for the sandbox apply pipeline (Decision 77).
 
-Parses `terraform show -json <planfile>` output and decides whether the approved apply-sandbox job may
-apply the plan itself or a second approval must follow. The guard is the fail-closed plan-CONTENT control
-(Decision 77 / CD.35): with a subagent plan review it informs the operator's approval, which every apply
-waits for (Decision 329). Branch protection is now active (main-protection ruleset, Decision 83 / CD.20)
-but deliberately non-wedging -- the guard + review remain the content check. It MUST fail closed.
+Parses `terraform show -json <planfile>` output and gives the verdict the approval page shows: PASS or
+BLOCKED. The guard is the fail-closed plan-CONTENT control (Decision 77 / CD.35): it informs the operator's
+one approval, which every apply waits for, and never decides who applies. Branch protection is active
+(main-protection ruleset, Decision 83 / CD.20) but deliberately non-wedging, so a plan's content is checked by this
+guard, by the Terraform reviewer on the pull request and by that approval. It MUST fail closed.
 
 Exit codes (consumed by .github/workflows/terraform-apply-sandbox.yml):
   0  plan is safe: only create / update / no-op / read on non-IAM resources, no trust diffs, and
@@ -189,7 +189,7 @@ def _classify_iam_change(change_entry: dict, budget: Optional[dict]) -> bool:
     budget-v2 in_budget_managed_role_prefix (a boundary-carrying agent-platform-* prefix) and falls
     back to the v1 enumerated in_budget_managed_roles when no prefix is present (fail-safe on a
     rollback to a v1 budget). The apply role itself is ALWAYS self-excluded -- the widened prefix
-    matches agent-platform-github-ci-apply, so an inline-policy write on it routes to gated-apply
+    matches agent-platform-github-ci-apply, so an inline-policy write on it is BLOCKED
     (guard-side counterpart to github_ci_apply.tf's DenySelfInlinePolicyWrite). Missing budget or
     missing role attribute returns False (fail-closed). This widens the in-budget predicate to read
     the v2 budget shape; it adds no new classification stage and retains fail-closed control theory.

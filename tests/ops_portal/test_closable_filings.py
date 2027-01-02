@@ -55,7 +55,7 @@ def _steps(path: Path) -> list[str]:
 
 def test_every_workflow_filing_is_closable() -> None:
     filings = [(path.name, *f) for path in sorted(WORKFLOWS.glob("*.yml")) for run in _steps(path) for f in step_filings(run)]
-    assert {source for _name, source, _value in filings} >= {"tf_drift", "reconcile_starved", "ci_rca"}
+    assert {source for _name, source, _value in filings} >= {"tf_drift", "ci_rca"}
     assert sum(source == "tf_drift" for _name, source, _value in filings) == 4
     texts = [path.read_text(encoding="utf-8") for path in WORKFLOWS.glob("*.yml")]
     assert not any("scripts.convergence_health --assert-record" in text for text in texts), "read it with registered_probe"

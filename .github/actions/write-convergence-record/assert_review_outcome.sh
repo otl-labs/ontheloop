@@ -13,7 +13,7 @@
 # Contract, driven from two env vars set by the caller (action.yml):
 #   REVIEW_STEP_OUTCOME  the calling job's `steps.review.outcome` (GitHub's own per-step
 #                        conclusion) -- "" when the caller passes no review-step-outcome input
-#                        (the guard-routed and gated-apply call sites, which run no review step).
+#                        (the gated-apply call site, which runs no review step).
 #   REVIEW_OUTCOME       the calling job's review verdict output (proceed|revise|starved|"").
 #
 # When REVIEW_STEP_OUTCOME is "success" or "failure" (the review step RAN), REVIEW_OUTCOME must be

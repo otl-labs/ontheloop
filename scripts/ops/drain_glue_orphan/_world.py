@@ -42,8 +42,8 @@ def assert_workflow_invariants(repo_root: Path = _ROOT) -> None:
     """Parse (never grep/substring) the two workflow YAMLs + authority_budget.json for the four
     facts this drain's routing depends on. A substring test for "aws_iam_role" against
     in_budget_resource_types INVERTS the verdict (matches the aws_iam_role_policy prefix); a
-    file-level grep for event_name false-positives on reconcile.yml's own comment about
-    apply-sandbox. Raises WorldMovedError naming every violated invariant, never silently."""
+    file-level grep for event_name false-positives on an expression of another step. Raises
+    WorldMovedError naming every violated invariant, never silently."""
     apply_sandbox = yaml.safe_load((repo_root / _APPLY_SANDBOX_WORKFLOW_REL).read_text(encoding="utf-8"))
     reconcile_wf = yaml.safe_load((repo_root / _RECONCILE_WORKFLOW_REL).read_text(encoding="utf-8"))
     budget = json.loads((repo_root / _AUTHORITY_BUDGET_REL).read_text(encoding="utf-8"))
@@ -56,21 +56,21 @@ def assert_workflow_invariants(repo_root: Path = _ROOT) -> None:
             "(a) terraform-apply-sandbox.yml gated-apply is still push-gated; the dispatch-routed gated apply is unreachable"
         )
 
-    gar_if = str(reconcile_wf.get("jobs", {}).get("gated-apply-reconcile", {}).get("if", ""))
-    if "github.event_name == 'push'" in gar_if:
-        violations.append("(b) reconcile.yml gated-apply-reconcile now carries a push condition")
+    resolve_if = str(reconcile_wf.get("jobs", {}).get("resolve-target", {}).get("if", ""))
+    if "github.event_name == 'push'" in resolve_if:
+        violations.append("(b) reconcile.yml resolve-target now carries a push condition")
 
     in_budget_types = budget.get("in_budget_resource_types", [])
     if "aws_iam_role" in in_budget_types:
         violations.append("(c) authority_budget.json in_budget_resource_types now exact-lists aws_iam_role")
 
-    apply_steps = apply_sandbox.get("jobs", {}).get("apply-sandbox", {}).get("steps", [])
-    checkout = apply_steps[0] if apply_steps else {}
+    preview_steps = apply_sandbox.get("jobs", {}).get("preview", {}).get("steps", [])
+    checkout = preview_steps[0] if preview_steps else {}
     if "ref" in (checkout.get("with") or {}):
-        violations.append("(d) apply-sandbox's checkout step now pins a ref:")
-    fresh_plan: dict[str, Any] = next((s for s in apply_steps if s.get("id") == "plan"), {})
-    if "github.event_name == 'workflow_dispatch'" not in str(fresh_plan.get("if", "")):
-        violations.append("(d) apply-sandbox's fresh-plan step is no longer gated on workflow_dispatch")
+        violations.append("(d) preview's checkout step now pins a ref:")
+    fresh_plan: dict[str, Any] = next((s for s in preview_steps if s.get("id") == "plan"), {})
+    if not fresh_plan or "if" in fresh_plan:
+        violations.append("(d) preview's plan step is missing or conditional, so a dispatch may not plan fresh")
 
     if violations:
         raise WorldMovedError("world has moved -- re-assess: " + "; ".join(violations))

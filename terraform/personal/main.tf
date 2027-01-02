@@ -11,15 +11,11 @@
 # never a committed literal (PLAN Step 11b parameterisation invariant).
 # Retired-resource state reconciliation for this root is governed by Decision 178 clause 4 (docs/DECISIONS.md).
 #
-# Draining a retired address never uses `terraform state rm`: a destroy always routes the
-# deterministic guard to terraform-apply-sandbox's gated-apply job (the tf-gated-apply human
-# approval). Two heal verbs reach it (Decision 183): the push-triggered run from merging a PR that
-# touches this root applies the saved, digest-verified plan.bin; a workflow_dispatch
-# acknowledge-and-retry run plans fresh at main HEAD and hands that plan.bin to gated-apply through
-# the private bucket (tfplan/dispatch/, sha256-verified, the SANDBOX_FRESH_PLAN_ARTIFACT hand-off)
-# -- the only path that also clears a red record.
-# Reconcile cannot substitute: it replays the saved plan.bin for the red commit, which stops
-# rendering once config drops a provider that plan still references.
+# Draining a retired address never uses `terraform state rm`: a destroy is listed first, as a delete, on the
+# approval page of terraform-apply-sandbox's run and is applied by its gated-apply job after the one
+# tf-gated-apply approval. A push that merges a PR touching this root and a workflow_dispatch
+# acknowledge-and-retry run both plan main and apply exactly that plan; the dispatch is the only path that
+# also clears a red record.
 
 # Provider, backend and terraform {} blocks live in providers.tf (main-only, Decision 238 cl.3).
 
@@ -277,7 +273,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "data_lake" {
   # Build packages (rec-4729): each main build overwrites the fixed keys under lambda-packages/, and the overwritten
   # copy stays as a noncurrent version. Nothing reads a package by version id (no s3_object_version, no version listing),
   # so those versions expire 30 days after they are overwritten. Current objects never expire here: the fixed keys
-  # Terraform's s3_key values name, the per-commit copies an approved apply fetches (rec-7720 owns their expiry) and
+  # Terraform's s3_key values name, the per-commit copies (rec-7720 owns their expiry) and
   # pull-request uploads. The window is this rule's own and is pinned by test_lambda_packages_retention.py.
   rule {
     id     = "lambda-packages-noncurrent-reclaim"
@@ -324,7 +320,8 @@ resource "aws_s3_bucket_lifecycle_configuration" "data_lake" {
     }
   }
 
-  # A stored plan file is readable for the two days its approval may take; a later approval fails closed at the fetch.
+  # No run writes under this prefix now (Decision 339); the rule clears what an older run left.
+  # Apply runs store their plans under tfplan/personal/apply/, and no rule expires tfplan/personal/ yet: rec-6608.
   rule {
     id     = "dispatch-plan-expiry"
     status = "Enabled"

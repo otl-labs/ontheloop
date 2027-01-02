@@ -107,7 +107,7 @@ def _codeowners() -> str:
 
 
 def test_build_and_deploy_paths_need_the_owners_review() -> None:
-    assert {"scripts/ci/deploy_gate.py", "scripts/ci/reconcile_target.py", "scripts/build_lambda_deploy.py"} <= _scripts()
+    assert {"scripts/ci/deploy_gate.py", "scripts/ci/approval_page.py", "scripts/build_lambda_deploy.py"} <= _scripts()
     assert _unowned(_codeowners()) == []
 
 
@@ -117,8 +117,8 @@ def test_build_and_deploy_paths_need_the_owners_review() -> None:
         ("/.github/workflows/ ", ".github/workflows/ci.yml"),
         ("/.github/actions/ ", ".github/actions/deterministic-guard/action.yml"),
         ("/terraform/personal/oidc*.tf ", "terraform/personal/oidc_ci_roles.tf"),
-        ("/scripts/ci/reconcile_target.py ", "scripts/ci/reconcile_target.py"),
-        ("/scripts/ci/review_verdict.py ", "scripts/ci/review_verdict.py"),
+        ("/scripts/ci/convergence_precondition.sh ", "scripts/ci/convergence_precondition.sh"),
+        ("/scripts/ci/approval_page.py ", "scripts/ci/approval_page.py"),
         ("/scripts/ci/ducklake_inputs.py ", "scripts/ci/ducklake_inputs.py"),
         ("/scripts/ci/deploy_gate.py ", "scripts/ci/deploy_gate.py"),
         ("/scripts/build_lambda*.py ", "scripts/build_lambda_deploy.py"),

@@ -19,7 +19,7 @@ tests/checks/ci_guards/test__workflow_shell_bodies.py.
 
 Key grammar is `"<workflow-rel-path>::<job-id>::<step-id | name-slug | positional-index>"`, which
 deliberately diverges from composite R3's `"<action-rel-dir>::<step-id>"`: workflow jobs are long
-(reconcile.yml's apply-reconcile job alone carries 26 steps) and most of their steps declare no
+(terraform-apply-sandbox.yml's gated-apply job alone carries 21 steps) and most of their steps declare no
 `id`, so a purely positional scheme would renumber every subsequent key in a job whenever an
 unrelated step was inserted. Field semantics live in docs/contracts/composite-action-shape.yaml
 and docs/contracts/marker-grammar.yaml (Decision 86/127 routing), never restated here.

@@ -356,8 +356,6 @@ def test_push_and_user_dispatch_run_under_python_without_yaml(tmp_path, env, mon
 
 GATE_WORKFLOWS = (
     ".github/workflows/subagent-review-smoke.yml",
-    ".github/workflows/terraform-apply-sandbox.yml",
-    ".github/workflows/reconcile.yml",
     ".github/workflows/ci-rca.yml",
 )
 

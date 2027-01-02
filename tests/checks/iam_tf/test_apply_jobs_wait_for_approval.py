@@ -66,7 +66,9 @@ def _unreadable(root: Path) -> list[str]:
 
 
 def test_every_apply_job_runs_in_the_approval_environment() -> None:
-    assert len(_apply_jobs(ROOT)) >= 6
+    jobs = _apply_jobs(ROOT)
+    assert "terraform-apply-sandbox.yml:gated-apply" in jobs and len(jobs) >= 3
+    assert not any(name.startswith("reconcile.yml:") for name in jobs)
     assert _unapproved(ROOT) == []
     for name, job in _apply_jobs(ROOT).items():
         runs = [str(step.get("run", "")) for step in job["steps"]]

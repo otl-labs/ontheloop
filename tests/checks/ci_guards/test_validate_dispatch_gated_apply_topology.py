@@ -1,393 +1,279 @@
-"""Tests for validate_dispatch_gated_apply_topology() -- terraform-apply-sandbox.yml's
-dispatch-reachable gated-apply topology guard (Decision 183; rec-2918 part (c)).
-
-Pass-path fixture is the REAL committed workflow (never an inline stand-in, so a future edit that
-quietly drifts the real file is caught here too). Every negative deep-copies that real parsed
-workflow and mutates exactly one invariant-relevant field, then patches this module's own `_load`
-binding to return the mutated dict -- so each negative isolates to its own invariant's failure
-label and never trips a sibling invariant by accident -- except invariant (xiii), which reads
-reconcile.yml and the action file through the same `_load`, so under the single-return-value `_run`
-the sandbox dict stands in for both and every existing negative also fails (xiii); that is expected,
-not a regression. TestRevisePathInvariants patches `_load` per path instead.
-"""
+"""The one-approval topology guard passes on the real workflows and refuses each way of leaving the shape."""
 
 from __future__ import annotations
 
 import copy
-from unittest.mock import patch
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml
 
-from scripts.checks import _common, registry
-from scripts.checks.ci_guards.validate_dispatch_gated_apply_topology import validate_dispatch_gated_apply_topology
-from scripts.verify_ci_workflow import _load
+from scripts.checks.ci_guards import validate_dispatch_gated_apply_topology as guard
 
-_MODULE = "scripts.checks.ci_guards.validate_dispatch_gated_apply_topology"
-_WORKFLOW_REL_PATH = ".github/workflows/terraform-apply-sandbox.yml"
-
-
-def _real_workflow() -> dict:
-    return _load(str(_common.ROOT / _WORKFLOW_REL_PATH))
+ROOT = Path(__file__).resolve().parents[3]
+SANDBOX, RECONCILE = "terraform-apply-sandbox.yml", "reconcile.yml"
 
 
-def _run(data: dict) -> list[str]:
-    with patch(f"{_MODULE}._load", return_value=data):
-        failed: list[str] = []
-        validate_dispatch_gated_apply_topology(failed)
-    return failed
+def _load(name: str) -> dict[str, Any]:
+    return yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
 
 
-def _job_step(data: dict, job: str, step_id: str) -> dict:
-    return next(step for step in data["jobs"][job]["steps"] if step.get("id") == step_id)
+def _step(workflow: dict[str, Any], job: str, step_id: str) -> dict[str, Any]:
+    return next(step for step in workflow["jobs"][job]["steps"] if step.get("id") == step_id)
 
 
-def _pre_fix_shape() -> dict:
-    """Deep-copy the real parsed workflow and rebuild the EXACT pre-fix shape gated-apply carried
-    before Decision 183: its `if` regains the push conjunct that made a guard-ROUTED
-    workflow_dispatch structurally unreachable (rec-2918's dispatch-vs-push deadlock). This is the
-    LOAD-BEARING negative -- it must fail invariant (i) and nothing else."""
-    data = copy.deepcopy(_real_workflow())
-    gated_if = str(data["jobs"]["gated-apply"]["if"])
-    data["jobs"]["gated-apply"]["if"] = f"{gated_if} && github.event_name == 'push'"
-    return data
+def _move(workflow: dict[str, Any], job: str, step_id: str, before: str) -> None:
+    steps = workflow["jobs"][job]["steps"]
+    step = _step(workflow, job, step_id)
+    steps.remove(step)
+    steps.insert(steps.index(_step(workflow, job, before)), step)
 
 
-class TestPassPath:
-    def test_passes_against_the_real_committed_workflow(self) -> None:
-        failed: list[str] = []
-        validate_dispatch_gated_apply_topology(failed)
-        assert failed == []
-
-    def test_registered_in_pre_sequence(self) -> None:
-        names = {step.name for step in registry.pre_sequence()}
-        assert "validate_dispatch_gated_apply_topology" in names
-
-    def test_examined_count_is_eight_topology_invariants(self) -> None:
-        with registry.outcome_scope("validate_dispatch_gated_apply_topology"):
-            failed: list[str] = []
-            validate_dispatch_gated_apply_topology(failed)
-        declaration = registry.pop_declaration()
-        assert declaration is not None
-        assert declaration.kind == "examined"
-        assert declaration.count == 13
-        assert declaration.unit == "topology_invariants"
+def _drop(workflow: dict[str, Any], job: str, step_id: str) -> None:
+    workflow["jobs"][job]["steps"].remove(_step(workflow, job, step_id))
 
 
-class TestPreFixShapeNegative:
-    def test_pre_fix_shape_fails_only_invariant_i(self) -> None:
-        failed = _run(_pre_fix_shape())
-        assert any("(i)" in item for item in failed), failed
-        # LOAD-BEARING: the pre-fix shape only reintroduces the push conjunct -- every other
-        # invariant must stay green, or this negative is not isolating the defect it claims to.
-        assert not any("(ii)" in item for item in failed), failed
-        assert not any("(iii)" in item for item in failed), failed
+def _order(workflow: dict[str, Any]) -> dict[str, Any]:
+    return _step(workflow, "gated-apply", "order")
 
 
-class TestPerInvariantNegatives:
-    def test_invariant_i_fails_when_routed_signal_missing(self) -> None:
-        data = copy.deepcopy(_real_workflow())
-        data["jobs"]["gated-apply"]["if"] = "always() && needs.apply-sandbox.result == 'success'"
-        failed = _run(data)
-        assert any("(i)" in item for item in failed), failed
+Break = Callable[[dict[str, Any]], Any]
 
-    def test_invariant_ii_fails_when_environment_dropped(self) -> None:
-        data = copy.deepcopy(_real_workflow())
-        del data["jobs"]["gated-apply"]["environment"]
-        failed = _run(data)
-        assert any("(ii)" in item for item in failed), failed
-
-    def test_invariant_ii_fails_when_terraform_plan_smuggled_in(self) -> None:
-        data = copy.deepcopy(_real_workflow())
-        data["jobs"]["gated-apply"]["steps"].append({"name": "sneaky replan", "run": "terraform plan -out=plan.bin"})
-        failed = _run(data)
-        assert any("(ii)" in item for item in failed), failed
-
-    def test_invariant_iii_fails_when_fresh_plan_pending_output_missing(self) -> None:
-        data = copy.deepcopy(_real_workflow())
-        del data["jobs"]["apply-sandbox"]["outputs"]["fresh_plan_pending"]
-        failed = _run(data)
-        assert any("(iii)" in item for item in failed), failed
-
-    @pytest.mark.parametrize(
-        ("field", "value"),
-        [
-            ("if", "success()"),
-            ("env", {"KEY": "tfplan/dispatch/sandbox/fixed.bin"}),
-            ("run", 'aws s3 cp "$WORKDIR/plan.bin" "s3://$CONVERGENCE_BUCKET/$KEY"'),
-        ],
-    )
-    def test_invariant_iv_fails_when_the_store_step_drifts(self, field: str, value: object) -> None:
-        """Ungated, a key two attempts share, or a write that could replace an earlier object."""
-        data = copy.deepcopy(_real_workflow())
-        _job_step(data, "apply-sandbox", "store_fresh_plan")[field] = value
-        failed = _run(data)
-        assert any("(iv)" in item for item in failed), failed
-
-    def test_invariant_iv_fails_when_the_store_step_is_absent(self) -> None:
-        data = copy.deepcopy(_real_workflow())
-        steps = data["jobs"]["apply-sandbox"]["steps"]
-        data["jobs"]["apply-sandbox"]["steps"] = [step for step in steps if step.get("id") != "store_fresh_plan"]
-        failed = _run(data)
-        assert any("(iv)" in item for item in failed), failed
-
-    @pytest.mark.parametrize(("field", "value"), [("if", "success()"), ("env", {"KEY": "tfplan/dispatch/sandbox/fixed.bin"})])
-    def test_invariant_v_fails_when_the_fetch_step_drifts(self, field: str, value: object) -> None:
-        data = copy.deepcopy(_real_workflow())
-        _job_step(data, "gated-apply", "fetch_fresh_plan")[field] = value
-        failed = _run(data)
-        assert any("(v)" in item for item in failed), failed
-
-    def test_invariant_v_fails_when_fetch_plan_not_mutually_exclusive(self) -> None:
-        data = copy.deepcopy(_real_workflow())
-        for step in data["jobs"]["gated-apply"]["steps"]:
-            if step.get("id") == "fetch_plan":
-                step["if"] = "success()"
-        failed = _run(data)
-        assert any("(v)" in item for item in failed), failed
-
-    def test_invariant_vi_fails_when_artifact_sha_not_consumed(self) -> None:
-        data = copy.deepcopy(_real_workflow())
-        for step in data["jobs"]["gated-apply"]["steps"]:
-            if step.get("id") == "artifact_sha":
-                step["run"] = 'echo "value=hardcoded" >> "$GITHUB_OUTPUT"'
-        failed = _run(data)
-        assert any("(vi)" in item for item in failed), failed
-
-    def test_invariant_vii_fails_when_wake_sha_not_derived_from_ack_input(self) -> None:
-        data = copy.deepcopy(_real_workflow())
-        for step in data["jobs"]["apply-sandbox"]["steps"]:
-            if "wake" in str(step.get("name", "")).lower():
-                step["env"]["SHA"] = "${{ github.sha }}"
-        failed = _run(data)
-        assert any("(vii)" in item for item in failed), failed
-
-    @pytest.mark.parametrize(
-        ("job", "step_id", "invariant"),
-        [("apply-sandbox", "store_fresh_plan", "(iv)"), ("gated-apply", "fetch_fresh_plan", "(v)")],
-    )
-    def test_a_second_step_with_the_same_id_fails(self, job: str, step_id: str, invariant: str) -> None:
-        data = copy.deepcopy(_real_workflow())
-        data["jobs"][job]["steps"].append(copy.deepcopy(_job_step(data, job, step_id)))
-        failed = _run(data)
-        assert any(invariant in item for item in failed), failed
-
-    def test_invariant_viii_fails_when_apply_sandbox_admits_pull_request(self) -> None:
-        """gated-apply carries no event conjunct any more, so a widened apply-sandbox `if` is the
-        one thing that would make the tf-gated-apply Environment PR-reachable."""
-        data = copy.deepcopy(_real_workflow())
-        data["jobs"]["apply-sandbox"]["if"] = (
-            "${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' "
-            "|| github.event_name == 'pull_request' }}"
+BROKEN: list[tuple[str, str, Break]] = [
+    ("(i)", "a guard conjunct", lambda w: w["jobs"]["gated-apply"].update({"if": w["jobs"]["gated-apply"]["if"] + " && x"})),
+    ("(i)", "an always() wrapper", lambda w: w["jobs"]["gated-apply"].update({"if": "always()"})),
+    ("(i)", "no needs", lambda w: w["jobs"]["gated-apply"].pop("needs")),
+    ("(ii)", "no environment", lambda w: w["jobs"]["gated-apply"].pop("environment")),
+    ("(ii)", "the mapping form", lambda w: w["jobs"]["gated-apply"].update({"environment": {"name": "tf-gated-apply"}})),
+    ("(ii)", "another name", lambda w: w["jobs"]["gated-apply"].update({"environment": "tf-trusted-plan"})),
+    ("(ii)", "an expression", lambda w: w["jobs"]["gated-apply"].update({"environment": "${{ vars.ENV }}"})),
+    ("(ii)", "the preview behind the approval", lambda w: w["jobs"]["preview"].update({"environment": "tf-gated-apply"})),
+    ("(ii)", "a preview with no Environment", lambda w: w["jobs"]["preview"].pop("environment")),
+    (
+        "(ii)",
+        "a preview that records a deployment",
+        lambda w: w["jobs"]["preview"].update({"environment": {"name": "tf-trusted-plan"}}),
+    ),
+    ("(ii)", "a third Environment job", lambda w: w["jobs"]["advisory-status"].update({"environment": "tf-trusted-plan"})),
+    (
+        "(ii)",
+        "a second job with the apply role",
+        lambda w: w["jobs"]["advisory-status"]["steps"].append(
+            {"uses": "x", "with": {"role-to-assume": "arn:aws:iam::1:role/agent-platform-github-ci-apply"}}
+        ),
+    ),
+    ("(iii)", "a pull request event", lambda w: w["jobs"]["preview"].update({"if": "github.event_name != 'x'"})),
+    (
+        "(iii)",
+        "a preview off main",
+        lambda w: w["jobs"]["preview"].update(
+            {"if": w["jobs"]["preview"]["if"].replace(" && github.ref == 'refs/heads/main'", "")}
+        ),
+    ),
+    (
+        "(iii)",
+        "a preview for the dispatcher bot",
+        lambda w: w["jobs"]["preview"].update(
+            {"if": "(github.event_name != 'pull_request' && github.ref == 'refs/heads/main')"}
+        ),
+    ),
+    ("(iii)", "a sign-in before the screen", lambda w: _move(w, "preview", "assume", "screen")),
+    ("(iii)", "a page before the guard", lambda w: _move(w, "preview", "page", "guard")),
+    ("(iii)", "no backstop", lambda w: _drop(w, "preview", "backstop")),
+    ("(iii)", "a preview that waits for a job", lambda w: w["jobs"]["preview"].update({"needs": ["advisory-status"]})),
+    ("(iv)", "another page source", lambda w: _step(w, "preview", "page").update({"run": "echo page_sha256=x"})),
+    ("(iv)", "a sign-in before the order check", lambda w: _move(w, "preview", "order", "plan")),
+    ("(iv)", "another order check", lambda w: _step(w, "preview", "order").update({"run": "true"})),
+    ("(iv)", "no order check before the apply", lambda w: _drop(w, "gated-apply", "order")),
+    ("(iv)", "an order check after the sign-in", lambda w: _move(w, "gated-apply", "order", "precond")),
+    ("(iv)", "an order check on a re-run only", lambda w: _order(w).update({"if": "github.run_attempt != '1'"})),
+    ("(iv)", "an order check that may fail", lambda w: _order(w).update({"continue-on-error": True})),
+    ("(iv)", "an order check with no token", lambda w: _order(w).pop("env")),
+    ("(iv)", "a key shared by runs", lambda w: _step(w, "preview", "persist")["env"].update({"KEY": "tfplan/personal/x.bin"})),
+    ("(iv)", "an output from another step", lambda w: w["jobs"]["preview"]["outputs"].update({"page_sha256": "x"})),
+    (
+        "(v)",
+        "a guarded apply",
+        lambda w: _step(w, "gated-apply", "apply").update({"if": "success() && github.event_name == 'push'"}),
+    ),
+    ("(v)", "an apply that ignores failures", lambda w: _step(w, "gated-apply", "apply").update({"if": "always()"})),
+    (
+        "(v)",
+        "a second apply step",
+        lambda w: w["jobs"]["gated-apply"]["steps"].append({"run": "terraform apply -auto-approve"}),
+    ),
+    ("(v)", "an apply without the plan file", lambda w: _step(w, "gated-apply", "apply").update({"run": "terraform apply"})),
+    (
+        "(vi)",
+        "a plan made behind the approval",
+        lambda w: w["jobs"]["gated-apply"]["steps"].insert(3, {"run": "terraform plan -out=plan.bin"}),
+    ),
+    (
+        "(vi)",
+        "a plan that takes the state lock",
+        lambda w: _step(w, "preview", "plan").update({"run": _step(w, "preview", "plan")["run"].replace("-lock=false ", "")}),
+    ),
+    ("(vii)", "the page compared after the apply", lambda w: _move(w, "gated-apply", "apply", "same_page")),
+    ("(vii)", "the plan compared after the guard", lambda w: _move(w, "gated-apply", "guard", "same_plan")),
+    ("(vii)", "no page comparison", lambda w: _drop(w, "gated-apply", "same_page")),
+    ("(vii)", "a comparison that may fail", lambda w: _step(w, "gated-apply", "same_plan").update({"if": "always()"})),
+    ("(vii)", "another hash", lambda w: _step(w, "gated-apply", "same_plan").update({"env": {"FRESH_PLAN_SHA256": "x"}})),
+    (
+        "(vii)",
+        "a plan that is shown and not compared",
+        lambda w: _step(w, "gated-apply", "same_plan").update({"run": "terraform show -json plan.bin > plan.json"}),
+    ),
+    (
+        "(vii)",
+        "a comparison whose result is dropped",
+        lambda w: _step(w, "gated-apply", "same_plan").update(
+            {"run": "true || " + _step(w, "gated-apply", "same_plan")["run"]}
+        ),
+    ),
+    ("(vii)", "another plan object", lambda w: _step(w, "gated-apply", "fetch_plan").update({"env": {"KEY": "x"}})),
+    ("(vii)", "a fixed verdict", lambda w: _step(w, "gated-apply", "same_page")["env"].update({"VERDICT": "PASS"})),
+    *[
+        (
+            "(vii)",
+            f"{step_id} that continues on error",
+            lambda w, step_id=step_id: _step(w, "gated-apply", step_id).update({"continue-on-error": True}),
         )
-        failed = _run(data)
-        assert any("(viii)" in item for item in failed), failed
-        assert not any("(i)" in item for item in failed), failed
-
-    def test_invariant_viii_fails_when_apply_sandbox_drops_its_event_gate(self) -> None:
-        data = copy.deepcopy(_real_workflow())
-        data["jobs"]["apply-sandbox"]["if"] = "success()"
-        failed = _run(data)
-        assert any("(viii)" in item for item in failed), failed
-
-
-class TestMissingJobs:
-    def test_fails_and_declares_vacuous_when_a_required_job_is_absent(self) -> None:
-        data = copy.deepcopy(_real_workflow())
-        del data["jobs"]["gated-apply"]
-        with registry.outcome_scope("validate_dispatch_gated_apply_topology"):
-            failed = _run(data)
-        declaration = registry.pop_declaration()
-        assert any("job missing" in item for item in failed), failed
-        assert declaration is not None
-        assert declaration.kind == "examined"
-        assert declaration.count == 0
-
-
-class TestUnreadableWorkflow:
-    def test_skipped_is_declared_when_workflow_unreadable(self) -> None:
-        with registry.outcome_scope("validate_dispatch_gated_apply_topology"):
-            with patch(f"{_MODULE}._load", side_effect=OSError("no such file")):
-                failed: list[str] = []
-                validate_dispatch_gated_apply_topology(failed)
-        declaration = registry.pop_declaration()
-        assert failed == []
-        assert declaration is not None
-        assert declaration.kind == "skipped"
-
-
-_RECONCILE_REL_PATH = ".github/workflows/reconcile.yml"
-_ACTION_REL_PATH = ".github/actions/subagent-plan-review/action.yml"
-_DISJUNCT = "github.event_name == 'push' && steps.review.outcome == 'success' && steps.review.outputs.outcome == 'revise'"
-
-
-def _run_by_path(sandbox: dict, reconcile: dict | None = None, action: dict | None = None) -> list[str]:
-    by_path = {
-        _WORKFLOW_REL_PATH: sandbox,
-        _RECONCILE_REL_PATH: reconcile if reconcile is not None else _load(str(_common.ROOT / _RECONCILE_REL_PATH)),
-        _ACTION_REL_PATH: action if action is not None else _load(str(_common.ROOT / _ACTION_REL_PATH)),
-    }
-
-    def fake_load(path: str) -> dict:
-        for rel, data in by_path.items():
-            if path.endswith(rel):
-                return data
-        raise AssertionError(path)
-
-    with patch(f"{_MODULE}._load", side_effect=fake_load):
-        failed: list[str] = []
-        validate_dispatch_gated_apply_topology(failed)
-    return failed
-
-
-def _steps_of(data: dict, job: str = "apply-sandbox") -> list[dict]:
-    return data["jobs"][job]["steps"]
-
-
-def _sandbox() -> dict:
-    return copy.deepcopy(_real_workflow())
-
-
-def _step(data: dict, step_id: str) -> dict:
-    return next(step for step in _steps_of(data) if step.get("id") == step_id)
-
-
-def _only(failed: list[str], label: str) -> None:
-    assert len(failed) == 1 and label in failed[0], failed
-
-
-class TestRevisePathInvariants:
-    def test_real_files_pass_every_new_invariant(self) -> None:
-        assert _run_by_path(_sandbox()) == []
-
-    def test_invariant_ix_fails_when_revise_routes_is_not_push_only(self) -> None:
-        data = _sandbox()
-        _step(data, "review")["with"]["revise-routes"] = "true"
-        _only(_run_by_path(data), "(ix)")
-
-    def test_invariant_x_fails_without_the_proceed_conjunct(self) -> None:
-        data = _sandbox()
-        step = _step(data, "apply")
-        step["if"] = step["if"].replace(" && steps.review.outputs.outcome == 'proceed'", "")
-        _only(_run_by_path(data), "(x)")
-
-    @pytest.mark.parametrize("environment", [None, "other", {"name": "tf-gated-apply"}, "${{ vars.ENVIRONMENT }}"])
-    def test_apply_sandbox_names_the_environment_plainly(self, environment: object) -> None:
-        data = _sandbox()
-        data["jobs"]["apply-sandbox"]["environment"] = environment
-        _only(_run_by_path(data), "(ii)")
-
-    @pytest.mark.parametrize(
-        ("step_id", "condition", "labels"),
-        [
-            ("store_fresh_plan", "{} && steps.guard.outputs.routed == 'true'", ["(iv)", "(xii)"]),
-            ("upload_fresh_plan_sha256", "{} && steps.guard.outputs.routed == 'true'", ["(iv)", "(xii)"]),
-            ("store_fresh_plan", "!({})", ["(xii)"]),
-            ("store_fresh_plan", "{} && inputs.store", ["(xii)"]),
-            ("store_fresh_plan", "${{{{ {} }}}}", ["(xii)"]),
-            (
-                "apply",
-                "success() && steps.guard.outputs.routed != 'true' && steps.review.outputs.outcome == 'proceed'",
-                ["(x)"],
-            ),
-            ("apply", "{} || github.event_name == 'workflow_dispatch'", ["(x)"]),
-            ("apply", "!({})", ["(x)"]),
-        ],
-    )
-    def test_a_condition_spelled_otherwise_is_refused(self, step_id: str, condition: str, labels: list[str]) -> None:
-        data = _sandbox()
-        step = _step(data, step_id)
-        step["if"] = condition.format(step["if"])
-        failed = _run_by_path(data)
-        assert [label for label in ("(iv)", "(x)", "(xii)") if any(label in line for line in failed)] == labels
-
-    @pytest.mark.parametrize("step_id", [None, "apply", "apply_again"])
-    def test_a_second_apply_step_is_refused(self, step_id: str | None) -> None:
-        data = _sandbox()
-        _steps_of(data).append({"id": step_id, "if": "success()", "run": "terraform apply plan.bin"})
-        _only(_run_by_path(data), "(x)")
-
-    @pytest.mark.parametrize("old", [" || steps.store_fresh_plan.outcome == 'success'", "steps.store_fresh_plan"])
-    def test_the_routed_signal_carries_the_stored_plan(self, old: str) -> None:
-        """Dropped, or read from another step."""
-        for site in ("outputs", "record"):
-            data = _sandbox()
-            job = data["jobs"]["apply-sandbox"]
-            holder = job["outputs"] if site == "outputs" else _step(data, "record_write")["with"]
-            holder["routed"] = holder["routed"].replace(old, "steps.other" if old == "steps.store_fresh_plan" else "")
-            _only(_run_by_path(data), "(xi)")
-
-    def test_invariant_xi_fails_when_the_job_output_drops_the_disjunct(self) -> None:
-        data = _sandbox()
-        data["jobs"]["apply-sandbox"]["outputs"]["routed"] = "${{ steps.guard.outputs.routed }}"
-        _only(_run_by_path(data), "(xi)")
-
-    def test_invariant_xi_fails_when_record_write_drops_the_disjunct(self) -> None:
-        data = _sandbox()
-        _step(data, "record_write")["with"]["routed"] = "${{ steps.guard.outputs.routed }}"
-        _only(_run_by_path(data), "(xi)")
-
-    def test_invariant_xi_fails_when_the_wake_env_drops_the_disjunct(self) -> None:
-        data = _sandbox()
-        wake = next(s for s in _steps_of(data) if "wake" in str(s.get("name", "")).lower())
-        wake["env"]["ROUTED"] = "${{ steps.guard.outputs.routed }}"
-        _only(_run_by_path(data), "(xi)")
-
-    def test_invariant_xi_fails_when_any_site_drops_the_success_conjunct(self) -> None:
-        weak = _DISJUNCT.replace("steps.review.outcome == 'success' && ", "")
-        for site in ("output", "record_write", "wake"):
-            data = _sandbox()
-            if site == "output":
-                holder, key = data["jobs"]["apply-sandbox"]["outputs"], "routed"
-            elif site == "record_write":
-                holder, key = _step(data, "record_write")["with"], "routed"
-            else:
-                holder = next(s for s in _steps_of(data) if "wake" in str(s.get("name", "")).lower())["env"]
-                key = "ROUTED"
-            holder[key] = holder[key].replace(_DISJUNCT, weak)
-            _only(_run_by_path(data), "(xi)")
-
-    def test_invariant_xii_fails_when_the_emit_step_mentions_the_review(self) -> None:
-        data = _sandbox()
-        step = _step(data, "upload_fresh_plan_sha256")
-        step["if"] += " && steps.review.outputs.outcome == 'revise'"
-        _only(_run_by_path(data), "(xii)")
-
-    def test_invariant_xiii_fails_when_reconcile_passes_revise_routes(self) -> None:
-        reconcile = copy.deepcopy(_load(str(_common.ROOT / _RECONCILE_REL_PATH)))
-        step = next(
-            s
-            for job in reconcile["jobs"].values()
-            for s in job.get("steps", [])
-            if s.get("uses") == "./.github/actions/subagent-plan-review"
+        for step_id in ("fetch_plan", "same_plan", "guard", "same_page")
+    ],
+    ("(vii)", "a preview that continues on error", lambda w: w["jobs"]["preview"].update({"continue-on-error": True})),
+    (
+        "(vii)",
+        "a preview step that continues on error",
+        lambda w: _step(w, "preview", "guard").update({"continue-on-error": True}),
+    ),
+    (
+        "(vii)",
+        "a step between the page comparison and the apply",
+        lambda w: w["jobs"]["gated-apply"]["steps"].insert(
+            w["jobs"]["gated-apply"]["steps"].index(_step(w, "gated-apply", "apply")), {"run": "cp other plan.bin"}
+        ),
+    ),
+    (
+        "(vii)",
+        "a page comparison whose result is dropped",
+        lambda w: _step(w, "gated-apply", "same_page").update(
+            {"run": _step(w, "gated-apply", "same_page")["run"] + " || true"}
+        ),
+    ),
+    (
+        "(vii)",
+        "a plan comparison whose failure is dropped",
+        lambda w: _step(w, "gated-apply", "same_plan").update(
+            {"run": _step(w, "gated-apply", "same_plan")["run"] + " || true"}
+        ),
+    ),
+    *[
+        (
+            "(v)",
+            f"a second apply spelled {spelled!r}",
+            lambda w, spelled=spelled: w["jobs"]["gated-apply"]["steps"].append({"run": spelled}),
         )
-        step["with"]["revise-routes"] = "true"
-        _only(_run_by_path(_sandbox(), reconcile=reconcile), "(xiii)")
+        for spelled in ("terraform -chdir=x apply", "terraform  apply", "terraform \\\n apply")
+    ],
+    (
+        "(vi)",
+        "a second plan behind an option",
+        lambda w: w["jobs"]["gated-apply"]["steps"].insert(3, {"run": "terraform -chdir=x plan"}),
+    ),
+    ("(ix)", "a group of its own", lambda w: w["jobs"]["gated-apply"].update({"concurrency": {"group": "x"}})),
+    (
+        "(viii)",
+        "the plan review",
+        lambda w: w["jobs"]["gated-apply"]["steps"].insert(5, {"uses": "./.github/actions/subagent-plan-review"}),
+    ),
+    (
+        "(viii)",
+        "the persona gate",
+        lambda w: w["jobs"]["advisory-status"]["steps"].append({"run": "python3 scripts/ci/persona_dispatch_gate.py"}),
+    ),
+    ("(ix)", "the default queue", lambda w: w["concurrency"].pop("queue")),
+    ("(ix)", "a cancelling group", lambda w: w["concurrency"].update({"cancel-in-progress": True})),
+    ("(ix)", "another group", lambda w: w["concurrency"].update({"group": "other"})),
+    (
+        "(x)",
+        "a comparison counted as an infrastructure error",
+        lambda w: _step(w, "gated-apply", "record_write")["with"].update(
+            {"pre-apply-failure": "${{ steps.apply.outcome == 'skipped' && steps.same_page.outcome == 'failure' }}"}
+        ),
+    ),
+]
 
-    def test_invariant_xiii_fails_when_the_action_default_flips(self) -> None:
-        action = copy.deepcopy(_load(str(_common.ROOT / _ACTION_REL_PATH)))
-        action["inputs"]["revise-routes"]["default"] = "true"
-        _only(_run_by_path(_sandbox(), action=action), "(xiii)")
 
-    def test_invariant_xiii_fails_and_does_not_skip_when_reconcile_is_unreadable(self) -> None:
-        real = _sandbox()
+def test_the_real_workflows_have_the_one_approval_shape() -> None:
+    assert guard.violations(SANDBOX, _load(SANDBOX)) == []
+    assert guard.violations(RECONCILE, _load(RECONCILE)) == []
+    failed: list[str] = []
+    guard.validate_dispatch_gated_apply_topology(failed)
+    assert failed == []
 
-        def fake_load(path: str) -> dict:
-            if path.endswith(_RECONCILE_REL_PATH):
-                raise OSError("gone")
-            return real if path.endswith(_WORKFLOW_REL_PATH) else _load(path)
 
-        with registry.outcome_scope("validate_dispatch_gated_apply_topology"):
-            with patch(f"{_MODULE}._load", side_effect=fake_load):
-                failed: list[str] = []
-                validate_dispatch_gated_apply_topology(failed)
-            declaration = registry.pop_declaration()
-        _only(failed, "(xiii)")
-        assert declaration is not None and declaration.kind == "examined"
+@pytest.mark.parametrize(("label", "what", "mutate"), BROKEN, ids=[f"{label} {what}" for label, what, _ in BROKEN])
+def test_each_way_of_leaving_the_shape_is_refused(label: str, what: str, mutate: Break) -> None:
+    workflow = copy.deepcopy(_load(SANDBOX))
+    mutate(workflow)
+    found = guard.violations(SANDBOX, workflow)
+    assert found and all(label in line for line in found), found
 
-    def test_pre_globs_cover_every_file_read(self) -> None:
-        from fnmatch import fnmatch
 
-        step = next(s for s in registry.pre_sequence() if s.name == "validate_dispatch_gated_apply_topology")
-        assert step.pre_globs is not None
-        for rel in (_ACTION_REL_PATH, _RECONCILE_REL_PATH, _WORKFLOW_REL_PATH):
-            assert any(fnmatch(rel, glob) for glob in step.pre_globs), rel
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda w: w["jobs"]["resolve-target"].update({"environment": "tf-gated-apply"}),
+        lambda w: w["jobs"]["resolve-target"].update({"environment": {"name": "tf-trusted-plan", "deployment": False}}),
+        lambda w: w["jobs"]["resolve-target"]["steps"].append(
+            {"uses": "x", "with": {"role-to-assume": "arn:aws:iam::1:role/agent-platform-github-ci-apply"}}
+        ),
+        lambda w: w["jobs"]["resolve-target"]["steps"].append(
+            {"uses": "x", "with": {"role-to-assume": "arn:aws:iam::1:role/agent-platform-github-ci-trusted-plan"}}
+        ),
+        lambda w: w["jobs"]["resolve-target"]["steps"].append({"run": "terraform apply plan.bin"}),
+        lambda w: w["jobs"]["resolve-target"]["steps"].append({"uses": "./.github/actions/terraform-init-retry"}),
+        lambda w: w["jobs"].update({"apply-reconcile": {"environment": "tf-gated-apply", "steps": []}}),
+    ],
+)
+def test_reconcile_applies_nothing(mutate: Break) -> None:
+    workflow = copy.deepcopy(_load(RECONCILE))
+    mutate(workflow)
+    found = guard.violations(RECONCILE, workflow)
+    assert found and all("(xi)" in line for line in found), found
+
+
+def test_a_missing_job_is_reported() -> None:
+    workflow = copy.deepcopy(_load(SANDBOX))
+    del workflow["jobs"]["preview"]
+    assert guard.violations(SANDBOX, workflow) == [f"{SANDBOX}: preview or gated-apply job missing"]
+
+
+def test_a_job_that_is_not_a_mapping_is_skipped_in_reconcile() -> None:
+    workflow = copy.deepcopy(_load(RECONCILE))
+    workflow["jobs"]["stray"] = "text"
+    assert guard.violations(RECONCILE, workflow) == []
+
+
+def test_the_check_reports_each_violation_and_an_unreadable_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    failed: list[str] = []
+    guard.validate_dispatch_gated_apply_topology(failed)
+    assert failed == []
+    broken = copy.deepcopy(_load(SANDBOX))
+    broken["jobs"]["gated-apply"].pop("environment")
+    monkeypatch.setattr(guard, "_load", lambda path: copy.deepcopy(broken))
+    guard.validate_dispatch_gated_apply_topology(failed)
+    assert failed and all(line.startswith("dispatch-gated-apply-topology: ") for line in failed)
+
+    def unreadable(path: str) -> dict[str, Any]:
+        raise OSError("gone")
+
+    failed.clear()
+    monkeypatch.setattr(guard, "_load", unreadable)
+    guard.validate_dispatch_gated_apply_topology(failed)
+    assert failed == [
+        f"dispatch-gated-apply-topology: {SANDBOX} does not load",
+        f"dispatch-gated-apply-topology: {RECONCILE} does not load",
+    ]

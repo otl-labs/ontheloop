@@ -237,8 +237,8 @@ def escalate(
                        every open rec).
         threshold_hours: Red-age threshold triggering escalation.
         profile:       AWS profile for the reader / portal.
-        reconcile_in_flight: T2.37 c4 -- True when a reconcile.yml Actions run has already
-                       started (or completed) during the current red episode (see
+        reconcile_in_flight: T2.37 c4 -- True when a heal dispatch (terraform-apply-sandbox.yml on
+                       main) has already started (or completed) during the current red episode (see
                        has_in_flight_reconcile_for_episode). Suppresses ONLY a fresh "file"
                        action -- an already-open rec still updates/closes normally, since
                        refreshing an existing rec's context is not a double-file.

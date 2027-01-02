@@ -16,7 +16,7 @@ from pathlib import Path
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--label", required=True, help="Marker, e.g. RECONCILE_FRESH_PLAN_ARTIFACT.")
+    parser.add_argument("--label", required=True, help="Marker, e.g. SHOWN_PLAN.")
     parser.add_argument("--plan", default="plan.bin")
     args = parser.parse_args(argv)
     expected = os.environ.get("FRESH_PLAN_SHA256", "")

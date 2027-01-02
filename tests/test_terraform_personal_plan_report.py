@@ -79,7 +79,7 @@ def test_values_keys_and_tags_never_reach_the_comment(tmp_path: Path) -> None:
 def test_counts_rows_names_outputs_and_drift_render(tmp_path: Path) -> None:
     out = run(tmp_path, "--verdict", "BLOCKED", plan=_plan()).stdout
     assert "State: CHANGES" in out
-    assert "Predicted guard verdict: BLOCKED" in out
+    assert "Predicted guard verdict: BLOCKED (shown on the approval page at merge; one approval either way)." in out
     assert "1 to import" not in out
     assert "0 to import, 2 to add, 1 to change, 1 to destroy (1 replaced)." in out
     assert "| aws_iam_role.r | update | name, path |" in out
@@ -100,7 +100,11 @@ def test_no_changes_state(tmp_path: Path) -> None:
 def test_failure_categories_render_fixed_state_and_no_saved_plan(tmp_path: Path, category: str) -> None:
     out = run(tmp_path, "--category", category).stdout
     assert f"State: {category}" in out
-    assert "No saved plan: after merge, apply by a blank workflow_dispatch of terraform-apply-sandbox." in out
+    assert (
+        "No saved plan. After the merge the apply run plans main itself, behind the same screen, and asks for one approval."
+        in out
+    )
+    assert "blank workflow_dispatch" not in out
 
 
 def test_unreadable_plan_is_plan_failed(tmp_path: Path) -> None:
@@ -127,7 +131,10 @@ def test_saved_plan_note_and_sha(tmp_path: Path) -> None:
     sha = "b" * 64
     out = run(tmp_path, "--saved-plan", "yes", "--plan-sha256", sha, plan=_plan()).stdout
     assert f"Saved-plan sha256: `{sha}`" in out
-    assert "applied at merge" in out
+    assert (
+        "This plan is a preview. After the merge the apply run plans main again and asks for one approval of that plan." in out
+    )
+    assert "applied at merge" not in out and "routes to" not in out
     assert "No saved plan" not in out
     bad = run(tmp_path, "--saved-plan", "yes", "--plan-sha256", "not-a-sha", plan=_plan()).stdout
     assert "Saved-plan sha256" not in bad

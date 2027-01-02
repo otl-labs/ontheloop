@@ -1,94 +1,86 @@
-"""terraform-apply-sandbox.yml dispatch-gated-apply topology guard (Decision 183; rec-2918 part (c)).
+"""One-approval apply topology guard for terraform-apply-sandbox.yml and reconcile.yml (Decision 339).
 
-rec-2918 identified a dispatch-vs-push deadlock: the workflow_dispatch acknowledge-and-retry path
-(the ONLY heal verb that plans fresh at main HEAD) could hit a guard-ROUTED verdict (out-of-budget
-IAM / trust / destroy) and have nowhere to go -- gated-apply's job-level `if` admitted a push event
-only, so a routed dispatch's fresh plan was silently discarded and the red convergence record
-stayed latched. Decision 183 makes gated-apply DISPATCH-REACHABLE: reachable from EITHER heal verb,
-with the fresh plan.bin handed over as SANDBOX_FRESH_PLAN_ARTIFACT, one object per run attempt under
-tfplan/dispatch/ in the private bucket (mirrors reconcile.yml's RECONCILE_FRESH_PLAN_ARTIFACT hand-off).
+terraform-apply-sandbox.yml has one job that makes the plan and shows its approval page with a role that can only read,
+and one job that applies behind the tf-gated-apply Environment. Nothing else may apply, nothing else may plan, and no
+check's verdict may choose who applies. reconcile.yml applies nothing. Every condition is compared whole with its one
+accepted text, so another spelling is refused, not read. Invariants:
 
-Thirteen invariants, asserted over the PARSED workflow (never a whole-file grep, matching the sibling
-scripts.verify_ci_workflow._check_recovery_workflow_topology shape this guard is modelled on):
+  (i)    the applying job needs the preview job and its `if` is exactly the accepted text: no guard, review or event
+         conjunct decides whether it runs
+  (ii)   the applying job declares environment: tf-gated-apply in plain form, and it is the workflow's only job that
+         signs in with the apply role; the preview job is the only other job that names an Environment
+  (iii)  the preview job's `if` is exactly the accepted text (not the dispatcher bot, no pull request, main only), it
+         signs in after the screen, and it never signs in with the apply role
+  (iv)   both jobs run approval_page.py order on no condition before they sign in; the preview job's page step runs
+         approval_page.py show, its plan is stored under a key of the run attempt, and the job outputs the applying job
+         reads come from the digest, page and persist steps
+  (v)    the applying job has exactly one step that runs terraform apply, in any spelling: step `apply`, `if: success()`,
+         applying plan.bin
+  (vi)   exactly one step of the workflow runs terraform plan: the preview job's `plan`, without the state lock
+  (vii)  the two comparisons with the page (same_plan, same_page) and the guard each run on `if: success()`, read the
+         preview job's outputs, and stand next to each other before the apply: fetch_plan, same_plan, guard, same_page,
+         apply. Each comparison's script is compared whole, and no step of that chain or of the preview job, and neither
+         job, may continue on error
+  (viii) no step uses the plan review action or the persona dispatch gate
+  (ix)   the workflow's concurrency block is the shared group for apply runs with cancel-in-progress false and queue max,
+         and neither apply job declares a group of its own
+  (x)    the record write's pre-apply-failure names only the closed allow-list, never a comparison or the guard
+  (xi)   reconcile.yml names no Environment, signs in with neither the apply role nor the plan role, and runs no terraform
 
-  (i)   gated-apply's `if` contains the routed signal and NO LONGER contains the push conjunct --
-        the exact pre-fix shape this guard exists to reject.
-  (ii)  both jobs declare `environment: tf-gated-apply` (the sole authorization boundary); gated-apply's
-        `apply` step applies plan.bin verbatim and no step in that job re-plans
-        (Decision 77 no-TOCTOU -- a `terraform plan` smuggled into gated-apply would defeat the
-        guard's inspection of the applied plan).
-  (iii) apply-sandbox declares the four job outputs the hand-off depends on: fresh_plan_pending
-        (derived from the EMIT step's outcome), fresh_plan_sha256, fresh_plan_key, and artifact_sha.
-  (iv)  the store step and the sha256 EMIT step are gated on a workflow_dispatch event alone: every fresh plan
-        waits for its own approval, whatever the guard says, and a push never stores one (it already has a saved
-        plan). The store is a create-only write to this run attempt's own key.
-  (v)   gated-apply's fetch step reads the emitted key; it and the sha256 VERIFY step are gated on fresh_plan_pending;
-        fetch_plan is gated on ITS NEGATION plus push -- the two plan sources stay mutually
-        exclusive and a saved plan.bin is never fetched on a dispatch.
-  (vi)  the artifact-sha chain survives the widened reach: gated-apply's artifact_sha step echoes
-        needs.apply-sandbox.outputs.artifact_sha (it can no longer re-resolve a PR from a dispatch
-        commit) and its DuckLake fetch step still reads steps.artifact_sha.outputs.value.
-  (vii) both best-effort wake steps derive their PR-lookup SHA from the acknowledge input on a
-        dispatch, so the wake targets the incident PR being watched, not an unrelated HEAD commit.
-  (viii) apply-sandbox's own job `if` admits ONLY push and workflow_dispatch. This is the belt
-        invariant (i) removed: with no event conjunct left on gated-apply, its exclusion from the
-        workflow's pull_request trigger rests solely on apply-sandbox skipping (and thus failing
-        gated-apply's `needs` condition). Widening that `if` would make the tf-gated-apply
-        Environment PR-reachable with zero signal (Decision 83 / T2.22: NOT a PR required check).
-
-Declares registry.examined(8, unit="topology_invariants") (Decision 170) -- one count per
-invariant above, not per individual assertion within one. Loads the workflow via
-scripts.verify_ci_workflow._load (never re-implements YAML parsing); registry.skipped(reason) only
-if the workflow file itself cannot be read.
-
-Own module because scripts/verify_ci_workflow.py sits at exactly 500 SLOC (Decision 128: never
-raise without a marker; a new module beats a facade decomposition for one guard).
-
-Filesystem-only: no subprocess, no network, matching every sibling ci_guards module.
+Loads the workflows via scripts.verify_ci_workflow._load. Filesystem-only: no subprocess, no network.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from scripts.checks import _common, registry
 from scripts.verify_ci_workflow import _load
 
-_WORKFLOW_PATH = ".github/workflows/terraform-apply-sandbox.yml"
 _PREFIX = "dispatch-gated-apply-topology"
-
-_ROUTED_SIGNAL = "needs.apply-sandbox.outputs.routed == 'true'"
-_PUSH_CONJUNCT = "github.event_name == 'push'"
-_DISPATCH_EVENT = "github.event_name == 'workflow_dispatch'"
-# Compared whole, so a negated, grouped, reordered or widened spelling is refused, not read.
-_ON_DISPATCH = "success() && github.event_name == 'workflow_dispatch'"
-_APPLY_IF = (
-    "success() && github.event_name == 'push' && steps.guard.outputs.routed != 'true'"
-    " && steps.review.outputs.outcome == 'proceed'"
+_ENVIRONMENT = "tf-gated-apply"
+_PREVIEW_ENVIRONMENT = {"name": "tf-trusted-plan", "deployment": False}
+_APPLY_ROLE = "role/agent-platform-github-ci-apply"
+_PLAN_ROLE = "role/agent-platform-github-ci-trusted-plan"
+_NOT_THE_DISPATCHER = "(github.event_name != 'workflow_dispatch' || github.actor != 'otl-workflow-dispatcher[bot]')"
+_GROUP = (
+    "${{ github.event_name == 'pull_request' && format('terraform-apply-plan-pr-{0}-{1}', "
+    "github.event.pull_request.number, github.run_id) || 'terraform-apply-sandbox' }}"
 )
-_FRESH_PLAN_PENDING = "needs.apply-sandbox.outputs.fresh_plan_pending == 'true'"
-_FRESH_PLAN_NOT_PENDING = "needs.apply-sandbox.outputs.fresh_plan_pending != 'true'"
-_ACK_INPUT = "acknowledge_red_commit"
-_ARTIFACT_MARKER = "SANDBOX_FRESH_PLAN_ARTIFACT"
-_STORE_KEY = "tfplan/dispatch/sandbox/${{ github.run_id }}-${{ github.run_attempt }}.bin"
-_REVISE_DISJUNCT = (
-    "github.event_name == 'push' && steps.review.outcome == 'success' && steps.review.outputs.outcome == 'revise'"
+_ALLOW_LIST = frozenset({"artifact_sha", "tfvars", "tf_init", "build_ducklake", "fetch_plan"})
+_ORDER = ("fetch_plan", "same_plan", "guard", "same_page", "apply")
+_PREVIEW_ORDER = ("screen", "assume", "plan", "show", "backstop", "guard", "page", "persist", "digest", "summary")
+_ORDER_STEP = {
+    "id": "order",
+    "env": {"GH_TOKEN": "${{ github.token }}"},
+    "run": "python3 -I scripts/ci/approval_page.py order",
+}
+_PLAN_KEY = "tfplan/personal/apply/${{ github.run_id }}-${{ github.run_attempt }}.bin"
+_SAME_PLAN_RUN = (
+    'python3 "$GITHUB_WORKSPACE/scripts/ci/verify_plan_sha256.py" --label SHOWN_PLAN --plan plan.bin'
+    " && terraform show -json plan.bin > plan.json"
 )
-_ROUTED = (
-    f"${{{{ steps.guard.outputs.routed == 'true' || ({_REVISE_DISJUNCT}) || steps.store_fresh_plan.outcome == 'success' }}}}"
+_SAME_PAGE_RUN = (
+    'python3 -I scripts/ci/approval_page.py check --root "$WORKDIR" --plan-json "$WORKDIR/plan.json" --verdict "$VERDICT"'
 )
-_REVIEW_ACTION = "./.github/actions/subagent-plan-review"
-_RECONCILE_PATH = ".github/workflows/reconcile.yml"
-_ACTION_PATH = ".github/actions/subagent-plan-review/action.yml"
+# The subcommand after any global options, across line continuations.
+_BETWEEN = r"(?:\s|\\\n)+(?:-\S+(?:\s|\\\n)+)*"
+_RUNS_APPLY = re.compile(rf"\bterraform{_BETWEEN}apply\b")
+_RUNS_PLAN = re.compile(rf"\bterraform{_BETWEEN}plan\b")
+_FORBIDDEN_USES = ("subagent-plan-review",)
+_FORBIDDEN_RUN = ("persona_dispatch_gate", "review.sh")
 
-
-def _report(failed: list[str], label: str, ok: bool, detail: str = "") -> None:
-    """One PASS/FAIL line plus, on failure, one DISTINCT `dispatch-gated-apply-topology: <label>` entry."""
-    if ok:
-        print(f"  PASS: {label}")
-        return
-    print(f"  FAIL: {label}{f' ({detail})' if detail else ''}")
-    failed.append(f"{_PREFIX}: {label}")
+APPLY_WORKFLOW = "terraform-apply-sandbox.yml"
+RECONCILE_WORKFLOW = "reconcile.yml"
+PREVIEW, APPLYING = "preview", "gated-apply"
+APPLY_IF = f"{_NOT_THE_DISPATCHER} && needs.{PREVIEW}.result == 'success'"
+PREVIEW_IF = f"{_NOT_THE_DISPATCHER} && (github.event_name != 'pull_request' && github.ref == 'refs/heads/main')"
+PREVIEW_OUTPUTS = {
+    "plan_sha256": "${{ steps.digest.outputs.sha256 }}",
+    "page_sha256": "${{ steps.page.outputs.page_sha256 }}",
+    "plan_key": "${{ steps.persist.outputs.key }}",
+}
 
 
 def _steps(job: Any) -> list[dict[str, Any]]:
@@ -96,290 +88,148 @@ def _steps(job: Any) -> list[dict[str, Any]]:
     return [step for step in steps if isinstance(step, dict)] if isinstance(steps, list) else []
 
 
-def _find_step(steps: list[dict[str, Any]], step_id: str) -> dict[str, Any] | None:
-    """A step by its `id`. Steps carrying no id are selected by their name marker at the call
-    site instead (invariants (iv)/(v)) -- never positionally."""
-    return next((step for step in steps if step.get("id") == step_id), None)
-
-
-def _only_step(steps: list[dict[str, Any]], step_id: str) -> dict[str, Any]:
-    """The one step carrying `step_id`, else an empty step, so an ambiguous id fails its invariant."""
+def _only(steps: list[dict[str, Any]], step_id: str) -> dict[str, Any]:
+    """The one step carrying `step_id`, else an empty step, so a missing or repeated id fails its invariant."""
     matches = [step for step in steps if step.get("id") == step_id]
     return matches[0] if len(matches) == 1 else {}
 
 
-def _check_invariant_i(failed: list[str], gated_if: str) -> None:
-    _report(
-        failed,
-        "(i) gated-apply if carries the routed signal and no push conjunct",
-        _ROUTED_SIGNAL in gated_if and _PUSH_CONJUNCT not in gated_if,
-        repr(gated_if),
-    )
+def _text(step: dict[str, Any]) -> str:
+    return f"{step.get('run', '')} {step.get('uses', '')} {step.get('with', '')} {step.get('env', '')}"
 
 
-def _check_invariant_ii(
-    failed: list[str], apply_job: dict[str, Any], gated_job: dict[str, Any], gated_steps: list[dict[str, Any]]
-) -> None:
-    _report(
-        failed,
-        "(ii) apply-sandbox declares environment: tf-gated-apply",
-        apply_job.get("environment") == "tf-gated-apply",
-        repr(apply_job.get("environment")),
-    )
-    _report(
-        failed,
-        "(ii) gated-apply declares environment: tf-gated-apply",
-        gated_job.get("environment") == "tf-gated-apply",
-        repr(gated_job.get("environment")),
-    )
-    apply_step = _find_step(gated_steps, "apply")
-    apply_body = str(apply_step.get("run", "")) if apply_step else ""
-    _report(
-        failed,
-        "(ii) gated-apply's apply step runs terraform apply ... plan.bin",
-        apply_step is not None and "terraform apply" in apply_body and "plan.bin" in apply_body,
-        repr(apply_body),
-    )
-    replan_steps = [str(step.get("run", "")) for step in gated_steps if "terraform plan" in str(step.get("run", ""))]
-    _report(
-        failed,
-        "(ii) no step in gated-apply runs terraform plan",
-        not replan_steps,
-        f"re-plan step(s) found: {replan_steps}",
-    )
+def _jobs(workflow: dict[str, Any]) -> dict[str, Any]:
+    jobs = workflow.get("jobs")
+    return jobs if isinstance(jobs, dict) else {}
 
 
-def _check_invariant_iii(failed: list[str], apply_sandbox_outputs: dict[str, Any]) -> None:
-    _report(
-        failed,
-        "(iii) apply-sandbox declares fresh_plan_pending from the EMIT step's outcome",
-        "steps.upload_fresh_plan_sha256.outcome" in str(apply_sandbox_outputs.get("fresh_plan_pending", "")),
-        repr(apply_sandbox_outputs.get("fresh_plan_pending")),
-    )
-    _report(
-        failed,
-        "(iii) apply-sandbox declares fresh_plan_sha256",
-        "steps.upload_fresh_plan_sha256.outputs.sha256" in str(apply_sandbox_outputs.get("fresh_plan_sha256", "")),
-        repr(apply_sandbox_outputs.get("fresh_plan_sha256")),
-    )
-    _report(
-        failed,
-        "(iii) apply-sandbox declares fresh_plan_key from the store step",
-        "steps.store_fresh_plan.outputs.key" in str(apply_sandbox_outputs.get("fresh_plan_key", "")),
-        repr(apply_sandbox_outputs.get("fresh_plan_key")),
-    )
-    _report(
-        failed,
-        "(iii) apply-sandbox declares artifact_sha",
-        "steps.artifact_sha.outputs.value" in str(apply_sandbox_outputs.get("artifact_sha", "")),
-        repr(apply_sandbox_outputs.get("artifact_sha")),
-    )
+def _signs_in(job: Any, role: str) -> bool:
+    return any(role in str((step.get("with") or {}).get("role-to-assume", "")) for step in _steps(job))
 
 
-def _check_invariant_iv(failed: list[str], apply_sandbox_steps: list[dict[str, Any]]) -> None:
-    emit_step = _find_step(apply_sandbox_steps, "upload_fresh_plan_sha256")
-    emit_if = str(emit_step.get("if", "")) if emit_step else ""
-    _report(
-        failed,
-        "(iv) the sha256 EMIT step runs on every workflow_dispatch",
-        emit_step is not None and _DISPATCH_EVENT in emit_if and "routed" not in emit_if,
-        repr(emit_if),
-    )
-    store_step = _only_step(apply_sandbox_steps, "store_fresh_plan")
-    store_if = str(store_step.get("if", ""))
-    _report(
-        failed,
-        "(iv) the store step runs on every workflow_dispatch",
-        _DISPATCH_EVENT in store_if and "routed" not in store_if,
-        repr(store_if),
-    )
-    body, key = str(store_step.get("run", "")), (store_step.get("env") or {}).get("KEY")
-    _report(
-        failed,
-        "(iv) the store step is a create-only write to this run attempt's own key",
-        key == _STORE_KEY and "aws s3api put-object" in body and "--if-none-match '*'" in body,
-        f"KEY={key!r}; run={body!r}",
-    )
+def _refuses_first(steps: list[dict[str, Any]]) -> bool:
+    """The order step, whole and in its one accepted text, stands before every sign-in of the job."""
+    order = _only(steps, "order")
+    before = steps[: steps.index(order)] if order else steps
+    accepted = {key: value for key, value in order.items() if key != "name"} == _ORDER_STEP
+    return accepted and not any("role-to-assume" in (step.get("with") or {}) for step in before)
 
 
-def _check_invariant_v(failed: list[str], gated_steps: list[dict[str, Any]]) -> None:
-    fetch_step = _only_step(gated_steps, "fetch_fresh_plan")
-    fetch_key = str((fetch_step.get("env") or {}).get("KEY", ""))
-    _report(
-        failed,
-        "(v) gated-apply's fetch step reads the emitted key and is gated on fresh_plan_pending",
-        _FRESH_PLAN_PENDING in str(fetch_step.get("if", ""))
-        and "needs.apply-sandbox.outputs.fresh_plan_key" in fetch_key
-        and "aws s3api get-object" in str(fetch_step.get("run", "")),
-        f"if={fetch_step.get('if')!r}; KEY={fetch_key!r}",
-    )
-    verify_step = _find_step(gated_steps, "verify_fresh_plan_sha256")
-    verify_if = str(verify_step.get("if", "")) if verify_step else ""
-    _report(
-        failed,
-        "(v) gated-apply's sha256 VERIFY step is gated on fresh_plan_pending",
-        verify_step is not None and _FRESH_PLAN_PENDING in verify_if,
-        repr(verify_if),
-    )
-    fetch_plan_step = _find_step(gated_steps, "fetch_plan")
-    fetch_plan_if = str(fetch_plan_step.get("if", "")) if fetch_plan_step else ""
-    _report(
-        failed,
-        "(v) gated-apply's fetch_plan step is gated on NOT fresh_plan_pending AND push",
-        fetch_plan_step is not None and _FRESH_PLAN_NOT_PENDING in fetch_plan_if and _PUSH_CONJUNCT in fetch_plan_if,
-        repr(fetch_plan_if),
-    )
+def _in_order(steps: list[dict[str, Any]], wanted: tuple[str, ...]) -> bool:
+    ids = [step.get("id") for step in steps]
+    places = [ids.index(step_id) if ids.count(step_id) == 1 else -1 for step_id in wanted]
+    return -1 not in places and places == sorted(places)
 
 
-def _check_invariant_vi(failed: list[str], gated_steps: list[dict[str, Any]]) -> None:
-    artifact_sha_step = _find_step(gated_steps, "artifact_sha")
-    artifact_sha_body = str(artifact_sha_step.get("run", "")) if artifact_sha_step else ""
-    _report(
-        failed,
-        "(vi) gated-apply's artifact_sha step echoes needs.apply-sandbox.outputs.artifact_sha",
-        artifact_sha_step is not None and "needs.apply-sandbox.outputs.artifact_sha" in artifact_sha_body,
-        repr(artifact_sha_body),
-    )
-    builds = [step for step in gated_steps if str(step.get("uses", "")).endswith("build-ducklake-artifacts")]
-    build_step = builds[0] if len(builds) == 1 else None
-    build_with = build_step.get("with", {}) if build_step else {}
-    _report(
-        failed,
-        "(vi) gated-apply's build-ducklake-artifacts step keeps mode fetch reading steps.artifact_sha.outputs.value",
-        build_step is not None
-        and build_with.get("mode") == "fetch"
-        and "steps.artifact_sha.outputs.value" in str(build_with.get("artifact-sha", "")),
-        repr(build_with),
-    )
+def _adjacent(steps: list[dict[str, Any]], wanted: tuple[str, ...]) -> bool:
+    ids = [step.get("id") for step in steps]
+    return any(tuple(ids[start : start + len(wanted)]) == wanted for start in range(len(ids)))
 
 
-def _check_invariant_vii(
-    failed: list[str], apply_sandbox_steps: list[dict[str, Any]], gated_steps: list[dict[str, Any]]
-) -> None:
-    wake_steps = [step for step in apply_sandbox_steps + gated_steps if "wake" in str(step.get("name", "")).lower()]
-    bad = [step.get("name") for step in wake_steps if _ACK_INPUT not in str((step.get("env") or {}).get("SHA", ""))]
-    _report(
-        failed,
-        "(vii) both best-effort wake steps derive SHA from the acknowledge input",
-        len(wake_steps) == 2 and not bad,
-        f"wake step count={len(wake_steps)}, not deriving from {_ACK_INPUT}: {bad}",
-    )
+def reconcile_violations(workflow: dict[str, Any]) -> list[str]:
+    """Reconcile names the heal and applies nothing."""
+    jobs = _jobs(workflow)
+    out = []
+    for jid, job in jobs.items():
+        if not isinstance(job, dict):
+            continue
+        if "environment" in job:
+            out.append(f"{RECONCILE_WORKFLOW}: (xi) {jid} names an Environment")
+        if _signs_in(job, _APPLY_ROLE) or _signs_in(job, _PLAN_ROLE):
+            out.append(f"{RECONCILE_WORKFLOW}: (xi) {jid} signs in with the apply role or the plan role")
+        if any("terraform " in str(step.get("run", "")) or "terraform" in str(step.get("uses", "")) for step in _steps(job)):
+            out.append(f"{RECONCILE_WORKFLOW}: (xi) {jid} runs terraform")
+    return out
 
 
-def _check_invariant_viii(failed: list[str], apply_sandbox_job: dict[str, Any]) -> None:
-    """The belt invariant (i) removed. gated-apply's `if` no longer carries ANY event conjunct, so
-    its exclusion from the workflow's `pull_request` trigger now rests SOLELY on apply-sandbox's
-    own `if` -- a pull_request run skips apply-sandbox, whose non-success result then fails
-    gated-apply's `needs` condition. Nothing else asserts that. If apply-sandbox's `if` were ever
-    widened to admit pull_request, the tf-gated-apply Environment would become PR-reachable with
-    zero signal, breaking Decision 83 / T2.22's "NOT a PR required check" constraint."""
-    condition = str(apply_sandbox_job.get("if", ""))
-    admits_only_push_and_dispatch = (
-        _PUSH_CONJUNCT in condition and _DISPATCH_EVENT in condition and "pull_request" not in condition
-    )
-    _report(
-        failed,
-        "(viii) apply-sandbox's job `if` admits only push and workflow_dispatch, never pull_request",
-        admits_only_push_and_dispatch,
-        repr(condition),
-    )
+def violations(name: str, workflow: dict[str, Any]) -> list[str]:
+    """The labels of every invariant `workflow` breaks; empty when it has the one-approval shape."""
+    if name == RECONCILE_WORKFLOW:
+        return reconcile_violations(workflow)
+    jobs = _jobs(workflow)
+    preview, applying = jobs.get(PREVIEW) or {}, jobs.get(APPLYING) or {}
+    if not preview or not applying:
+        return [f"{name}: {PREVIEW} or {APPLYING} job missing"]
+    steps, shown, out = _steps(applying), _steps(preview), []
 
+    def check(label: str, ok: bool) -> None:
+        if not ok:
+            out.append(f"{name}: {label}")
 
-def _check_invariants_ix_to_xii(failed: list[str], apply_sandbox: dict[str, Any], steps: list[dict[str, Any]]) -> None:
-    review = _find_step(steps, "review")
-    revise_routes = str((review or {}).get("with", {}).get("revise-routes", ""))
-    _report(
-        failed,
-        "(ix) apply-sandbox's review step passes revise-routes only on a push",
-        revise_routes == "${{ github.event_name == 'push' }}",
-        repr(revise_routes),
+    check("(i) the applying job runs whenever the page was shown", applying.get("needs") == [PREVIEW])
+    check("(i) the applying job's if is the accepted text", str(applying.get("if", "")) == APPLY_IF)
+    check("(ii) the applying job declares environment: tf-gated-apply plainly", applying.get("environment") == _ENVIRONMENT)
+    others = {jid: job for jid, job in jobs.items() if jid != APPLYING and isinstance(job, dict)}
+    named = {jid for jid, job in others.items() if "environment" in job}
+    check("(ii) the preview job is the only other job that names an Environment", named == {PREVIEW})
+    check("(ii) the preview job names the plan Environment", preview.get("environment") == _PREVIEW_ENVIRONMENT)
+    check("(ii) no other job signs in with the apply role", not any(_signs_in(job, _APPLY_ROLE) for job in others.values()))
+    check("(ii) the applying job signs in with the apply role", _signs_in(applying, _APPLY_ROLE))
+    check("(iii) the preview job's if is the accepted text", str(preview.get("if", "")) == PREVIEW_IF)
+    check("(iii) the preview job's steps come in order", _in_order(shown, _PREVIEW_ORDER))
+    check("(iii) the preview job needs no other job", "needs" not in preview)
+    page = _only(shown, "page")
+    check("(iv) the page step runs approval_page.py show", "scripts/ci/approval_page.py show" in str(page.get("run", "")))
+    check("(iv) the preview job runs the order check before it signs in", _refuses_first(shown))
+    check("(iv) the applying job runs the order check before it signs in", _refuses_first(steps))
+    check(
+        "(iv) the plan is stored under a key of the run attempt",
+        (_only(shown, "persist").get("env") or {}).get("KEY") == _PLAN_KEY,
     )
-    applies = [(step.get("id"), step.get("if")) for step in steps if "terraform apply" in str(step.get("run", ""))]
-    _report(
-        failed,
-        "(x) apply-sandbox's one apply step runs only on a push with an explicit PROCEED",
-        applies == [("apply", _APPLY_IF)],
-        repr(applies),
+    check("(iv) the preview job's outputs come from its steps", preview.get("outputs") == PREVIEW_OUTPUTS)
+    applies = [step for step in steps if _RUNS_APPLY.search(str(step.get("run", "")))]
+    apply_step = _only(steps, "apply")
+    check("(v) exactly one step runs terraform apply", len(applies) == 1 and applies[0] is apply_step)
+    check("(v) the apply step's if is success()", apply_step.get("if") == "success()")
+    check("(v) the apply step applies plan.bin", str(apply_step.get("run", "")).rstrip().endswith("plan.bin"))
+    everything = [step for job in jobs.values() if isinstance(job, dict) for step in _steps(job)]
+    plans = [step for step in everything if _RUNS_PLAN.search(str(step.get("run", "")))]
+    plan_step = _only(shown, "plan")
+    check("(vi) exactly one step runs terraform plan", len(plans) == 1 and plans[0] is plan_step)
+    check("(vi) the plan takes no state lock", "-lock=false" in str(plan_step.get("run", "")))
+    check("(vii) fetch, comparisons, guard and apply come in order", _in_order(steps, _ORDER))
+    check("(vii) no step stands between fetch, comparisons, guard and apply", _adjacent(steps, _ORDER))
+    chain = [_only(steps, s) for s in _ORDER] + shown + [preview, applying]
+    check("(vii) nothing of the chain continues on error", not any("continue-on-error" in part for part in chain))
+    check("(vii) each of them runs on success()", all(_only(steps, s).get("if") == "success()" for s in _ORDER[:-1]))
+    need = f"needs.{PREVIEW}.outputs."
+    check("(vii) fetch_plan reads the stored plan's key", f"{need}plan_key" in _text(_only(steps, "fetch_plan")))
+    check("(vii) same_plan reads the shown plan's hash", f"{need}plan_sha256" in _text(_only(steps, "same_plan")))
+    compare = str(_only(steps, "same_plan").get("run", ""))
+    check("(vii) same_plan compares the fetched plan's sha256", compare == _SAME_PLAN_RUN)
+    same_page = _only(steps, "same_page")
+    check("(vii) same_page reads the shown page's hash", f"{need}page_sha256" in _text(same_page))
+    check("(vii) same_page builds the page again", str(same_page.get("run", "")) == _SAME_PAGE_RUN)
+    check("(vii) same_page states the guard's verdict", "steps.guard.outputs.routed" in _text(same_page))
+    check(
+        "(viii) no step uses the plan review or the persona dispatch gate",
+        not any(word in str(step.get("uses", "")) for step in everything for word in _FORBIDDEN_USES)
+        and not any(word in str(step.get("run", "")) for step in everything for word in _FORBIDDEN_RUN),
     )
-    sites = {
-        "job output routed": str((apply_sandbox.get("outputs") or {}).get("routed", "")),
-        "record_write routed input": str((_find_step(steps, "record_write") or {}).get("with", {}).get("routed", "")),
-        "wake ROUTED env": str(
-            next((s for s in steps if "wake" in str(s.get("name", "")).lower()), {}).get("env", {}).get("ROUTED", "")
-        ),
-    }
-    bad = [name for name, text in sites.items() if _REVISE_DISJUNCT not in text or "steps.guard.outputs.routed" not in text]
-    bad += [name for name in ("job output routed", "record_write routed input") if sites[name] != _ROUTED]
-    _report(
-        failed,
-        "(xi) the routed signal carries the push REVISE disjunct at all three sites and the stored fresh plan at two",
-        not bad,
-        f"{bad}",
-    )
-    handoff = [_only_step(steps, step_id).get("if") for step_id in ("upload_fresh_plan_sha256", "store_fresh_plan")]
-    handoff += [str(s.get("if", "")) for s in steps if _ARTIFACT_MARKER in str(s.get("name", ""))]
-    _report(
-        failed,
-        "(xii) the dispatch fresh-plan hand-off steps run on every dispatch and depend on nothing else, the review included",
-        all(text == _ON_DISPATCH for text in handoff),
-        repr(handoff),
-    )
-
-
-def _check_invariant_xiii(failed: list[str]) -> None:
-    label = "(xiii) reconcile.yml passes no revise-routes and the action defaults it to false"
-    try:
-        reconcile = _load(str(_common.ROOT / _RECONCILE_PATH))
-        action = _load(str(_common.ROOT / _ACTION_PATH))
-    except Exception as exc:
-        _report(failed, label, False, f"unreadable: {exc}")
-        return
-    uses = [
-        step
-        for job in (reconcile.get("jobs") or {}).values()
-        for step in _steps(job)
-        if str(step.get("uses", "")) == _REVIEW_ACTION
-    ]
-    passing = [step.get("id") for step in uses if "revise-routes" in (step.get("with") or {})]
-    default = ((action.get("inputs") or {}).get("revise-routes") or {}).get("default")
-    _report(failed, label, bool(uses) and not passing and default == "false", f"passing={passing}, default={default!r}")
+    wanted_block = {"group": _GROUP, "cancel-in-progress": False, "queue": "max"}
+    check("(ix) the concurrency block keeps every waiting run", workflow.get("concurrency") == wanted_block)
+    check("(ix) no apply job has a group of its own", "concurrency" not in preview and "concurrency" not in applying)
+    record = (_only(steps, "record_write").get("with") or {}).get("pre-apply-failure", "")
+    listed = {part.split(".")[0] for part in str(record).split("steps.")[1:]}
+    check("(x) pre-apply-failure names only the closed allow-list", bool(listed) and listed <= _ALLOW_LIST | {"apply"})
+    return out
 
 
 @registry.register("validate_dispatch_gated_apply_topology", owner="platform")
 def validate_dispatch_gated_apply_topology(failed: list[str]) -> None:
-    """Assert terraform-apply-sandbox.yml's dispatch-reachable gated-apply topology (Decision 183;
-    rec-2918 part (c)). See module docstring for the thirteen invariants."""
-    print("\n=== dispatch-gated-apply topology guard ===")
-    try:
-        data = _load(str(_common.ROOT / _WORKFLOW_PATH))
-    except Exception as exc:
-        print(f"  FAIL: could not load {_WORKFLOW_PATH}: {exc}")
-        registry.skipped(f"workflow file unreadable: {exc}")
-        return
-
-    jobs = data.get("jobs") or {}
-    apply_sandbox = jobs.get("apply-sandbox") or {}
-    gated_apply = jobs.get("gated-apply") or {}
-
-    if not apply_sandbox or not gated_apply:
-        print("  FAIL: apply-sandbox or gated-apply job missing from the workflow")
-        failed.append(f"{_PREFIX}: apply-sandbox or gated-apply job missing")
-        registry.examined(0, unit="topology_invariants")
-        return
-
-    apply_sandbox_steps = _steps(apply_sandbox)
-    gated_steps = _steps(gated_apply)
-    gated_if = str(gated_apply.get("if", ""))
-
-    _check_invariant_i(failed, gated_if)
-    _check_invariant_ii(failed, apply_sandbox, gated_apply, gated_steps)
-    _check_invariant_iii(failed, apply_sandbox.get("outputs") or {})
-    _check_invariant_iv(failed, apply_sandbox_steps)
-    _check_invariant_v(failed, gated_steps)
-    _check_invariant_vi(failed, gated_steps)
-    _check_invariant_vii(failed, apply_sandbox_steps, gated_steps)
-    _check_invariant_viii(failed, apply_sandbox)
-    _check_invariants_ix_to_xii(failed, apply_sandbox, apply_sandbox_steps)
-    _check_invariant_xiii(failed)
-
-    registry.examined(13, unit="topology_invariants")
+    """Assert the one-approval shape of both apply workflows. See module docstring for the invariants."""
+    print("\n=== one-approval apply topology guard ===")
+    for name in (APPLY_WORKFLOW, RECONCILE_WORKFLOW):
+        try:
+            workflow = _load(str(_common.ROOT / ".github/workflows" / name))
+        except Exception as exc:
+            print(f"  FAIL: could not load {name}: {exc}")
+            failed.append(f"{_PREFIX}: {name} does not load")
+            continue
+        found = violations(name, workflow)
+        for label in found:
+            print(f"  FAIL: {label}")
+            failed.append(f"{_PREFIX}: {label}")
+        if not found:
+            print(f"  PASS: {name}")
+    registry.examined(11, unit="topology_invariants")

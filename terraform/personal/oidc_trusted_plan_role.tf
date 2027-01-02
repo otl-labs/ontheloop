@@ -1,8 +1,9 @@
 # ---------------------------------------------------------------------------
 # Trusted speculative-plan role (PLAN-trusted-plan-identity, rec-4636; the Decision that PR lands).
 #
-# The speculative plan runs main's terraform-plan-trusted.yml on pull_request_target under this role, so
-# no identity an agent can obtain without review reads Terraform state or saved plans. Dedicated rather
+# The speculative plan runs main's terraform-plan-trusted.yml on pull_request_target under this role, and the
+# preview job of main's terraform-apply-sandbox.yml makes the plan an apply run shows and applies (Decision 339),
+# so no identity an agent can obtain without review reads Terraform state or saved plans. Dedicated rather
 # than another trust statement on the drift-check AWS role, whose trust sits near the 2048-character trust limit.
 #
 # Trust: ONE statement, StringEquals on aud, the tf-trusted-plan Environment sub (main-only deployment
@@ -17,6 +18,7 @@ locals {
   trusted_plan_environment = "tf-trusted-plan"
   trusted_plan_workflow_refs = [
     "otl-labs/ontheloop/.github/workflows/terraform-plan-trusted.yml@refs/heads/main",
+    "otl-labs/ontheloop/.github/workflows/terraform-apply-sandbox.yml@refs/heads/main",
   ]
 }
 
@@ -54,8 +56,8 @@ data "aws_iam_policy_document" "github_ci_trusted_plan" {
   source_policy_documents = [data.aws_iam_policy_document.ci_full_refresh_read.json]
 
   statement {
-    # Upload plan.bin keyed by the PR head SHA for the apply-the-saved-plan merge path (Decision 77).
-    # Write only: the merge-time fetch runs under the apply role.
+    # Upload plan.bin: the pull request's preview, and the apply run's plan under tfplan/personal/apply/
+    # (Decision 339). Write only: the approved job fetches it under the apply role.
     sid       = "TfplanPersonalWrite"
     effect    = "Allow"
     actions   = ["s3:PutObject"]

@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from scripts.checks import _common, registry
-from scripts.checks.ci_guards._trusted_plan_role_partition import PERSONAL_WORKFLOW
+from scripts.checks.ci_guards._trusted_plan_role_partition import SHARED_ROLE_WORKFLOWS
 from scripts.checks.contracts import _retired_identity
 
 _CONTRACT = "docs/contracts/github-org-transfer.yaml"
@@ -112,7 +112,8 @@ def _evaluate_oidc_trust_segment(contract: dict, repo_root: Path, failed: list[s
 def _evaluate_trusted_plan_workflow_ref(contract: dict, repo_root: Path, failed: list[str]) -> None:
     """job_workflow_ref is name-based, unlike the id-based sub segments: GitHub mints it under the identity of
     the governing phase -- current before staging, both while pre_staged, target from transferred on. The role
-    serves the terraform/personal plan alone, so one workflow file is expected per identity (rec-6600)."""
+    serves the terraform/personal plan alone, so its two workflow files, the pull request plan and the apply run's
+    preview, are expected per identity (rec-6600, Decision 339)."""
     identity = contract.get("identity") or {}
     governing = _governing_phase(identity, failed)
     try:
@@ -129,8 +130,9 @@ def _evaluate_trusted_plan_workflow_ref(contract: dict, repo_root: Path, failed:
     index = (identity.get("phase_values") or []).index(governing)
     segments = ["current"] if index == 0 else ["current", "target"] if index == 1 else ["target"]
     expected = sorted(
-        f"{identity[seg]['owner']}/{identity[seg]['repository']}/.github/workflows/{PERSONAL_WORKFLOW}@refs/heads/main"
+        f"{identity[seg]['owner']}/{identity[seg]['repository']}/.github/workflows/{name}@refs/heads/main"
         for seg in segments
+        for name in SHARED_ROLE_WORKFLOWS
     )
     values = re.findall(r'"([^"]*)"', match.group("body"))
     if any("*" in v or "?" in v for v in values):

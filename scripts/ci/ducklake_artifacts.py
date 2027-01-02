@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """T2.42 c4 (rec-2659) + DEP-08: tested DuckLake build byte-identity-assert + dual-write upload.
 
-Extracted from the "Build DuckLake lambda packages" step duplicated 5x across
-terraform-apply-sandbox.yml (apply-sandbox, ducklake-artifacts, gated-apply) and reconcile.yml
-(apply-reconcile, gated-apply-reconcile). The .github/actions/build-ducklake-artifacts composite
+The body of the "Build DuckLake lambda packages" step of terraform-apply-sandbox.yml's ducklake-artifacts and
+gated-apply jobs. The .github/actions/build-ducklake-artifacts composite
 action is the caller for its 'assert' and 'skip-assert' modes: it runs `python -m
 scripts.build_lambda --ducklake-only --skip-upload` to produce the ten zips under
 lambda-packages/, then calls assert_and_upload() below to byte-check (push path only) and
@@ -19,22 +18,17 @@ event_name convention (matches the original inline bash's `if [ "${{ github.even
 "push" ]` gate): pass the literal string "push" to run the byte-identity assert before uploading
 -- the apply-time path re-verifying the freshly rebuilt zips are byte-identical to what the
 originating PR's ducklake-artifacts job uploaded (Decision 77 no-TOCTOU: the applied layer content
-must not skew from the reviewed plan). Pass any other value (e.g. "workflow_dispatch",
+must be what the pull request built). Pass any other value (e.g. "workflow_dispatch",
 "pull_request") to skip the assert and upload directly -- the PR ducklake-artifacts job populating
 S3 for the first time, or a fresh workflow_dispatch plan with no prior PR artifact to compare
 against. The calling composite action's own `mode: assert|skip-assert` input decides which string
-to pass here -- independent of the workflow's REAL triggering github.event_name (Reconcile is
-workflow_dispatch-triggered but always wants assert semantics, matching the push-path parity its
-rebuild-from-the-red-commit intentionally mirrors).
+to pass here -- independent of the workflow's REAL triggering github.event_name.
 
 Decision 154 / rec-2862: the composite action's fourth mode, 'fetch', calls fetch_reviewed()
-below instead of rebuilding at all. Every human-gated apply path (gated-apply, apply-reconcile,
-gated-apply-reconcile) sits behind an unbounded approval wait; rebuilding after that wait can
-resolve a dependency to a version published during the wait, producing bytes that were never
-reviewed (the exact rec-2862 TOCTOU). fetch_reviewed() instead downloads the already-reviewed
-per-sha artifacts and server-side copies them onto the fixed key. The push-path apply-sandbox job
-waits for its approval first and rebuilds after it, with mode='assert': bytes that differ from the
-pull request's own upload fail closed, unless inputs moved on main explain them.
+below instead of rebuilding at all: it downloads the per-sha artifacts and server-side copies them onto
+the fixed key. No apply job calls it. The one apply job (gated-apply) waits for its approval first and
+rebuilds after it; on a push it runs mode='assert': bytes that differ from the pull request's own upload
+fail closed, unless inputs moved on main explain them.
 
 rec-4372 (Decision 154 Update, 2026-10-17): the push-path assert's PR-time reference can go stale
 -- its window runs from the PR's last speculative plan to its own merge, with no upper bound, and
@@ -44,7 +38,7 @@ lambda-packages/pr/<artifact_sha>/inputs.json alongside the ten built zips. On a
 assert_and_upload reads that record, computes the current tree's own record, and calls
 scripts.ci.ducklake_inputs.attribute() to check whether every differing artifact's difference
 traces to a tracked input that moved on main between the PR's last plan and its merge. When it
-does, the push run applies the already-reviewed saved plan.bin unchanged: it uploads the rebuilt
+does, the push run goes on to its page comparison and its apply: it uploads the rebuilt
 (merge-tree) zips to the fixed key and to lambda-packages/<merge sha>/, and leaves a
 lambda-packages/<artifact_sha>/superseded-by.json pointer so fetch_reviewed() (below) can
 follow it one hop. Any difference attribute() cannot explain -- including a missing or
@@ -146,7 +140,7 @@ def _read_pointer(s3_client: Any, bucket: str, artifact_sha: str) -> dict[str, A
 def _mismatch_error(name: str, local_bytes: bytes, remote_bytes: bytes, reason: str) -> DucklakeArtifactError:
     return DucklakeArtifactError(
         f"DUCKLAKE_ZIP_MISMATCH {name}: local={_md5_hex(local_bytes)} remote={_md5_hex(remote_bytes)}; applied layer "
-        "content would skew from the reviewed plan.bin. Failing closed (Decision 77 no-TOCTOU).\n"
+        "content would skew from the pull request's build. Failing closed (Decision 77 no-TOCTOU).\n"
         + _zip_entry_diff(local_bytes, remote_bytes)
         + f"\nnot attributed: {reason}"
     )
@@ -186,7 +180,7 @@ def _push_attribute_and_apply(
     local_bytes: dict[str, bytes],
     reference_bytes: dict[str, bytes],
 ) -> None:
-    """Every mismatched name traced to a moved input -> apply the saved plan.bin unchanged on
+    """Every mismatched name traced to a moved input -> the run goes on with the
     merge-tree zips (fixed key + lambda-packages/<merge_sha>/, plus the superseded-by.json
     pointer). Any failure to establish that -> DUCKLAKE_ZIP_MISMATCH, no upload (rec-4372)."""
     first = mismatched[0]
@@ -231,7 +225,7 @@ def _push_attribute_and_apply(
     print(
         "DUCKLAKE_ZIP_INPUTS_MOVED: "
         + "; ".join(f"{n} <- {verdicts[n]['inputs']}" for n in mismatched)
-        + f"; applied the reviewed plan.bin unchanged on merge-tree zips at lambda-packages/{merge_sha}/."
+        + f"; the run goes on with the merge-tree zips at lambda-packages/{merge_sha}/."
     )
 
 
@@ -387,10 +381,7 @@ def fetch_reviewed(
 ) -> None:
     """Download the reviewed per-sha artifacts and server-side copy each onto its fixed key.
 
-    For a human-gated apply consuming an already-reviewed plan (gated-apply, apply-reconcile,
-    gated-apply-reconcile), the artifact that must land is the one a reviewer looked at, not a
-    fresh rebuild -- rebuilding invites the exact TOCTOU rec-2862 hit (a dependency resolving to a
-    newer version between review and approval). First reads
+    For a caller that must land the bytes an earlier job of main built, not a fresh rebuild. First reads
     lambda-packages/<artifact_sha>/superseded-by.json (Decision 154 Update / rec-4372): absent,
     the usual route, downloads lambda-packages/<artifact_sha>/<name>; present and valid (schema 1,
     naming a distinct 40-hex sha), follows it ONE hop and downloads from that sha's prefix instead
