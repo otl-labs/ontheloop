@@ -18,6 +18,7 @@ from tests.fixtures.terraform_hcl_blocks import tf_dir_file_texts
 _ROOT = Path(__file__).resolve().parents[3]
 _TF = _ROOT / "terraform"
 _USER, _DEV, _BOUNDARY = "agent_session_user.tf", "platform_dev_policies.tf", "github_ci_apply_boundary.tf"
+_APPLY_BOUNDARY, _APPLY_ANCHORS = "github_ci_apply_role_boundary.tf", frozenset({"iam:GetRole", "iam:PassRole"})
 _INVOKE_TEMPLATE = '"${api.execution_arn}/${local.ducklake_api_stage}/POST/${route}"'
 _INVOKE_FOR = f"[for route in sort(keys(local.ducklake_api_routes)) : {_INVOKE_TEMPLATE}]"
 _DECLARED_ALLOW = {
@@ -252,10 +253,10 @@ def key_resource_problems(tf_texts: dict[str, str]) -> list[str]:
     return [f"{name}: {rtype}" for name, tf in tf_texts.items() for _, rtype, _ in _resources(tf) if rtype in _KEY_TYPES]
 
 
-def boundary_user_write_problems(boundary_text: str) -> list[str]:
+def boundary_user_write_problems(boundary_text: str, anchors: frozenset[str] = frozenset({"iam:GetRole"})) -> list[str]:
     ceiling = next((s for s in _allows(boundary_text) if s["sid"] == "DataPlaneAllow"), None)
     actions = ceiling["actions"] if ceiling else []
-    problems = [] if "iam:GetRole" in actions else ["the parsed ceiling lacks iam:GetRole"]
+    problems = [f"the parsed ceiling lacks {a}" for a in sorted(anchors - set(actions))]
     problems += [f"iam wildcard {a}" for a in actions if a.startswith("iam:") and "*" in a]
     return problems + [
         f"user-write verb {a}" for a in actions if a.startswith("iam:") and any(w in a for w in _BOUNDARY_USER_WRITE)
@@ -268,6 +269,7 @@ def world() -> dict:
         "user": (_TF / "bootstrap" / _USER).read_text(encoding="utf-8"),
         "dev": (_TF / "bootstrap" / _DEV).read_text(encoding="utf-8"),
         "boundary": (_TF / "bootstrap" / _BOUNDARY).read_text(encoding="utf-8"),
+        "apply_boundary": (_TF / "bootstrap" / _APPLY_BOUNDARY).read_text(encoding="utf-8"),
         "all": _all_texts(),
     }
 
@@ -320,6 +322,7 @@ def test_agent_session_has_no_key_resource(world: dict) -> None:
 
 def test_agent_session_boundary_holds_no_user_write(world: dict) -> None:
     assert boundary_user_write_problems(world["boundary"]) == []
+    assert boundary_user_write_problems(world["apply_boundary"], _APPLY_ANCHORS) == []
 
 
 def _swap(key: str, old: str, new: str) -> Callable[[dict], dict]:
@@ -473,6 +476,12 @@ _REDS: list[tuple[str, Callable[[dict], list[str]], Callable[[dict], dict], str]
         "iam:CreateAccessKey on the shared ceiling",
         lambda w: boundary_user_write_problems(w["boundary"]),
         _swap("boundary", '"iam:GetRole",', '"iam:GetRole",\n          "iam:CreateAccessKey",'),
+        "user-write verb iam:CreateAccessKey",
+    ),
+    (
+        "iam:CreateAccessKey on the apply role's ceiling",
+        lambda w: boundary_user_write_problems(w["apply_boundary"], _APPLY_ANCHORS),
+        _swap("apply_boundary", '"iam:GetRole",', '"iam:GetRole",\n          "iam:CreateAccessKey",'),
         "user-write verb iam:CreateAccessKey",
     ),
 ]
