@@ -34,6 +34,8 @@ can only grow, never shrink):
      escape evidence in scripts/checks/deps/affected_channels.py.
   6. run-by-path (affected_channels.run_by_path_hits): a test that starts or loads a changed .py file by its path or name.
      Joined to the finished selection (_POST_CAP_CHANNELS), so its hits never move the cap's cut.
+  7. deleted-name (affected_channels.files_naming_deleted): a source file whose string still names a deleted module counts as
+     changed, so its direct importers and mirror tests run. Joined like channel 6.
 
 A ~35-module CAP protects against the import-closure channel's combinatorial blow-up. Every
 channel in _PROTECTED_CHANNELS is NEVER deferred (the additive-only invariant); only the
@@ -79,6 +81,7 @@ from scripts.checks._testpaths import (
 )
 from scripts.checks.deps.affected_channels import (
     distribution_dirs,
+    files_naming_deleted,
     is_extra_tree_py,
     new_file_reference_dirs,
     roles_naming,
@@ -125,7 +128,7 @@ _PROTECTED_CHANNELS = (
 
 # Joined to the finished selection, never counted in the protected set: _residue_keep_set's floor reads that set's size, so a
 # hit counted there would defer another test (Decision 281 cl.2).
-_POST_CAP_CHANNELS = ("run_by_path",)
+_POST_CAP_CHANNELS = ("run_by_path", "deleted_name")
 
 CHANNEL_NAMES = _PROTECTED_CHANNELS + ("import_closure_transitive",) + _POST_CAP_CHANNELS
 
@@ -371,6 +374,29 @@ def _empty_manifest(
     }
 
 
+def _deleted_name_channel(
+    entries: list[tuple[str, str]], repo_root: Path, roots: tuple[str, ...], source: tuple[SourceRoot, ...]
+) -> set[str]:
+    naming = files_naming_deleted(repo_root, entries, roots, source)
+    if not naming:
+        return set()
+    return _import_closure_channel(naming, repo_root, roots)[0] | _mirror_map_channel(naming, repo_root)
+
+
+def _provenance(channel_sets: dict[str, set[str]], kept_residue: list[str]) -> dict[str, str]:
+    """The channel each selected test is credited to: protected channels first, then kept residue, then after the cap."""
+    provenance: dict[str, str] = {}
+    for name in _PROTECTED_CHANNELS:
+        for p in sorted(channel_sets[name]):
+            provenance.setdefault(p, name)
+    for p in kept_residue:
+        provenance.setdefault(p, "import_closure_transitive")
+    for name in _POST_CAP_CHANNELS:
+        for p in sorted(channel_sets[name]):
+            provenance.setdefault(p, name)
+    return provenance
+
+
 def derive_affected_tests(
     diff_entries: list[tuple[str, str]],
     *,
@@ -437,6 +463,7 @@ def derive_affected_tests(
             "conftest_subtree_structural": conftest_structural_hits,
             "import_closure_transitive": transitive,
             "run_by_path": run_by_path_hits(root, roots, entries, source),
+            "deleted_name": _deleted_name_channel(entries, root, roots, source),
         }
         protected = set().union(*(channel_sets[name] for name in _PROTECTED_CHANNELS))
         post_cap = set().union(*(channel_sets[name] for name in _POST_CAP_CHANNELS))
@@ -446,14 +473,7 @@ def derive_affected_tests(
         kept_residue = sorted(kept_set)
         deferred_residue = sorted(residue_pool - kept_set - post_cap)
 
-        provenance: dict[str, str] = {}
-        for name in _PROTECTED_CHANNELS:
-            for p in sorted(channel_sets[name]):
-                provenance.setdefault(p, name)
-        for p in kept_residue:
-            provenance.setdefault(p, "import_closure_transitive")
-        for p in sorted(post_cap):
-            provenance.setdefault(p, "run_by_path")
+        provenance = _provenance(channel_sets, kept_residue)
 
         selected = sorted(protected | kept_set | post_cap)
         capped = bool(deferred_residue)
