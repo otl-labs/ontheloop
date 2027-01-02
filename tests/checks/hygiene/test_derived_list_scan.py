@@ -16,6 +16,7 @@ import pytest
 from scripts.checks._source_roots import SourceRoot
 from scripts.checks.hygiene import derived_list_rank as rank_mod
 from scripts.checks.hygiene import derived_list_scan as scan_mod
+from scripts.checks.hygiene._moved_imports import names
 from tests.fixtures.project_root import fixture_project  # noqa: F401
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -29,10 +30,8 @@ _FIRST_PARTY = {
     "scripts.checks.hygiene.derived_list_rank",
     "scripts.checks.sloc",
     "scripts.checks.sloc.limit",
-    "scripts.paths",
-    "scripts.paths.contracts",
-    "scripts.paths.roles",
-    "scripts.paths.roots",
+    "ontheloop",
+    *(f"{name}{part}" for name in names("ontheloop.paths") for part in ("", ".at_ref", ".contracts", ".roles", ".roots")),
 }
 
 

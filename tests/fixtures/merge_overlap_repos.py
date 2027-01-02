@@ -243,10 +243,12 @@ def install_project(project: Path) -> None:
         "scripts/ops_portal/__init__.py",
         "scripts/ops_portal/trailer_closure_gate.py",
         "scripts/paths/__init__.py",
-        "scripts/paths/at_ref.py",
-        "scripts/paths/contracts.py",
-        "scripts/paths/roles.py",
-        "scripts/paths/roots.py",
+        "packages/ontheloop-py/src/ontheloop/__init__.py",
+        "packages/ontheloop-py/src/ontheloop/paths/__init__.py",
+        "packages/ontheloop-py/src/ontheloop/paths/at_ref.py",
+        "packages/ontheloop-py/src/ontheloop/paths/contracts.py",
+        "packages/ontheloop-py/src/ontheloop/paths/roles.py",
+        "packages/ontheloop-py/src/ontheloop/paths/roots.py",
     ):
         dest = project / rel
         dest.parent.mkdir(parents=True, exist_ok=True)

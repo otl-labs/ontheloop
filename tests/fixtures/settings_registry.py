@@ -17,8 +17,8 @@ from scripts.personas import persona_index
 
 REPO = Path(__file__).resolve().parents[2]
 CONTRACT = "docs/contracts/project-configuration.yaml"
-FILES = "scripts/paths/files.yaml"
-ROLES = ("scripts/paths/roles.yaml", "ontheloop/paths/roles.yaml")
+FILES = "packages/ontheloop-py/src/ontheloop/paths/files.yaml"
+ROLES = ("packages/ontheloop-py/src/ontheloop/paths/roles.yaml", "ontheloop/paths/roles.yaml")
 HOMES = "ontheloop/settings/current_homes.yaml"
 _COPIED = (
     CONTRACT,
