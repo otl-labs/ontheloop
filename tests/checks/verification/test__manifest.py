@@ -164,7 +164,7 @@ class TestGatedEntryInputClosures:
 
 
 def test_no_tier_runs_a_verifier_harness_check() -> None:
-    """Decision 343 clause 2: the checks that served only the empty verifier harness stay out of both tiers."""
+    """Decision 344 clause 2: the checks that served only the empty verifier harness stay out of both tiers."""
     names = {"validate_verification_harness", "validate_verifier_hermeticity", "validate_verifier_same_pr_guard"}
     steps = [*registry.pre_sequence(), *registry.full_sequence()]
     assert not names & {step.name for step in steps if step.kind == "check"}
