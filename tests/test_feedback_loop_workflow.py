@@ -50,7 +50,7 @@ def test_workflow_shape() -> None:
 
 def test_step_order_role_and_masking() -> None:
     checkout = _index(lambda s: str(s.get("uses", "")).startswith("actions/checkout"))
-    install = _index(lambda s: "pip install -r requirements.txt" in str(s.get("run", "")))
+    install = _index(lambda s: "install_python.py --venv .venv runtime" in str(s.get("run", "")))
     assume = _index(lambda s: str(s.get("uses", "")).startswith("aws-actions/configure-aws-credentials"))
     resolve = _index(lambda s: "get-function-url-config" in str(s.get("run", "")))
     command = _index(lambda s: "scripts.feedback_loop friction" in str(s.get("run", "")))
