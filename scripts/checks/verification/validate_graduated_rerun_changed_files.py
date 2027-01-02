@@ -115,7 +115,7 @@ def _on_base(root: Path, ids: set[str]) -> tuple[set[str], set[str]]:
 
 @registry.register("validate_graduated_rerun_changed_files", owner="platform")
 @enforces(
-    "otl-340#c1",
+    "otl-341#c1",
     why="A saved check about a file you changed fails after the merge as well, so fix the file now, before main turns red.",
 )
 def validate_graduated_rerun_changed_files(failed: list[str], root: Path | None = None) -> None:
