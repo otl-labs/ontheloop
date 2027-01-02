@@ -72,7 +72,7 @@ class TestYamlParseBudget:
         _run_main_under_seams(preflight_report)
 
         assert "contracts.py:load_all_contracts" in log.libyaml_frames
-        assert "preflight/context_docs.py:_check_endstate_drift" in log.libyaml_frames
+        assert "preflight/endstate_drift.py:_check_endstate_drift" in log.libyaml_frames
 
         unmeasurable = [e for e in log.pure_entries if e.size is None]
         assert not unmeasurable, f"unmeasurable pure-Python YAML parse(s) (never treated as 0): {unmeasurable}"
