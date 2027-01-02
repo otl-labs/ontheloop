@@ -9,9 +9,9 @@ from unittest.mock import patch
 
 import pytest
 
-boto3 = pytest.importorskip("boto3")
+from scripts.preflight import ci_rca_signals, correlation
 
-from tests.fixtures.session_preflight_module import preflight as _preflight  # noqa: E402
+boto3 = pytest.importorskip("boto3")
 
 
 class TestCiRcaCorrelation:
@@ -42,14 +42,14 @@ class TestCiRcaCorrelation:
     def test_correlated_by_file_classified_likely_resolved(self) -> None:
         rec = self._make_rec("rec-2187", file="scripts/foo.py", created="2026-06-10T10:00:00Z")
         commit = self._make_commit("abc1234", "2026-06-11T10:00:00+00:00", "fix: repair foo", files=["scripts/foo.py"])
-        result = _preflight.correlate_ci_rca_with_main([rec], [commit])
+        result = correlation.correlate_ci_rca_with_main([rec], [commit])
         assert result["likely_resolved"] == [rec]
         assert result["unresolved"] == []
 
     def test_correlated_by_rec_id_in_subject_classified_likely_resolved(self) -> None:
         rec = self._make_rec("rec-2188", file="scripts/bar.py", created="2026-06-10T10:00:00Z")
         commit = self._make_commit("def5678", "2026-06-11T10:00:00+00:00", "fix(ci): closes rec-2188 mypy issue", files=[])
-        result = _preflight.correlate_ci_rca_with_main([rec], [commit])
+        result = correlation.correlate_ci_rca_with_main([rec], [commit])
         assert result["likely_resolved"] == [rec]
         assert result["unresolved"] == []
 
@@ -60,25 +60,25 @@ class TestCiRcaCorrelation:
         commit = self._make_commit(
             "fff9999", "2026-06-11T10:00:00+00:00", "feat: unrelated change", files=["scripts/other.py"]
         )
-        result = _preflight.correlate_ci_rca_with_main([rec], [commit])
+        result = correlation.correlate_ci_rca_with_main([rec], [commit])
         assert result["unresolved"] == [rec]
         assert result["likely_resolved"] == []
 
     def test_commit_before_rec_creation_does_not_correlate(self) -> None:
         rec = self._make_rec("rec-2191", file="scripts/foo.py", created="2026-06-12T10:00:00Z")
         commit = self._make_commit("aaa1111", "2026-06-11T10:00:00+00:00", "fix: repair foo", files=["scripts/foo.py"])
-        result = _preflight.correlate_ci_rca_with_main([rec], [commit])
+        result = correlation.correlate_ci_rca_with_main([rec], [commit])
         assert result["unresolved"] == [rec]
         assert result["likely_resolved"] == []
 
     def test_empty_recs_returns_empty(self) -> None:
         commit = self._make_commit("abc1234", "2026-06-11T10:00:00+00:00", "fix: something")
-        result = _preflight.correlate_ci_rca_with_main([], [commit])
+        result = correlation.correlate_ci_rca_with_main([], [commit])
         assert result == {"likely_resolved": [], "unresolved": []}
 
     def test_empty_commits_all_unresolved(self) -> None:
         rec = self._make_rec("rec-9999", file="scripts/x.py")
-        result = _preflight.correlate_ci_rca_with_main([rec], [])
+        result = correlation.correlate_ci_rca_with_main([rec], [])
         assert result["unresolved"] == [rec]
         assert result["likely_resolved"] == []
 
@@ -90,7 +90,7 @@ class TestCiRcaCorrelation:
         commit = self._make_commit(
             "bbb1111", "2026-06-11T10:00:00+00:00", "fix: update test_utils", files=["scripts/test_utils.py"]
         )
-        result = _preflight.correlate_ci_rca_with_main([rec], [commit])
+        result = correlation.correlate_ci_rca_with_main([rec], [commit])
         assert result["unresolved"] == [rec]
         assert result["likely_resolved"] == []
 
@@ -98,7 +98,7 @@ class TestCiRcaCorrelation:
         # "ci.py" must NOT match "scripts/cli.py".
         rec = self._make_rec("rec-2195b", file="ci.py", created="2026-06-10T10:00:00Z")
         commit = self._make_commit("ccc2222", "2026-06-11T10:00:00+00:00", "feat: cli improvements", files=["scripts/cli.py"])
-        result = _preflight.correlate_ci_rca_with_main([rec], [commit])
+        result = correlation.correlate_ci_rca_with_main([rec], [commit])
         assert result["unresolved"] == [rec]
         assert result["likely_resolved"] == []
 
@@ -111,7 +111,7 @@ class TestCiRcaCorrelation:
         commit = self._make_commit(
             "ddd3333", "2026-06-11T10:00:00+00:00", "fix: preflight update", files=["scripts/session/preflight.py"]
         )
-        result = _preflight.correlate_ci_rca_with_main([rec], [commit])
+        result = correlation.correlate_ci_rca_with_main([rec], [commit])
         assert result["likely_resolved"] == [rec]
         assert result["unresolved"] == []
 
@@ -121,7 +121,7 @@ class TestCiRcaCorrelation:
         commit = self._make_commit(
             "eee4444", "2026-06-11T10:00:00+00:00", "fix: preflight update", files=["scripts/session/preflight.py"]
         )
-        result = _preflight.correlate_ci_rca_with_main([rec], [commit])
+        result = correlation.correlate_ci_rca_with_main([rec], [commit])
         assert result["likely_resolved"] == [rec]
         assert result["unresolved"] == []
 
@@ -131,7 +131,7 @@ class TestCiRcaCorrelation:
         rec_corr = self._make_rec("rec-100", file="scripts/a.py", created="2026-06-10T10:00:00Z")
         rec_not = self._make_rec("rec-101", file="scripts/b.py", created="2026-06-10T10:00:00Z")
         commit = self._make_commit("aaa2222", "2026-06-11T10:00:00+00:00", "fix: patch a", files=["scripts/a.py"])
-        result = _preflight.correlate_ci_rca_with_main([rec_corr, rec_not], [commit])
+        result = correlation.correlate_ci_rca_with_main([rec_corr, rec_not], [commit])
         assert result["likely_resolved"] == [rec_corr]
         assert result["unresolved"] == [rec_not]
 
@@ -150,7 +150,7 @@ class TestCiRcaCorrelation:
             "status": "open",
             "file": "scripts/ci_rca/tier_map.py",
         }
-        derived = _preflight._derive_ci_rca_open([raw_row])
+        derived = ci_rca_signals._derive_ci_rca_open([raw_row])
         assert len(derived) == 1
         assert derived[0]["file"] == "scripts/ci_rca/tier_map.py", "file must survive _derive_ci_rca_open projection"
 
@@ -160,7 +160,7 @@ class TestCiRcaCorrelation:
             "fix: add encoding utf-8 to ci_rca_tier_map (#184)",
             files=["scripts/ci_rca/tier_map.py"],
         )
-        result = _preflight.correlate_ci_rca_with_main(derived, [commit])
+        result = correlation.correlate_ci_rca_with_main(derived, [commit])
         assert result["likely_resolved"] == derived, "rec-2268 shape must classify as likely_resolved end-to-end"
         assert result["unresolved"] == []
 
@@ -173,7 +173,7 @@ class TestCiRcaCorrelation:
         sibling = self._make_closed_sibling(
             "rec-2260", file="scripts/foo.py", title="mypy failure in foo module", closed="2026-06-18T09:00:00Z"
         )
-        result = _preflight.correlate_ci_rca_with_main([rec], [], closed_ci_rca_recs=[sibling])
+        result = correlation.correlate_ci_rca_with_main([rec], [], closed_ci_rca_recs=[sibling])
         assert len(result["likely_resolved"]) == 1
         assert result["likely_resolved"][0]["id"] == "rec-2274"
         assert "rec-2260" in result["likely_resolved"][0].get("_resolved_reason", "")
@@ -186,7 +186,7 @@ class TestCiRcaCorrelation:
         sibling = self._make_closed_sibling(
             "rec-2261", file="scripts/foo.py", title="ruff import order violation", closed="2026-06-18T09:00:00Z"
         )
-        result = _preflight.correlate_ci_rca_with_main([rec], [], closed_ci_rca_recs=[sibling])
+        result = correlation.correlate_ci_rca_with_main([rec], [], closed_ci_rca_recs=[sibling])
         assert result["likely_resolved"] == []
         assert result["unresolved"] == [rec]
 
@@ -197,7 +197,7 @@ class TestCiRcaCorrelation:
         sibling = self._make_closed_sibling(
             "rec-2262", file="scripts/foo.py", title="mypy failure in foo module", closed="2026-06-16T07:00:00Z"
         )
-        result = _preflight.correlate_ci_rca_with_main([rec], [], closed_ci_rca_recs=[sibling])
+        result = correlation.correlate_ci_rca_with_main([rec], [], closed_ci_rca_recs=[sibling])
         assert result["likely_resolved"] == []
         assert result["unresolved"] == [rec]
 
@@ -211,7 +211,7 @@ class TestCiRcaCorrelation:
             "title": "mypy failure in foo module",
             "last_updated_timestamp": None,
         }
-        result = _preflight.correlate_ci_rca_with_main([rec], [], closed_ci_rca_recs=[sibling])
+        result = correlation.correlate_ci_rca_with_main([rec], [], closed_ci_rca_recs=[sibling])
         assert result["likely_resolved"] == []
         assert result["unresolved"] == [rec]
 
@@ -226,7 +226,7 @@ class TestPrintCiRcaRecsWithCorrelation:
             printed.append(" ".join(str(a) for a in args))
 
         with patch("builtins.print", side_effect=capture):
-            _preflight.print_ci_rca_recs(recs, correlation=correlation)
+            ci_rca_signals.print_ci_rca_recs(recs, correlation=correlation)
         return "\n".join(printed)
 
     def test_hard_block_shown_for_unresolved_rec(self) -> None:
@@ -280,20 +280,20 @@ class TestCorrelateRecsWithCommits:
     def test_file_correlation_marks_likely_resolved(self) -> None:
         rec = self._rec("rec-001", file="scripts/foo.py")
         commit = self._commit("abc12345", "2026-06-11T10:00:00+00:00", ["scripts/foo.py"])
-        result = _preflight.correlate_recs_with_commits([rec], [commit])
+        result = correlation.correlate_recs_with_commits([rec], [commit])
         assert result["likely_resolved"] == [rec]
         assert result["unresolved"] == []
 
     def test_id_in_commit_subject_marks_likely_resolved(self) -> None:
         rec = self._rec("rec-042")
         commit = {"sha": "bbb", "date": "2026-06-11T10:00:00+00:00", "subject": "fix: resolves rec-042", "files": []}
-        result = _preflight.correlate_recs_with_commits([rec], [commit])
+        result = correlation.correlate_recs_with_commits([rec], [commit])
         assert result["likely_resolved"] == [rec]
 
     def test_no_match_marks_unresolved(self) -> None:
         rec = self._rec("rec-002", file="scripts/bar.py")
         commit = self._commit("ccc12345", "2026-06-11T10:00:00+00:00", ["scripts/other.py"])
-        result = _preflight.correlate_recs_with_commits([rec], [commit])
+        result = correlation.correlate_recs_with_commits([rec], [commit])
         assert result["unresolved"] == [rec]
 
     def test_closed_sibling_cluster_signal(self) -> None:
@@ -305,7 +305,7 @@ class TestCorrelateRecsWithCommits:
             "title": "Fix foo module error",
             "last_updated_timestamp": "2026-06-11T10:00:00Z",
         }
-        result = _preflight.correlate_recs_with_commits([rec], [], closed_recs=[sibling])
+        result = correlation.correlate_recs_with_commits([rec], [], closed_recs=[sibling])
         assert len(result["likely_resolved"]) == 1
 
     def test_no_reader_call_made(self) -> None:
@@ -313,14 +313,14 @@ class TestCorrelateRecsWithCommits:
         rec = self._rec("rec-004", file="scripts/foo.py")
         commit = self._commit("ddd12345", "2026-06-11T10:00:00+00:00", ["scripts/foo.py"])
         with patch("scripts.preflight._common._make_reader") as mock_reader:
-            _preflight.correlate_recs_with_commits([rec], [commit])
+            correlation.correlate_recs_with_commits([rec], [commit])
         mock_reader.assert_not_called()
 
     def test_correlate_ci_rca_wrapper_delegates(self) -> None:
         """correlate_ci_rca_with_main delegates to correlate_recs_with_commits."""
         rec = self._rec("rec-005", file="scripts/ci.py")
         commit = self._commit("eee12345", "2026-06-11T10:00:00+00:00", ["scripts/ci.py"])
-        result = _preflight.correlate_ci_rca_with_main([rec], [commit], closed_ci_rca_recs=None)
+        result = correlation.correlate_ci_rca_with_main([rec], [commit], closed_ci_rca_recs=None)
         assert result["likely_resolved"] == [rec]
 
 
@@ -343,7 +343,7 @@ class TestSurfaceQueueRelevanceTriage:
             self._row("rec-101", "open", "planning", "scripts/foo.py", "2026-06-10T10:00:00Z"),
         ]
         commits = [{"sha": "abc12345", "date": "2026-06-11T10:00:00+00:00", "subject": "fix", "files": ["scripts/foo.py"]}]
-        result = _preflight.surface_queue_relevance_triage(cache, commits)
+        result = correlation.surface_queue_relevance_triage(cache, commits)
         assert any(r["id"] == "rec-101" for r in result)
 
     def test_ci_rca_recs_excluded_by_default(self) -> None:
@@ -351,7 +351,7 @@ class TestSurfaceQueueRelevanceTriage:
             self._row("rec-200", "open", "ci_rca", "scripts/foo.py", "2026-06-10T10:00:00Z"),
         ]
         commits = [{"sha": "abc12345", "date": "2026-06-11T10:00:00+00:00", "subject": "fix", "files": ["scripts/foo.py"]}]
-        result = _preflight.surface_queue_relevance_triage(cache, commits)
+        result = correlation.surface_queue_relevance_triage(cache, commits)
         assert all(r["id"] != "rec-200" for r in result)
 
     def test_no_reader_call_during_surfacing(self) -> None:
@@ -359,7 +359,7 @@ class TestSurfaceQueueRelevanceTriage:
         cache = [self._row("rec-300", "open", "planning", "scripts/bar.py", "2026-06-10T10:00:00Z")]
         commits = [{"sha": "def12345", "date": "2026-06-11T10:00:00+00:00", "subject": "fix", "files": ["scripts/bar.py"]}]
         with patch("scripts.preflight._common._make_reader") as mock_reader:
-            _preflight.surface_queue_relevance_triage(cache, commits)
+            correlation.surface_queue_relevance_triage(cache, commits)
         mock_reader.assert_not_called()
 
     def test_cap_limits_results(self) -> None:
@@ -372,7 +372,7 @@ class TestSurfaceQueueRelevanceTriage:
                 "files": [f"scripts/f{i}.py" for i in range(20)],
             }
         ]
-        result = _preflight.surface_queue_relevance_triage(cache, commits, cap=5)
+        result = correlation.surface_queue_relevance_triage(cache, commits, cap=5)
         assert len(result) <= 5
 
 
@@ -382,13 +382,13 @@ class TestRedOverlapPointer:
     def _render(self, recs: list[dict], correlation: dict | None) -> str:
         printed: list[str] = []
         with patch("builtins.print", side_effect=lambda *a, **k: printed.append(" ".join(str(x) for x in a))):
-            _preflight.print_ci_rca_recs(recs, correlation=correlation)
+            ci_rca_signals.print_ci_rca_recs(recs, correlation=correlation)
         return "\n".join(printed)
 
     def test_both_paths_name_red_overlap(self) -> None:
         rec = {"id": "rec-1", "title": "CI broken", "priority": "Critical", "created_timestamp": "2026-10-18"}
-        for correlation in (None, {"likely_resolved": [], "unresolved": [rec]}):
-            output = self._render([rec], correlation)
+        for split in (None, {"likely_resolved": [], "unresolved": [rec]}):
+            output = self._render([rec], split)
             assert "scripts.ci_rca.red_overlap" in output
             assert "cannot scope unrelated work" not in output
 
@@ -396,6 +396,6 @@ class TestRedOverlapPointer:
         printed: list[str] = []
         rec = {"id": "rec-2", "title": "unsure", "priority": "Critical", "rca_confidence": "undetermined"}
         with patch("builtins.print", side_effect=lambda *a, **k: printed.append(" ".join(str(x) for x in a))):
-            _preflight.print_ci_rca_undetermined_recs([rec])
+            ci_rca_signals.print_ci_rca_undetermined_recs([rec])
         assert "Decision 226" in "\n".join(printed)
         assert "Decision 73 L5" in "\n".join(printed)

@@ -14,13 +14,19 @@ Before Step 1, read the skill's guidance (`ontheloop/guidance/skills/orient.md`)
 ## Step 1: Confirm Preflight Cache
 
 Check whether `ontheloop/.local/logs/.preflight-report.json` exists, is recent (< 2 hours old), and contains a
-`platform_roadmap.gate_evaluations` key. If any condition fails, refresh with the full projection:
+`platform_roadmap.gate_evaluations` key (or names `platform_roadmap` in `repository_sections.not_provided`). If any condition fails, refresh with the full projection:
 `bin/venv-python -m scripts.session.preflight --roadmap-detail full`.
 
 Full cache-only constraint, input-field semantics, and the in_progress field contract live in the
 `orient` skill (Inputs section) -- invoke it via the Skill tool rather than re-deriving them here.
 
 ## Step 2: Load Inputs
+
+Read the report's `repository_sections` first. A key that its `unavailable` list names, or that the report lacks, is
+UNAVAILABLE, also where null otherwise means clear, and the rules for unavailable signals apply. The one exception is a key
+that its `not_provided` list names and `unavailable` does not: no section of the project provides that signal, so leave its
+row out and say so once; it is never a hard block. With no `repository_sections` key the report is old: re-run preflight
+once, and if the key is still missing, treat every absent signal as UNAVAILABLE.
 
 Read from the preflight cache (Step 1's file): `platform_roadmap.next_eligible`,
 `strategic_pending`, `in_progress` (field semantics in the skill's Inputs > In_progress entry

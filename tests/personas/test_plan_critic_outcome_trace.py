@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import yaml
@@ -34,9 +33,6 @@ def test_definition_has_predicted_outcome_trace_step() -> None:
     assert contract["contract_version"] >= 5
     assert "every step 5d prediction is traced or reported untraced" in template
     skill = _norm(SKILL.read_text(encoding="utf-8"))
-    item = skill[skill.index("5d. **Predicted-outcome trace:**") :]
-    item = item[: item.index("### Phase 2")]
-    for pointer in ("[step 5d]", "docs/contracts/personas/plan_critic.yaml", "origin/main"):
-        assert pointer in item, pointer
+    assert "git show origin/main:docs/contracts/personas/plan_critic.yaml" in skill
     assert "walk the plan's own case" not in skill
-    assert re.search(r"\*\*Outcome Trace \(5d\):\*\*", skill)
+    assert "one line per id of the checks enum" in skill

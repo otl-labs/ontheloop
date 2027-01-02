@@ -61,7 +61,10 @@ def test_md_sections_name_one_heading_or_list_item_each() -> None:
     for rel, entries in _GATED["md_sections"].items():
         lines = _text(rel).splitlines()
         for entry in entries:
-            hits = [ln for ln in lines if (ln.startswith(entry) if entry.endswith(".") else ln.rstrip() == entry)]
+            if entry.startswith("["):
+                hits = [ln for ln in lines if ln.lstrip().startswith(entry)]
+            else:
+                hits = [ln for ln in lines if (ln.startswith(entry) if entry.endswith(".") else ln.rstrip() == entry)]
             assert len(hits) == 1, (rel, entry, len(hits))
 
 

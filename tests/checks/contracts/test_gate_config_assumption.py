@@ -79,7 +79,7 @@ def test_sa18_trips_when_gates_settings_move() -> None:
     rows = {r["id"]: r for r in _yaml(_SETTINGS)["settings"]}
     homes = load_current_homes()
     verdict_ids = {i for i in rows if i.startswith("gates.") and i.endswith(".verdict_source")}
-    expected = {f"gates.{p}.verdict_source" for p in merge_checks.PERSONA_CLASSES}
+    expected = {f"gates.{p}.verdict_source" for p in merge_checks.PERSONA_CLASSES.keys() - merge_checks.ROWLESS_PERSONAS}
     assert verdict_ids and verdict_ids == expected, (
         "gates verdict_source rows changed: restate or resolve SA-18 in the same change (T4.40 c33)"
     )

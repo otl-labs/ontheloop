@@ -21,7 +21,7 @@ REVIEW_TAG = "critic-override"
 def _recs(rec_id: str) -> list[dict[str, Any]]:
     from src.common.ducklake_reader_client import fetch_recs_by_ids, make_reader  # noqa: PLC0415
 
-    return fetch_recs_by_ids(make_reader(profile="agent_platform"), [rec_id])[0]
+    return fetch_recs_by_ids(make_reader(), [rec_id])[0]
 
 
 def check_review(rec_id: str, head: str) -> None:

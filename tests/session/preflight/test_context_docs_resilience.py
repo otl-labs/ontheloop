@@ -7,7 +7,7 @@ list[str] return type; and no touched entry point raises for any shape in the ma
 scripts/session/preflight.py retrieves every future via .result() and a raise in any of these
 callees aborts session open.
 
-Patches scripts.preflight.context_docs.subprocess.run directly, never the session_preflight facade
+Patches scripts.preflight.endstate_drift.subprocess.run directly, never the session_preflight facade
 module, so this module does not depend on a surface the sibling sub-plans also touch.
 """
 
@@ -22,7 +22,7 @@ import pytest
 
 from scripts import paths
 from scripts.paths import use_project
-from scripts.preflight import context_docs
+from scripts.preflight import context_docs, endstate_drift
 
 boto3 = pytest.importorskip("boto3")
 
@@ -80,58 +80,58 @@ class TestEndstateDriftReasons:
 
     def test_in_sync_reason_is_ok(self, tmp_path: Path, monkeypatch) -> None:
         _tree(_project(), _context_md(_hash_of(_OLD_IDS)), _roadmap_yaml(_OLD_IDS))
-        result = context_docs._check_endstate_drift()
+        result = endstate_drift._check_endstate_drift()
         assert result["stale"] is False
         assert result["reason"] == "ok"
         assert result["stamp_ref"] == "abc1234"
 
     def test_stamp_absent_reason(self, tmp_path: Path, monkeypatch) -> None:
         _tree(_project(), "no fingerprint here at all\n", _roadmap_yaml(_OLD_IDS))
-        result = context_docs._check_endstate_drift()
+        result = endstate_drift._check_endstate_drift()
         assert result["reason"] == "stamp_absent"
         assert result["stale"] is False
 
     def test_parse_error_reason(self, tmp_path: Path, monkeypatch) -> None:
         _tree(_project(), _context_md(_hash_of(_OLD_IDS)), None)
-        result = context_docs._check_endstate_drift()
+        result = endstate_drift._check_endstate_drift()
         assert result["reason"] == "parse_error"
         assert result["stale"] is False
 
     def test_stale_without_a_ref_is_stamp_ref_not_a_commit(self, tmp_path: Path, monkeypatch) -> None:
         _tree(_project(), _context_md(_hash_of(_OLD_IDS), commit=None), _roadmap_yaml(_NEW_IDS))
-        result = context_docs._check_endstate_drift()
+        result = endstate_drift._check_endstate_drift()
         assert result["stale"] is True
         assert result["reason"] == "stamp_ref_not_a_commit"
         assert result["stamp_ref"] is None
 
     def test_stale_with_a_ref_git_cannot_resolve_is_stamp_ref_unresolvable(self, tmp_path: Path, monkeypatch) -> None:
         _tree(_project(), _context_md(_hash_of(_OLD_IDS)), _roadmap_yaml(_NEW_IDS))
-        with patch("scripts.preflight.context_docs.subprocess.run", return_value=_git_show(128, "")):
-            result = context_docs._check_endstate_drift()
+        with patch("scripts.preflight.endstate_drift.subprocess.run", return_value=_git_show(128, "")):
+            result = endstate_drift._check_endstate_drift()
         assert result["reason"] == "stamp_ref_unresolvable"
         assert result["new_ids"] == []
 
     def test_stale_with_a_resolvable_ref_whose_hash_disagrees_is_hash_mismatch(self, tmp_path: Path, monkeypatch) -> None:
         _tree(_project(), _context_md(_hash_of(_OLD_IDS)), _roadmap_yaml(_NEW_IDS))
         with patch(
-            "scripts.preflight.context_docs.subprocess.run",
+            "scripts.preflight.endstate_drift.subprocess.run",
             return_value=_git_show(0, _roadmap_yaml(["SOMETHING.ELSE"])),
         ):
-            result = context_docs._check_endstate_drift()
+            result = endstate_drift._check_endstate_drift()
         assert result["reason"] == "stamp_ref_hash_mismatch"
         assert result["new_ids"] == []
 
     def test_stale_with_a_matching_old_id_set_is_new_ids_named(self, tmp_path: Path, monkeypatch) -> None:
         _tree(_project(), _context_md(_hash_of(_OLD_IDS)), _roadmap_yaml(_NEW_IDS))
-        with patch("scripts.preflight.context_docs.subprocess.run", return_value=_git_show(0, _roadmap_yaml(_OLD_IDS))):
-            result = context_docs._check_endstate_drift()
+        with patch("scripts.preflight.endstate_drift.subprocess.run", return_value=_git_show(0, _roadmap_yaml(_OLD_IDS))):
+            result = endstate_drift._check_endstate_drift()
         assert result["reason"] == "stamp_ref_new_ids_named"
         assert result["new_ids"] == ["ZZ9.99"]
 
     def test_git_show_that_itself_raises_stays_unresolvable(self, tmp_path: Path, monkeypatch) -> None:
         _tree(_project(), _context_md(_hash_of(_OLD_IDS)), _roadmap_yaml(_NEW_IDS))
-        with patch("scripts.preflight.context_docs.subprocess.run", side_effect=OSError("git is gone")):
-            result = context_docs._check_endstate_drift()
+        with patch("scripts.preflight.endstate_drift.subprocess.run", side_effect=OSError("git is gone")):
+            result = endstate_drift._check_endstate_drift()
         assert result["reason"] == "stamp_ref_unresolvable"
 
 
@@ -139,7 +139,7 @@ class TestEndstateDriftLive:
     @pytest.mark.reads_old_commit("rec-7448: session preflight itself reads old commits")
     def test_live_reason_is_in_the_closed_vocabulary_and_carries_a_stamp_ref_key(self) -> None:
         with use_project(_CHECKOUT):
-            result = context_docs._check_endstate_drift()
+            result = endstate_drift._check_endstate_drift()
             assert result["reason"] in _REASON_VOCABULARY, result
             assert "stamp_ref" in result, sorted(result)
 
@@ -192,7 +192,7 @@ class TestContextDocsTotality:
     """Every cell asserts a RETURN VALUE, never an exception."""
 
     def _drift(self, _planted: Path) -> dict:
-        return context_docs._check_endstate_drift()
+        return endstate_drift._check_endstate_drift()
 
     def test_context_file_absent(self, tmp_path: Path, monkeypatch) -> None:
         assert self._drift(_tree(_project(), None, _roadmap_yaml(_OLD_IDS)))["reason"] == "parse_error"
@@ -215,7 +215,7 @@ class TestContextDocsTotality:
         docs.mkdir(parents=True)
         (docs / "PROJECT_CONTEXT.md").mkdir()
         (docs / "ROADMAP-PLATFORM.yaml").write_text(_roadmap_yaml(_OLD_IDS), encoding="utf-8")
-        assert context_docs._check_endstate_drift()["reason"] == "parse_error"
+        assert endstate_drift._check_endstate_drift()["reason"] == "parse_error"
 
     def test_roadmap_absent(self, tmp_path: Path, monkeypatch) -> None:
         assert self._drift(_tree(_project(), _context_md(_hash_of(_OLD_IDS)), None))["reason"] == "parse_error"
