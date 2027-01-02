@@ -89,6 +89,7 @@ def _env(**over: str) -> dict[str, str]:
         "INPUT_ROUTE": ROUTE,
         "INPUT_CHECK_RUN_ID": "55",
         "INPUT_IDS_DIGEST": DIGEST,
+        "INPUT_REVIEW_REC": "rec-41",
     }
     env.update(over)
     return env
@@ -261,6 +262,7 @@ def test_render_ok_writes_each_id_escaped(api: Api, tmp_path: Path, monkeypatch:
     monkeypatch.setattr(override.os, "environ", _env(GITHUB_STEP_SUMMARY=str(summary)))
     assert override.main([]) == 0
     body = summary.read_text()
+    assert "Why it is needed: rec-41" in body and f"Overrides of {ROUTE} approved before this one: 1" in body
     assert "probe:block-1: first &lt;b&gt;&amp;" in body and "probe:block-2: second x" in body and "`x`" not in body
 
 
@@ -270,6 +272,8 @@ def test_render_ok_writes_each_id_escaped(api: Api, tmp_path: Path, monkeypatch:
         ({"INPUT_PR": "x"}, None),
         ({"INPUT_HEAD_SHA": "b" * 40}, None),
         ({"INPUT_IDS_DIGEST": "0" * 64}, None),
+        ({"INPUT_REVIEW_REC": ""}, None),
+        ({"INPUT_REVIEW_REC": "because"}, None),
         ({}, ("/repos/o/r/pulls/7", {"state": "closed"})),
         ({}, ("/repos/o/r/pulls/7", {"head": {"sha": HEAD, "repo": {"full_name": "fork/r"}}})),
         ({}, ("/repos/o/r/check-runs/55", {"output": {"text": _text(verdict="PROCEED")}})),
@@ -337,3 +341,12 @@ def test_origin_accepts_a_standing_revise_hidden_by_a_later_proceed(api: Api, mo
     assert any(p.startswith(key) and "filter=all" in p for p in asked)
     with pytest.raises(override.Refused, match="not the newest persona-verdict check that decides"):
         override.origin(REPO, "t", HEAD, ROUTE, 56)
+
+
+def test_plan_critic_revise_has_a_registered_extractor() -> None:
+    fn = override.extractor_for("plan_critic")
+    findings = [{"id": "5d:intent", "severity": "blocking"}, {"id": "5c:scope[0]", "severity": "nit"}]
+    assert fn is not None and override.overridable("plan_critic")
+    assert fn({"verdict": "REVISE", "findings": findings}) == ("REVISE", ["5d:intent"])
+    assert fn({"verdict": "PROCEED", "findings": findings}) == ("PROCEED", [])
+    assert override.extractor_for("decision_scout") is None and override.extractor_for("code_reviewer") is None

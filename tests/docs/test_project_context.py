@@ -20,7 +20,7 @@ def test_project_context_preserves_roadmap_end_state_orientation() -> None:
     assert "T4.2 Lambda Durable Function agent personas" in text
     assert "T4.3 priority-queue producer repoint to DuckLake" in text
     # The fingerprint value legitimately changes whenever a roadmap tier_item is added or removed
-    # (context_docs._check_endstate_drift resynthesizes it from the live tier_item ID set); pin the
+    # (endstate_drift._check_endstate_drift resynthesizes it from the live tier_item ID set); pin the
     # stamp grammar it actually consumes, never the derived value itself.
     assert re.search(r"roadmap_tier_id_set sha256:\s*[0-9a-f]{64}", text) is not None
 

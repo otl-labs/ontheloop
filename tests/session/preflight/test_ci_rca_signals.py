@@ -13,9 +13,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-boto3 = pytest.importorskip("boto3")
+from scripts.preflight import ci_rca_signals
 
-from tests.fixtures.session_preflight_module import preflight as _preflight  # noqa: E402
+boto3 = pytest.importorskip("boto3")
 
 
 class TestCiRcaLivenessAlert:
@@ -35,7 +35,7 @@ class TestCiRcaLivenessAlert:
             patch("session_preflight.subprocess.run", return_value=self._make_gh_result("failure", old_ts)),
             patch("scripts.preflight.ci_rca_signals._fetch_ci_rca_recs_since", return_value=[]),
         ):
-            result = _preflight._check_ci_rca_liveness("ok")
+            result = ci_rca_signals._check_ci_rca_liveness("ok")
         assert result is not None
         assert "run_url" in result
         assert result["elapsed_minutes"] > 30
@@ -48,7 +48,7 @@ class TestCiRcaLivenessAlert:
             patch("session_preflight.subprocess.run", return_value=self._make_gh_result("failure", old_ts)),
             patch("scripts.preflight.ci_rca_signals._fetch_ci_rca_recs_since", return_value=[{"id": "rec-1"}]),
         ):
-            result = _preflight._check_ci_rca_liveness("ok")
+            result = ci_rca_signals._check_ci_rca_liveness("ok")
         assert result is None
 
     def test_alert_none_when_main_is_green(self) -> None:
@@ -56,11 +56,11 @@ class TestCiRcaLivenessAlert:
 
         old_ts = (datetime.now(timezone.utc) - timedelta(minutes=45)).strftime("%Y-%m-%dT%H:%M:%SZ")
         with patch("session_preflight.subprocess.run", return_value=self._make_gh_result("success", old_ts)):
-            result = _preflight._check_ci_rca_liveness("ok")
+            result = ci_rca_signals._check_ci_rca_liveness("ok")
         assert result is None
 
     def test_alert_none_when_creds_not_ok(self) -> None:
-        result = _preflight._check_ci_rca_liveness("unavailable")
+        result = ci_rca_signals._check_ci_rca_liveness("unavailable")
         assert result is None
 
 
@@ -81,54 +81,54 @@ class TestConvergenceSensorLivenessAlert:
 
     def test_alert_set_when_latest_run_failed(self) -> None:
         with patch("session_preflight.subprocess.run", return_value=self._make_gh_result("failure")):
-            result = _preflight._check_convergence_sensor_liveness("ok")
+            result = ci_rca_signals._check_convergence_sensor_liveness("ok")
         assert result is not None
         assert result["conclusion"] == "failure"
         assert result["run_url"] == "https://github.com/run/2"
 
     def test_alert_none_when_latest_run_succeeded(self) -> None:
         with patch("session_preflight.subprocess.run", return_value=self._make_gh_result("success")):
-            result = _preflight._check_convergence_sensor_liveness("ok")
+            result = ci_rca_signals._check_convergence_sensor_liveness("ok")
         assert result is None
 
     def test_alert_none_when_creds_not_ok(self) -> None:
-        assert _preflight._check_convergence_sensor_liveness("unavailable") is None
+        assert ci_rca_signals._check_convergence_sensor_liveness("unavailable") is None
 
     def test_alert_none_on_gh_nonzero_returncode(self) -> None:
         failed_result = MagicMock(returncode=1, stdout="")
         with patch("session_preflight.subprocess.run", return_value=failed_result):
-            assert _preflight._check_convergence_sensor_liveness("ok") is None
+            assert ci_rca_signals._check_convergence_sensor_liveness("ok") is None
 
     def test_alert_none_on_gh_not_found(self) -> None:
         with patch("session_preflight.subprocess.run", side_effect=OSError("gh not found")):
-            assert _preflight._check_convergence_sensor_liveness("ok") is None
+            assert ci_rca_signals._check_convergence_sensor_liveness("ok") is None
 
     def test_alert_none_on_timeout(self) -> None:
         with patch(
             "session_preflight.subprocess.run",
             side_effect=subprocess.TimeoutExpired(cmd="gh", timeout=15),
         ):
-            assert _preflight._check_convergence_sensor_liveness("ok") is None
+            assert ci_rca_signals._check_convergence_sensor_liveness("ok") is None
 
     def test_alert_none_on_malformed_json(self) -> None:
         bad_result = MagicMock(returncode=0, stdout="not-json{{{")
         with patch("session_preflight.subprocess.run", return_value=bad_result):
-            assert _preflight._check_convergence_sensor_liveness("ok") is None
+            assert ci_rca_signals._check_convergence_sensor_liveness("ok") is None
 
     def test_alert_none_on_empty_run_list(self) -> None:
         empty_result = MagicMock(returncode=0, stdout=json.dumps([]))
         with patch("session_preflight.subprocess.run", return_value=empty_result):
-            assert _preflight._check_convergence_sensor_liveness("ok") is None
+            assert ci_rca_signals._check_convergence_sensor_liveness("ok") is None
 
     def test_alert_none_when_conclusion_null_still_running(self) -> None:
         """A still-in-progress scheduled tick reports conclusion=null -- not evidence of failure
         yet, so this must not fire a false-positive alert on a run that simply hasn't finished."""
         with patch("session_preflight.subprocess.run", return_value=self._make_gh_result(None)):
-            assert _preflight._check_convergence_sensor_liveness("ok") is None
+            assert ci_rca_signals._check_convergence_sensor_liveness("ok") is None
 
     def test_gh_invoked_with_convergence_health_workflow(self) -> None:
         with patch("session_preflight.subprocess.run", return_value=self._make_gh_result("success")) as mock_run:
-            _preflight._check_convergence_sensor_liveness("ok")
+            ci_rca_signals._check_convergence_sensor_liveness("ok")
         args = mock_run.call_args[0][0]
         assert "--workflow" in args
         assert args[args.index("--workflow") + 1] == "convergence-health.yml"
@@ -154,7 +154,7 @@ class TestConvergenceRcaGapAlert:
 
     def test_convergence_rca_gap_alert_set_when_red_beyond_grace_no_matching_rec(self) -> None:
         with patch("scripts.preflight.ci_rca_signals._fetch_convergence_gap_tracking_recs_since", return_value=[]):
-            result = _preflight._check_convergence_rca_gap(self._red_health())
+            result = ci_rca_signals._check_convergence_rca_gap(self._red_health())
         assert result is not None
         assert result["commit_sha"] == "0b81f6a184d1a74b075082801ec9de2bfc4157d8"  # pragma: allowlist secret
         assert result["red_age_hours"] == 1.0
@@ -163,25 +163,25 @@ class TestConvergenceRcaGapAlert:
         with patch(
             "scripts.preflight.ci_rca_signals._fetch_convergence_gap_tracking_recs_since", return_value=[{"id": "rec-1"}]
         ):
-            result = _preflight._check_convergence_rca_gap(self._red_health())
+            result = ci_rca_signals._check_convergence_rca_gap(self._red_health())
         assert result is None
 
     def test_convergence_rca_gap_alert_none_when_record_green(self) -> None:
-        result = _preflight._check_convergence_rca_gap({"status": "green", "red_age_hours": 0.0})
+        result = ci_rca_signals._check_convergence_rca_gap({"status": "green", "red_age_hours": 0.0})
         assert result is None
 
     def test_convergence_rca_gap_alert_none_when_red_within_grace(self) -> None:
         health = self._red_health(red_age_hours=0.1)  # 6 minutes, within the 30-minute grace
         with patch("scripts.preflight.ci_rca_signals._fetch_convergence_gap_tracking_recs_since", return_value=[]):
-            result = _preflight._check_convergence_rca_gap(health)
+            result = ci_rca_signals._check_convergence_rca_gap(health)
         assert result is None
 
     def test_convergence_rca_gap_alert_none_when_health_is_none(self) -> None:
-        assert _preflight._check_convergence_rca_gap(None) is None
+        assert ci_rca_signals._check_convergence_rca_gap(None) is None
 
     def test_convergence_rca_gap_alert_none_when_red_since_missing(self) -> None:
         health = {"status": "red", "red_age_hours": 1.0}
-        result = _preflight._check_convergence_rca_gap(health)
+        result = ci_rca_signals._check_convergence_rca_gap(health)
         assert result is None
 
 
@@ -205,13 +205,13 @@ def test_convergence_gap_fires_on_tf_drift_and_ignores_unrelated_ci_rca() -> Non
 
     # An unrelated ci_rca rec alone (source=ci_rca, unrelated failure) must NOT silence the gap.
     unrelated_ci_rca_rows = [{"id": "rec-3802", "source": "ci_rca", "created_timestamp": after}]
-    result = _preflight._check_convergence_rca_gap(health, cache_rows=unrelated_ci_rca_rows)
+    result = ci_rca_signals._check_convergence_rca_gap(health, cache_rows=unrelated_ci_rca_rows)
     assert result is not None
     assert result["commit_sha"] == "abc123"
 
     # A tf_drift rec created after red_since DOES satisfy the gap (it IS the tracking rec).
     tf_drift_rows = [{"id": "rec-9001", "source": "tf_drift", "created_timestamp": after}]
-    assert _preflight._check_convergence_rca_gap(health, cache_rows=tf_drift_rows) is None
+    assert ci_rca_signals._check_convergence_rca_gap(health, cache_rows=tf_drift_rows) is None
 
 
 def test_ci_rca_liveness_unperturbed_by_tf_drift() -> None:
@@ -232,7 +232,7 @@ def test_ci_rca_liveness_unperturbed_by_tf_drift() -> None:
     tf_drift_only_rows = [{"id": "rec-9001", "source": "tf_drift", "created_timestamp": after}]
 
     with patch("session_preflight.subprocess.run", return_value=gh_result):
-        result = _preflight._check_ci_rca_liveness("ok", cache_rows=tf_drift_only_rows)
+        result = ci_rca_signals._check_ci_rca_liveness("ok", cache_rows=tf_drift_only_rows)
     # A tf_drift row is not a ci_rca row -- _derive_ci_rca_since (which _fetch_ci_rca_recs_since
     # calls) must still find nothing, so the liveness alert still fires exactly as if the tf_drift
     # row were absent.
@@ -247,14 +247,14 @@ class TestFetchCiRcaRecs:
         rows = [{"id": "rec-900", "title": "CI broken", "priority": "critical"}]
         with patch("scripts.preflight._common._make_reader") as MockReader:
             MockReader.return_value.named.return_value = rows
-            result = _preflight._fetch_ci_rca_recs()
+            result = ci_rca_signals._fetch_ci_rca_recs()
         assert result == rows
         MockReader.return_value.named.assert_called_once_with("ci_rca_open")
 
     def test_fetch_ci_rca_recs_degrades_to_empty_with_warning(self, capsys: pytest.CaptureFixture) -> None:
         with patch("scripts.preflight._common._make_reader") as MockReader:
             MockReader.return_value.named.side_effect = RuntimeError("reader down")
-            result = _preflight._fetch_ci_rca_recs()
+            result = ci_rca_signals._fetch_ci_rca_recs()
         assert result == []
         assert "reader unreachable" in capsys.readouterr().err
 
@@ -262,14 +262,14 @@ class TestFetchCiRcaRecs:
         rows = [{"id": "rec-901"}]
         with patch("scripts.preflight._common._make_reader") as MockReader:
             MockReader.return_value.named.return_value = rows
-            result = _preflight._fetch_ci_rca_recs_since("2026-06-10T00:00:00Z")
+            result = ci_rca_signals._fetch_ci_rca_recs_since("2026-06-10T00:00:00Z")
         assert result == rows
         MockReader.return_value.named.assert_called_once_with("ci_rca_since", since_ts="2026-06-10T00:00:00Z")
 
     def test_fetch_ci_rca_recs_since_returns_empty_on_failure(self) -> None:
         with patch("scripts.preflight._common._make_reader") as MockReader:
             MockReader.return_value.named.side_effect = RuntimeError("reader down")
-            assert _preflight._fetch_ci_rca_recs_since("2026-06-10T00:00:00Z") == []
+            assert ci_rca_signals._fetch_ci_rca_recs_since("2026-06-10T00:00:00Z") == []
 
 
 class TestDeriveCiRcaClosed:
@@ -300,12 +300,12 @@ class TestDeriveCiRcaClosed:
             self._make_row("rec-903", status="in_progress"),
             self._make_row("rec-904", source="manual", status="closed"),
         ]
-        result = _preflight._derive_ci_rca_closed(rows)
+        result = ci_rca_signals._derive_ci_rca_closed(rows)
         assert [r["id"] for r in result] == ["rec-901"]
 
     def test_projects_expected_fields(self) -> None:
         rows = [self._make_row("rec-910", file="scripts/bar.py", title="mypy error", last_updated="2026-06-15T12:00:00Z")]
-        result = _preflight._derive_ci_rca_closed(rows)
+        result = ci_rca_signals._derive_ci_rca_closed(rows)
         assert len(result) == 1
         assert set(result[0].keys()) == {"id", "file", "title", "last_updated_timestamp"}
         assert result[0]["id"] == "rec-910"
@@ -314,7 +314,7 @@ class TestDeriveCiRcaClosed:
         assert result[0]["last_updated_timestamp"] == "2026-06-15T12:00:00Z"
 
     def test_empty_rows_returns_empty(self) -> None:
-        assert _preflight._derive_ci_rca_closed([]) == []
+        assert ci_rca_signals._derive_ci_rca_closed([]) == []
 
     def test_multiple_closed_ci_rca_all_returned(self) -> None:
         rows = [
@@ -322,7 +322,7 @@ class TestDeriveCiRcaClosed:
             self._make_row("rec-921"),
             self._make_row("rec-922", status="superseded"),
         ]
-        result = _preflight._derive_ci_rca_closed(rows)
+        result = ci_rca_signals._derive_ci_rca_closed(rows)
         assert [r["id"] for r in result] == ["rec-920", "rec-921"]
 
 
@@ -333,7 +333,7 @@ class TestDeriveCiRcaOpen:
             {"id": "rec-2", "source": "ci_rca", "status": "in_progress", "created_timestamp": "2026-06-27T09:00:00Z"},
             {"id": "rec-3", "source": "ci_rca", "status": "closed", "created_timestamp": "2026-06-27T10:00:00Z"},
         ]
-        assert [r["id"] for r in _preflight._derive_ci_rca_open(rows)] == ["rec-1"]
+        assert [r["id"] for r in ci_rca_signals._derive_ci_rca_open(rows)] == ["rec-1"]
 
 
 class TestDeriveCiRcaDisputeOpen:
@@ -366,7 +366,7 @@ class TestDeriveCiRcaDisputeOpen:
             self._make_row("rec-104", source="ci_rca", status="open"),
             self._make_row("rec-105", source="planning", status="open"),
         ]
-        result = _preflight._derive_ci_rca_dispute_open(rows)
+        result = ci_rca_signals._derive_ci_rca_dispute_open(rows)
         assert {r["id"] for r in result} == {"rec-101"}
 
     def test_newest_first_ordering(self) -> None:
@@ -376,26 +376,26 @@ class TestDeriveCiRcaDisputeOpen:
             self._make_row("rec-202", created="2026-06-29T12:00:00Z"),
             self._make_row("rec-203", created="2026-06-28T06:00:00Z"),
         ]
-        result = _preflight._derive_ci_rca_dispute_open(rows)
+        result = ci_rca_signals._derive_ci_rca_dispute_open(rows)
         assert [r["id"] for r in result] == ["rec-202", "rec-203", "rec-201"]
 
     def test_capped_at_five(self) -> None:
         """Result is capped at 5 rows."""
         rows = [self._make_row(f"rec-{300 + i}", created=f"2026-06-2{i}T00:00:00Z") for i in range(7)]
-        result = _preflight._derive_ci_rca_dispute_open(rows)
+        result = ci_rca_signals._derive_ci_rca_dispute_open(rows)
         assert len(result) == 5
 
     def test_projects_expected_fields(self) -> None:
         """Each returned dict has id, title, priority, created_timestamp."""
         rows = [self._make_row("rec-401", title="My dispute", priority="Low", created="2026-06-29T10:00:00Z")]
-        result = _preflight._derive_ci_rca_dispute_open(rows)
+        result = ci_rca_signals._derive_ci_rca_dispute_open(rows)
         assert len(result) == 1
         assert set(result[0].keys()) == {"id", "title", "priority", "created_timestamp"}
         assert result[0]["id"] == "rec-401"
         assert result[0]["title"] == "My dispute"
 
     def test_empty_rows_returns_empty(self) -> None:
-        assert _preflight._derive_ci_rca_dispute_open([]) == []
+        assert ci_rca_signals._derive_ci_rca_dispute_open([]) == []
 
 
 class TestFetchCiRcaDisputeRecs:
@@ -414,18 +414,18 @@ class TestFetchCiRcaDisputeRecs:
     def test_cache_rows_supplied_returns_derived(self) -> None:
         """When cache_rows is a list, returns _derive_ci_rca_dispute_open result (no reader call)."""
         rows = [self._make_dispute_row("rec-501")]
-        result = _preflight._fetch_ci_rca_dispute_recs(cache_rows=rows)
+        result = ci_rca_signals._fetch_ci_rca_dispute_recs(cache_rows=rows)
         assert len(result) == 1
         assert result[0]["id"] == "rec-501"
 
     def test_cache_rows_none_returns_empty(self) -> None:
         """When cache_rows is None (signal rows unavailable), returns None, never []."""
-        result = _preflight._fetch_ci_rca_dispute_recs(cache_rows=None)
+        result = ci_rca_signals._fetch_ci_rca_dispute_recs(cache_rows=None)
         assert result is None
 
     def test_sentinel_returns_empty(self) -> None:
         """When called with the sentinel (no cache_rows arg), returns [] -- no reader call."""
-        result = _preflight._fetch_ci_rca_dispute_recs()
+        result = ci_rca_signals._fetch_ci_rca_dispute_recs()
         assert result == []
 
     def test_filters_closed_rows_from_cache(self) -> None:
@@ -434,7 +434,7 @@ class TestFetchCiRcaDisputeRecs:
             self._make_dispute_row("rec-601", status="open"),
             self._make_dispute_row("rec-602", status="closed"),
         ]
-        result = _preflight._fetch_ci_rca_dispute_recs(cache_rows=rows)
+        result = ci_rca_signals._fetch_ci_rca_dispute_recs(cache_rows=rows)
         assert [r["id"] for r in result] == ["rec-601"]
 
 
@@ -443,7 +443,7 @@ class TestPrintCiRcaDisputeRecs:
 
     def test_empty_prints_none_line(self, capsys: pytest.CaptureFixture) -> None:
         """When recs is empty, prints the header and '(none)'."""
-        _preflight.print_ci_rca_dispute_recs([])
+        ci_rca_signals.print_ci_rca_dispute_recs([])
         out = capsys.readouterr().out
         assert "CI-RCA Dispute Recs (open)" in out
         assert "(none)" in out
@@ -458,7 +458,7 @@ class TestPrintCiRcaDisputeRecs:
                 "created_timestamp": "2026-06-29T10:00:00Z",
             },
         ]
-        _preflight.print_ci_rca_dispute_recs(recs)
+        ci_rca_signals.print_ci_rca_dispute_recs(recs)
         out = capsys.readouterr().out
         assert "CI-RCA Dispute Recs (open)" in out
         assert "rec-701" in out
@@ -467,7 +467,7 @@ class TestPrintCiRcaDisputeRecs:
     def test_header_printed_before_entries(self, capsys: pytest.CaptureFixture) -> None:
         """The section header appears before any rec lines."""
         recs = [{"id": "rec-801", "title": "Dispute", "priority": "low", "created_timestamp": "2026-06-29T10:00:00Z"}]
-        _preflight.print_ci_rca_dispute_recs(recs)
+        ci_rca_signals.print_ci_rca_dispute_recs(recs)
         out = capsys.readouterr().out
         header_pos = out.index("CI-RCA Dispute Recs (open)")
         rec_pos = out.index("rec-801")
@@ -495,69 +495,69 @@ class TestFetchCiRcaUndeterminedRecs:
 
     def test_returns_undetermined_recs(self):
         rows = [self._make_row("rec-1"), self._make_row("rec-2", rca_confidence="high")]
-        result = _preflight._derive_ci_rca_undetermined_open(rows)
+        result = ci_rca_signals._derive_ci_rca_undetermined_open(rows)
         assert len(result) == 1
         assert result[0]["id"] == "rec-1"
 
     def test_ignores_non_ci_rca_source(self):
         row = self._make_row("rec-1")
         row["source"] = "planning"
-        result = _preflight._derive_ci_rca_undetermined_open([row])
+        result = ci_rca_signals._derive_ci_rca_undetermined_open([row])
         assert result == []
 
     def test_ignores_closed_recs(self):
         row = self._make_row("rec-1")
         row["status"] = "closed"
-        result = _preflight._derive_ci_rca_undetermined_open([row])
+        result = ci_rca_signals._derive_ci_rca_undetermined_open([row])
         assert result == []
 
     def test_ignores_missing_context_v2_json(self):
         row = {"id": "rec-1", "source": "ci_rca", "status": "open", "context_v2_json": ""}
-        result = _preflight._derive_ci_rca_undetermined_open([row])
+        result = ci_rca_signals._derive_ci_rca_undetermined_open([row])
         assert result == []
 
     def test_ignores_invalid_context_v2_json(self):
         row = {"id": "rec-1", "source": "ci_rca", "status": "open", "context_v2_json": "not-json{{{"}
-        result = _preflight._derive_ci_rca_undetermined_open([row])
+        result = ci_rca_signals._derive_ci_rca_undetermined_open([row])
         assert result == []
 
     def test_capped_at_five(self):
         """CIRCA-10: the cap moved to print time -- derive returns the full untruncated list."""
         rows = [self._make_row(f"rec-{i}") for i in range(10)]
-        result = _preflight._derive_ci_rca_undetermined_open(rows)
+        result = ci_rca_signals._derive_ci_rca_undetermined_open(rows)
         assert len(result) == 10
 
     def test_fetch_passes_cache_rows(self):
         rows = [self._make_row("rec-99")]
-        result = _preflight._fetch_ci_rca_undetermined_recs(cache_rows=rows)
+        result = ci_rca_signals._fetch_ci_rca_undetermined_recs(cache_rows=rows)
         assert len(result) == 1
         assert result[0]["id"] == "rec-99"
 
     def test_fetch_returns_empty_for_none_cache(self):
-        result = _preflight._fetch_ci_rca_undetermined_recs(cache_rows=None)
+        result = ci_rca_signals._fetch_ci_rca_undetermined_recs(cache_rows=None)
         assert result is None
 
     def test_print_ci_rca_undetermined_recs_empty(self, capsys):
-        _preflight.print_ci_rca_undetermined_recs([])
+        ci_rca_signals.print_ci_rca_undetermined_recs([])
         out = capsys.readouterr().out
         assert "none" in out
 
     def test_print_ci_rca_undetermined_recs_with_recs(self, capsys):
         recs = [{"id": "rec-1", "title": "CI broken", "priority": "Critical", "created_timestamp": "2026-06-30T10:00:00Z"}]
-        _preflight.print_ci_rca_undetermined_recs(recs)
+        ci_rca_signals.print_ci_rca_undetermined_recs(recs)
         out = capsys.readouterr().out
         assert "rec-1" in out
         assert "CI-RCA Abstention Review" in out
 
     def test_print_ci_rca_undetermined_recs_overflow(self, capsys):
         recs = [self._make_row(f"rec-{i}") for i in range(7)]
-        _preflight.print_ci_rca_undetermined_recs(recs)
+        ci_rca_signals.print_ci_rca_undetermined_recs(recs)
         out = capsys.readouterr().out
         assert "showing 5 of 7" in out
 
     def test_print_ci_rca_undetermined_recs_advisory_wording(self, capsys):
         recs = [self._make_row("rec-1")]
-        _preflight.print_ci_rca_undetermined_recs(recs)
+        ci_rca_signals.print_ci_rca_undetermined_recs(recs)
         out = capsys.readouterr().out
         assert "Mandatory" not in out
         assert "CI-RCA Abstention Review" in out

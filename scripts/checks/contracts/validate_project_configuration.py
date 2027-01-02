@@ -58,6 +58,7 @@ from scripts.decisions.ids import GRAMMAR_CONTRACT, BadDecisionId, IdGrammarErro
 from scripts.paths import contract_rel, current
 from scripts.paths.roots import FILES_REL
 from scripts.personas import persona_index
+from scripts.session import merge_checks
 from scripts.settings.schema import parse_text, schema_from_contract, validate_document, value_matches
 
 _CONTRACT_BASENAME = "project-configuration.yaml"
@@ -339,7 +340,8 @@ def _check_gate_rows(body: ProjectConfigurationBody, root: Path, homes: Mapping[
         personas = _verdict_personas(root)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return [f"docs/contracts/executor-personas.yaml cannot be read for rule (l): {exc}"]
-    out = [f"gates.{p}.verdict_source row is missing for verdict persona {p}" for p in sorted(personas - rows.keys())]
+    absent = personas - rows.keys() - merge_checks.ROWLESS_PERSONAS
+    out = [f"gates.{p}.verdict_source row is missing for verdict persona {p}" for p in sorted(absent)]
     out += [f"gates.{p}.verdict_source names {p}, which is not a verdict persona" for p in sorted(rows.keys() - personas)]
     for persona, group in sorted(rows.items()):
         for row in group:
