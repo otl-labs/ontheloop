@@ -1,0 +1,161 @@
+schema_version: 7
+slug: two-checks-read-each-tree-once
+intent: >-
+  Broad pull requests run close to the 270-second limit on their checks other than tests. Two checks that run on every pull
+  request walk the same syntax trees several times over. This plan has each of them walk a tree once. Every finding, count and
+  message stays as it is, and no limit changes.
+plan_type: IMPLEMENTATION
+implementation_declared: false
+verification_tier: V2
+plan_path: docs/plans/PLAN-two-checks-read-each-tree-once.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8238 (High, ws-ci-reform). No tier_item criterion is claimed.
+closes_criteria: []
+cites: ["dec:43", "dec:84", "dec:130", "dec:182", "dec:208", "dec:235"]
+amends: []
+introduces: []
+scope:
+  - file: scripts/checks/_syntax_nodes.py
+    action: Create
+    purpose: >-
+      One function, nodes_and_parents(tree) -- every node in ast.walk's order, and for each the position of its parent in that list
+      (the root names itself). One loop, no recursion, so a deep expression cannot exceed the recursion limit.
+    new_imports: []
+  - file: scripts/checks/sloc/cc_limits.py
+    action: Modify
+    purpose: >-
+      Counts branches in one pass per file -- each node's count is added to its parent's, last node first, so a function's total
+      holds the branches of the functions nested in it, as today. Same functions in the same order, same limit, same messages, same
+      waiver rule and the same number of functions declared as examined.
+    new_imports: [scripts.checks._syntax_nodes]
+  - file: scripts/checks/ops_governance/validate_recs_read_topology.py
+    action: Modify
+    purpose: >-
+      scan() lists a file's nodes once and hands the list to the reader, retired-token and engine legs, in place of six or seven
+      walks of the same tree. Same findings in the same order. derive_exports and the factory leg read only what they read today.
+    new_imports: [scripts.checks._syntax_nodes]
+  - file: tests/checks/test__syntax_nodes.py
+    action: Create
+    purpose: The list equals ast.walk's, node for node, on a source with nested functions, match, try-star, f-strings and lambdas; each parent is right.
+  - file: tests/checks/sloc/test_cc_limits.py
+    action: Modify
+    purpose: One added test -- with ast.walk unavailable, 21 branches in an inner function are reported for it and for the function around it.
+  - file: tests/checks/ops_governance/test_validate_recs_read_topology.py
+    action: Modify
+    purpose: One added test -- each file's nodes are listed once, no whole module is walked, and legs R2, R3 and R4 still report.
+bundled_recommendations: [rec-8238]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: Two existing checks read their input once instead of several times; nothing takes items from a source and acts on each.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - Both checks give the same findings, counts and messages, in the same order, as before on any tree.
+  - Each of the two checks walks a file's syntax tree once.
+  - No check, limit, waiver rule, allowlist, test, workflow or job is removed, loosened or moved.
+  - >-
+    Covers: whole-file walks in validate_cc_limits and in scan() of validate_recs_read_topology. Not covered: the small walks of one function
+    (make_reader) or of one TYPE_CHECKING block, and parsing, which each check still does for itself (rec-7735).
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The one pass equals ast.walk node for node, and each check uses it once per file with its findings intact.
+    command: bin/venv-python -m pytest tests/checks/test__syntax_nodes.py::test_the_nodes_are_ast_walks_in_its_order tests/checks/test__syntax_nodes.py::test_each_node_names_its_parent_and_the_root_itself tests/checks/sloc/test_cc_limits.py::TestValidateCcLimits::test_one_pass_counts_a_nested_functions_branches_for_both tests/checks/ops_governance/test_validate_recs_read_topology.py::TestOnePass::test_each_file_is_walked_once_and_every_leg_still_reports -q --no-cov
+    expected: exit 0. Red before - the first file and both added tests do not exist, so pytest exits 4.
+    fix_if: an order, a count or a finding differs, or a tree is walked again
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: two-checks-read-each-tree-once
+  - step: 2
+    phase: pre-deploy
+    action: On this repository's own files the new branch counts equal counts made with ast.walk, function by function.
+    command: |-
+      bin/venv-python -c '
+      import ast
+      from scripts.checks.sloc._shared import _BRANCH_TYPES, iter_gated_py_files
+      from scripts.checks.sloc.cc_limits import _function_branches
+      DEFS = (ast.FunctionDef, ast.AsyncFunctionDef)
+      seen = 0
+      for path in iter_gated_py_files():
+          tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+          new = _function_branches(tree)
+          old = [(f.name, sum(isinstance(n, _BRANCH_TYPES) for n in ast.walk(f))) for f in ast.walk(tree) if isinstance(f, DEFS)]
+          assert new == old, path
+          seen += len(new)
+      assert seen > 40000, seen
+      print("SAME_COUNTS", seen)
+      '
+    expected: prints SAME_COUNTS and the number of functions
+    fix_if: a file's counts differ
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: It re-reads every Python file the slow way, which is the cost this plan removes; step 1 guards the same property on fixed sources.
+  - step: 3
+    phase: pre-deploy
+    action: The standing tests of both checks pass with no existing assertion changed.
+    command: bin/venv-python -m pytest tests/checks/sloc tests/checks/ops_governance/test_validate_recs_read_topology.py tests/checks/test__syntax_nodes.py -q --no-cov -n 4
+    expected: exit 0, no failures
+    fix_if: an existing test fails; fix the code, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole test folders and files that every full run executes; a saved check would repeat them.
+  - step: 4
+    phase: pre-deploy
+    action: The fast tier on this branch.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails on a file this plan changes
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal).
+test_obligations:
+  - source: scripts/checks/_syntax_nodes.py
+    behavior: the one pass lists exactly ast.walk's nodes in its order
+    verification_step: 1
+    test_selector: tests/checks/test__syntax_nodes.py::test_the_nodes_are_ast_walks_in_its_order
+    red_green_expectation: red before (the module does not exist), green after
+  - source: scripts/checks/sloc/cc_limits.py
+    behavior: one pass counts an inner function's branches for it and for the function around it
+    verification_step: 1
+    test_selector: tests/checks/sloc/test_cc_limits.py::TestValidateCcLimits::test_one_pass_counts_a_nested_functions_branches_for_both
+    red_green_expectation: red before (the check calls ast.walk), green after
+  - source: scripts/checks/ops_governance/validate_recs_read_topology.py
+    behavior: each file's nodes are listed once and every leg still reports
+    verification_step: 1
+    test_selector: tests/checks/ops_governance/test_validate_recs_read_topology.py::TestOnePass::test_each_file_is_walked_once_and_every_leg_still_reports
+    red_green_expectation: red before (whole modules are walked several times), green after
+constraints:
+  - Nothing is loosened - both checks' limits, allowlists and legs, the 270 seconds and the test allowance stay (Decisions 43, 84, 130, 182, 208, 235).
+  - No workflow or job changes. No file of PR 4204 or of rec-8226 is touched, so this build can run beside both.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator choice: Benjamin 2026-12-30 00:14Z, project thread: 'Cut checks, then adjust for speed', then 'write the plan'. The limit stays 270 s for everyone (his choice of 2027-01-01). This plan cuts cost by that choice and opens no new fork."
+  - "GitHub run 53321578403 (PR 4204, 328 s non-test): validate_cc_limits 12.7 s, validate_recs_read_topology 11.0 s."
+  - >-
+    Prototype on main 2831512fa in a container, processor seconds without parsing for the first: branch counting 10.7 to 6.7 with the same count for all
+    47,683 functions; topology scan 12.9 to 6.3 with the same findings in the same order, also with an empty allowlist (94 findings).
+  - "Scaled by each check's own time on GitHub that is about 6 to 7 s of a run; the build's own pr-validate run shows it."
+  - "rec-7735 (one shared parse for ten call sites) is the larger, separate step; this plan does not stand in its way."
+  - "Breadth declared: selection_budget predicts breadth_waived (test half 208 to 791 s, no escalation to every file). Together with rec-8237 it predicted a breach, hence two plans."
+  - "PLAN-ci-rca-taxonomy-split.yaml (unbuilt) also edits test_validate_recs_read_topology.py, in other tests; whichever builds second rebases."
+  - "Tested prototype: /mnt/project-files/slow-runner-limit/rec-8238-draft/prototype.diff (project folder, not in the repository)."
+  - "red_overlap 2027-01-02 on main 297b5ff86: blocked on age only, nothing shared. Deferral: rec-8157 was fixed by PR 4326 (45ca3e49b); only its closing is left."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165152087043", scout_input_fingerprint: "v1:52b6fb7d52a21f7526f41203da68f569ec1c34bb543d62a1e912257a248bb88e"}
+  - {gate: plan-critique, round: 1, verdict: PROCEED, blocking: 0, nits: 6, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165156934604", findings: [{id: "5d:verification_plan[step=2]", severity: nit, origin: judgement, anchor: "verification_plan[step=2]", subject: "name the helper _function_branches(tree) -> list[tuple[str, int]], in ast.walk order, because step 2 imports it; main held 47,691 functions, so the 40000 floor holds", disposition: build-note}, {id: "5d:test_obligations[1]", severity: nit, origin: judgement, anchor: "test_obligations[1].test_selector", subject: "write the added cc_limits test on the fixture_project fixture, never by patching scripts.checks._common.ROOT (validate_file_location_roots fails on a new one)", disposition: build-note}, {id: "12c-1:scope[scripts/checks/_syntax_nodes.py]", severity: nit, origin: judgement, anchor: "scope[scripts/checks/_syntax_nodes.py]", subject: "before the push run scripts.test_coverage_checker --check-coverage --files on the new module and the two changed checks: 100% is needed", disposition: build-note}, {id: "12c:acceptance_criteria[1]", severity: nit, origin: judgement, anchor: "acceptance_criteria[1]", subject: "in the cc_limits test also count the calls of nodes_and_parents and assert one for each file, as the topology test does", disposition: build-note}, {id: "7:context", severity: nit, origin: judgement, anchor: "context", subject: "nothing to change: this plan serves rec-8238 only and no north-star line is claimed", disposition: build-note}, {id: "10:context", severity: nit, origin: judgement, anchor: "context", subject: "nothing to change: read the saving as 6 to 10 s; the lower figure leaves room for the runner's noise", disposition: build-note}]}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Write the new test file and the two added tests; see them fail.
+  - Write _syntax_nodes.py and change the two checks; see them pass.
+  - Break step -- try to find a source whose nodes, counts or findings differ between the old and the new reading.
+  - Execute Verification Plan -- run each step; loop until pass
+  - Graduation walk for step 1 -- write its entry under ontheloop/verification_registry/entries/ as the implement skill says
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says
+  - 'Report: what was implemented and verification results, with both checks'' seconds from the pull request''s own run where its ten slowest steps show them'
+rollback: Revert the merge; both checks walk their trees several times again and no verdict changes.

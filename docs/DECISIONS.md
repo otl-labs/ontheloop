@@ -2,10 +2,10 @@
 
 The canonical corpus of ratified architectural and operational decisions, and the sole ETL source for the `ops_decisions` warehouse table (Decision 84). Fully-superseded entries move to `docs/DECISIONS_ARCHIVE.md` per the archival policy in Decision 146.
 
-## Decision 342: The path resolver moves into the ontheloop package and its operator gate goes with it -- a move too large for one change may rewrite its importers in follow-up changes its plan names (amends Decision 292 clause 5 and Decision 322 clauses 1 and 2) (Decided)
+## Decision 343: The path resolver moves into the ontheloop package and its operator gate goes with it -- a move too large for one change may rewrite its importers in follow-up changes its plan names (amends Decision 292 clause 5 and Decision 322 clauses 1 and 2) (Decided)
 
 ```yaml
-number: 342
+number: 343
 status: Decided
 decided_date: "2027-01-02"
 kind:
@@ -28,7 +28,7 @@ delegates:
 
 **Status:** Decided
 **Date:** 2027-01-02
-**Warehouse ID:** dec-342 (per Decision 84 backfill)
+**Warehouse ID:** dec-343 (per Decision 84 backfill)
 
 **Problem:** Shipping code finds every project file through the path resolver, so the resolver has to be in the package
 before that code can move there. Decision 292 cl.5 has a move rewrite every importer in the same change. The resolver
@@ -67,6 +67,77 @@ that needs none today).
 
 **Related:** Decisions 181, 239, 276, 279, 292 (amended), 295, 322 (amended); rec-6818, rec-7811, rec-7812, rec-7813,
 rec-7814, rec-7528.
+
+---
+
+## Decision 342: The one bounded role that writes IAM carries its own permissions boundary, and the boundary every other bounded role shares allows no IAM write (amends Decisions 257, 258, 270, 273, 285 and 303) (Decided)
+
+```yaml
+number: 342
+status: Decided
+decided_date: "2027-01-02"
+kind:
+  value: direction
+  justification: >-
+    Clause 1 keeps the authority to write IAM with one named role until a Decision names another, and clause 3 moves the
+    size at which the operator re-decides where a fence lives.
+amends: [257, 258, 270, 273, 285, 303]
+serves: [NS.9]
+plan: apply-role-own-boundary
+significance:
+  value: numbered_decision
+  justification: >-
+    It ends the one-boundary model of Decision 285 and moves a standing trigger. A dated note (amendment_forms, considered)
+    cannot change those clauses' meaning, and iam-simulate-fixture.yaml (considered) records expected decisions, not the
+    rule behind them.
+```
+
+**Status:** Decided
+**Date:** 2027-01-02
+**Warehouse ID:** dec-342 (per Decision 84 backfill)
+
+**Problem:** Every bounded role shares one permissions boundary, though one of them, the CI apply role, writes IAM. The
+rules that fence its IAM writes fill the shared policy to near AWS's size limit, so a new fence or a right SIT's pipeline
+needs has no room, and every other role's ceiling allows IAM writes that its own policy never grants.
+
+**Intent:** A role's ceiling allows only the kind of authority the role has, and a new fence has room.
+
+**Decision:**
+1. **A boundary per authority to write IAM (amends 285 cl.1 and cl.3).** The CI apply role carries its own boundary, and
+   every other role that must be bounded carries the shared one, which allows no IAM write. Another role comes to write IAM,
+   or to pass a role, only by a Decision that names it, as Decision 229 cl.3 names PlatformDev for iam:PassRole alone.
+2. **What one held, both hold (amends 257 cl.3, 270 cl.5, 273 cl.4).** A clause that says "the CI apply boundary" means both. A fence
+   in the shared boundary is the same in the apply role's, unless it names only other roles. Both are in the protected set:
+   only the operator changes either, and no CI identity can put the apply role's boundary on another role.
+3. **Headroom (amends 258 cl.2, 273 cl.6, 303 cl.2).** The operator re-decides where the fences live when either boundary's minified
+   PROD rendering passes 5,888 bytes, 256 under AWS's limit. This replaces the size pinned to the last fence added. 258 cl.3
+   stands.
+
+**Options considered:** no split, with the operator creating PROD's database (rejected by the operator: what can deploy
+through CI must); a boundary per family of roles (rejected: every fence would be copied into each); moving the shared
+fences to Organization policies now (rejected: PROD is not yet a member; 252 cl.8 remains their later home).
+
+**Coverage (Decision 181 cl.2):** cl.1 and cl.2: tests/checks/iam_tf/test_boundary_role_families.py for the roles, the fences
+and the shared ceiling, test_bootstrap_ci_roles.py for the protected set, and the live simulate after the apply. cl.3: the
+two size pins. Residual: a role made outside Terraform is seen by no test.
+
+```yaml reversal-conditions
+decision: 342
+review_by: 2027-06-17
+on_trigger: "re-decide via /plan"
+conditions:
+  - id: second-iam-writer
+    kind: manual
+    description: "A bounded role that no Decision names needs to write IAM or pass a role: re-decide clause 1."
+  - id: boundary-headroom
+    kind: manual
+    description: "Either boundary passes clause 3's size: re-decide where the fences live."
+  - id: fences-move-to-the-organization
+    kind: manual
+    description: "PROD is a member of the Organization and its policies carry the shared fences: re-decide clause 2."
+```
+
+**Related:** Decisions 143, 181, 202, 223, 229, 230, 239, 252, 253, 257, 258, 270, 273, 285, 303; T2.57, T4.15; rec-5058, rec-6090, rec-6091.
 
 ---
 
@@ -1447,7 +1518,7 @@ conditions:
 **Related:** Decisions 181, 211, 224, 276, 279, 292, 295 (amended), 301 (amended); rec-6813, rec-6818, rec-6742,
 rec-5581, rec-5593.
 
-> **Amended by Decision 342 (2027-01-02):** Clauses 1 and 2: `files.yaml` and the shipped `roles.yaml` move with the resolver to `packages/ontheloop-py/src/ontheloop/paths/`, their values unchanged; Decision 342 carries the delegation of the `files` key with the same change rule and bounds.
+> **Amended by Decision 343 (2027-01-02):** Clauses 1 and 2: `files.yaml` and the shipped `roles.yaml` move with the resolver to `packages/ontheloop-py/src/ontheloop/paths/`, their values unchanged; Decision 343 carries the delegation of the `files` key with the same change rule and bounds.
 
 ---
 
@@ -2936,6 +3007,8 @@ conditions:
 **Related:** Decisions 143, 192, 205, 209, 230 (amended), 236, 239, 257, 258 (amended), 263 (amended), 270 (amended),
 273, 277, 279, 291 (amended); rec-5058, rec-5358, rec-6079, rec-6081, rec-6084, rec-6085, rec-6090, rec-6091.
 
+> **Amended by Decision 342 (2027-01-02):** Clause 2's boundary trigger becomes Decision 342 cl.3's size. The condition boundary-split-lands is met once the apply role's own boundary is live; rec-6091 carries that re-decision.
+
 ---
 
 ## Decision 302: Retire the dormant scheduled-agent dispatcher and its repository surfaces; scheduled agents return only as a registered, fully captured rebuild under T4.12 (amends Decision 138) (Decided)
@@ -3868,7 +3941,7 @@ held by scout and plan critique.
 **Related:** Decisions 79, 171, 181, 184, 185, 194, 196, 198, 209, 211, 212, 224, 240, 289; rec-5562, rec-5563,
 rec-5564, rec-5593, rec-5683, rec-5790, rec-4673.
 
-> **Amended by Decision 342 (2027-01-02):** Clause 5: where one change is too large to review or test, a move may rewrite its importers in follow-up changes that its plan names, all merged before the alias's removal date (Decision 342 cl.3).
+> **Amended by Decision 343 (2027-01-02):** Clause 5: where one change is too large to review or test, a move may rewrite its importers in follow-up changes that its plan names, all merged before the alias's removal date (Decision 343 cl.3).
 
 ---
 
@@ -4450,6 +4523,8 @@ conditions:
 
 **Related:** Decisions 144 and 180 (superseded), 98 (amended), 202, 223, 225, 238, 252, 257 and 270 (carried
 forward), 77, 113, 129, 143, 157, 237, 240, 248, 255, 256, 277, 278, 283; T2.48; rec-3327, rec-5448.
+
+> **Amended by Decision 342 (2027-01-02):** The CI apply role carries its own permissions boundary. Every other role clause 3 binds carries the shared one, which allows no IAM write, so clause 1's three named statements stand in the apply role's boundary alone (Decision 342 cl.1).
 
 ---
 
@@ -5566,6 +5641,8 @@ conditions:
 
 > **Update (2026-12-28, PLAN-ci-role-trust-as-code, rec-7543):** The operator re-decided under Decision 258 clause 3: the boundary's IAM-write Denies reach every role outside agent-platform-*, the organization security roles and the apply role, and stay in the boundary. Clause 6's size becomes 5,962 bytes.
 
+> **Amended by Decision 342 (2027-01-02):** Clause 4's lock stands in both permissions boundaries, and clause 6's size becomes Decision 342 cl.3's, for either boundary.
+
 ---
 
 ## Decision 271: A persona verdict check counts only when the dedicated verdict GitHub App posted it -- the merge gate pins persona checks to the App id read from origin/main and ignores same-named runs from any other source (amends Decisions 264 and 205) (Decided)
@@ -5799,6 +5876,8 @@ conditions:
 > **Amended by Decision 273 (2026-11-18):** Clause 5's size reads as the boundary's minified PROD rendering with Decision 273's DenyVerdictAppKeyRead, as the build that lands that entry measures it; the operator re-decided on 2026-11-18 that the new fence also lives in the boundary.
 
 > **Amended by Decision 303 (2026-12-08):** Clause 5's "every fence stays in the boundary" does not cover transcript-staging/, which the data-lake bucket policy fences (Decision 303 cl.2).
+
+> **Amended by Decision 342 (2027-01-02):** Clause 5's "every fence stays in the boundary" means both permissions boundaries, the shared one and the apply role's own; each fence stands in the boundary of every role it binds (Decision 342 cl.2).
 
 ---
 
@@ -6418,6 +6497,8 @@ conditions:
 
 > **Amended by Decision 303 (2026-12-08):** The operator re-decided under clause 3 on 2026-12-07: the transcript staging fence lives in the data-lake bucket policy, not the boundary; clause 2's trigger size is unchanged. Clauses 1 and 3 stand.
 
+> **Amended by Decision 342 (2027-01-02):** Clause 2's trigger size becomes Decision 342 cl.3's, for either boundary. Clauses 1 and 3 stand.
+
 ---
 
 ## Decision 257: terraform/bootstrap is CI-applied behind one operator approval; its protected set and root of trust stay the operator's (amends Decisions 92, 126, 144, 223, 225 and 238) (Decided)
@@ -6541,6 +6622,8 @@ conditions:
 > access only' stands for every other trust statement.
 
 > **Amended by Decision 270 (2026-11-17):** Clause 3's protected set gains the telemetry-content-* roles and their policies: bootstrap-apply's DenyProtectedRoleWrite and the apply classifier name role/telemetry-content-*, and bootstrap-apply holds no Lambda write on the content function.
+
+> **Amended by Decision 342 (2027-01-02):** Clause 3's "the CI apply boundary" and "the boundary" mean both permissions boundaries, the shared one and the apply role's own. bootstrap-apply may still write the apply role's inline policy and attach a policy to it, and cannot put the apply role's boundary on any role (Decision 342 cl.2).
 
 ---
 

@@ -117,6 +117,22 @@ def test_boundary_policy_user_and_alarm_are_protected() -> None:
     assert "type" in reasons(plan(row("aws_cloudwatch_metric_alarm.a", ["update"], {"alarm_name": "platform-security-a"})))
 
 
+def test_each_boundary_belongs_to_its_own_roles() -> None:
+    own = BOUNDARY.replace("ci-apply-boundary", "ci-apply-role-boundary")
+    apply_role = "agent-platform-github-ci-apply"
+    assert "boundary" in reasons(plan(role_row(permissions_boundary=own)))
+    assert "boundary" in reasons(plan(role_row(name=apply_role)))
+    assert "boundary" not in reasons(plan(role_row(name=apply_role, permissions_boundary=own)))
+    row_ = policy_row("aws_iam_policy", "agent-platform-github-ci-apply-role-boundary", None, doc())
+    assert "name" in reasons(plan(row_))
+    narrowed = policy_row("aws_iam_policy", "agent-platform-github-ci-apply-role-boundary", doc(allow("logs:*", "*")), doc())
+    assert "name" in reasons(plan(narrowed))
+    moved = role_row(name=apply_role, actions=["update"], permissions_boundary=own)
+    moved["change"]["before"] = {**moved["change"]["after"], "permissions_boundary": BOUNDARY}
+    assert "NARROWS" in rows_of(plan(moved))[0]["flags"]
+    assert "NARROWS" not in rows_of(plan(role_row(name=apply_role, actions=["update"], permissions_boundary=own)))[0]["flags"]
+
+
 def test_role_without_boundary_or_with_inline_grants_is_protected() -> None:
     assert "boundary" in reasons(plan(role_row(permissions_boundary="")))
     assert "inline_or_managed_grant" in reasons(plan(role_row(inline_policy=[{"name": "x"}])))
