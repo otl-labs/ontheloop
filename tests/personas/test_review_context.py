@@ -351,9 +351,10 @@ def test_base_text_is_read_for_a_package_file(tmp_path: Path, monkeypatch: pytes
     assert set(texts) == {"scripts/a.py", "scripts/old.py", "src/gone.py", "packages/ontheloop-py/src/ontheloop/paths.py"}
 
 
-def test_undeclared_source_roots_fail_the_fetch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_undeclared_source_roots_fail_the_fetch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fixture_project: Path
+) -> None:
     _install(monkeypatch, Api())
-    monkeypatch.setattr(route, "ROOT", tmp_path)
     _prepared(tmp_path, monkeypatch, ["code_reviewer"])
     assert review_context.main([]) == 0
     failure = json.loads((tmp_path / "prepared" / "failure-code_reviewer.json").read_text())

@@ -23,7 +23,8 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from scripts.persona_contracts import ROOT, load_index
+from ontheloop.paths import contract_rel, current
+from scripts.persona_contracts import load_index
 from scripts.persona_contracts.findings import BLOCK_MARKER, LISTS, FindingRow, RunIdentity, project_result
 from scripts.persona_contracts.github_reads import each
 from scripts.personas import findings_record, resolve_pr
@@ -251,11 +252,11 @@ def read_in_session_subjects(
     return out, subjects
 
 
-def verdict_app_id(root: Path = ROOT) -> int:
+def verdict_app_id(root: Path | None = None) -> int:
     """gates.verdict_app.app_id of origin/main (Decision 271 cl.1), never the working tree."""
     done = subprocess.run(
-        ["git", "show", "origin/main:docs/contracts/project-configuration.yaml"],
-        cwd=root,
+        ["git", "show", f"origin/main:{contract_rel('project-configuration.yaml')}"],
+        cwd=root if root is not None else current().project_root,
         capture_output=True,
         text=True,
         encoding="utf-8",

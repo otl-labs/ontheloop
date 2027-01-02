@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from scripts.closing_list import answers, document, evidence
-from scripts.personas import materialise, resolve_pr, route, shown_text, snapshot
+from scripts.personas import execute, materialise, resolve_pr, route, shown_text, snapshot
 from scripts.personas.materialise import Unusable
 from scripts.session.merge_checks import CLOSING_LIST_RE
 
@@ -58,7 +58,7 @@ def _search_hits(base: Path, doc: dict[str, Any]) -> str:
 
 
 def build(root: Path, ctx: dict[str, Any]) -> dict[str, Any]:
-    base = Path(ctx.get("base_root") or materialise.execute.ROOT)
+    base = Path(execute.trusted_root(ctx.get("base_root")))
     folder = root / document.folder()
     names = sorted(document.folder() + p.name for p in folder.iterdir()) if folder.is_dir() else []
     rel = new_list(names, base)

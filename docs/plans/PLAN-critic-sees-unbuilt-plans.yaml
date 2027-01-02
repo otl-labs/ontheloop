@@ -1,0 +1,173 @@
+schema_version: 7
+slug: critic-sees-unbuilt-plans
+intent: >-
+  The plan critic is told which plans on main are still unbuilt and change the same files as the plan it reviews, so it can judge a clash
+  without searching for one. The report that holds this list already exists, but in the critic's input its line reads "not
+  evaluated", because the list is made with git and the job that prepares the input runs only derivations that read files. This change makes the list
+  from main's plan files alone, puts the overlaps on rarely shared files first and names the other unbuilt plans on one line.
+  Plans that name no recommendation, so have no owner, get a line of their own, so that someone acts on them (rec-8257).
+plan_type: IMPLEMENTATION
+verification_tier: V2
+plan_path: docs/plans/PLAN-critic-sees-unbuilt-plans.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8257 (Medium, ws-agents-in-github). No tier_item is claimed.
+closes_criteria: []
+cites: []
+amends: []
+introduces: []
+scope:
+  - file: scripts/roadmap/plan_lint/headroom.py
+    action: Modify
+    purpose: >-
+      unbuilt_same_file, for every caller, leaves out REPORT-ONLY plans, orders each line's shared files and the lines themselves by how few unbuilt plans
+      scope the file, and ends with one line that names the unbuilt plans sharing no file
+      and one that names those at schema 7 or later with no recommendation in bundled_recommendations or phase. Each of the two lines is left
+      out when it would name no plan, and the row prints nothing when no unbuilt plan is left. On a data-only
+      run its plans come from _declared_plan_paths over ctx.main_root, which starts no process - each PLAN file whose text has a schema_version
+      line of 7 or more and no implementation_declared true line; any other run keeps the 30-day git window.
+  - file: scripts/roadmap/plan_lint/__init__.py
+    action: Modify
+    purpose: >-
+      _DATA_ONLY_ROWS gains unbuilt_same_file; Ctx gains main_root, which derive fills with its rules_root (the trusted main checkout in
+      the job that prepares reviewer input), so the list never reads a plan from the pull request's own tree.
+  - file: docs/contracts/plan-obligations.yaml
+    action: Modify
+    purpose: The unbuilt_same_file row's reads and finding say the above, and amendment_log gains one prose_improvement entry naming this plan.
+  - file: tests/roadmap/plan_lint/test_headroom.py
+    action: Modify
+    purpose: >-
+      The two added tests step 1 names; the existing scan test's stand-in context gains data_only=False, the field the code now reads. No
+      existing assertion changes.
+bundled_recommendations: [rec-8257]
+followon_recs: []
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: It adds lines to a report about one plan; nothing is taken from a queue or stored.
+infrastructure_dependencies: []
+acceptance_criteria:
+  - The plan_obligations blob of a plan critique has one line per unbuilt IMPLEMENTATION plan on main that scopes a file of the reviewed plan, and no longer says that unbuilt_same_file was not evaluated.
+  - The lines start with the overlap on the file that the fewest unbuilt plans share, and one line after them names the unbuilt plans that share none; there is no such line when every one shares a file.
+  - A last line names each listed plan at schema 7 or later that names no recommendation; there is no such line when every plan names one.
+  - A data-only run starts no process and reads plans only from the main checkout, never from the pull request's own tree.
+  - "Covers: a plan file on main at schema_version 7 or later, of any plan_type but REPORT-ONLY, whose top-level implementation_declared is absent or false, matched by exact scope path. Not covered: a REPORT-ONLY plan, which has nothing to build and is never listed; a plan below schema 7 (in use since 2026-11-23); a plan still in an open pull request (rec-8258); a plan that was replaced or dropped, which is listed until its file is deleted; two plans that clash without naming the same file; a plan whose named recommendation has closed or carries no project's tag, because the critic's input is made without network access (rec-8259)."
+  - A planner's own plan_obligations run keeps its 30-day window and gains the same order and last lines.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: >-
+      The list from main's files alone, its order and its last two lines. The fixture also holds a REPORT-ONLY plan, a built one and one below
+      schema 7 on main, and an unbuilt plan that only the pull request's tree has; none of them is listed. A damaged plan file is left out.
+    command: bin/venv-python -m pytest -q --no-cov tests/roadmap/plan_lint/test_headroom.py::TestUnbuiltDataOnly::test_data_only_lists_unbuilt_plans_from_files_alone tests/roadmap/plan_lint/test_headroom.py::TestUnbuiltDataOnly::test_an_unreadable_plan_is_left_out_and_the_rest_are_listed
+    expected: exit 0. Red before - on main the two tests do not exist, so pytest exits 4.
+    fix_if: a plan is missing or wrongly listed, the order differs, or a process is started
+    hermetic: true
+    expected_literals: []
+    graduation: graduate
+    graduation_check_id: critic-sees-unbuilt-plans
+  - step: 2
+    phase: pre-deploy
+    action: The report the critic gets, built as the prepare job builds it, for a plan on main that shares files with unbuilt ones.
+    command: |-
+      bin/venv-python -c '
+      from pathlib import Path
+      from scripts.roadmap import plan_obligations
+      root = Path(".").resolve()
+      report = plan_obligations.build_report(root / "docs/plans/PLAN-one-approval-per-apply.yaml", data_root=root)
+      assert "unbuilt_same_file: not evaluated" not in report
+      rows = [x for x in report.splitlines() if "(unbuilt) also scopes" in x]
+      assert rows, report
+      print("LISTED", len(rows))
+      '
+    expected: prints LISTED and the number of plans. On main the first assertion fails.
+    fix_if: the line still says not evaluated, or no plan is listed
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A moment claim about which plans are unbuilt today; step 1 guards the same rules on fixed files.
+  - step: 3
+    phase: pre-deploy
+    action: The standing tests of the report and of the critic's input pass with no existing assertion changed.
+    command: bin/venv-python -m pytest -q --no-cov -n 4 --randomly-seed=20260710 tests/roadmap/plan_lint tests/roadmap/plan_obligations tests/test_plan_obligations.py tests/roadmap/test_roadmap_reads_through_resolver.py tests/personas/test_plan_input.py
+    expected: exit 0, no failures. It passes on main too, since it guards what the edit must not break.
+    fix_if: an existing test fails; fix the code, never the assertion (Decision 235)
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: Whole test folders and files that every full run executes; a saved check would repeat them.
+  - step: 4
+    phase: pre-deploy
+    action: The fast tier on this branch.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0
+    fix_if: a check fails on a file this plan changes
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: vp-red-before.yaml refuses to graduate a scripts.validate step (the recursion refusal).
+  - step: 5
+    phase: post-deploy
+    action: >-
+      The first plan critique that starts after the merge was given the list. RUN is that persona-verdict run's id; its prepared-inputs artifact is kept one day. Read-only.
+    command: >-
+      T="$(mktemp -d)" && gh api "repos/otl-labs/ontheloop/actions/runs/$RUN/artifacts" --jq '.artifacts[] | select(.name == "persona-verdict-prepared") | .id'
+      | xargs -I{} gh api repos/otl-labs/ontheloop/actions/artifacts/{}/zip > "$T/p.zip" && unzip -q "$T/p.zip" -d "$T" &&
+      jq -r .plan_obligations "$T/input-plan_critic.json" | grep -E "unbuilt"
+    expected: It prints the line that starts with other unbuilt plans, no shared file, and no line that says unbuilt_same_file was not evaluated.
+    fix_if: the not-evaluated line is there, or nothing prints; repair forward (Decision 226)
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: The prepare job runs main's scripts, so only a run after the merge shows the live input.
+    after_merge_due_days: 7
+test_obligations:
+  - source: scripts/roadmap/plan_lint/headroom.py
+    behavior: a data-only run lists main's unbuilt plans from files alone, rarest shared file first, with the others named and a REPORT-ONLY plan left out
+    verification_step: 1
+    test_selector: tests/roadmap/plan_lint/test_headroom.py::TestUnbuiltDataOnly::test_data_only_lists_unbuilt_plans_from_files_alone
+    red_green_expectation: red before (the row reads not evaluated), green after
+  - source: scripts/roadmap/plan_lint/__init__.py
+    behavior: derive runs the row on a data-only root and hands it main's checkout; an unbuilt plan that only the pull request's tree holds is not listed
+    verification_step: 1
+    test_selector: tests/roadmap/plan_lint/test_headroom.py::TestUnbuiltDataOnly::test_data_only_lists_unbuilt_plans_from_files_alone
+    red_green_expectation: red before (the row reads not evaluated), green after
+  - source: docs/contracts/plan-obligations.yaml
+    behavior: the row states what a data-only run reads and the order of the finding
+    verification_step: 4
+    command: bin/venv-python -m scripts.validate --pre
+    waiver_reason: Prose of one contract row; the code it describes is held by step 1, and the contract checks of the fast tier hold its shape.
+constraints:
+  - The row stays advisory; nothing new can fail a plan.
+  - A data-only run starts no process, runs no git and imports nothing from the pull request's tree.
+  - No contract, prompt or image file of a reviewer changes.
+  - No existing assertion in the touched test file is edited or removed.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Operator: Benjamin asked for this on 2027-01-02 18:00Z in the project thread, after a read-only look at what the reviewers receive."
+  - "Measured on main f1db921ac: the data-only list takes 0.1 to 0.3 s, and the row is about 1,500 to 2,500 characters for two plans reviewed that day."
+  - "Why schema 7 stands in for the 30-day window: the prepare job's checkout has no history, so a git date is not available there. On main d585d1e22, 58 plans at schema 7 or later carry no built mark - 56 IMPLEMENTATION, which are listed, and 2 REPORT-ONLY, which are not."
+  - "plan_critic_carry.py does not hash the plan_obligations blob, so a plan merged to main never drops a PROCEED already given; the list is advice at review time, and the later build still merges main in."
+  - "The critic's prompt already tells it to read unbuilt plans on the same files in this report (plan_critic.yaml step 5b), so no prompt changes."
+  - "Tested prototype: /mnt/project-files/reviewer-input-audit/rec-8257/prototype.patch (project folder, not in the repository)."
+  - "red_overlap 2027-01-02 on main d9951692a: blocked on age only, nothing shared. Deferral: rec-8157 was fixed by PR 4326 (45ca3e49b); only its closing is left."
+  - "Owners: the operator said on 2027-01-02 19:28Z that the list should return only plans with an owner, that plans without one should be noticed, and that abandoned plans may be deleted in a one-off sweep. About 20 of the 56 name no open recommendation of a project (most were built but never marked). The sweep clears those; rec-8259 keeps watch on main."
+  - "Operator chose 'Write both plans' on a decision card, 2027-01-02 19:21Z."
+  - "Decision scout round 1: NO_FLAGS, no CITE, serves NS.4; related, not cited: dec:66, dec:128 (both modules stay far under 500 lines), dec:168, dec:181. Roadmap: related only to T2.54 and T4.23, neither advanced."
+  - "Breadth declared: selection_budget predicts breadth_waived (test half 98 to 375 s, no escalation to every file), from the contract file."
+  - "Saved checks kept: headroom-contract-bytes, plan-lint-gating-derivations-fail-net-new-plans and fast-tier-headroom-unbuilt-scan-fast-loader; no node id changes."
+  - "PLAN-ci-rca-taxonomy-split.yaml (unbuilt) also edits docs/contracts/plan-obligations.yaml; whichever builds second brings main in."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165217393851", scout_input_fingerprint: "v1:3bed39bd327196a0b6e8e9cc38a150b1efb01f7bcf32ab4c55bae03925e7a0f9"}
+  - {gate: plan-critique, round: 1, verdict: REVISE, blocking: 2, nits: 2, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165221949601", findings: [{id: "5d:acceptance_criteria[4]", severity: blocking, origin: judgement, anchor: "acceptance_criteria[4]", subject: "the criteria, step 1 and test_obligations now say that a REPORT-ONLY plan is never listed, as the scope row did; the counts are corrected", disposition: fixed}, {id: "5d:scope[scripts/roadmap/plan_lint/headroom.py].purpose", severity: blocking, origin: judgement, anchor: "scope[scripts/roadmap/plan_lint/headroom.py].purpose", subject: "the scope row and the criteria now say that each of the two last lines is left out when it would name no plan", disposition: fixed}, {id: "5d:acceptance_criteria[3]", severity: nit, origin: judgement, anchor: "acceptance_criteria[3]", subject: "step 1 and test_obligations name the unbuilt plan that only the pull request's tree holds", disposition: fixed}, {id: "5d:verification_plan[4].expected", severity: nit, origin: judgement, anchor: "verification_plan[4].expected", subject: "step 5 reads the plan_obligations field alone", disposition: fixed}]}
+  - {gate: plan-critique, round: 2, verdict: PROCEED, blocking: 0, nits: 7, category_consistency: [], gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165226830061", findings: [{id: "5d:acceptance_criteria[4]", severity: nit, origin: judgement, anchor: "acceptance_criteria[4]", subject: "the schema 7 floor is for the data-only list and the no-recommendation line only; a planner's own run keeps schema 4 or later in its 30-day window", disposition: build-note}, {id: "5d:acceptance_criteria[5]", severity: nit, origin: judgement, anchor: "acceptance_criteria[5]", subject: "order and last lines are one code path for both callers, as in the prototype; add one new test node that runs the git window with two plans and both last lines, no edit to an old one", disposition: build-note}, {id: "5d:verification_plan[5].expected", severity: nit, origin: judgement, anchor: "verification_plan[5].expected", subject: "keep the prototype's wording, 'other unbuilt plans, no shared file:'; step 5 passes when a line names unbuilt plans and none says unbuilt_same_file was not evaluated", disposition: build-note}, {id: "5d:acceptance_criteria[2]", severity: nit, origin: judgement, anchor: "acceptance_criteria[2]", subject: "the last line covers every unbuilt plan the row considered at schema 7 or later, whether or not it shares a file", disposition: build-note}, {id: "5d:scope[scripts/roadmap/plan_lint/headroom.py].purpose", severity: nit, origin: judgement, anchor: "scope[scripts/roadmap/plan_lint/headroom.py].purpose", subject: "keep both patterns anchored at the start of a line, as the prototype has them, so the text inside a plan's body never counts", disposition: build-note}, {id: "5d:scope[tests/roadmap/plan_lint/test_headroom.py].purpose", severity: nit, origin: judgement, anchor: "scope[tests/roadmap/plan_lint/test_headroom.py].purpose", subject: "read main_root only when data_only is true, as the prototype does; the stand-in context then needs data_only alone", disposition: build-note}, {id: "12c-1:test_obligations[0].behavior", severity: nit, origin: judgement, anchor: "test_obligations[0].behavior", subject: "the test also asserts the line that names plans without a recommendation, as the prototype's does", disposition: build-note}]}
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - Write the two tests; see them fail.
+  - Change headroom.py, __init__.py and the contract row as the scope rows say; see them pass.
+  - Break step (Decision 181 cl.2) -- try to have an unbuilt plan on main missed or a built one listed (a quoted or indented version, a declared line with a comment, Windows line ends, a scope row without a file); fix it, or take it to the planner as a form not covered.
+  - Execute Verification Plan -- run each step; loop until pass
+  - Graduation walk for step 1 -- write its entry under ontheloop/verification_registry/entries/ as the implement skill says
+  - Set implementation_declared in this plan's own file as the implement skill's commit flow says; merge with Resolves rec-8257
+  - 'Report: what was implemented, verification results; step 5 in a proof pull request'
+rollback: Revert the merge; the critic's report says "not evaluated" for this row again.

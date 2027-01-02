@@ -1,0 +1,244 @@
+schema_version: 7
+handoff_policy:
+  full_validation_required_before_commit: true
+  timeout_disposition: blocked
+slug: old-executor-removal-reds-fixed
+intent: >-
+  Main is green again. Two tests fail since the old executor's modules were deleted (PR 4427, c6758b9c), and neither was selected on that
+  pull request. The data-pipeline package lists config/config.yaml again, and the test file that PR 4427 put among the evidence tests moves
+  one folder up, out of the folder whose files an older plan must name (rec-8293). No test is removed or loosened.
+plan_type: IMPLEMENTATION
+verification_tier: V3
+plan_path: docs/plans/PLAN-old-executor-removal-reds-fixed.yaml
+phase: >-
+  ad_hoc_rec (soft-warn exception category): rec-8293 (ws-release-prep), a red main caused by rec-8239's build. No tier_item is targeted
+  and no exit criterion closes.
+closes_criteria: []
+cites: [dec:79, dec:226, dec:235]
+amends: []
+introduces: []
+scope:
+  - file: src/lambdas/data-pipeline/manifest.yaml
+    action: Modify
+    purpose: "One line comes back under assets, after docs/ROADMAP-PLATFORM.yaml: config/config.yaml. The file is then the same as before PR 4427."
+  - file: tests/ci_rca/evidence/test_personal_config.py
+    action: Delete
+    purpose: The file moves to the row below with git mv. Both of its tests go with it.
+  - file: tests/ci_rca/test_personal_config.py
+    action: Create
+    purpose: The moved file. One token changes, because the file sits one folder higher - ROOT takes parents[2] in place of parents[3].
+bundled_recommendations: [rec-8293]
+followon_recs: []
+infrastructure_dependencies:
+  - >-
+    Lambda (Decision 79): compute_affected_artifacts maps src/lambdas/data-pipeline/manifest.yaml to data-pipeline (status active).
+    LAMBDA-DEPLOY DEFERRED for data-pipeline, per-artifact reason: the line names a file that is not in the repository, so the built zip is the
+    same with and without it, and the prod deploy channel does not watch the manifest, so the merge starts no deploy. The function calls no
+    model, so there is no model id to check. Step 2 proves each of these. No other artifact, and no Terraform, IAM, table or schema change.
+acceptance_criteria:
+  - Both tests that rec-8293 names pass, unchanged.
+  - src/lambdas/data-pipeline/manifest.yaml is byte for byte what it was on 8a693fa89, the commit before PR 4427.
+  - The data-pipeline zip stages the same files with and without the line, and its handlers import.
+  - Both tests of the moved file pass at tests/ci_rca/test_personal_config.py, and the file differs from the old one only in the number in its ROOT line.
+  - No other test, and no check or threshold, changes.
+verification_plan:
+  - step: 1
+    phase: pre-deploy
+    action: The two tests that are red on main, which is rec-8293's closing test.
+    command: >-
+      bin/venv-python -m pytest
+      tests/test_build_lambda_packaging.py::TestBuildLambdaConfigScope::test_data_pipeline_copies_config_yaml
+      tests/verify_ci_workflow/test_ci_rca_and_canary.py::TestCiRcaBoundedRetrievalCounterfactuals::test_plan_fast_replay_enumerates_non_live_evidence_modules
+      -q
+    expected: exit 0, two passed. Red before (both fail on main).
+    fix_if: one still fails; correct the manifest or the moved file's place, never the test
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: Both tests already stand in the suite that every full tier runs; a graduated record would only run them twice.
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      Deploy disposition (Decision 79), on the committed build after a fetch of origin/main. The manifest is the one from before PR 4427, the
+      zip holds the same files with and without the line, every package's handlers import, and no deploy channel watches a changed path. Not
+      hermetic, because it compares the branch with origin/main and with an older commit, and a replay's checkout need not hold either.
+    command: |-
+      set -e
+      git diff --exit-code 8a693fa89e HEAD -- src/lambdas/data-pipeline/manifest.yaml
+      bin/venv-python -m scripts.lambda_manifest --check-bundles
+      bin/venv-python - <<'EOF'
+      import subprocess
+      import tempfile
+      from pathlib import Path
+
+      from scripts.lambda_manifest import compute_affected_artifacts, load_all, stage_bundle
+
+      changed = subprocess.run(["git", "diff", "--name-only", "origin/main...HEAD"], capture_output=True, check=True, text=True).stdout.split()
+      affected = {slug: sorted(files) for slug, files in compute_affected_artifacts(changed).items()}
+      assert affected == {"data-pipeline": ["src/lambdas/data-pipeline/manifest.yaml"]}, affected
+      manifest = load_all()["data-pipeline"]
+
+
+      def staged(item):
+          with tempfile.TemporaryDirectory() as stage:
+              stage_bundle(item, Path(stage))
+              return {str(path.relative_to(stage)): path.read_bytes() for path in Path(stage).rglob("*") if path.is_file()}
+
+
+      without = manifest.model_copy(update={"assets": [asset for asset in manifest.assets if asset != "config/config.yaml"]})
+      assert len(without.assets) == len(manifest.assets) - 1, manifest.assets
+      assert staged(manifest) == staged(without)
+      for channel in ("prod", "ducklake", "telemetry-content"):
+          command = ["bin/venv-python", "-m", "scripts.ci.deploy_gate", "pathspecs", "--channel", channel]
+          specs = subprocess.run(command, capture_output=True, check=True, text=True).stdout.split()
+          watched = subprocess.run(["git", "diff", "--name-only", "origin/main...HEAD", "--", *specs], capture_output=True, check=True, text=True).stdout
+          assert specs and not watched, (channel, watched)
+      print("no deploy is owed")
+      EOF
+    expected: exit 0, every package reads "handlers import-resolved, assets present", and the last line is printed. Red before (the manifest differs).
+    fix_if: the zip differs, a handler misses a module or a channel watches a changed path; each is a plan defect, because a deploy step is then owed
+    hermetic: false
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: The bundle check has its own tests and a full-tier check; the rest is a claim about this branch's own diff.
+  - step: 3
+    phase: pre-deploy
+    action: The moved file is the old one but for the number in its ROOT line, its two tests pass in the new place, and nothing but plans names the old path.
+    command: |-
+      set -e
+      test ! -e tests/ci_rca/evidence/test_personal_config.py
+      if git grep -n 'evidence/test_personal_config' -- . ':!docs/plans'; then exit 1; fi
+      bin/venv-python - <<'EOF'
+      import subprocess
+      from pathlib import Path
+
+      old = subprocess.run(["git", "show", "c6758b9cb:tests/ci_rca/evidence/test_personal_config.py"], capture_output=True, check=True, text=True).stdout
+      assert old.count("parents[3]") == 1
+      assert Path("tests/ci_rca/test_personal_config.py").read_text(encoding="utf-8") == old.replace("parents[3]", "parents[2]")
+      EOF
+      bin/venv-python -m pytest tests/ci_rca/test_personal_config.py -q
+    expected: exit 0, two passed. Red before (the file is still in the evidence folder).
+    fix_if: the text differs or a test fails; move the file again, never edit an assertion
+    hermetic: false
+    expected_literals: []
+    graduation: not-applicable
+test_obligations:
+  - source: src/lambdas/data-pipeline/manifest.yaml
+    behavior: "the workflow dispatcher's package still lists config/config.yaml, never the example file in its place"
+    verification_step: 1
+    test_selector: tests/test_build_lambda_packaging.py::TestBuildLambdaConfigScope::test_data_pipeline_copies_config_yaml
+    red_green_expectation: "red before (the line is gone), green after"
+constraints:
+  - Apart from the move, no test, check, threshold or budget changes (Decision 235). If another test is red from the same commit, stop and report a plan defect.
+  - PLAN-old-executor-leftovers-removed.yaml and PLAN-bounded-ci-rca-evidence.yaml stay as they are.
+  - No rescue agents or workaround loops (Decision 55)
+context:
+  - "Cause 1: rec-8239's plan dropped the asset line because the file it names is not tracked; it missed the test of the packaging code that asks for the line. rec-6835 (open, Low) wants the line and its test gone together, which needs the operator's yes, so this plan only puts the line back."
+  - "Cause 2: tests/verify_ci_workflow/test_ci_rca_and_canary.py wants each test module in tests/ci_rca/evidence, except the live one, named in step 3 of PLAN-bounded-ci-rca-evidence. PR 4427 added test_personal_config.py there. What the file guards is config/config.personal.yaml, not the evidence package, so it belongs beside the other ci_rca tests."
+  - "Why not name the file in the older plan: that plan is merged and not marked built, and a build may not change its commands (implement-scope-boundary.yaml, implementing_plan_bookkeeping; validate_plan_amendment_provenance). It would take a second pull request."
+  - "Who names the old path: PLAN-old-executor-leftovers-removed (built; its steps are history) and rec-8281 (open). rec-8281's file and closing test need the new path after the merge; the planner takes that up, not the build."
+  - "Why not revert PR 4427: on 9153b8fe a plain revert fails validate_release_import_boundary, validate_release_classification, validate_environment_reads and validate_contract_drift."
+  - "Nothing else is red from PR 4427: the whole suite, run by another session on main 960bb9e8a less 24 old plan files (2027-01-02), gave 38,778 passed and two failed, the two named here. So the build runs no whole suite itself; main's run after the merge does (Decision 325)."
+  - "Main's runs on c6758b9c, d585d1e22, fd944bd7b and 3d2da9631 were cancelled by the next push, so no ci-rca rec was filed for this red; rec-8293 is it."
+  - "red_overlap 2027-01-02: blocked by rec-8157 (slo_breached, no shared file). Deferral: its fix is on main (PR 4326) and only the closure is open, with Agents in GitHub. The build runs it again."
+  - "Operator sign-off: Benjamin 2026-12-23 12:52Z (project chat), plan, build and merge ws-release-prep recs without asking, within the limits that message sets."
+  - "Prototype: /mnt/project-files/project-config/rec-8293/PROTOTYPE.diff (outside the repository)."
+  - "Decision scout (GitHub, 2027-01-02): round 1 NO_FLAGS; round 2, after the move, FLAGS_FOUND with one NOTE on Decision 79, accepted as it is: no code in the zip reads config/config.yaml, and the line comes back only because test_data_pipeline_copies_config_yaml requires it. rec-6835 removes both once the operator agrees. CITE list: dec:79, dec:226, dec:235. Decisions triaged: 290 of 290. Serves: NS.6 (score 2)."
+gate_rounds:
+  - {gate: decision-scout, round: 1, verdict: NO_FLAGS, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165223117750", scout_input_fingerprint: "v1:ee65171175ee906f0210567e9f7a1c7cc3a1fb42663203c687adf0b867f19baa"}
+  - gate: plan-critique
+    round: 1
+    verdict: REVISE
+    blocking: 2
+    nits: 4
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165229956515"
+    findings:
+      - id: "5d:scope[1]"
+        severity: blocking
+        origin: mechanical
+        anchor: "scope[1]"
+        subject: "The older plan is no longer edited. The test file moves out of the folder whose files that plan must name."
+        disposition: fixed
+      - id: "5d:verification_plan[3].command"
+        severity: blocking
+        origin: judgement
+        anchor: "verification_plan[3].command"
+        subject: "The whole-suite step is gone. It was run on main 960bb9e8a while planning (context), and main's run after the merge is the full tier."
+        disposition: fixed
+      - id: "5d:verification_plan[2].command"
+        severity: nit
+        origin: mechanical
+        anchor: "verification_plan[2].command"
+        subject: "Checked on a full clone: the commit resolves, and the only difference from main is the one asset line."
+        disposition: fixed
+      - id: "5d:verification_plan[2].hermetic"
+        severity: nit
+        origin: judgement
+        anchor: "verification_plan[2].hermetic"
+        subject: "Step 2 says why it is not hermetic: it compares the branch with origin/main and with an older commit."
+        disposition: fixed
+      - id: "5d:execution_steps[3]"
+        severity: nit
+        origin: judgement
+        anchor: "execution_steps[3]"
+        subject: "Only rec-8293 closes with this merge; rec-8239's status is only read."
+        disposition: fixed
+      - id: "12o:verification_plan[3].graduation_waiver_reason"
+        severity: nit
+        origin: judgement
+        anchor: "verification_plan[3].graduation_waiver_reason"
+        subject: "The step is replaced: the several commands of step 3 are not-applicable, and the suite run is gone."
+        disposition: fixed
+    category_consistency: []
+  - {gate: decision-scout, round: 2, verdict: FLAGS_FOUND, gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165233633719", scout_input_fingerprint: "v1:d1f0175ed7af353f4f19b0089ce8c32f65d5cb50bdd1bf84826c14dfff368986"}
+  - gate: plan-critique
+    round: 2
+    verdict: PROCEED
+    blocking: 0
+    nits: 5
+    gate_run_id: "https://github.com/otl-labs/ontheloop/runs/165237993575"
+    findings:
+      - id: "5d:verification_plan[1].expected"
+        severity: nit
+        origin: mechanical
+        anchor: "verification_plan[1].expected"
+        subject: "In step 2, one package is a stub and prints SKIP; every active package prints the OK line. Exit 0 is the pass."
+        disposition: build-note
+      - id: "5d:verification_plan[2].command"
+        severity: nit
+        origin: judgement
+        anchor: "verification_plan[2].command"
+        subject: "Steps 2 and 3 read commits 8a693fa89e and c6758b9cb. In a shallow clone, run git fetch --unshallow first."
+        disposition: build-note
+      - id: "5d:acceptance_criteria[1]"
+        severity: nit
+        origin: judgement
+        anchor: "acceptance_criteria[1]"
+        subject: "Step 2's git diff against 8a693fa89e is the check of this criterion; nothing else is needed."
+        disposition: build-note
+      - id: "5d:context"
+        severity: nit
+        origin: judgement
+        anchor: "context"
+        subject: "The reason not to revert was measured while planning; the build doesn't repeat it."
+        disposition: build-note
+      - id: "12c-1:scope[2]"
+        severity: nit
+        origin: judgement
+        anchor: "scope[2]"
+        subject: "The moved file's proof is step 3, which runs both tests and compares the text; no test_obligations row is owed."
+        disposition: build-note
+    category_consistency: []
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - only the plan-cited decision sections
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+execution_steps:
+  - "src/lambdas/data-pipeline/manifest.yaml: put back the line for config/config.yaml under assets, after docs/ROADMAP-PLATFORM.yaml."
+  - "git mv tests/ci_rca/evidence/test_personal_config.py tests/ci_rca/test_personal_config.py, then parents[3] becomes parents[2] in its ROOT line."
+  - Execute Verification Plan -- run each step; loop until pass; on an unrecoverable failure stop and RCA (Decision 55)
+  - Merge per git-ops.yaml with the Resolves trailer for rec-8293 alone, and read it back as closed. rec-8239 has its own trailer on PR 4427 and waits for the same green main; only read its status.
+  - 'Report: what was implemented, verification results'
+rollback: Revert the build commit. No stored data changes and nothing is deployed.

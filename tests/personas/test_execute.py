@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import yaml
 
+from ontheloop.paths import ENV_VAR, ProjectRootNotFound, resolve
 from scripts.personas import execute, keyed_run, persona_index
+from tests.fixtures.project_root import make_fixture_project
 
 ROOT = Path(__file__).resolve().parents[2]
 ENV_RUN = {"PERSONA_ROLE": "primary", "GITHUB_JOB": "run"}
@@ -392,3 +395,22 @@ def test_record_telemetry_survives_guidance_failure(tmp_path: Path, monkeypatch:
 
     work, out = run("ok", ["focus"], {**GOOD, "focus": "V"})
     assert len(calls) == 1 and "image_digest" in out and out["guidance"] == {"focus": "V"}
+
+
+def test_a_named_project_is_trusted_and_a_found_one_is_not(tmp_path: Path) -> None:
+    project = make_fixture_project(tmp_path)
+    for named in (resolve(project), resolve(env={ENV_VAR: str(project)})):
+        assert execute.trusted(named) is named
+    for env in ({}, {ENV_VAR: ""}):
+        found = resolve(cwd=project, env=env)
+        with pytest.raises(execute.UntrustedProjectRoot, match=ENV_VAR):
+            execute.trusted(found)
+    with pytest.raises(execute.UntrustedProjectRoot, match="source registry"):
+        execute.trusted(replace(resolve(project), source="registry"))
+
+
+def test_the_callers_root_wins_and_a_pin_to_no_project_fails(fixture_project: Path, tmp_path: Path) -> None:
+    assert execute.trusted_root(tmp_path) == tmp_path
+    assert execute.trusted_root() == fixture_project
+    with pytest.raises(ProjectRootNotFound):
+        resolve(env={ENV_VAR: str(tmp_path / "nowhere")})
