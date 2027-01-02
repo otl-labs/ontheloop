@@ -56,15 +56,21 @@ def test_every_gate_name_starts_with_the_designed_refusal_prefix() -> None:
 
 
 def test_record_writes_pass_every_gate_refused_output() -> None:
-    checked = 0
+    writers = {
+        (path.name, job_id)
+        for path in WORKFLOWS.glob("*.yml")
+        for job_id, job in (yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}).items()
+        if any(WRITER in str(s.get("uses", "")) for s in job.get("steps") or [] if isinstance(s, dict))
+    }
+    # Pinned by name: no job that writes the record runs a model today, so the gate loop below has no pair.
+    assert writers == {("terraform-apply-sandbox.yml", "gated-apply")}
     for file, job_id, job in _gated_jobs():
         for step in job["steps"]:
             if WRITER in str(step.get("uses", "")):
                 passed = str(step["with"].get("dispatch-refused", ""))
                 for gate in _gates(job):
                     assert f"steps.{gate['id']}.outputs.refused" in passed, (file, job_id, gate["id"])
-                checked += 1
-    assert checked == sum(1 for _, _, job in _gated_jobs() for step in job["steps"] if WRITER in str(step.get("uses", "")))
+    assert not writers & {(file, job_id) for file, job_id, _ in _gated_jobs()}
 
 
 def test_each_llm_step_if_is_its_gates_if_plus_the_refused_conjunct() -> None:
