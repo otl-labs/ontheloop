@@ -168,15 +168,22 @@ def hygiene_problems(texts: dict[str, str]) -> list[str]:
     return problems
 
 
+_SIT_IMPORT = re.compile(
+    r"import \{\s*for_each = var\.sit_account_id == \"\" \? toset\(\[\]\) : toset\(\[var\.sit_account_id\]\)"
+    r"\s*to\s*= aws_organizations_account\.sit\[0\]\s*id\s*= each\.value\s*\}"
+)
+
+
 def account_problems(texts: dict[str, str]) -> list[str]:
     """rec-5064: the SIT account sits in the sit OU under the baseline, never closes on deletion and never replaces."""
     body = _strip_comments(_body(texts, "aws_organizations_account", "sit"))
     if not body:
         return ["aws_organizations_account.sit is not declared"]
     problems = []
-    imported = re.search(r"import\s*\{[^}]*aws_organizations_account\.sit", _strip_comments("".join(texts.values())))
-    if _attr(body, "count") != "0" and imported is None:
-        problems.append("aws_organizations_account.sit is neither count 0 nor imported, so an apply would create an account")
+    if _attr(body, "count") != 'var.sit_account_id == "" ? 0 : 1' or not _SIT_IMPORT.search(
+        _strip_comments(texts["accounts.tf"])
+    ):
+        problems.append("aws_organizations_account.sit is not imported by its live id or absent, so an apply could create it")
     expect = {
         "name": '"SIT"',
         "email": "var.sit_account_email",
@@ -263,6 +270,16 @@ def test_organization_and_ous() -> None:
 
 def test_sit_account_in_sit_ou_without_close_on_deletion() -> None:
     assert account_problems(_texts()) == []
+
+
+def test_sit_membership_is_imported_into_the_new_organization() -> None:
+    """rec-7725: SIT is adopted by the id the sitting reads live, no id is committed, and no plan can create a second SIT."""
+    texts = _texts()
+    assert account_problems(texts) == []
+    variable = texts["variables.tf"].split('variable "sit_account_id" {')[1].split("\n}\n")[0]
+    assert _attr(variable, "default") == '""'
+    setup = (_ROOT / "sittings" / "terraform_setup.sh").read_text(encoding="utf-8")
+    assert "Accounts[?Name=='SIT'].Id" in setup and '-var "sit_account_id=$SIT_ID"' in setup
 
 
 def test_state_bucket() -> None:
@@ -371,7 +388,8 @@ _REDS: dict[str, tuple[Callable[[dict[str, str]], list[str]], Callable[[dict[str
         account_problems,
         _edit_acct("aws_organizations_policy_attachment.baseline_sit,", ""),
     ),
-    "account created without an import": (account_problems, _edit_acct("  count = 0\n", "")),
+    "account created without an import": (account_problems, _edit_acct('  count = var.sit_account_id == "" ? 0 : 1\n', "")),
+    "account import dropped": (account_problems, _edit_acct("  id       = each.value\n", "")),
     "backend names a bucket": (
         hygiene_problems,
         lambda t: {
