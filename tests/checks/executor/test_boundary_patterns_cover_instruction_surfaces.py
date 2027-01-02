@@ -348,7 +348,6 @@ def test_dual_run_grader_paths_are_boundary_paths() -> None:
     package = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "scripts/personas/dual_run").glob("*.py"))
     roots = [*package, "scripts/persona_contracts/findings_read.py", "scripts/persona_contracts/findings.py"]
     wanted = {
-        "docs/contracts/persona-dual-run.yaml",
         "audits/dual-run/code_reviewer/x.yaml",
         "audits/dual-run/decision_scout/x.yaml",
     }

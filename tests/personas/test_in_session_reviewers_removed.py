@@ -119,3 +119,16 @@ def test_t4_29_c6_reads_met_by_this_plan() -> None:
     item = next(i for i in items if i["id"] == "T4.29")
     c6 = next(c for c in item["exit_criteria"] if c["id"] == "c6")
     assert (c6["status"], c6["met_by"]) == ("met", "plan-critic-remove")
+
+
+def test_step_6_names_no_rule_of_the_ended_trial() -> None:
+    step6 = _section(_text(".claude/commands/plan.md"), "## Step 6: Project Alignment", "\n## ")
+    assert not re.search(r"blindness|push hold|dual[- ]run", step6, re.I)
+    for kept in (
+        "An Actions plan_critic check on a head pushed before 'write the plan' is no critique round and is not read.",
+        "as one head and push it; re-scout on that pushed head",
+        "incorporate it into the draft, commit it, push it, run `bin/venv-python -m scripts.roadmap.plan_fingerprint",
+    ):
+        assert kept in step6, kept
+    boundary = yaml.safe_load(_text("config/agent/executor/capabilities.yaml"))["boundary_patterns"]
+    assert "audits/dual-run/" in boundary and "docs/contracts/persona-dual-run.yaml" not in boundary
