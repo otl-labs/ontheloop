@@ -1,13 +1,9 @@
 """Stdout presentation for session_preflight: the terse one-line summary plus the small set of
 alert print blocks that render a computed alert dict to stderr.
 
-Relocated out of scripts/session/preflight.py (PLAN-convergence-health-prod-drift-red) to create
-SLOC headroom for the convergence-sensor-liveness wiring -- preflight.py was at 498 effective
-lines against the hard 500 gate. Deliberately NOT folded into scripts/preflight/alerts.py: that
-module's docstring scopes it to "Recurrence and bypass alert concern" and every one of its seven
-functions is a pure derivation that prints nothing -- mixing presentation into it would blur that
-boundary. This module holds ONLY presentation (prints); every alert dict it renders is computed
-elsewhere (alerts.py) and passed in.
+This module holds ONLY presentation; every alert dict it renders is computed elsewhere (alerts.py, whose
+functions print nothing) and passed in. The summary line also says what the keys of a repository's own
+sections hold, where the report has them.
 """
 
 from __future__ import annotations

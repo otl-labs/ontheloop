@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import threading
 from contextlib import ExitStack
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -392,6 +393,28 @@ def test_orient_tells_a_signal_nobody_provides_from_one_that_could_not_be_read()
         "re-run preflight once, and if the key is still missing, treat every absent signal as UNAVAILABLE",
     ):
         assert phrase in text, phrase
+
+
+def test_the_orient_skill_leaves_out_a_signal_nobody_provides() -> None:
+    text = (_CHECKOUT / ".claude/skills/orient/SKILL.md").read_text(encoding="utf-8")
+    for phrase in (
+        "Null list or missing = UNAVAILABLE hard block, unless not provided (command Step 2)",
+        "Skip a row whose signal is not provided (command Step 2)",
+        "When absent, `ci_rca_unresolved_recs` is UNAVAILABLE and any other signal here UNKNOWN",
+        "if `platform_roadmap.gate_evaluations` is absent though provided, re-run preflight with it",
+    ):
+        assert phrase in text, phrase
+
+
+@pytest.mark.parametrize(("wanted", "met"), [(4, True), (5, False)])
+def test_four_sections_are_read_at_a_time(monkeypatch: pytest.MonkeyPatch, wanted: int, met: bool) -> None:
+    together = threading.Barrier(wanted, timeout=10 if met else 0.5)
+    listed = [Section(f"s{n}", (f"k{n}",), lambda inputs, n=n: {f"k{n}": together.wait() * 0}, print) for n in range(wanted)]
+    _install(monkeypatch, *listed)
+    _, report = _run_main()
+    state = report["repository_sections"]
+    assert {entry["status"] for entry in state["sections"].values()} == ({"ok"} if met else {"failed"})
+    assert ("unavailable" in state) is not met and "refused_closes" not in state
 
 
 def test_a_section_never_replaces_a_key_of_the_report(monkeypatch: pytest.MonkeyPatch) -> None:
