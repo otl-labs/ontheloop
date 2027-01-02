@@ -26,12 +26,14 @@ scope:
     purpose: CloudTrail joins IAM as a service the Organization trusts.
   - file: terraform/organization/management_admin.tf
     action: Modify
-    purpose: A short wait after OrganizationAdmin's own grant changes, so the same apply can use it.
+    purpose: >-
+      One 30-second wait, in the apply that first adds it, between OrganizationAdmin's changed grant and the trusted access that
+      needs it. It never runs again, so later plans do not show it.
   - file: terraform/organization/policies/organization_admin.json.tftpl
     action: Modify
     purpose: >-
-      OrganizationAdmin may turn on trusted access for CloudTrail, create CloudTrail's service-linked role and read that role.
-      It gets no right to turn trusted access off, to stop or delete a trail, or to delete log files.
+      OrganizationAdmin may turn on trusted access for CloudTrail, create CloudTrail's service-linked role, read that role, and
+      read the trail's own log group, which only root can do today. It gets no right to turn trusted access off, to stop or delete a trail, or to delete log files.
   - file: terraform/organization/sittings/apply.sh
     action: Modify
     purpose: Reads back whether the trail is an organization trail.
@@ -42,33 +44,48 @@ scope:
       nothing if allowed and must be refused.
   - file: terraform/organization/sittings/org_log_check.sh
     action: Create
-    purpose: Read-only, in the management account; shows that SIT's refused call reached the bucket and the alarm.
+    purpose: Read-only, in the management account; shows SIT's files in the bucket and SIT's refused call in the log group the alarms read.
   - file: tests/checks/iam_tf/test_organization_trail.py
     action: Create
     purpose: rec-7975's acceptance node and its red cases.
   - file: tests/checks/iam_tf/_organization_admin_grant.py
     action: Modify
-    purpose: Pins the three new grants exactly.
+    purpose: Pins the new grants exactly, the log read included.
   - file: tests/checks/iam_tf/test_organization_baseline.py
     action: Modify
-    purpose: The list of trusted services is exactly IAM and CloudTrail, where it was exactly IAM.
+    purpose: >-
+      The list of trusted services is exactly IAM and CloudTrail, where it was exactly IAM (operator-approved). The red case
+      "root features dependency dropped" names the full depends_on line, because the file now holds two.
   - file: tests/checks/iam_tf/_organization_sittings.py
     action: Modify
-    purpose: The stub account world knows the two new scripts.
+    purpose: The stub account world knows the two new scripts and counts filter- calls as reads.
   - file: tests/checks/iam_tf/test_organization_sittings.py
     action: Modify
-    purpose: Both new scripts stop in a wrong account before any write.
+    purpose: What the two new scripts ask for and print, and apply.sh's new line. The shared wrong-account nodes run both scripts through the stub's lists.
 bundled_recommendations: [rec-7975]
 followon_recs: []
 infrastructure_dependencies:
-  - "terraform/organization is admin-only: the operator applies it from CloudShell in the management account (Decision 256 cl.3)."
-  - "Starts only after SIT's import is applied there (PLAN-sit-joins-new-organization VP 13), and is applied before PLAN-organization-cost-view."
+  - "terraform/organization is admin-only: the operator applies it from CloudShell in the new management account (Decision 256 cl.3). One apply."
+  - "Starts only after SIT's import is applied there and its old way in is closed (PLAN-sit-joins-new-organization VP 13 and VP 14), and is applied before PLAN-organization-cost-view."
+  - "CloudTrail creates its own service-linked role in the management account and in each member; no Terraform resource declares it."
 acceptance_criteria:
-  - "The management account's trail is an organization trail, changed in place with no delete or replace."
+  - "The management account's trail is an organization trail, changed in place: the pre-merge plan shows no delete and no replace (VP 1, VP 5, VP 6)."
+  - "The trail's bucket takes the Organization's log prefix from that one trail only (VP 1)."
+  - "SIT can see the trail and cannot change it: asked from SIT as AccountAdmin to start its logging, AWS refuses (VP 7)."
+  - "SIT's own activity, that refused call included, is in the management account's bucket and in the log group the five alarms read (VP 8)."
+  - "OrganizationAdmin gains exactly: trusted access and the service-linked role for CloudTrail, iam:GetRole on that role, and reading the trail's own log group. It gains no right to turn trusted access off, and to stop or delete a trail it has none today and none after (VP 2, VP 3)."
+  - "No trail is declared for or created in SIT, and the root declares one trail only (VP 1)."
+  - >-
+    "Covers: management events, in every Region, of the management account and of each account that is a member of the
+    Organization, from the day it joins; the five alarms read all of them. Not covered: reads and writes of objects in
+    S3 and other data events (decided with rec-5029); anything SIT did before the trail covered it; today's workload
+    account until it joins (rec-5065); a management-account administrator, who can change the trail; and an alarm
+    limited to one account (rec-5027)."
 verification_plan:
   - step: 1
     phase: pre-deploy
-    action: rec-7975's acceptance node.
+    action: >-
+      rec-7975's acceptance node: one trail, for the Organization, waiting for the trusted access and the bucket's rule.
     command: >-
       bin/venv-python -m pytest
       tests/checks/iam_tf/test_organization_trail.py::test_the_management_trail_is_an_organization_trail -q
@@ -78,24 +95,247 @@ verification_plan:
     expected_literals: []
     graduation: graduate
     graduation_check_id: organization-trail-covers-members
+  - step: 2
+    phase: pre-deploy
+    action: >-
+      The new grants are exact and every red case of the new file turns red; the probe asks only to start logging; the
+      check reads SIT's files and the refused call and prints no number; apply.sh reads the trail's kind back.
+    command: >-
+      bin/venv-python -m pytest
+      tests/checks/iam_tf/test_organization_trail.py::test_the_admin_role_may_turn_it_on_and_never_off
+      tests/checks/iam_tf/test_organization_trail.py::test_red_case
+      tests/checks/iam_tf/test_organization_sittings.py::test_probe_asks_only_to_start_the_log
+      tests/checks/iam_tf/test_organization_sittings.py::test_log_check_reads_sits_files_and_the_refused_call
+      tests/checks/iam_tf/test_organization_sittings.py::test_apply_reads_back_whether_the_trail_covers_the_organization -q
+    expected: exit 0; red before, because every node is absent on main.
+    fix_if: A node fails; fix the Terraform, the template or the script, never an assertion's meaning (Decision 235).
+    hermetic: true
+    expected_literals: []
+    graduation: waive
+    graduation_waiver_reason: >-
+      The kept graduated record organization-sittings-account-check runs both new scripts against wrong accounts; the full
+      tier runs these nodes.
+  - step: 3
+    phase: pre-deploy
+    action: >-
+      The organization test files whole, shell syntax, provider-free formatting, and no line of the event fixture or of the five
+      patterns changed.
+    command: >-
+      bin/venv-python -m pytest tests/checks/iam_tf/test_organization_admin_grant.py
+      tests/checks/iam_tf/test_organization_baseline.py tests/checks/iam_tf/test_organization_alarms.py
+      tests/checks/iam_tf/test_organization_sittings.py tests/checks/iam_tf/test_organization_trail.py
+      tests/checks/iam_tf/test_cloudtrail_write_grant_scoped.py -q
+      && for f in terraform/organization/sittings/*.sh; do bash -n "$f" || exit 1; done && terraform fmt -check
+      -recursive terraform/organization && git diff --quiet origin/main --
+      tests/fixtures/organization_security_filter_events.json tests/checks/iam_tf/test_organization_alarms.py && echo ORG_ROOT_OK
+    expected: every test passes and ORG_ROOT_OK prints.
+    fix_if: A test fails; fix the change, never the assertion. Terraform validate is the terraform-validate job's, in PR CI.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: >-
+      Whole-file runs of files this plan changes; the full tier and the terraform-validate job run them on every PR.
+  - step: 4
+    phase: pre-deploy
+    action: The fast tier.
+    command: bin/venv-python -m scripts.validate --pre
+    expected: exit 0.
+    fix_if: A check names a changed file; fix that file. An unrelated red is checked against main first.
+    hermetic: false
+    graduation: waive
+    graduation_waiver_reason: A whole fast-tier run; PR CI runs it.
+  - step: 5
+    phase: pre-deploy
+    action: >-
+      ENVIRONMENT CHECK and PRE-MERGE GATE (ADMIN) (deploy-paths.yaml pre_merge_live_plan), operator-run in CloudShell
+      in the NEW management account, signed in as org-admin-operator with MFA and switched to OrganizationAdmin, at the
+      PR's final head after green checks and the code_reviewer PROCEED, and only after PLAN-sit-joins-new-organization's
+      VP 14 has printed OLD_WAY absent. preplan.sh prints the caller-arn check first, then runs a read-only terraform
+      plan of this root. The operator's paste is the direction (Decision 283 cl.3). A new head re-runs this step.
+    command: >-
+      ( set -o pipefail; PR_HEAD_SHA=__PR_HEAD_SHA__; case "$PR_HEAD_SHA" in *__*) echo BLOCK_NOT_FILLED; exit 1 ;;
+      esac; D=$(mktemp -d); trap 'rm -rf "$D"' EXIT; { git init -q "$D/repo" && git -C "$D/repo" fetch -q --depth 1
+      https://github.com/otl-labs/ontheloop.git "$PR_HEAD_SHA" && git -C "$D/repo" checkout -q --detach FETCH_HEAD; }
+      || { echo CLONE_FAILED; exit 1; }; echo 'Runs terraform -chdir=terraform/organization plan -lock=false; go on
+      only after caller-arn check: ADMIN_CHAIN_OK'; bash "$D/repo/terraform/organization/sittings/preplan.sh" )
+    expected: >-
+      caller-arn check: ADMIN_CHAIN_OK; ACCOUNT_OK; ROOT_MFA 1; ROOT_KEYS 0; ORG_ACCOUNTS 2; ORG_CREATED; BUCKET_OWNED;
+      SIT_MEMBERS 1; TF_VERSION; TFVARS_VERSION; ROOT_TREE; exactly these COUNT lines: 1 create terraform_data, 1 update
+      aws_cloudtrail, 5 update aws_cloudwatch_metric_alarm, 1 update aws_iam_role_policy, 1 update
+      aws_organizations_organization, 1 update aws_s3_bucket_policy; PLAN_DIGEST; PLAN_EXIT 2; FILTERS OK; HEAD equal to
+      the PR head. The operator sends the printed lines; the build posts them on the PR.
+    fix_if: >-
+      ADMIN_CHAIN_ABSENT: switch role and reopen CloudShell. WRONG_ACCOUNT: check the account and type its number again.
+      SIT_MEMBERS 0 or a COUNT line that imports SIT: SIT's sitting is not finished; stop. Any other COUNT line, a delete or
+      a replace: stop and report. MISMATCH or a *_FAILED line: the operator reads /tmp/org-sitting.err in CloudShell and says
+      which command failed, never a value.
+    hermetic: false
+    graduation: not-applicable
+  - step: 6
+    phase: post-deploy
+    action: >-
+      OPERATOR STEP, in the same sitting as the merge, in the NEW management account, signed in as org-admin-operator with
+      MFA and switched to OrganizationAdmin: applies the change at merge sha M. The tfvars value must not change between VP 5
+      and this step. Alarm e-mails about a policy change and a detector change are expected, because the apply makes both.
+    command: >-
+      ( set -o pipefail; M=__MERGE_SHA__; A='__PLAN_DIGEST__ __ROOT_TREE__ __TFVARS_VERSION__'; case "$M$A" in *__*)
+      echo BLOCK_NOT_FILLED; exit 1 ;; esac; D=$(mktemp -d); trap 'rm -rf "$D"' EXIT; { git init -q "$D/repo" && git
+      -C "$D/repo" fetch -q --depth 1 https://github.com/otl-labs/ontheloop.git "$M" && git -C "$D/repo" checkout -q
+      --detach FETCH_HEAD; } || { echo CLONE_FAILED; exit 1; }; bash
+      "$D/repo/terraform/organization/sittings/apply.sh" $A )
+    expected: >-
+      ADMIN_CHAIN_OK; ACCOUNT_OK; VP 5's COUNT and PLAN_DIGEST lines; Apply complete! with 1 added, 9 changed, 0
+      destroyed; APPLY_OK; AFTER PLAN_EXIT 0; SIT_PARENT sit; ORG_ACCOUNTS 2; TRAIL_LOGGING True; TRAIL_FOR_ORGANIZATION
+      True; ALARMS 5; MERGE_SHA M.
+    fix_if: >-
+      TREE_MISMATCH, TFVARS_VERSION_CHANGED or APPLY_SKIPPED: nothing was applied; run VP 5's block at M and post this one
+      again with its lines. APPLY_FAILED: the trail still logs the management account as before; the operator reports the error
+      class from /tmp/org-sitting.err, then the same pair of blocks runs once more at M, which covers a grant that had not
+      settled. Twice: stop and report, never -target or a console edit.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: >-
+      terraform/organization is applied by the operator at the merge sha (Decision 256 cl.3).
+    after_merge_due_days: 30
+  - step: 7
+    phase: post-deploy
+    action: >-
+      OPERATOR STEP, same sitting, in the SIT account: signed in to the NEW management account as org-admin-operator with
+      MFA, switch role to SIT's number with role AccountAdmin, open CloudShell in the project region. It reads the trail from
+      SIT, then asks AWS to start its logging. The trail already logs, so the call would change nothing if it were allowed;
+      AWS must refuse it. One alarm e-mail about the refused call is expected.
+    command: >-
+      ( set -o pipefail; M=__MERGE_SHA__; case "$M" in *__*) echo BLOCK_NOT_FILLED; exit 1 ;; esac; D=$(mktemp -d);
+      trap 'rm -rf "$D"' EXIT; { git init -q "$D/repo" && git -C "$D/repo" fetch -q --depth 1
+      https://github.com/otl-labs/ontheloop.git "$M" && git -C "$D/repo" checkout -q --detach FETCH_HEAD; } || { echo
+      CLONE_FAILED; exit 1; }; bash "$D/repo/terraform/organization/sittings/sit_log_probe.sh"; echo "M $M" )
+    expected: >-
+      ADMIN_CHAIN_OK; ACCOUNT_OK; SIT_LOGGING True; PROBE_AT with a time; CHANGE_REFUSED with the error's name; M. No account
+      number prints.
+    fix_if: >-
+      SIT_LOGGING empty: the trail has not reached SIT yet; wait five minutes and paste again, and after a third time stop and
+      report. CHANGE_ALLOWED: nothing was changed, but SIT can act on the trail; stop and report, and rec-5029 stays blocked.
+      CHANGE_REFUSED with no name, or one that is not a refusal (throttling, a missing trail): report it; it is no proof.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: >-
+      The trail covers SIT only after VP 6.
+    after_merge_due_days: 30
+  - step: 8
+    phase: post-deploy
+    action: >-
+      OPERATOR STEP, read-only, about 15 minutes after VP 7, in the NEW management account, signed in as
+      org-admin-operator with MFA and switched to OrganizationAdmin: SIT's log files are in the bucket and the refused call is in
+      the log group the alarms read. __PROBE_AT__ is the time VP 7 printed.
+    command: >-
+      ( set -o pipefail; M=__MERGE_SHA__; T=__PROBE_AT__; case "$M$T" in *__*) echo BLOCK_NOT_FILLED; exit 1 ;; esac;
+      D=$(mktemp -d); trap 'rm -rf "$D"' EXIT; { git init -q "$D/repo" && git -C "$D/repo" fetch -q --depth 1
+      https://github.com/otl-labs/ontheloop.git "$M" && git -C "$D/repo" checkout -q --detach FETCH_HEAD; } || { echo
+      CLONE_FAILED; exit 1; }; bash "$D/repo/terraform/organization/sittings/org_log_check.sh" "$T"; echo "M $M" )
+    expected: >-
+      ADMIN_CHAIN_OK; ACCOUNT_OK; SIT_MEMBERS 1; TRAIL_FOR_ORGANIZATION True; DELIVERY_ERRORS None None; SIT_FILES 1 or more;
+      SIT_PROBE_LOGGED 1 or more; M.
+    fix_if: >-
+      SIT_FILES 0 or SIT_PROBE_LOGGED 0: wait 15 minutes and paste again, since CloudTrail delivers late at times; still 0, or
+      DELIVERY_ERRORS names one: stop and report, and read the bucket's rule for the Organization's prefix first.
+    hermetic: false
+    graduation: not-applicable
+    after_merge: true
+    after_merge_reason: >-
+      It reads what VP 7 left in the log.
+    after_merge_due_days: 30
 test_obligations:
   - source: terraform/organization/trail.tf
     behavior: The trail is an organization trail and its bucket takes the Organization's prefix from that trail only.
     verification_step: 1
     test_selector: tests/checks/iam_tf/test_organization_trail.py::test_the_management_trail_is_an_organization_trail
     red_green_expectation: red before (absent), green after
+  - source: terraform/organization/organization.tf
+    behavior: The Organization trusts exactly IAM and CloudTrail, and waits for the grant that lets it.
+    verification_step: 3
+    test_selector: tests/checks/iam_tf/test_organization_baseline.py::test_organization_and_ous
+    red_green_expectation: red on main once the assertion names both services, green after
+  - source: terraform/organization/management_admin.tf
+    behavior: The trusted access waits for OrganizationAdmin's changed grant (red case "no wait for the grant").
+    verification_step: 2
+    test_selector: tests/checks/iam_tf/test_organization_trail.py::test_red_case
+    red_green_expectation: red before (absent), green after
+  - source: terraform/organization/policies/organization_admin.json.tftpl
+    behavior: The new grants are exact, and trusted access can be turned on and never off.
+    verification_step: 2
+    test_selector: tests/checks/iam_tf/test_organization_trail.py::test_the_admin_role_may_turn_it_on_and_never_off
+    red_green_expectation: red before (absent), green after
+  - source: terraform/organization/sittings/apply.sh
+    behavior: After the apply it prints whether the trail is an organization trail.
+    verification_step: 2
+    test_selector: tests/checks/iam_tf/test_organization_sittings.py::test_apply_reads_back_whether_the_trail_covers_the_organization
+    red_green_expectation: red before (absent), green after
+  - source: terraform/organization/sittings/sit_log_probe.sh
+    behavior: Its one write call is StartLogging; a refusal passes and an allowed call fails.
+    verification_step: 2
+    test_selector: tests/checks/iam_tf/test_organization_sittings.py::test_probe_asks_only_to_start_the_log
+    red_green_expectation: red before (absent), green after
+  - source: terraform/organization/sittings/org_log_check.sh
+    behavior: It writes nothing, counts SIT's files and the refused call, and prints no number.
+    verification_step: 2
+    test_selector: tests/checks/iam_tf/test_organization_sittings.py::test_log_check_reads_sits_files_and_the_refused_call
+    red_green_expectation: red before (absent), green after
 constraints:
-  - "No rescue agents or workaround loops (Decision 55)."
-  - "No account number, Organization id, e-mail or billing figure enters the repository or a PR (Decision 290 cl.2)."
+  - "No rescue agents or workaround loops (Decision 55). Every AWS call of this plan runs in the operator's CloudShell; the build session makes none."
+  - "No account number, Organization id, e-mail or billing figure enters the repository, a PR, a comment or a rec (Decision 290 cl.2). The operator sends printed lines only."
+  - "Nothing of this plan merges or is applied before PLAN-sit-joins-new-organization's VP 14 passes, and that sitting never waits for this one. If this build is not green by then, it gets its own sitting."
+  - "One admin apply at a time; rec-7918's root sitting does not fall between VP 5 and VP 6, because it changes the tfvars version."
+  - "Every message to the operator names the account to sign in to, the user and the role, and carries one paste."
+  - "No probe ever asks to stop, change or delete a trail."
+  - "The five filter patterns and their fixture stay byte for byte. Assertions change only as the operator approved: the list of trusted services grows from one to two, and the pinned grants gain the named entries. Nothing is loosened (Decision 235)."
+  - "Nothing under terraform/personal or terraform/bootstrap changes, and no folder text, contract or Decision."
 context:
-  - "Kept and unedited graduated records: organization-baseline and organization-sittings-account-check."
+  - "Operator sign-off 2027-01-02 17:35Z on the card in the project thread: the existing log in the management account also records SIT, OrganizationAdmin may turn it on and read it, and the two lists in the tests grow. The card set out a separate log account and CloudTrail's 90-day event history beside it."
   - "Decision-scout round 1 NO_FLAGS, CITE 181, 202, 252, 256, 283, 290."
-  - "DRAFT for the decision scout; the operator's sign-off comes after it."
+  - "Prototype, whole code half with tests, on main e59cb7c5b: /mnt/project-files/sit-account-log/PROTOTYPE.diff. 285 organization tests, ruff, terraform fmt and terraform validate pass. Not run: a live plan, any AWS call. Blind advice: ADVICE.md beside it."
+  - "V3 RESOLUTION: VP 5's operator-run pre-merge plan at the PR head substitutes for pre-merge post-deploy evidence; behavioural acceptance is VP 6 to VP 8, recorded in comments on the merged PR and cited by the proof rows."
+  - "Read in provider v5.100.0's source: is_organization_trail is not ForceNew and goes through UpdateTrail. In AWS's CloudTrail guide: members see an organization trail and cannot change it; the trail needs trusted access, the service-linked role and the AWSLogs/<organization id>/ prefix; its log-stream grant here already ends in a wildcard."
+  - "UNPROVEN until its step: the plan's exact shape (VP 5); UpdateTrail making the service-linked role with these grants (VP 6); the name of the error SIT gets (VP 7)."
+  - "The baseline policy on SIT names no StartLogging, so VP 7's refusal is CloudTrail's own protection, not ours. The policy does not bind the service-linked role, so CloudTrail can still make the trail's shadow in SIT."
+  - "sit_log_probe.sh is no new act outside Terraform in the folder's list: it makes and changes nothing, whichever answer AWS gives. So CLAUDE.md, whose list changes only by approved wording, stays as it is."
+  - "The five alarms now also fire on SIT's events. They are narrowed before SIT's CI starts to apply (rec-5027, rec-5028), and must still alarm when the account field is missing."
+  - "rec-5029 waits for VP 8. rec-5059 is the later half: PROD's detectors move to this trail and PROD's own trail retires with PROD's joining (rec-5065)."
+  - "Overlap: PLAN-organization-cost-view (unbuilt) edits management_admin.tf's header and builds after this one; its expected plan lines do not change, since the wait runs once. PLAN-sit-joins-new-organization's pastes are pinned to its own merge commit, so this plan's edit of apply.sh does not reach them."
+  - "Kept and unedited graduated records: organization-baseline and organization-sittings-account-check; the second one's node now also runs the two new scripts."
+  - "red_overlap 2027-01-02: blocked by rec-8157 past its repair time, shared files none. Deferred: its cause is fixed on main by PR 4326 (45ca3e49b), the rec is only not closed yet, and the operator's standing rule lets other work go on beside a red that is owned."
+  - "Approvals at build start: none for the build session. VP 5 to VP 8 are the operator's own CloudShell pastes."
+item_outcomes:
+  pipeline: false
+  not_pipeline_reason: >-
+    The plan widens one existing trail and adds two operator-run read-backs. No code takes items from a source and acts on each.
 gate_rounds:
   - gate: decision-scout
     round: 1
     verdict: NO_FLAGS
     gate_run_id: https://github.com/otl-labs/ontheloop/runs/165164811486
     scout_input_fingerprint: "v1:8e035cace5716d73d2e7412b61178d260a729dc35e59e153e43f2d67fbebd50e"
+pre_implementation_checklist:
+  - Branch confirmed not on main
+  - docs/PROJECT_CONTEXT.md read
+  - Only the plan-cited decision sections (181, 202, 235, 252, 256, 283, 290)
+  - All files in scope located and readable
+  - Acceptance criteria understood and verifiable
+  - "Start condition: this plan merged. The build does not wait for SIT's move; only VP 5 to VP 8 and the merge do."
 execution_steps:
-  - Completed after the operator's sign-off.
+  - "Run scripts.session.preflight, then scripts.ci_rca.red_overlap for this plan. Check whether an overlapping plan has landed (context, Overlap)."
+  - "Tests first: apply the prototype's tests/ half with git apply, seen red on main's root. Post: VP 1 and VP 2 fail on the absent trail change and scripts."
+  - "The .tf files, the policy template and sittings/ from the prototype, read line by line against the scope rows; both new scripts are executable. Post: VP 1 to VP 3 pass."
+  - "Graduate VP 1 as organization-trail-covers-members. Post: VP 4 passes."
+  - "Commit; push; PR; CI green, terraform-validate included, and the code_reviewer check's PROCEED on the final head; the operator's GitHub review where CODEOWNERS asks for it. Then wait."
+  - "When the thread 'Build moving SIT to the new Organization' says its VP 14 printed OLD_WAY absent, post VP 5 to the operator with the full head sha. Record the returned lines on the PR. A new head re-runs VP 5."
+  - "Merge with scripts.session.merge_pr, with no Resolves trailer (the plan is proof-gated). In the same sitting post VP 6 with M and VP 5's three values, then VP 7, then about 15 minutes later VP 8. Record each in a PR comment naming M, names and counts only."
+  - "The proof PR (docs/plans/proof/, one row per after-merge step) with Resolves: rec-7975. Then update rec-5029 (its trail row is met), rec-5027 and rec-5028 (narrow the five alarms before SIT's CI applies) and rec-5059 (the trail it moves PROD's detectors to is live), and tell the threads that own rec-7918 and SIT's move that the root is free."
+  - "Execute Verification Plan: run each step; loop until pass; on an unrecoverable V3 failure stop and RCA (Decision 55)."
+  - "Report: what was implemented, each step's lines and the merge SHA."
+rollback: >-
+  A revert of trail.tf's one line (is_organization_trail) through a pull request and one apply sets the trail back to the
+  management account alone, in place; the bucket's extra rule, the trusted access and the grants may stay, and do nothing then.
+  The revert keeps cloudtrail.amazonaws.com in the trusted services: taking it out needs a right OrganizationAdmin does
+  not have. Log files already collected stay in the bucket. Nothing in SIT is deleted by hand: AWS removes the trail's shadow
+  there. While it is reverted SIT has only CloudTrail's own 90-day event history, so rec-5029 waits again.
