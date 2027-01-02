@@ -89,6 +89,17 @@ def test_only_the_terraform_plan_reviewer_starts_on_the_claude_role(real) -> Non
     assert ts.first_role("terraform_plan_reviewer", provider) == "primary"
 
 
+def test_first_role_refuses_an_unknown_persona_key(real) -> None:
+    contract, choices = provider_choices.split(real[0])
+    choices["personas"]["terraform_plan_reviewr"] = choices["personas"].pop("terraform_plan_reviewer")
+    with pytest.raises(ts.TierSelectionError, match="unknown_persona].*terraform_plan_reviewr"):
+        ts.first_role("terraform_plan_reviewer", ts.join(contract, choices))
+    named = real[0]["model_id_formats"]["litellm_persona_selection"]["first_role"]
+    named["terraform_plan_reviewr"] = named.pop("terraform_plan_reviewer")
+    with pytest.raises(ts.TierSelectionError, match=r"unknown_persona_key.*names \['terraform_plan_reviewr'\]"):
+        ts.first_role("terraform_plan_reviewer", real[0])
+
+
 def test_real_tree_resolves_every_persona_and_role(real) -> None:
     provider, config = real
     selections = ts.resolve_all(inference_provider=provider, project_configuration=config)
@@ -196,6 +207,14 @@ def test_primary_billing_shape_refused(real) -> None:
 def test_local_billing_shape_refused(real) -> None:
     _tiers(real[0])["warm_fetched_escape_hatch"]["billing_shape"] = "local"
     with pytest.raises(ts.TierSelectionError, match="local_billing_shape"):
+        _resolve(real, "decision_scout", "warm_fetched_escape_hatch")
+
+
+def test_unknown_billing_shape_refused(real) -> None:
+    tier = _tiers(real[0])["warm_fetched_escape_hatch"]
+    tier["billing_shape"] = "prepaid"
+    del tier["cold_start_assertion"]
+    with pytest.raises(ts.TierSelectionError, match="clause4 billing_shape.*'prepaid' has no cold-start assertion"):
         _resolve(real, "decision_scout", "warm_fetched_escape_hatch")
 
 
@@ -460,6 +479,7 @@ def test_join_refuses_each_misfit_and_load_a_contract_that_holds_the_choices(tmp
         ({"personas": []}, "personas is not a mapping"),
         ({"personas": {"plan_critic": "nobody"}}, "a first role outside"),
         ({"model": {"primary": "x"}}, "takes text for"),
+        ({"model": {"primary": {"note": "x"}}}, r"names \['note'\]; its fields are"),
         ({"model": {"primary": {"billing_shape": "free"}}}, "billing_shape 'free' is not in"),
     ):
         with pytest.raises(ts.TierSelectionError, match=words):

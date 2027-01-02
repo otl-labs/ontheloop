@@ -19,7 +19,7 @@ import yaml
 from scripts.checks import registry
 from scripts.paths import ProjectRootNotFound
 from scripts.paths import contracts_dir as _contracts_dir
-from scripts.paths.roots import TABLES_REL, files
+from scripts.paths.roots import CONTRACTS_REL, TABLES_REL, files
 from scripts.personas import persona_index
 
 _CONTRACT_NAME = "inference-provider.yaml"
@@ -188,12 +188,12 @@ def _check_capability_class(failed: list[str], target_dir: Path, data: dict) -> 
             if not _string_list(block.get(key)):
                 failed.append(f"{prefix} capability_class.{key} is absent, not a list of unique strings")
     personas = _registry_personas(failed, target_dir)
-    for name in tier_selection._persona_names(data):
+    for name in tier_selection.persona_names(data):
         if personas and name not in personas:
             failed.append(f"{prefix} {tier_selection.CHOICES}.personas names {name!r}, which is no persona id")
     config_path = target_dir / "project-configuration.yaml"
     try:
-        project_configuration = tier_selection._load_one(config_path)
+        project_configuration = tier_selection.load_one(config_path)
     except tier_selection.TierSelectionError as exc:
         failed.append(f"{prefix} {config_path.name} unusable: {exc}")
         return
@@ -242,9 +242,14 @@ def validate_inference_provider_registry(failed: list[str], *, contracts_dir: Pa
         examined_count += len(retired_providers)
         _check_retired_providers(failed, retired_providers)
 
-    resolved, joined = _check_tier_selection(failed, target_dir, data)
-    _check_capability_class(failed, target_dir, joined)
-    examined_count += resolved
+    resolved = 0
+    home = target_dir.parent.parent / CONTRACTS_REL
+    if isinstance(data.get("tier_model"), dict) and target_dir.resolve() != home.resolve():
+        failed.append(f"Inference-provider registry: {target_dir} is not a project's {CONTRACTS_REL}; its tiers go unjudged")
+    else:
+        resolved, joined = _check_tier_selection(failed, target_dir, data)
+        _check_capability_class(failed, target_dir, joined)
+        examined_count += resolved
 
     registry.examined(examined_count, unit="provider_registry_entries")
 
