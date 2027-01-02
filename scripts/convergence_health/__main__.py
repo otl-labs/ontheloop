@@ -2,7 +2,8 @@
 
 Preserves `python -m scripts.convergence_health [--ducklake-drift|--prod-drift|--budget-ingest
 [--dry-run]|--sensor-liveness|--liveness-probe [workflow]|--dispatch-integrity-probe [check]|--assert-converged|
---assert-record <state>|--assert-no-drift <ducklake|prod>]`. Part of the
+--assert-record <state>|--assert-no-drift <ducklake|prod>|
+--column-drift|--assert-columns-match]`. Part of the
 scripts.convergence_health package -- see scripts/convergence_health/__init__.py for the full
 public surface.
 """
@@ -24,6 +25,7 @@ from scripts.convergence_health.code_drift import (
     detect_ducklake_code_drift,
     detect_prod_code_drift,
 )
+from scripts.convergence_health.column_drift import detect_column_drift
 from scripts.convergence_health.escalate import escalate
 from scripts.convergence_health.record import derive_red_since, read_convergence_record
 from scripts.convergence_health.sensor_liveness import detect_stale_loops, stale_peers_for_probe
@@ -85,13 +87,26 @@ def main(profile: Optional[str] = None) -> int:
 
 
 def main_ducklake_drift(profile: Optional[str] = None) -> int:
-    """Run the DuckLake code-drift sensor (T2.38) and escalate if warranted. Returns exit code."""
+    """Run the DuckLake code-drift sensor (T2.38), then the live-column one (rec-8195); either failure exits 1."""
+    failed = False
     try:
         result = detect_ducklake_code_drift(profile=profile)
     except Exception as exc:  # noqa: BLE001
         print(f"[convergence_health] ducklake_code_drift failed: {exc}")
+        failed = True
+    else:
+        print(f"[convergence_health] ducklake_code_drift result: {result}")
+    return 1 if main_column_drift(profile=profile) or failed else 0
+
+
+def main_column_drift(profile: Optional[str] = None) -> int:
+    """Compare both catalogs' live columns with the declared schema and file, update or close one rec. Returns exit code."""
+    try:
+        result = detect_column_drift(profile=profile)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[convergence_health] column_drift failed: {type(exc).__name__}: {exc}")
         return 1
-    print(f"[convergence_health] ducklake_code_drift result: {result}")
+    print(f"[convergence_health] column_drift result: {result}")
     return 0
 
 
@@ -209,6 +224,12 @@ def _dispatch(argv: list[str]) -> int:
 
         rest = [a for a in argv[argv.index("--assert-no-drift") + 1 :] if not a.startswith("--")]
         return assert_probes.main_assert_no_drift(rest[0] if rest else None)
+    if "--assert-columns-match" in argv:
+        from scripts.convergence_health import assert_probes  # noqa: PLC0415
+
+        return assert_probes.main_assert_columns_match()
+    if "--column-drift" in argv:
+        return main_column_drift()
     if "--ducklake-drift" in argv:
         return main_ducklake_drift()
     if "--prod-drift" in argv:

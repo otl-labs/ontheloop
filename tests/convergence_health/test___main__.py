@@ -215,6 +215,11 @@ class TestMainDiagnoseMode:
 
 
 class TestMainDucklakeDrift:
+    @pytest.fixture(autouse=True)
+    def _no_column_sensor(self):
+        with patch("scripts.convergence_health.__main__.detect_column_drift", return_value={"action": "none"}):
+            yield
+
     def test_happy_path_returns_zero(self) -> None:
         with patch(
             "scripts.convergence_health.__main__.detect_ducklake_code_drift",

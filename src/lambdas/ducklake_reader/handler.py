@@ -11,6 +11,7 @@ Actions:
   read_ops_current     -- production: current projection of an ops_* table (optional single-key filter).
   read_ops_history     -- production: append-history rows of an ops_* table.
   dq_check             -- production: one closed data-quality check over an ops_* table, returning a violation count only.
+  live_columns         -- production: column names, types and nullability of every table in the catalog (no row data).
   describe             -- production: per-verb parameter schema for every NAMED_READS entry (agent-facing).
 
 PRODUCTION OPS PATH (T2.19 / Decision 81): the reader is the SOLE read authority for the ops_*
@@ -31,6 +32,7 @@ from typing import Any, Callable
 from src.common import ducklake_connect_probe as probe
 from src.common import ducklake_dq_checks as dq
 from src.common import ducklake_handler_errors as handler_errors
+from src.common import ducklake_live_columns as live
 from src.common import ducklake_runtime as rt
 from src.common.ducklake_metrics import log_invocation
 
@@ -238,6 +240,11 @@ def action_dq_check(event: dict[str, Any], con: Any) -> dict[str, Any]:
     }
 
 
+def action_live_columns(_event: dict[str, Any], con: Any) -> dict[str, Any]:
+    """Production: the live columns of every catalog table, control-class tables included: their schema, never a row."""
+    return {"ok": True, "meta_schema": META_SCHEMA, "tables": live.read_live_columns(con)}
+
+
 def action_reset_warm_connection(event: dict[str, Any], _con: Any) -> dict[str, Any]:
     """Test-only: drop the per-container warm connection so the NEXT invocation reconnects cold (D2 VP).
 
@@ -293,6 +300,7 @@ _ACTIONS: dict[str, Callable[[dict[str, Any], Any], dict[str, Any]]] = {
     "read_ops_history": action_read_ops_history,
     "named_read": action_named_read,
     "dq_check": action_dq_check,
+    "live_columns": action_live_columns,
     "connect_probe": action_connect_probe,
     "reset_warm_connection": action_reset_warm_connection,
     "describe": action_describe,

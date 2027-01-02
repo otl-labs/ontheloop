@@ -18,6 +18,7 @@ _PRESENT = (
     "src/common/ducklake_read_deadline.py",
     "src/common/ducklake_runtime.py",
     "src/common/ducklake_handler_errors.py",
+    "src/common/ducklake_live_columns.py",
     "src/common/ducklake_metrics.py",
     "src/row_rules/rules.py",
     "src/telemetry/identity.py",

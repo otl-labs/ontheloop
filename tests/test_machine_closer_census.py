@@ -22,6 +22,7 @@ import yaml
 from scripts.ops_portal.closing_record_gate import assert_closure_basis
 from scripts.ops_portal.closure_gate import AcceptanceVerdictRefused, bound_statuses
 from scripts.ops_portal.registered_probes import _registered_probes
+from src.common.ducklake_column_drift import ColumnDrift
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -46,6 +47,7 @@ CLOSERS: dict[str, str] = {
     "scripts/ci/actions_capacity_alarm.py": BASIS_BOUND,
     "scripts/ci/batch_alarm.py": BASIS_BOUND,
     "scripts/convergence_health/code_drift.py": BASIS_BOUND,
+    "scripts/convergence_health/column_drift.py": BASIS_BOUND,
     "scripts/convergence_health/dispatch_integrity.py": BASIS_BOUND,
     "scripts/convergence_health/escalate.py": BASIS_BOUND,
     "scripts/checks/_budget_recs.py": NON_CLOSING,
@@ -74,6 +76,7 @@ MONITOR_SOURCES: dict[str, tuple[str, ...]] = {
     "scripts/ci/batch_alarm.py": ("full_tier_batch_alarm",),
     "scripts/convergence_health/escalate.py": ("tf_convergence_stale",),
     "scripts/convergence_health/code_drift.py": ("ducklake_code_drift", "prod_code_drift"),
+    "scripts/convergence_health/column_drift.py": ("live_column_drift",),
     "scripts/convergence_health/dispatch_integrity.py": ("workflow_dispatch_integrity",),
     "scripts/cost_reconciliation.py": ("cost_reconciliation",),
     "scripts/checks/decisions/append_only_census_recs.py": ("decision_census",),
@@ -393,6 +396,13 @@ def _code_drift() -> Any:
         return code_drift.detect_prod_code_drift(open_recs=[_refused_row("prod_code_drift")])
 
 
+def _column_drift() -> Any:
+    from scripts.convergence_health import column_drift
+
+    with patch.object(column_drift, "measure", return_value=ColumnDrift((), ())):
+        return column_drift.detect_column_drift(open_recs=[_refused_row("live_column_drift")])
+
+
 def _dispatch() -> Any:
     from scripts.convergence_health import dispatch_integrity as mod
 
@@ -469,6 +479,7 @@ REFUSED_CLOSE_DRIVERS: dict[str, Callable[[], Any]] = {
     "scripts/ci/actions_capacity_alarm.py": _capacity,
     "scripts/ci/batch_alarm.py": _batch,
     "scripts/convergence_health/code_drift.py": _code_drift,
+    "scripts/convergence_health/column_drift.py": _column_drift,
     "scripts/convergence_health/dispatch_integrity.py": _dispatch,
     "scripts/convergence_health/escalate.py": _convergence,
 }

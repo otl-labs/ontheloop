@@ -29,6 +29,7 @@ SCANNED_PATHS: tuple[str, ...] = (
     "scripts/ops_data_portal.py",
     "scripts/ops_portal/*.py",
     "scripts/convergence_health/code_drift.py",
+    "scripts/convergence_health/column_drift.py",
     "scripts/convergence_health/escalate.py",
     "scripts/convergence_health/sensor_liveness.py",
     "scripts/checks/_budget_recs.py",

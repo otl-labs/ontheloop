@@ -182,6 +182,13 @@ def _file_code_drift() -> None:
         mod.detect_prod_code_drift(open_recs=[])
 
 
+def _file_column_drift() -> None:
+    from scripts.convergence_health import column_drift as mod
+
+    with patch.object(mod, "measure", return_value=mod.ColumnDrift(("ops.t: column c is live, not declared",), ())):
+        mod.detect_column_drift(open_recs=[])
+
+
 def _file_dispatch() -> None:
     from scripts.convergence_health import dispatch_integrity as mod
 
@@ -216,6 +223,7 @@ _FILERS: dict[str, Callable[[], None]] = {
     "scripts/ci/batch_alarm.py": _file_batch,
     "scripts/convergence_health/escalate.py": _file_convergence,
     "scripts/convergence_health/code_drift.py": _file_code_drift,
+    "scripts/convergence_health/column_drift.py": _file_column_drift,
     "scripts/convergence_health/dispatch_integrity.py": _file_dispatch,
     "scripts/cost_reconciliation.py": _file_cost,
     "scripts/checks/decisions/append_only_census_recs.py": _file_decision_census,

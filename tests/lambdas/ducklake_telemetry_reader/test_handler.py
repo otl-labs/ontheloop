@@ -120,7 +120,7 @@ def test_named_read_of_an_unserved_verb_is_400_before_any_connect(wiring: dict[s
 @pytest.mark.parametrize("action", ["query_ops", "read_ops_current", "dq_check", _HOSTILE, None, 5])
 def test_query_ops_and_unknown_actions_are_400_without_echo(wiring: dict[str, Any], action: Any) -> None:
     status, body = _call({"action": action})
-    assert status == 400 and body["actions"] == ["attach_check", "describe", "named_read"]
+    assert status == 400 and body["actions"] == ["attach_check", "describe", "live_columns", "named_read"]
     assert _HOSTILE not in json.dumps(body) and "query_ops" not in json.dumps(body)
     assert wiring["opened"] == 0
 

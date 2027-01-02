@@ -174,6 +174,11 @@ def _backlog_acceptance(source: str) -> str:
 SELF_CLOSING_SITES = [
     ("tf_convergence_stale", "--assert-converged", _tf_acceptance),
     ("ducklake_code_drift", "--assert-no-drift", lambda: _drift_acceptance("_build_ducklake_drift_rec_fields")),
+    (
+        "live_column_drift",
+        "--assert-columns-match",
+        lambda: __import__("scripts.convergence_health.column_drift", fromlist=["x"])._build_fields(("x",))["acceptance"],
+    ),
     ("prod_code_drift", "--assert-no-drift", lambda: _drift_acceptance("_build_prod_drift_rec_fields")),
     (
         "decision_census",

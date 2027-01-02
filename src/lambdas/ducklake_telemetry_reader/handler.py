@@ -2,7 +2,8 @@
 
 Production telemetry is read only through this function: the event verbs minus transcript_content, no caller SQL and
 no ops verb, on a SELECT-only catalog login attached READ_ONLY. It is env-pinned to the production telemetry catalog
-and never reads a catalog from the event. Actions: describe, attach_check (gate instrumentation) and named_read.
+and never reads a catalog from the event. Actions: describe, attach_check (gate instrumentation), live_columns
+(column names, types and nullability, no row data) and named_read.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from typing import Any, Callable
 
 from src.common import ducklake_event_reads as ev
 from src.common import ducklake_handler_errors as handler_errors
+from src.common import ducklake_live_columns as live
 from src.common import ducklake_runtime as rt
 from src.common.ducklake_event_read_verbs import EVENT_READS
 from src.common.ducklake_metrics import log_invocation
@@ -107,9 +109,15 @@ def action_named_read(payload: dict[str, Any], con: Any) -> dict[str, Any]:
     }
 
 
+def action_live_columns(_payload: dict[str, Any], con: Any) -> dict[str, Any]:
+    meta_schema, _ = ev.require_production_pin()
+    return {"ok": True, "meta_schema": meta_schema, "tables": live.read_live_columns(con, rt.TELEMETRY_CATALOG_ALIAS)}
+
+
 _ACTIONS: dict[str, Callable[[dict[str, Any], Any], dict[str, Any]]] = {
     "describe": action_describe,
     "attach_check": action_attach_check,
+    "live_columns": action_live_columns,
     "named_read": action_named_read,
 }
 _CONNECTIONLESS_ACTIONS = {"describe"}

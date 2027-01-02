@@ -153,6 +153,23 @@ verbs:
       response_too_large: "serialised response envelope above the 6,000,000-byte guard (413, typed, never retried)"
       unmapped: "an exception no row maps: 500 {error_class, request_id, action}, never the message; one ducklake_unmapped_error log line carries the redacted detail (500)"
       catalog_unavailable: "a dead catalog connection (also after the reopen-once where the handler reopens): retryable, 503 {error_class, request_id, action, reopened}"
+  live_columns:
+    payload_schema_ref: >-
+      event envelope {action: "live_columns"}, no parameter; any other key is ignored. Answers the live schema of every
+      table in the attached catalog, control-class tables included (read_boundary none covers their rows): column names,
+      types and nullability from the engine's own information_schema, never a row, a count or a value. The SQL is
+      server-owned (src/common/ducklake_live_columns.py).
+      The live-column drift sensor is its caller and holds the comparison with the declared schema.
+    response_codes:
+      200: "body {ok, meta_schema, tables: {<table>: {<column>: {type, nullable}}}}"
+      400: "unknown action, with the served action list, from a function whose deployed code predates this action"
+      500: "DuckLakeRuntimeError (the catalog answered no table: an empty read is never an answer) / VersionMismatchError; unmapped: any other exception answers 500 {ok, error_type, error_class, request_id, action, elapsed_ms}, never its message"
+      503: "catalog_unavailable: a dead catalog connection (retryable)"
+    typed_errors:
+      runtime: "no table in the attached catalog (500)"
+      version_mismatch: "DuckDB/extension version mismatch (500)"
+      unmapped: "an exception no row maps: 500 {error_class, request_id, action}, never the message; one ducklake_unmapped_error log line carries the redacted detail (500)"
+      catalog_unavailable: "a dead catalog connection after the reopen-once: retryable, 503 {error_class, request_id, action, reopened}"
 # rec-4024, rec-4291 and rec-4025 built the event-journal and verification verbs. rec-3771 owns the read-capability model; rec-4296 the
 # reader's process exits; rec-4303 the async handlers. Held by tests/lambdas/ducklake_reader/test_event_routing.py
 # (test_dq_check_runs_on_the_ops_slot_only) and tests/test_ducklake_reader_handler.py (test_named_read_other_duckdb_error_is_unmapped_500,
@@ -160,7 +177,7 @@ verbs:
 audit_invariants:
   - "Closed boundary: the read role is S3 GetObject only; a write attempt is denied at IAM/S3 (no write path through the reader; write_probe gate)."
   - "named_read executes ONLY pre-established registry SQL keyed by verb name; no caller SQL crosses the boundary on this path (Decision 84 I-3)."
-  - "No reader action accepts caller-supplied SQL; dq_check is the data-quality harness's read path (Decision 84 I-3). The retired query_ops action answers 400 unknown action, and the dispatcher's allow-list omits it. Every statement the reader runs is registry content (NAMED_READS) or a dq_check template owned by src/common/ducklake_dq_checks.py, with values bound and column names drawn from the field-semantics contract."
+  - "No reader action accepts caller-supplied SQL; dq_check is the data-quality harness's read path (Decision 84 I-3). The retired query_ops action answers 400 unknown action, and the dispatcher's allow-list omits it. Every statement the reader runs is registry content (NAMED_READS), the live_columns statement (src/common/ducklake_live_columns.py) or a dq_check template owned by src/common/ducklake_dq_checks.py, with values bound and column names drawn from the field-semantics contract."
   - "Event-journal verbs (registry v6): named verbs in the EVENT_READS registry derive telemetry state, duration, roll-ups, friction, reported cost and a metadata-only health count at read (Decision 199 cl.1). They are served by the telemetry reader (ducklake_telemetry_reader.yaml) on the production telemetry catalog, not by this function, which holds no telemetry slot and answers an event verb name as an unregistered verb (500 runtime, after the ops connection); the verb semantics below stay as the reference for that function (Decision 236 cl.2). as_of is required and timezone-aware (the boundary never substitutes server time); session_id must be a canonical 26-character ULID whose time prefix decodes the one calendar-day partition read; a window verb takes day_from and day_to within its declared max_window_days (7 for sessions_window and sessions_window_all_purposes). A refused value answers 400 named_read_input naming the parameter and never echoing the value, before any connection or SQL. Rows are derived, never raw, and carry generations (V* per producer), conflicted_grain_keys and derivation_conflicted: a grain conflict is reported, never resolved (Decision 207). sessions_window excludes drill and synthetic projects structurally; sessions_window_all_purposes and telemetry_health_count are not agent-facing."
   - "transcript_content is registered in EVENT_READS but served by neither reader: this function serves no event verb and the telemetry reader excludes it (Decision 236 cl.3). Transcript text is served only by the separate masked content reader, through its own masked verbs (Decision 239, ducklake_telemetry_content_reader.yaml). The transcript_content invariants below are the reference for the registered verb."
   - "transcript_content (not agent-facing; the content_blobs port's get_blob read): params session_id, producer, event_id, parser_version, offset, max_bytes name one stored transcript row by its full grain key and return one response row {storage, encoding, offset, length, content_bytes, content_sha256, data, omitted_reason}. data is standard base64 of at most MAX_CHUNK_BYTES = 3,145,728 raw bytes, so a split multi-byte character stays exact and the largest envelope stays under the 6,000,000-byte guard. For storage inline or object the caller loops while offset + length < content_bytes, concatenates the decoded pages, then checks the reassembled length and SHA-256 against the row; storage omitted carries no data (length 0, omitted_reason set) and its content_bytes is the raw source size (0 on a withheld_by_policy row), so the caller stops. An unknown key answers zero rows; a stored row of a non-current parser_version is still served. Each page re-resolves the row."
@@ -180,6 +197,7 @@ audit_invariants:
   - "No request that reaches the handler answers the Function URL's 502 except through a process-level failure: an exception no row maps answers 500 unmapped {error_class, request_id, action}, never its message; a dead catalog connection that survives the reopen-once answers 503 catalog_unavailable. Enforced by tests. Process-level failures (out of memory, Runtime.ExitError, an init failure) remain the runtime's 502 and count in Errors."
   - "Declared residual: the ducklake_unmapped_error and ducklake_named_read_input log lines carry the exception message redacted and truncated to 300 characters, so a request value inside an exception's message can reach the log (strictly less than the runtime traceback they replace). The async DuckLake handlers (maintenance, maintenance_smoke, catalog_dr) are EventBridge-invoked and keep Lambda's own retry behaviour."
 amendment_log:
+  - {date: "2027-01-02", semantic_break: false, change_class: field_add, summary: "PLAN-live-column-drift-alarm (rec-8195): adds live_columns, the live schema of every catalog table."}
   - {date: "2026-12-26", semantic_break: false, change_class: prose_improvement, summary: "rec-7099: transcript text is served, masked, by the content reader; no verb changes."}
   - {date: "2026-12-25", semantic_break: false, change_class: prose_improvement, summary: "rec-6779: own ids and names leave the values, open owners for comments; the known gap rec-2170 closed goes; no verb changes."}
   - date: "2026-11-18"
